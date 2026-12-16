@@ -11,10 +11,11 @@ export type FactStatus = "current" | "outdated" | "open";
 type StatusMarkProps = {
   status: FactStatus;
   /**
-   * The status in words. Required, because the shape alone tells a screen
-   * reader nothing; pass the translated label of the status.
+   * The status in words, because the shape alone tells a screen reader
+   * nothing; pass the translated label of the status. `null` only where the
+   * mark is pure decoration next to text that already says what it means.
    */
-  label: string;
+  label: string | null;
   /** Show the label next to the mark instead of only to assistive technology. */
   showLabel?: boolean;
 };
@@ -24,7 +25,7 @@ export function StatusMark({ status, label, showLabel = false }: StatusMarkProps
   return (
     <span className={styles.wrapper}>
       <span className={`${styles.mark} ${styles[status]}`} aria-hidden="true" />
-      <span className={showLabel ? styles.label : "visually-hidden"}>{label}</span>
+      {label !== null && <span className={showLabel ? styles.label : "visually-hidden"}>{label}</span>}
     </span>
   );
 }

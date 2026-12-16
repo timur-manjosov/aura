@@ -1,0 +1,30 @@
+.inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block: var(--space-12) var(--space-20);
+  text-align: center;
+}
+
+.image {
+  width: 100%;
+  max-width: 40rem;
+  height: auto;
+}
+
+.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wide);
+  color: var(--color-gold-300);
+}
+
+.title {
+  font-size: var(--text-3xl);
+}
+
+.body {
+  max-width: 30rem;
+  color: var(--color-text-muted);
+}

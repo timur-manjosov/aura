@@ -12,9 +12,25 @@ import "./globals.css";
  * known, so it is always the en-US text -- the same reason `lang` starts as
  * "en" below.
  */
+const title = t("meta_title", DEFAULT_LOCALE);
+const description = t("meta_description", DEFAULT_LOCALE);
+
+/** The link-preview image; its left half is left free for the title the card shows beside it. */
+const SOCIAL_IMAGE = {
+  url: "/images/social/og-link-preview-1200x630.png",
+  width: 1200,
+  height: 630,
+  alt: t("image_alt_social", DEFAULT_LOCALE),
+};
+
 export const metadata: Metadata = {
-  title: t("meta_title", DEFAULT_LOCALE),
-  description: t("meta_description", DEFAULT_LOCALE),
+  // The documented production origin (DEPLOYMENT.md). Link previews need an
+  // absolute image URL, and this is only used to build that URL.
+  metadataBase: new URL("https://aura.timurmanjosov.com"),
+  title,
+  description,
+  openGraph: { type: "website", siteName: "Aura", title, description, images: [SOCIAL_IMAGE] },
+  twitter: { card: "summary_large_image", title, description, images: [SOCIAL_IMAGE] },
   // The site is not announced yet (CLAUDE.md, "The web stack is public"):
   // the meta tag mirrors the X-Robots-Tag header Caddy already sends, so the
   // page stays out of search indexes even when served without that proxy.

@@ -37,6 +37,14 @@ const backendOrigin = process.env.AURA_WEB_BACKEND_ORIGIN ?? "http://127.0.0.1:8
 const nextConfig = {
   output: "standalone",
   reactStrictMode: true,
+  /**
+   * Images are served as the files in public/images, without Next's runtime
+   * optimiser. They are already compressed WebP at their display sizes, and
+   * the optimiser would add a server-side image pipeline (CPU, a cache on
+   * disk, an endpoint that takes a URL parameter) for no visible gain.
+   * next/image still reserves each image's box and lazy-loads it.
+   */
+  images: { unoptimized: true },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${backendOrigin}/api/:path*` }];
   },
