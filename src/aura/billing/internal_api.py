@@ -19,6 +19,12 @@ WHAT IT EXPOSES, and nothing more:
   POST /internal/v1/subscriptions/apply       -- store a snapshot, compare-and-swap
   POST /internal/v1/guilds/plans              -- plans for up to 200 guilds
 
+and, registered here but implemented in aura.setup_api (dark until
+INTERNAL_SETUP_API_ENABLED is set), the web dashboard's two setup routes:
+
+  POST /internal/v1/guilds/setup/state        -- one server's setup, for one admin
+  POST /internal/v1/guilds/setup/apply        -- change it, if nothing changed since
+
 No route deletes anything, lists every guild, or reads a fact.
 
 AUTHENTICATION COMES FIRST. Every request -- including one for a route that does
@@ -39,7 +45,6 @@ this process's log, not in the response.
 from __future__ import annotations
 
 import hmac
-import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -73,6 +78,13 @@ from aura.billing.plan_gate import PlanGate
 from aura.config import require_strong_internal_api_secret
 from aura.db.connection import utc_now
 from aura.db.subscriptions import ApplyOutcome, SubscriptionSnapshot, get_sync_state
+from aura.internal_json import (
+    MAX_SQLITE_INTEGER,
+    SNOWFLAKE_PATTERN,
+    parse_strict_json_object,
+    snowflake_to_int,
+)
+from aura.setup_api import SetupApi, register_setup_routes
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +102,6 @@ MAX_GUILD_IDS_PER_REQUEST = 200
 # represented, so it is refused at the boundary instead of raising deep inside.
 MAX_UNIX_SECONDS = 253_402_300_799
 
-_MAX_SQLITE_INTEGER = 2**63 - 1
 
 # Stripe object IDs are a prefix and an alphanumeric body. The body is bounded
 # so an ID can never become a megabyte of text in a log line or a row.
@@ -98,7 +109,6 @@ SUBSCRIPTION_ID_PATTERN = r"^sub_[A-Za-z0-9]{1,200}$"
 CUSTOMER_ID_PATTERN = r"^cus_[A-Za-z0-9]{1,200}$"
 EVENT_ID_PATTERN = r"^evt_[A-Za-z0-9]{1,200}$"
 EVENT_TYPE_PATTERN = r"^[a-z_]{1,50}(\.[a-z_]{1,50}){1,4}$"
-SNOWFLAKE_PATTERN = r"^[1-9][0-9]{0,18}$"
 
 _SubscriptionId = Annotated[str, StringConstraints(strict=True, pattern=SUBSCRIPTION_ID_PATTERN)]
 _CustomerId = Annotated[str, StringConstraints(strict=True, pattern=CUSTOMER_ID_PATTERN)]
@@ -122,13 +132,6 @@ class InternalApiErrorCode(StrEnum):
 
 def _error(code: InternalApiErrorCode, status: int) -> web.Response:
     return web.json_response({"error": code.value}, status=status)
-
-
-def _snowflake_to_int(value: str) -> int:
-    number = int(value)
-    if number > _MAX_SQLITE_INTEGER:
-        raise ValueError("a Discord ID must fit a signed 64-bit integer")
-    return number
 
 
 class _RequestModel(BaseModel):
@@ -161,7 +164,7 @@ class SnapshotPayload(_RequestModel):
     @classmethod
     def _fits_the_database(cls, value: str | None) -> str | None:
         if value is not None:
-            _snowflake_to_int(value)
+            snowflake_to_int(value)
         return value
 
     @model_validator(mode="after")
@@ -211,7 +214,7 @@ class ApplyRequest(_RequestModel):
 
     event_id: _EventId | None
     event_type: _EventType | None
-    expected_version: Annotated[StrictInt, Field(ge=0, lt=_MAX_SQLITE_INTEGER)]
+    expected_version: Annotated[StrictInt, Field(ge=0, lt=MAX_SQLITE_INTEGER)]
     snapshot: SnapshotPayload
 
     @model_validator(mode="after")
@@ -234,7 +237,7 @@ class PlansRequest(_RequestModel):
         if len(set(value)) != len(value):
             raise ValueError("guild_ids must not repeat")
         for guild_id in value:
-            _snowflake_to_int(guild_id)
+            snowflake_to_int(guild_id)
         return value
 
 
@@ -298,24 +301,6 @@ class _Dependencies:
 _DEPENDENCIES = web.AppKey("billing_dependencies", _Dependencies)
 
 
-def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    """json.loads hook: a key given twice is refused rather than last-one-wins.
-
-    Two parsers disagreeing about which duplicate counts is the textbook
-    request-smuggling shape; refusing both readings removes the question.
-    """
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate key {key!r}")
-        result[key] = value
-    return result
-
-
-def _reject_non_finite_constant(name: str) -> Any:
-    raise ValueError(f"non-standard JSON constant {name}")
-
-
 async def _read_json_object(request: web.Request) -> dict[str, Any] | web.Response:
     """Read and parse a JSON object body, or return the refusal to send instead."""
     if request.content_type != "application/json":
@@ -324,15 +309,8 @@ async def _read_json_object(request: web.Request) -> dict[str, Any] | web.Respon
         raw = await request.read()
     except web.HTTPRequestEntityTooLarge:
         return _error(InternalApiErrorCode.PAYLOAD_TOO_LARGE, 413)
-    try:
-        payload = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_reject_duplicate_keys,
-            parse_constant=_reject_non_finite_constant,
-        )
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    if not isinstance(payload, dict):
+    payload = parse_strict_json_object(raw)
+    if payload is None:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
     return payload
 
@@ -463,6 +441,7 @@ def create_internal_api_app(
     *,
     secret: SecretStr,
     clock: Callable[[], datetime] = utc_now,
+    setup: SetupApi | None = None,
 ) -> web.Application:
     """Build the aiohttp application, without starting a listener.
 
@@ -476,6 +455,9 @@ def create_internal_api_app(
         The shared secret every request must present.
     clock
         Reads the current time.
+    setup
+        The web dashboard's setup service (aura.setup_api). None, the default,
+        registers the setup routes answering `setup_disabled`.
 
     Returns
     -------
@@ -512,6 +494,7 @@ def create_internal_api_app(
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/sync-state", _handle_sync_state)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/apply", _handle_apply)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/plans", _handle_plans)
+    register_setup_routes(app, setup)
     return app
 
 
@@ -557,6 +540,7 @@ async def start_internal_api(
     host: str,
     port: int,
     clock: Callable[[], datetime] = utc_now,
+    setup: SetupApi | None = None,
 ) -> InternalApiServer:
     """Start listening on the configured address.
 
@@ -572,6 +556,9 @@ async def start_internal_api(
         Address to bind. Port 0 binds an arbitrary free port.
     clock
         Reads the current time.
+    setup
+        The web dashboard's setup service, or None (its routes then answer
+        `setup_disabled`).
 
     Returns
     -------
@@ -588,7 +575,7 @@ async def start_internal_api(
         cannot accept subscription updates should fail visibly at startup rather
         than run looking healthy while every guild silently stays on Free.
     """
-    app = create_internal_api_app(conn, gate, secret=secret, clock=clock)
+    app = create_internal_api_app(conn, gate, secret=secret, clock=clock, setup=setup)
     # aiohttp's access log is off: every request here is service-to-service,
     # and the apply path already logs each state change with its reason.
     runner = web.AppRunner(app, access_log=None)

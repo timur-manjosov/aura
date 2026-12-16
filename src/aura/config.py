@@ -1547,6 +1547,14 @@ class Settings(BaseSettings):
     internal_api_host: str = "127.0.0.1"
     internal_api_port: int = Field(default=8081, ge=1, le=65535)
 
+    # The web dashboard's two setup routes on the internal API
+    # (aura.setup_api): reading a server's setup and changing it for one admin,
+    # with the same rules as /aura-setup. Off by default -- the routes then
+    # answer "setup_disabled" -- and switched on only after the web service
+    # has been deployed and checked on a test server (docs/ROLLOUT.md). Needs
+    # INTERNAL_API_SECRET, without which the internal API does not start.
+    internal_setup_api_enabled: bool = False
+
     # --- Data obligations (P7a) ------------------------------------------------
     # Encryption at rest (SQLCipher) for the database and the deletion ledger:
     # 64 hex characters, unset = plaintext exactly as before. Switching it on is
