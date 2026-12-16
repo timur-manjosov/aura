@@ -143,6 +143,52 @@ class TestPlaceholderParity:
         assert not mismatches, f"{locale}.json placeholder mismatches: {mismatches}"
 
 
+_INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
+# Characters that may follow {day}: it is filled with an ISO date (YYYY-MM-DD,
+# see aura.db.connection.utc_day), so a unit suffix such as Japanese 日 or
+# Korean 일 would render as "2026-12-16日".
+_DAY_PLACEHOLDER_SUFFIX_RE = re.compile(r"\{day\}[^\s).,;:·]")
+
+
+class TestMarkupParity:
+    """Translations keep the English string's inline code and never decorate an
+    ISO date placeholder with a unit suffix."""
+
+    _EN = _load_locale_json(DEFAULT_LOCALE)
+    _NON_ENGLISH_LOCALES = sorted(SUPPORTED_LOCALES - {DEFAULT_LOCALE})
+
+    @pytest.mark.parametrize("locale", _NON_ENGLISH_LOCALES)
+    def test_inline_code_spans_match_english(self, locale: str) -> None:
+        data = _load_locale_json(locale)
+        mismatches = {
+            key: {
+                "expected": sorted(_INLINE_CODE_RE.findall(en_value)),
+                "got": sorted(_INLINE_CODE_RE.findall(data.get(key, ""))),
+            }
+            for key, en_value in self._EN.items()
+            if sorted(_INLINE_CODE_RE.findall(en_value))
+            != sorted(_INLINE_CODE_RE.findall(data.get(key, "")))
+        }
+        assert not mismatches, f"{locale}.json inline-code mismatches: {mismatches}"
+
+    @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+    def test_day_placeholder_has_no_suffix(self, locale: str) -> None:
+        data = _load_locale_json(locale)
+        offenders = {
+            key: value for key, value in data.items() if _DAY_PLACEHOLDER_SUFFIX_RE.search(value)
+        }
+        assert not offenders, f"{locale}.json appends a suffix to {{day}}: {offenders}"
+
+    def test_day_suffix_check_catches_the_japanese_form(self) -> None:
+        assert _DAY_PLACEHOLDER_SUFFIX_RE.search("(UTC {day}日)")
+        assert not _DAY_PLACEHOLDER_SUFFIX_RE.search("(UTC {day})")
+
+    def test_inline_code_check_catches_quotes_in_place_of_backticks(self) -> None:
+        english = _INLINE_CODE_RE.findall("one of `proactive` or `extraction`")
+        quoted = _INLINE_CODE_RE.findall("„proactive“ oder „extraction“")
+        assert sorted(english) != sorted(quoted)
+
+
 class TestFallbackBehavior:
     @pytest.fixture
     def translator(self, tmp_path: Path) -> Translator:
