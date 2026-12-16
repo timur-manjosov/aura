@@ -33,6 +33,30 @@ set, the database and the deletion ledger are SQLCipher files. That protects
 the files and their copies. It does not protect against someone logged in on
 the server, where the key also lives.
 
+**Setting Aura up is checked on every click.** `/aura-setup` and the welcome
+message's "Set up Aura" button need Manage Server, and the assistant checks
+again on every click that it is the same member, in the same server, still
+with Manage Server, and that the assistant is still open:
+
+- It writes nothing before Apply, and only through the same functions the
+  existing settings commands use. Apply runs at most once.
+- The plan is checked again at Apply, for all changes at once: on a plan that
+  does not allow switching on, nothing is switched on.
+- A channel Aura cannot read, or post in where it must post, is skipped with
+  the missing permission named, never switched on silently. A channel ID from
+  outside the server, a thread or a voice channel is never switched on.
+- Its replies are private and mention nobody. Channel and server names never
+  appear in its texts; channels are shown as Discord mentions.
+- The welcome button answers only on Aura's own message in that server, and is
+  refused in DMs.
+- Opening is bounded per server and across servers, and every in-process
+  record (the assistant's state, the welcomed servers, the opening cooldown)
+  has a size ceiling or an expiry.
+
+**`/aura-ask` has a hard deadline** on its answer call
+(`ASK_REQUEST_TIMEOUT_SECONDS`), so a hanging model call cannot hold the
+member's request open.
+
 **The web interface has one origin.** The frontend proxies `/api/*` to the
 backend, so the browser sees one site:
 
@@ -103,6 +127,8 @@ the ordinary ones, for example:
 - `web/backend/tests/test_audit_4c_webhook_and_csrf.py`
 - `web/backend/tests/test_upstream_bounds.py`
 - `web/backend/tests/test_frontend_api_client.py`
+- `tests/test_setup_command.py`, `tests/test_setup_flow.py`, `tests/test_welcome.py`,
+  `tests/test_ask_deadline.py`
 
 What has not been security-tested yet is listed in
 [STATUS.md](STATUS.md#not-yet-security-tested).

@@ -31,6 +31,7 @@ synthesis, the check and the look differ.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 from datetime import UTC, datetime, time, timedelta
@@ -418,6 +419,59 @@ async def _send_card(
         )
 
 
+async def _send_deadline_notice(
+    interaction: discord.Interaction[AuraClient],
+    *,
+    settings: Settings,
+    locale: str,
+    question: str,
+    answer_v2: bool,
+) -> None:
+    """Tell the asker, privately, that the answer took too long.
+
+    Parameters
+    ----------
+    interaction
+        The deferred interaction; its paid slot is already claimed.
+    settings
+        Loaded configuration: the card style in v2.
+    locale
+        The asker's locale.
+    question
+        The question, shown on the v2 card.
+    answer_v2
+        Whether the v2 format is on (a card) or not (plain text).
+
+    Returns
+    -------
+    None
+
+    Notes
+    -----
+    The answer call has already been cancelled by `asyncio.wait_for`, so no
+    late answer can follow this notice; nothing was written. The public
+    "thinking" message is removed first, because Discord makes the first
+    followup after a public deferral public (the same step the daily-limit
+    answer takes). The slot stays spent, like any failed answer's.
+    """
+    assert interaction.guild_id is not None  # guaranteed by guild_only()
+    logger.info(
+        "/aura-ask answer in guild %s: the answer call passed its %.0f-second deadline",
+        _guild_log_label(interaction.guild_id),
+        settings.ask_request_timeout_seconds,
+    )
+    await _remove_public_deferral(interaction)
+    if answer_v2:
+        await _send_card(
+            interaction,
+            build_notice_card(MessageKind.ERROR, t("ask_timeout", locale), question=question),
+            style=settings.answer_card_style,
+            ephemeral=True,
+        )
+        return
+    await interaction.followup.send(t("ask_timeout", locale), ephemeral=True)
+
+
 async def _answer_in_v2(
     interaction: discord.Interaction[AuraClient],
     *,
@@ -461,14 +515,23 @@ async def _answer_in_v2(
     guild_label = _guild_log_label(interaction.guild_id)
     model_name = settings.resolve_model(ModelComponent.ANSWER_V2)
     assert model_name is not None  # guaranteed by is_llm_configured() in the caller
-    answer = await synthesize_contract_answer(
-        synthesis_facts,
-        question,
-        locale,
-        model=model_name,
-        settings=settings,
-        use_answer_route=True,
-    )
+    try:
+        answer = await asyncio.wait_for(
+            synthesize_contract_answer(
+                synthesis_facts,
+                question,
+                locale,
+                model=model_name,
+                settings=settings,
+                use_answer_route=True,
+            ),
+            timeout=settings.ask_request_timeout_seconds,
+        )
+    except TimeoutError:
+        await _send_deadline_notice(
+            interaction, settings=settings, locale=locale, question=question, answer_v2=True
+        )
+        return
     if answer is None:
         logger.info("/aura-ask v2 answer in guild %s: synthesis failed", guild_label)
         await _send_card(
@@ -748,17 +811,28 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # above already guaranteed this component resolves to a non-empty model.
     model_name = settings.resolve_model(ModelComponent.SYNTHESIS)
     assert model_name is not None  # guaranteed by is_llm_configured() above
-    result = await synthesize_answer(
-        synthesis_facts,
-        question,
-        locale,
-        model=model_name,
-        question_channel_name=channel_display_name(interaction.channel, interaction.channel_id),
-        question_asked_at=interaction.created_at,
-        fact_channel_names=fact_channel_names(
-            interaction.guild, {fact.channel_id for fact in synthesis_facts}
-        ),
-    )
+    try:
+        result = await asyncio.wait_for(
+            synthesize_answer(
+                synthesis_facts,
+                question,
+                locale,
+                model=model_name,
+                question_channel_name=channel_display_name(
+                    interaction.channel, interaction.channel_id
+                ),
+                question_asked_at=interaction.created_at,
+                fact_channel_names=fact_channel_names(
+                    interaction.guild, {fact.channel_id for fact in synthesis_facts}
+                ),
+            ),
+            timeout=settings.ask_request_timeout_seconds,
+        )
+    except TimeoutError:
+        await _send_deadline_notice(
+            interaction, settings=settings, locale=locale, question=question, answer_v2=False
+        )
+        return
 
     if result is None:
         await interaction.followup.send(t("ask_error", locale))

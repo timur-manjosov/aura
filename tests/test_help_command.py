@@ -1,0 +1,200 @@
+"""Tests for aura.commands.help: /aura-help and its command list.
+
+The structural half compares `HELP_ENTRIES` with the commands the bot really
+registers -- once with every optional command registered by hand, once through
+`setup_hook` itself -- so the overview cannot go stale.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Iterator
+from contextlib import ExitStack
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import discord
+import pytest
+
+from aura import commands as command_modules
+from aura.commands.help import (
+    HELP_ENTRIES,
+    Audience,
+    build_help_text,
+    help_command,
+    is_registered,
+    visible_entries,
+)
+from aura.config import Settings
+from aura.i18n import SUPPORTED_LOCALES, get_translator, t
+from aura.main import create_client
+
+_OPERATOR_PREFIX = "aura-operator"
+_EMBED_LIMIT = 4096
+DASHBOARD = "https://dashboard.example/aura"
+
+
+def _settings(**flags: bool) -> Settings:
+    base = Settings(_env_file=None, discord_token="fake-token")  # type: ignore[call-arg]
+    # The P7a switches need companion settings to validate; the help only
+    # reads the switches, so they are set directly.
+    return base.model_copy(update=flags)
+
+
+ALL_ON = {"privacy_info_enabled": True, "data_deletion_enabled": True, "data_export_enabled": True}
+
+
+def _every_command_name() -> set[str]:
+    client = create_client(get_translator(), _settings())
+    tree = client.tree
+    for name in dir(command_modules):
+        if name.startswith("register_") and name != "register_data_admin_commands":
+            getattr(command_modules, name)(tree)
+    command_modules.register_data_admin_commands(tree, deletion=True, export=True)
+    names = {command.name for command in tree.get_commands()}
+    names |= {command.name for command in tree.get_commands(type=discord.AppCommandType.message)}
+    return names
+
+
+@pytest.fixture(autouse=True)
+def _startup_isolated() -> Iterator[None]:
+    with (
+        patch("aura.main.verify_data_obligations_schema", AsyncMock(return_value=[])),
+        patch("aura.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
+        patch("aura.main.reapply_ledger", AsyncMock()),
+        patch("aura.main.run_purge_sweeper", AsyncMock()),
+        patch("aura.main.run_author_lookup", AsyncMock()),
+    ):
+        yield
+
+
+async def _registered_by_setup_hook(settings: Settings) -> set[str]:
+    # create_client, not AuraClient: /ping is registered there, the rest in setup_hook.
+    client = create_client(get_translator(), settings)
+    client.db = MagicMock()
+    with ExitStack() as stack:
+        for target, value in (
+            ("aura.main.connect_database", AsyncMock(return_value=client.db)),
+            ("aura.main.load_subscription_records", AsyncMock(return_value=[])),
+            ("aura.main.init_schema", AsyncMock()),
+            ("aura.main.verify_signal_schema", AsyncMock()),
+            ("aura.main.verify_pending_facts_schema", AsyncMock()),
+            ("aura.main.verify_subscriptions_schema", AsyncMock()),
+            ("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
+            ("aura.main.QuestionDetector.create", AsyncMock()),
+            ("aura.main.create_fact_worthiness_detector", AsyncMock()),
+            ("aura.main.run_extraction_sweeper", AsyncMock()),
+            ("aura.main.run_digest_scheduler", AsyncMock()),
+            ("aura.main.run_backfill_worker", AsyncMock()),
+        ):
+            stack.enter_context(patch(target, value))
+        stack.enter_context(patch.object(client.tree, "sync", AsyncMock()))
+        await client.setup_hook()
+    for task in (
+        client.extraction_sweeper,
+        client.digest_scheduler,
+        client.backfill_worker,
+        client.purge_sweeper,
+        client.author_lookup,
+    ):
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    names = {command.name for command in client.tree.get_commands()}
+    names |= {
+        command.name for command in client.tree.get_commands(type=discord.AppCommandType.message)
+    }
+    return {name for name in names if not name.startswith(_OPERATOR_PREFIX)}
+
+
+class TestTheListCannotGoStale:
+    def test_every_registered_command_is_in_the_help_and_nothing_else(self) -> None:
+        registered = {n for n in _every_command_name() if not n.startswith(_OPERATOR_PREFIX)}
+        listed = {entry.name for entry in HELP_ENTRIES}
+        assert registered == listed, (
+            f"missing from /aura-help: {sorted(registered - listed)}; "
+            f"named but not registered: {sorted(listed - registered)}"
+        )
+
+    def test_operator_commands_are_never_listed(self) -> None:
+        assert not [e for e in HELP_ENTRIES if e.name.startswith(_OPERATOR_PREFIX)]
+
+    @pytest.mark.parametrize("flags", [{}, ALL_ON])
+    async def test_the_registration_rules_match_setup_hook(self, flags: dict[str, bool]) -> None:
+        settings = _settings(**flags)
+        registered = await _registered_by_setup_hook(settings)
+        expected = {e.name for e in HELP_ENTRIES if is_registered(e, settings)}
+        assert registered == expected
+
+    def test_entry_names_are_unique(self) -> None:
+        names = [entry.name for entry in HELP_ENTRIES]
+        assert len(names) == len(set(names))
+
+
+class TestVisibility:
+    def test_a_member_sees_only_the_commands_for_everyone(self) -> None:
+        entries = visible_entries(_settings(**ALL_ON), can_manage=False)
+        assert {e.audience for e in entries} == {Audience.EVERYONE}
+
+    def test_a_moderator_sees_every_registered_command(self) -> None:
+        settings = _settings()
+        entries = visible_entries(settings, can_manage=True)
+        assert {e.name for e in entries} == {
+            e.name for e in HELP_ENTRIES if is_registered(e, settings)
+        }
+
+    def test_switched_off_commands_are_not_shown(self) -> None:
+        names = {e.name for e in visible_entries(_settings(), can_manage=True)}
+        assert not names & {"aura-privacy", "aura-forget", "aura-export", "aura-delete-server-data"}
+        names = {e.name for e in visible_entries(_settings(**ALL_ON), can_manage=True)}
+        assert {"aura-privacy", "aura-forget", "aura-export", "aura-delete-server-data"} <= names
+
+
+class TestText:
+    @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+    @pytest.mark.parametrize("can_manage", [True, False])
+    def test_fits_an_embed_and_names_setup(self, locale: str, can_manage: bool) -> None:
+        text = build_help_text(
+            _settings(**ALL_ON), locale=locale, can_manage=can_manage, dashboard_url=DASHBOARD
+        )
+        assert len(text) <= _EMBED_LIMIT
+        assert "/aura-setup" in text
+        assert DASHBOARD in text
+        assert "[" not in text  # no missing translation key
+
+    def test_a_member_is_not_shown_moderator_commands(self) -> None:
+        text = build_help_text(_settings(), locale="en-US", can_manage=False, dashboard_url=None)
+        assert "/aura-config" not in text
+        assert "/aura-pending" not in text
+        assert t("help_setup_member", "en-US") in text
+
+    def test_no_dashboard_line_without_a_url(self) -> None:
+        text = build_help_text(_settings(), locale="en-US", can_manage=True, dashboard_url=None)
+        assert t("plan_manage_link", "en-US", url="").strip(": ") not in text
+
+    def test_an_unsupported_or_hostile_locale_falls_back_to_english(self) -> None:
+        for locale in ("xx-YY", "", "../../etc/passwd", "de‮"):
+            text = build_help_text(_settings(), locale=locale, can_manage=True, dashboard_url=None)
+            assert text.startswith(t("help_intro", "en-US"))
+
+
+class TestCommand:
+    def test_is_open_to_everyone_in_a_server(self) -> None:
+        assert help_command.name == "aura-help"
+        assert help_command.guild_only is True
+        assert help_command.checks == []
+
+    @pytest.mark.parametrize("manage", [True, False])
+    async def test_replies_privately_without_mentions(self, manage: bool) -> None:
+        interaction = MagicMock(spec=discord.Interaction)
+        interaction.locale = "de"
+        interaction.permissions = discord.Permissions(manage_guild=manage)
+        interaction.client = MagicMock()
+        interaction.client.settings = _settings()
+        interaction.response = MagicMock()
+        interaction.response.send_message = AsyncMock()
+        await help_command.callback(interaction)  # type: ignore[call-arg, arg-type]  # pyright: ignore
+        kwargs = interaction.response.send_message.call_args.kwargs
+        assert kwargs["ephemeral"] is True
+        assert kwargs["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
+        assert kwargs["embed"].title == t("help_title", "de")
+        assert ("/aura-config" in kwargs["embed"].description) is manage

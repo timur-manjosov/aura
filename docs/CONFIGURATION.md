@@ -75,6 +75,7 @@ Every model setting is a litellm model string. `Settings.resolve_model` applies 
 | `ASK_DAILY_CAP_PRO` | int | `25` | ≥ 0, ≤ 1000000 | `25` | The same on Pro (also with `BILLING_MODE=disabled` and for complimentary guilds). |
 | `ASK_USER_DAILY_CAP_FREE` | int | `5` | ≥ 0, ≤ 1000000 | `5` | Paid answers per member per UTC day on Free. |
 | `ASK_SYNTHESIS_MAX_OUTPUT_TOKENS` | int | `700` | ≥ 256, ≤ 8192 | `700` | Output ceiling of every legacy synthesis call (`/aura-ask` and proactive relief). A reply cut off is not sent. |
+| `ASK_REQUEST_TIMEOUT_SECONDS` | float | `60` | ≥ 5, ≤ 300 | `60` | Hard deadline on `/aura-ask`'s answer call (both formats), enforced with `asyncio.wait_for` because litellm's `timeout` limits each read, not the call. On expiry the member gets a short ephemeral notice; the ask ledger slot already claimed stays counted. |
 | `GROUNDING_MAX_OUTPUT_TOKENS` | int | `300` | ≥ 128, ≤ 4096 | `300` | Output ceiling of every legacy grounding check. A check cut off fails closed. |
 
 ### Proactive relief

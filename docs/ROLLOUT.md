@@ -1,0 +1,116 @@
+# Rolling Out the Dark Switches
+
+Aura ships several features **dark**: the code is deployed, but a setting keeps
+it off, and with every setting at its default the bot sends byte for byte what
+it sent before the feature existed. This guide is for the operator who decides
+to switch them on. It covers six settings:
+
+| Setting | Default | Valid values | What it changes |
+|---|---|---|---|
+| `DIGEST_LOOK` | `classic` | `classic`, `card` | the periodic digest is drawn as a card |
+| `ONBOARDING_LOOK` | `classic` | `classic`, `card` | the onboarding welcome for new members is drawn as a card |
+| `PLAN_LOOK` | `classic` | `classic`, `card` | `/aura-plan` is drawn as a card |
+| `NOTICE_LOOK` | `classic` | `classic`, `card` | command confirmations, the fact confirmations and the Pro-only refusal are drawn as cards |
+| `ANSWER_FORMAT` | `legacy` | `legacy`, `v2` | `/aura-ask` answers in the structured, point-by-point checked v2 format |
+| `PROACTIVE_ANSWER_FORMAT` | `legacy` | `legacy`, `v2` | proactive relief answers in the v2 format |
+
+The values are case-sensitive enums in `src/aura/config.py` (`MessageLook`,
+`AnswerFormat`). Any other value stops the bot at startup with a validation
+error naming the setting, so a typo never silently selects something.
+
+A card is drawn in `ANSWER_CARD_STYLE` (`embed`, the default, or `container`
+for a Components V2 container). That setting is shared by every card, the v2
+answer cards included.
+
+DEPLOYMENT.md has the background of each feature ("The v2 answer format (P4)"
+and "Background functions and message looks (P5)"). This page is the order and
+the checks.
+
+## The order
+
+Switch one thing at a time, each with its own backup, restart and check, so a
+problem always has exactly one cause.
+
+1. **The card looks first**, one family per step: `NOTICE_LOOK`, then
+   `PLAN_LOOK`, then `ONBOARDING_LOOK`, then `DIGEST_LOOK`. They make no model
+   call (the digest and onboarding import no model-calling module at all), so
+   the only thing that can go wrong is the look itself. The order runs from the
+   messages only moderators see to the ones the whole server sees.
+2. **Then `ANSWER_FORMAT=v2`** for `/aura-ask`. It needs a checker model:
+   `ANSWER_V2_CHECK_MODEL` (or, unset, `GROUNDING_CHECK_MODEL`). Without one the
+   bot refuses to start rather than send unchecked answers. **The checker must
+   come from a different vendor than the model that writes the answer**
+   (`ANSWER_V2_MODEL`, or `SYNTHESIS_MODEL` when that is unset): a model does
+   not reliably catch its own mistakes. The code cannot tell vendors apart, so
+   this is the operator's check, not the bot's. The measured model choices are
+   in the private P4 report.
+3. **Last, `PROACTIVE_ANSWER_FORMAT=v2`.** Proactive relief posts without being
+   asked, so it goes only after `/aura-ask` has run on v2 without surprises.
+   The same checker requirement applies, and the checker must be a different
+   vendor from `PROACTIVE_MODEL` (or `SYNTHESIS_MODEL` when that is unset). The
+   proactive calibration and its model choices are in the private P5 report.
+
+## Before each step: look at it
+
+Run `/aura-operator-preview` in a test server. It is only available to the user
+set in `OPERATOR_DISCORD_USER_ID`, its replies are visible only to that user,
+and it makes no model call, writes no ledger row and reads no database. It
+shows thirteen samples from invented facts, whatever the switches say:
+
+* seven answer cards of the v2 format (an answer with three points, a
+  conflict, an "unclear whether both apply" answer with the "Not recorded"
+  line, the possibly-related reply, the daily-limit reply, an error, a
+  proactive answer);
+* six card looks (digest, onboarding, `/aura-plan` on Free and on Pro, the
+  Pro-only refusal, a confirmation).
+
+Its option `style` shows `both` (the default), `embed` or `container`, so both
+values of `ANSWER_CARD_STYLE` can be judged before choosing one.
+
+The labels follow the Discord client's language, so switch the client language
+to check another locale. The invented facts themselves exist only in English
+and German: in the other seven locales the labels are translated and the fact
+texts stay English. An automated test renders every sample in all nine locales
+and both styles and holds each message to Discord's limits
+(`tests/test_operator_preview_locales.py`).
+
+## Switching one setting on
+
+1. Take a backup as in DEPLOYMENT.md, "Redeploying after a code change"
+   (database backup, `.env` copy with mode 600, a rollback tag of the running
+   image).
+2. Append only this step's line to `~/projects/aura/.env`, for example
+   `NOTICE_LOOK=card`, or, for the answer format, `ANSWER_FORMAT=v2` together
+   with `ANSWER_V2_CHECK_MODEL=<checker>` and, where the P4 report says so, the
+   provider and reasoning lines. Keep only key names in any note or log.
+3. Restart the bot only: `docker compose up -d --force-recreate --no-deps aura`.
+   Settings are read once at startup; nothing changes until this restart.
+
+## Checks after each step
+
+* The log shows `Aura is ready` and no `Traceback` or `CRITICAL`. A refused
+  value (a typo, `v2` without a checker) shows up here as a validation error
+  and the bot does not start; roll back as below.
+* `grep -E '^(DIGEST_LOOK|ONBOARDING_LOOK|PLAN_LOOK|NOTICE_LOOK|ANSWER_FORMAT|PROACTIVE_ANSWER_FORMAT|ANSWER_CARD_STYLE)=' ~/projects/aura/.env`
+  shows exactly the lines you meant to set.
+* Trigger the changed message once in the test server and compare it with the
+  preview: a setting confirmation (`/aura-config`) for `NOTICE_LOOK`,
+  `/aura-plan` for `PLAN_LOOK`, a new member joining a server with onboarding
+  on for `ONBOARDING_LOOK`, the next digest for `DIGEST_LOOK`.
+* For `ANSWER_FORMAT=v2`: ask a few questions with `/aura-ask`. Each answer
+  writes one log line with counts only, for example
+  `/aura-ask v2 answer in guild 1000…: grounded (2 point(s), 3 source(s), answers_question=True)`.
+  `ungrounded` or `check_failed` means the asker got the honest "couldn't
+  verify" notice instead of the answer; many of them mean the checker and the
+  answer model do not fit together.
+* For `PROACTIVE_ANSWER_FORMAT=v2`: watch the proactive log lines for a day in
+  a server with proactive relief on in at least one channel. The daily caps and
+  the cooldown are unchanged by the format.
+
+## Rollback
+
+Remove the line you appended (or set it back to its default: `classic` for the
+looks, `legacy` for the formats) and restart the bot with the same command as
+in step 3. None of these settings touches the database, so switching back
+needs no migration and loses nothing: a v2 answer writes the same single
+`ask_calls` row as a legacy one.

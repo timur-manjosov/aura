@@ -22,6 +22,7 @@ from aura.commands import (
     register_data_admin_commands,
     register_digest_command,
     register_fact_commands,
+    register_help_command,
     register_link_commands,
     register_onboarding_command,
     register_operator_commands,
@@ -30,8 +31,10 @@ from aura.commands import (
     register_plan_command,
     register_privacy_command,
     register_proactive_commands,
+    register_setup_command,
     register_supersede_command,
 )
+from aura.commands.welcome import WelcomedGuilds, WelcomeSetupView, post_welcome
 from aura.config import ConfigurationError, ModelComponent, Settings, load_settings
 from aura.db import init_schema
 from aura.db.connection import utc_now
@@ -122,6 +125,9 @@ class AuraClient(discord.Client):
         self.deletion_ledger: DeletionLedger | None = None
         self.purge_sweeper: asyncio.Task[None] | None = None
         self.author_lookup: asyncio.Task[None] | None = None
+        # The servers welcomed in this run (aura.commands.welcome): in memory
+        # only and bounded, so a join event repeated within one run posts once.
+        self.welcomed_guilds: WelcomedGuilds = WelcomedGuilds()
 
     async def setup_hook(self) -> None:
         """Open the database, load the embedding model, and sync commands -- once.
@@ -391,6 +397,12 @@ class AuraClient(discord.Client):
         register_backfill_command(self.tree)
         register_operator_commands(self.tree)
         register_plan_command(self.tree)
+        register_setup_command(self.tree)
+        register_help_command(self.tree)
+        # The welcome message's "Set up Aura" button outlives the process that
+        # posted it: a persistent view (fixed custom_id, no timeout) answers it
+        # after every restart.
+        self.add_view(WelcomeSetupView())
         # P7a: registered only when switched on, so with the defaults the
         # command list every server sees is exactly what it was.
         if self.settings.privacy_info_enabled:
@@ -732,7 +744,7 @@ class AuraClient(discord.Client):
             logger.exception("Could not record that Aura left server %s", guild.id)
 
     async def on_guild_join(self, guild: discord.Guild) -> None:
-        """Clear a pending purge when Aura returns to a server within the period (P7a).
+        """Clear a pending purge on a return (P7a); otherwise post the one-time welcome.
 
         Parameters
         ----------
@@ -742,14 +754,24 @@ class AuraClient(discord.Client):
         Returns
         -------
         None
+
+        Notes
+        -----
+        A return within the retention period is not a first join, so it gets
+        no welcome; neither does a join whose departure check failed, since it
+        cannot be told apart from a return. The welcome itself never raises
+        (aura.commands.welcome).
         """
         if self.db is None:
             return
         try:
             if await clear_departure(self.db, guild_id=guild.id):
                 logger.info("Aura is back in server %s; its data is kept", guild.id)
+                return
         except Exception:
             logger.exception("Could not clear the departure of server %s", guild.id)
+            return
+        await post_welcome(guild, self.welcomed_guilds)
 
     async def _lookup_authors_when_ready(self) -> None:
         """Fill in the authors of sources stored before P7a, once the gateway is ready.

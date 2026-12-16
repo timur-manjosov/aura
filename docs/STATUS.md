@@ -87,6 +87,43 @@ the bot. These areas were not:
 - the base images and system packages (only Python and npm dependencies were
   audited).
 
+The setup assistant, the welcome message, `/aura-help` and the `/aura-ask`
+deadline were attacked locally against stand-ins for Discord, the database
+and the model (permissions on every click, other members and servers,
+replays, forged values, timeouts, concurrency, failures, logs, memory). Not
+tested for them:
+
+- real Discord behaviour: how clients render the screens, how Discord
+  handles a stale or forged component on an ephemeral message, the
+  persistent button after a real restart, and the global command sync;
+- real rate limits when many members click at once, and a server with the
+  full 500 channels on a real database file over time;
+- two admins configuring the same feature at the same moment: each write is
+  whole, and the later one wins, as with the existing commands;
+- the seven translations other than English and German, which are drafts.
+
+## Setup assistant (2026-12-16)
+
+Aura can now be set up without knowing its commands:
+
+- **`/aura-setup`** (Manage Server, private) walks through four steps --
+  channels Aura learns from, the digest, the onboarding message, proactive
+  relief -- prefilled with the current settings, and shows one summary before
+  anything is written. Nothing is switched on that the summary did not list.
+  Channels Aura cannot read or post in are refused with the missing permission
+  named. Switching on is checked against the plan once, for all changes.
+- **A welcome message** when Aura first joins a server: what Aura does, that
+  it learns nothing until a moderator switches channels on, and a "Set up
+  Aura" button that only members with Manage Server can use.
+- **`/aura-help`** lists the commands this deployment registers, by audience.
+- **`/aura-ask` has a hard deadline** on its answer call
+  (`ASK_REQUEST_TIMEOUT_SECONDS`, 60 s).
+- **[ROLLOUT.md](ROLLOUT.md)** is the operator's guide to switching the dark
+  features on.
+
+All new texts exist in the nine locales; the seven translations other than
+English and German are drafts that need a native speaker's review.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
@@ -142,8 +179,7 @@ web interface (OAuth2 login, dashboard; billing in Stripe test mode).
 
 **Planned or open** (from CLAUDE.md, "Open Items", and DEPLOYMENT.md): the
 legal texts before Gate 3 of the data obligations; Stripe Tax before live
-payments; a calibration before `PROACTIVE_ANSWER_FORMAT=v2`; a hard deadline on
-`/aura-ask`'s answer call; hybrid retrieval for proactive relief and dedup
+payments; a calibration before `PROACTIVE_ANSWER_FORMAT=v2`; hybrid retrieval for proactive relief and dedup
 (needs a recalibration); native-speaker review of the non-German card and P7a
 texts; durable web sessions when a feature needs them; Discord verification
 near 100 servers.

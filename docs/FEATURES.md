@@ -26,7 +26,7 @@ With the default `BILLING_MODE=disabled` every guild has every feature.
 | Modules | `aura.commands.ask`, `aura.retrieval` (hybrid retrieval), `aura.embeddings`, `aura.links_service`, `aura.synthesis`, `aura.grounding`; v2: `aura.answer_contract`, `aura.answer_check`, `aura.answer_card`; ledger `aura.db.ask_state` |
 | Tests | `test_ask_command`, `test_ask_cost_bounds`, `test_ask_hybrid_retrieval`, `test_ask_retrieval_settings_and_scale`, `test_ask_settings_and_views`, `test_ask_state`, `test_retrieval_*`, `test_synthesis`, `test_grounding`, `test_link_retrieval`, `test_answer_*` |
 | Status | active (legacy format); v2 format dark |
-| Switches | `ANSWER_FORMAT`, `ANSWER_CARD_STYLE`, `AI_LABEL_ENABLED`, `PRIVACY_INFO_ENABLED` |
+| Switches | `ANSWER_FORMAT`, `ANSWER_CARD_STYLE`, `AI_LABEL_ENABLED`, `PRIVACY_INFO_ENABLED`, `ASK_REQUEST_TIMEOUT_SECONDS` |
 | Plan | Free and Pro; the daily caps differ (Free: 10 per guild, 5 per member; Pro: 25 per guild) |
 
 Every active fact is scored by embedding similarity and by lexical coverage of
@@ -38,8 +38,11 @@ facts that share words with the question are listed with no model call. Once a
 cap is reached, the member gets a free answer listing matching facts with no
 model call.
 
-Gap: the answer call has no hard deadline (`asyncio.wait_for`); litellm's
-timeout is a limit per read (CLAUDE.md, P5c).
+The answer call (either format) has a hard deadline,
+`ASK_REQUEST_TIMEOUT_SECONDS` (60 s), enforced with `asyncio.wait_for` because
+litellm's timeout is a limit per read (CLAUDE.md, P5c). When it passes, the
+asker gets a short private notice; the daily slot stays spent
+(`test_ask_deadline`).
 
 ### 2. Proactive relief
 
@@ -111,6 +114,9 @@ candidates, and a supersession judgement is a proposal shown to the moderator.
 
 | Feature | Entry point | Modules | Tests | Status |
 |---|---|---|---|---|
+| Guided setup | `/aura-setup` (Manage Server, private): four steps (learning channels, digest, onboarding, proactive relief), one summary, one Apply | `aura.setup_flow` (pure: state, diff, channel checks, apply), `aura.commands.setup` (screens) | `test_setup_flow`, `test_setup_command` | active (switching on is Pro only while `BILLING_MODE=enforced`, all or nothing) |
+| Welcome on join | one message when Aura first joins a server, with a "Set up Aura" button (Manage Server on every click) | `aura.commands.welcome`, `aura.main.on_guild_join` | `test_welcome` | active |
+| Help | `/aura-help` (everyone, private): the commands this deployment registers, by audience | `aura.commands.help` | `test_help_command` | active |
 | Channel switches | `/aura-config channel: [proactive:] [extraction:]` | `aura.commands.config`, `aura.db.proactive_channel_config`, `aura.db.extraction_channel_config` | `test_config_command`, `test_channel_config`, `test_extraction_channel_config` | active |
 | Plan view | `/aura-plan` | `aura.commands.plan`, `aura.billing` | `test_billing_*`, `test_plan_gate` | active |
 | Pro refusal | any command that would switch a Pro feature on | `aura.commands.plan.pro_feature_refusal` | `test_billing_gating`, `test_audit_4c_gating` | active (refuses only when `BILLING_MODE=enforced`) |
@@ -137,7 +143,7 @@ candidates, and a supersession judgement is a proposal shown to the moderator.
 | Feature | Entry point | Modules | Tests | Status |
 |---|---|---|---|---|
 | Cross-guild budget | every paid call site; `/aura-operator-budget` | `aura.db.cross_guild_budget`, `aura.commands.operator` | `test_cross_guild_budget`, `test_operator_command` | active in `warn` mode; `hard` is opt-in |
-| Card preview | `/aura-operator-preview [style]` (invented facts, no model call) | `aura.commands.operator`, `aura.commands.preview_samples` | `test_operator_command` | active (needs `OPERATOR_DISCORD_USER_ID`) |
+| Card preview | `/aura-operator-preview [style]` (invented facts, no model call) | `aura.commands.operator`, `aura.commands.preview_samples` | `test_operator_command`, `test_operator_preview_locales` | active (needs `OPERATOR_DISCORD_USER_ID`) |
 | Liveness | `/ping` | `aura.main.create_client` | only its texts (`test_i18n`) | active |
 | Key-refusal alarm | logged and shown in `/aura-operator-budget` | `aura.llm_failures` | `test_llm_failures` | active |
 
