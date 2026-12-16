@@ -60,8 +60,8 @@ Open before a public launch:
   the footer links none of them yet. They are required before launch.
 - **TODO: prices.** The pricing section describes Free and Pro by what they
   include and says that prices are announced at launch.
-- **Licence.** Undecided; the site says "public repository" and nothing
-  about self-hosting.
+- **Licence.** AGPL-3.0-only (2026-12-16); the name, logo and images are
+  excluded. The site still says only "public repository".
 - **Unused images:** `hero/hero-3d.webp`, `trust/self-hosting.webp`.
 
 Security ([SECURITY.md](SECURITY.md) has the model and its deliberate limits):
@@ -221,7 +221,6 @@ Reported, not changed, unless a commit is named.
   (the digest scheduler explains why).
 - **`/ping`** is tested only through its locale keys.
 - **No TODO or FIXME** comments in the code.
-- **No LICENSE file.** The licence is undecided (CLAUDE.md).
 - **Coverage** (measured once, not part of the checks): 96 % of 10,728
   statements. Lowest: `aura.backfill.gateway` 57 %, `aura_web.__main__` 68 %,
   `aura.commands.operator_privacy` 65 % (99 % with the tests added in this pull

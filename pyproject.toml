@@ -2,6 +2,7 @@
 name = "aura-bot"
 description = "A Discord bot that maintains a continuously distilled knowledge model of a server."
 requires-python = ">=3.12"
+license = "AGPL-3.0-only"
 dynamic = ["version", "dependencies"]
 
 # Aura is run from source (Dockerfile + `python -m aura.main`), never installed as
