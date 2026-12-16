@@ -26,6 +26,23 @@ check environment runs as root, and root ignores file permissions.
 No secrets, `.env` files or databases are tracked (`git ls-files`): `data/`
 holds only `.gitkeep`.
 
+## After this pull request (2026-12-16)
+
+Same environment as the baseline, at the end of `chore/state-cleanup-docs`.
+
+| Check | Result |
+|---|---|
+| `pytest -q` | 5754 passed, 9 skipped, 0 failed, in 203 s |
+| `ruff check .` / `ruff format --check .` | clean |
+| `mypy` | clean, 141 source files |
+| `npm run typecheck` / `npm run build` | clean / succeeds (Next.js 16.5.2) |
+
+The 30 new tests cover blank optional settings and `/aura-operator-privacy`;
+the ninth skip is the root-only skip above. Slash commands, settings and
+defaults, the web backend's OpenAPI schema, the internal API constants, every
+locale key set, the database schema and every prompt and classic message were
+compared with the baseline after every step and are unchanged.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
