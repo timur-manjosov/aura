@@ -1,0 +1,252 @@
+[
+  {
+    "nr": "Profil",
+    "file": "brand/aura-logo-1024.png",
+    "width": 1024,
+    "height": 1024,
+    "size_kb": 688,
+    "usage": "Discord-Profilbild, Logo, Basis für Favicon",
+    "alt_en": "Aura logo: an open gold ring with a solid gold square in its gap",
+    "note": ""
+  },
+  {
+    "nr": "1",
+    "file": "discord/banner-network-1360x480.png",
+    "width": 1360,
+    "height": 480,
+    "size_kb": 587,
+    "usage": "Discord-Banner des Bots (gewählt)",
+    "alt_en": "Gold squares joined by thin lines converge into the open ring logo",
+    "note": "Links bewusst ruhig, dort sitzt das Profilbild"
+  },
+  {
+    "nr": "2",
+    "file": "discord/banner-alt-cipher-1360x480.png",
+    "width": 1360,
+    "height": 480,
+    "size_kb": 845,
+    "usage": "Alternatives Discord-Banner",
+    "alt_en": "Grid of small gold squares forming a diagonal wave",
+    "note": ""
+  },
+  {
+    "nr": "3",
+    "file": "discord/banner-alt-city-1360x480.png",
+    "width": 1360,
+    "height": 480,
+    "size_kb": 807,
+    "usage": "Alternatives Discord-Banner",
+    "alt_en": "Isometric night city with a gold ring on the central plaza",
+    "note": ""
+  },
+  {
+    "nr": "4",
+    "file": "social/og-link-preview-1200x630.png",
+    "width": 1200,
+    "height": 630,
+    "size_kb": 590,
+    "usage": "Open-Graph-Bild für Linkvorschau (Discord, Social)",
+    "alt_en": "Aura ring logo on a faint grid with concentric rings",
+    "note": "Linke Hälfte frei für Titel; Titel per HTML/Meta, nicht ins Bild brennen"
+  },
+  {
+    "nr": "5",
+    "file": "hero/hero-flat.webp",
+    "width": 1920,
+    "height": 1080,
+    "size_kb": 63,
+    "usage": "Website-Hero (Startseite)",
+    "alt_en": "Large gold ring logo with orbit lines carrying small squares",
+    "note": "Linke ~45 % frei für Überschrift"
+  },
+  {
+    "nr": "6",
+    "file": "hero/hero-3d.webp",
+    "width": 1920,
+    "height": 1080,
+    "size_kb": 45,
+    "usage": "Launch-Ankündigung, Pricing-Hero, sparsam einsetzen",
+    "alt_en": "Brushed gold 3D ring with a small cube in its gap",
+    "note": "Unterer Hintergrund hat leichten Grauverlauf, auf Seite weich ausblenden"
+  },
+  {
+    "nr": "2",
+    "file": "sections/divider-cipher.webp",
+    "width": 1920,
+    "height": 525,
+    "size_kb": 195,
+    "usage": "Trenner zwischen Website-Sektionen",
+    "alt_en": "Grid of small gold squares forming a diagonal wave",
+    "note": "Breite Bandform ohne schwarze Balken"
+  },
+  {
+    "nr": "3",
+    "file": "sections/city-night.webp",
+    "width": 1920,
+    "height": 584,
+    "size_kb": 84,
+    "usage": "Große Sektion, z. B. „Aura kennt den Server“",
+    "alt_en": "Isometric night city with a gold ring on the central plaza",
+    "note": "Breite Bandform ohne schwarze Balken, sehr dunkel"
+  },
+  {
+    "nr": "20",
+    "file": "sections/background-texture.webp",
+    "width": 1920,
+    "height": 1080,
+    "size_kb": 42,
+    "usage": "Seitenhintergrund, mit niedriger Deckkraft unter Text",
+    "alt_en": "Faint gold grid and radar rings in the corners",
+    "note": ""
+  },
+  {
+    "nr": "7",
+    "file": "features/ask.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 36,
+    "usage": "Funktion: Frage beantworten (/aura-ask)",
+    "alt_en": "A thin gold line threads through a grid of outline squares to one solid square",
+    "note": ""
+  },
+  {
+    "nr": "8",
+    "file": "features/proactive.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 24,
+    "usage": "Funktion: Proaktive Hilfe",
+    "alt_en": "A solid gold square travels from an open ring toward a dashed square",
+    "note": "Ring hat hier eine seitliche Lücke, leicht anders als das Logo"
+  },
+  {
+    "nr": "9",
+    "file": "features/onboarding.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 38,
+    "usage": "Funktion: Onboarding",
+    "alt_en": "A gold square with a fading trail enters the ring around a network of squares",
+    "note": ""
+  },
+  {
+    "nr": "10",
+    "file": "features/digest.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 43,
+    "usage": "Funktion: Digest",
+    "alt_en": "Scattered tilted gold squares flow into an ordered three-by-three block",
+    "note": ""
+  },
+  {
+    "nr": "11",
+    "file": "features/supersession.webp",
+    "width": 1920,
+    "height": 1080,
+    "size_kb": 21,
+    "usage": "Funktion: Was früher galt (Ablösung alter Fakten)",
+    "alt_en": "A dashed square, an outline square and the ring logo joined by thin lines",
+    "note": ""
+  },
+  {
+    "nr": "12",
+    "file": "features/sources.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 17,
+    "usage": "Funktion: Quellenangaben",
+    "alt_en": "One gold square linked by lines to three empty message cards",
+    "note": ""
+  },
+  {
+    "nr": "13",
+    "file": "features/linked-facts.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 83,
+    "usage": "Funktion: Verknüpfte Fakten",
+    "alt_en": "Four gold isometric slabs connected to a larger central slab on a grid",
+    "note": ""
+  },
+  {
+    "nr": "14",
+    "file": "features/review.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 16,
+    "usage": "Dashboard „Prüfen“ (Vorschläge freigeben)",
+    "alt_en": "A stack of outlined cards, the top one marked, one sliding aside",
+    "note": ""
+  },
+  {
+    "nr": "15",
+    "file": "features/backfill.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 27,
+    "usage": "Funktion: Verlauf einlesen (Backfill)",
+    "alt_en": "Many faint bars flow through an open ring and a few gold squares emerge",
+    "note": ""
+  },
+  {
+    "nr": "16",
+    "file": "trust/privacy.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 25,
+    "usage": "Datenschutz-Bereich",
+    "alt_en": "One gold square dissolves into pixels and leaves an empty slot in a grid",
+    "note": ""
+  },
+  {
+    "nr": "17",
+    "file": "trust/languages.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 42,
+    "usage": "Bereich „Neun Sprachen“",
+    "alt_en": "Nine outlined speech bubbles of different shapes around one gold square",
+    "note": ""
+  },
+  {
+    "nr": "18",
+    "file": "trust/self-hosting.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 32,
+    "usage": "Bereich Selbst hosten / Infrastruktur",
+    "alt_en": "A matte black home server with three gold status lights inside an open gold ring",
+    "note": "Ring ist dünner als im Logo"
+  },
+  {
+    "nr": "19",
+    "file": "pricing/tiers.webp",
+    "width": 1920,
+    "height": 1080,
+    "size_kb": 42,
+    "usage": "Preisseite (drei Tarife)",
+    "alt_en": "Three open rings of growing size holding one, four and nine gold squares",
+    "note": ""
+  },
+  {
+    "nr": "21",
+    "file": "states/empty-no-facts.webp",
+    "width": 1600,
+    "height": 1200,
+    "size_kb": 37,
+    "usage": "Dashboard: leerer Zustand („noch keine Fakten“)",
+    "alt_en": "An outlined open ring with a dashed square waiting in its gap",
+    "note": ""
+  },
+  {
+    "nr": "22",
+    "file": "states/not-found-404.webp",
+    "width": 1920,
+    "height": 1080,
+    "size_kb": 27,
+    "usage": "404-Seite",
+    "alt_en": "The ring's gold square drifts away to the right on a dotted trail",
+    "note": ""
+  }
+]
