@@ -30,6 +30,7 @@ from aura.commands import (
     register_plan_command,
     register_privacy_command,
     register_proactive_commands,
+    register_setup_command,
     register_supersede_command,
 )
 from aura.config import ConfigurationError, ModelComponent, Settings, load_settings
@@ -391,6 +392,7 @@ class AuraClient(discord.Client):
         register_backfill_command(self.tree)
         register_operator_commands(self.tree)
         register_plan_command(self.tree)
+        register_setup_command(self.tree)
         # P7a: registered only when switched on, so with the defaults the
         # command list every server sees is exactly what it was.
         if self.settings.privacy_info_enabled:

@@ -14,6 +14,7 @@ from aura.commands.pending import register_pending_command
 from aura.commands.plan import register_plan_command
 from aura.commands.privacy import register_privacy_command
 from aura.commands.proactive import register_proactive_commands
+from aura.commands.setup import register_setup_command
 from aura.commands.supersede import register_supersede_command
 
 __all__ = [
@@ -31,5 +32,6 @@ __all__ = [
     "register_plan_command",
     "register_privacy_command",
     "register_proactive_commands",
+    "register_setup_command",
     "register_supersede_command",
 ]
