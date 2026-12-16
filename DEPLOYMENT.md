@@ -532,6 +532,35 @@ least recently used dropped first); a question then costs well under a
 millisecond of matching. Measured: index build about 50 ms for 2,000 facts,
 about 0.4 MB of memory for 2,000 ordinary facts.
 
+## The setup assistant, `/aura-help` and the welcome message
+
+This release adds two slash commands (`/aura-setup`, `/aura-help`), a welcome
+message with a "Set up Aura" button posted when Aura first joins a server, and
+one setting, `ASK_REQUEST_TIMEOUT_SECONDS` (default 60; nothing needs to be
+added to `.env`). No database change and no new intent.
+
+**How the commands reach Discord.** `setup_hook` registers every command and
+then calls `self.tree.sync()` once, with no guild argument: a **global** sync of
+the whole command tree, on every start. Discord replaces the application's
+global commands with that list. New global commands can take a while to show
+in every client (a client restart, Ctrl+R, usually makes them appear); there
+is no per-guild sync in the code.
+
+**Rolling it out:**
+
+1. Backup and deploy as in "Redeploying after a code change".
+2. Check the log: `Aura is ready`, no `Traceback` or `CRITICAL`.
+3. On a test server, before anywhere else: run `/aura-help`, run
+   `/aura-setup` and cancel it, then run it again, apply one change and
+   confirm with `/aura-config` that the change is the one the summary listed.
+   The welcome message is posted only on a new join, so check it by inviting
+   Aura to a test server it has never been in, and press its button once with an account that lacks
+   Manage Server (it must refuse) and once with one that has it.
+
+**Rolling it back:** redeploy the previous image tag. The commands disappear at
+the next global sync; nothing was written that the previous version cannot
+read, because the assistant only uses the existing settings tables.
+
 ## The v2 answer format (P4) -- ships dark
 
 The order in which to switch this and the card looks below, the checks after

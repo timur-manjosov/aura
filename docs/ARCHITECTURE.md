@@ -49,6 +49,7 @@ flowchart LR
 |---|---|---|
 | `AuraClient` | `aura.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
 | Commands | `aura.commands` | One module per command or group; every module exposes one `register_*` function. |
+| Setup | `aura.setup_flow` (pure), `aura.commands.setup`, `aura.commands.welcome`, `aura.commands.help` | The setup assistant's logic as a unit with no Discord import (current state, diff, channel checks, the plan decision, apply through the existing writers), the screens that drive it, the welcome message posted on a first join with its persistent "Set up Aura" button, and `/aura-help`. |
 | Background tasks | created in `setup_hook` with `asyncio.create_task` | Extraction sweeper, digest scheduler, backfill worker, purge sweeper, and (with `DATA_DELETION_ENABLED`) the one-time author lookup. Each loops until cancelled in `close()`. |
 | Knowledge model | `aura.db.repository`, `aura.db.models`, `schema.sql` | Facts, supersession and links. |
 | Ledgers | `aura.db.*_state`, `aura.db.cross_guild_budget` | One durable daily cap per paid call type (proactive, extraction, supersession, variants, backfill, `/aura-ask`) and the cross-guild budget over all six. |
@@ -230,3 +231,21 @@ meet at two points:
   explicit fallbacks in `Settings.resolve_model`.
 - **Dark switches** for every finished feature that changes behaviour, each
   reversible on its own.
+- **The setup assistant is a pure unit plus a thin Discord layer.**
+  `aura.setup_flow` imports nothing from discord.py: it reads the current
+  settings with the existing read functions, computes the changes, checks each
+  channel against facts the caller supplies (type, the bot's permissions),
+  decides the plan question once for all changes, and applies them through the
+  same writers `/aura-config`, `/aura-digest` and `/aura-onboarding` use, so it
+  cannot write anything those commands could not. Every edge case is tested
+  without Discord. `aura.commands.setup` only renders screens, keeps the draft
+  in the view (nothing is written before Apply), and re-checks the permission
+  and the user on every click.
+- **The welcome button is a persistent view.** Its custom ID is fixed and the
+  view (`timeout=None`) is registered in `setup_hook` with `add_view`, so the
+  button keeps working after a restart. It holds no state: every click checks
+  that it came from the bot's own message in that same server and that the
+  member has Manage Server, then opens the same assistant as `/aura-setup`.
+  Whether a server was already welcomed is remembered in a bounded in-process
+  cache (a join after a departure mark is a return and is not welcomed), so no
+  new table and no migration were needed.

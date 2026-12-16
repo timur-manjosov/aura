@@ -36,6 +36,8 @@ Highlights (full list with modules, tests and switches in
 - Backfill of a channel's existing history
 - Durable daily caps on every paid model call, plus a cross-guild budget
 - Free and Pro plans with Stripe billing through a separate web service
+- Guided setup with `/aura-setup`, a welcome message with a setup button when
+  Aura joins a server, and `/aura-help`
 - Nine languages (en-US, es-ES, pt-BR, de, fr, tr, pl, ja, ko)
 - Data obligations: deletion on request, export, retention, encryption at rest
   (all switched off by default)
@@ -48,11 +50,13 @@ Highlights (full list with modules, tests and switches in
 | Command | Purpose | Permission | Plan |
 |---|---|---|---|
 | `/aura-ask question` | Ask a question about this server | everyone (30 s cooldown) | Free (Free: 10 answers/day per server, 5 per member; Pro: 25 per server) |
+| `/aura-help` | What Aura is and which commands this server has | everyone | Free |
 | `/aura-facts [query]` | List active facts, or the ones closest to a text | Manage Server | Free |
 | "Add as Aura Fact" (message menu) | Turn a message into a fact | Manage Server | Free |
 | `/aura-supersede old_fact_id new_fact_id` | Retire a fact in favour of another | Manage Server | Free |
 | `/aura-link`, `/aura-unlink` | Mark or unmark two facts as related | Manage Server | Free |
 | `/aura-pending` | Review the next extracted candidate | Manage Server | Free |
+| `/aura-setup` | Guided setup: learning channels, digest, onboarding, proactive relief, one summary to confirm | Manage Server | Pro to switch on (as the commands it replaces) |
 | `/aura-config channel [proactive] [extraction]` | Per-channel switches | Manage Server | Pro to switch on |
 | `/aura-digest channel interval [enabled]` | Configure the digest | Manage Server | Pro to leave on |
 | `/aura-onboarding channel [enabled]` | Configure onboarding | Manage Server | Pro to leave on |

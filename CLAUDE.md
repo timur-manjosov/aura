@@ -395,7 +395,8 @@ Therefore, for every implementation, without exception:
   request alive, so a 30-second timeout never bounded a slow answer. A deadline
   that must hold needs `asyncio.wait_for` (as both answer checks and, when
   `PROACTIVE_REQUEST_TIMEOUT_SECONDS` is set, proactive relief's answer call
-  have). `/aura-ask`'s answer call has no such deadline yet -- open. (c) Call
+  have). `/aura-ask`'s answer call has one too
+  (`ASK_REQUEST_TIMEOUT_SECONDS`, always on). (c) Call
   failures are classified in one place, `aura.llm_failures` (status code plus
   OpenRouter's anchored key-limit phrase, never the exception class): only a
   failure outside the request is retried; a refused key raises a rate-limited
