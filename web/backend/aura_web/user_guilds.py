@@ -37,7 +37,13 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from aura_web.discord_api import DiscordAPIError, DiscordAuthError, DiscordClient, PartialGuild
+from aura_web.discord_api import (
+    DiscordAPIError,
+    DiscordAuthError,
+    DiscordClient,
+    DiscordUnavailableError,
+    PartialGuild,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -105,13 +111,21 @@ class UserGuildCache:
     def __len__(self) -> int:
         return len(self._entries)
 
-    async def get(self, access_token: str) -> list[PartialGuild]:
+    async def get(
+        self, access_token: str, *, max_age_seconds: float | None = None
+    ) -> list[PartialGuild]:
         """Return the user's guilds, from cache while fresh, otherwise from Discord.
 
         Parameters
         ----------
         access_token
             The user's access token, carrying the ``guilds`` scope.
+        max_age_seconds
+            When given, a cached list older than this is not used, and a failed
+            refresh is never bridged by a stale one: the answer is at most this
+            old, or the call raises. For decisions that change something, where
+            a permission taken away must count within seconds. A fetch already
+            in flight is shared, since it started at most now.
 
         Returns
         -------
@@ -134,7 +148,8 @@ class UserGuildCache:
         """
         key = _cache_key(access_token)
         entry = self._entries.get(key)
-        if entry is not None and self._age(entry) < self._ttl:
+        freshness = self._ttl if max_age_seconds is None else min(self._ttl, max_age_seconds)
+        if entry is not None and self._age(entry) < freshness:
             self._entries.move_to_end(key)
             return list(entry.guilds)
 
@@ -143,7 +158,14 @@ class UserGuildCache:
             task = asyncio.ensure_future(self._refresh(key, access_token))
             self._in_flight[key] = task
             task.add_done_callback(lambda done: self._finish(key, done))
-        return list(await asyncio.shield(task))
+        guilds = await asyncio.shield(task)
+        if max_age_seconds is not None:
+            # A refresh that failed may have answered from the stale entry;
+            # for this caller only a list fetched within max_age counts.
+            fresh = self._entries.get(key)
+            if fresh is None or self._age(fresh) >= max_age_seconds or fresh.guilds is not guilds:
+                raise DiscordUnavailableError("no fresh guild list could be fetched")
+        return list(guilds)
 
     def forget(self, access_token: str) -> None:
         """Drop the user's cached list, so the next get() asks Discord.
