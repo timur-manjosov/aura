@@ -1,7 +1,5 @@
 "use client";
 
-import { PageShell } from "@/components/site/PageShell";
-
 import { ChangeSection } from "./ChangeSection";
 import { ClosingSection } from "./ClosingSection";
 import { ControlSection } from "./ControlSection";
@@ -10,13 +8,11 @@ import { MomentsSection } from "./MomentsSection";
 import { PricingSection } from "./PricingSection";
 import { ProblemSection } from "./ProblemSection";
 import { SectionDivider } from "./SectionDivider";
-import { SignedInForward } from "./SignedInForward";
 
-/** The landing page at "/", in reading order. */
+/** The landing page's sections, in reading order. The page wraps them in the shared shell. */
 export function LandingPage() {
   return (
-    <PageShell>
-      <SignedInForward />
+    <>
       <Hero />
       <ProblemSection />
       <MomentsSection />
@@ -25,6 +21,6 @@ export function LandingPage() {
       <ControlSection />
       <PricingSection />
       <ClosingSection />
-    </PageShell>
+    </>
   );
 }

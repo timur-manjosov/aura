@@ -4,7 +4,7 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { LinkButton } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
-import { DASHBOARD_PATH } from "@/lib/site";
+import { LOGIN_PATH } from "@/lib/site";
 
 import styles from "./landing.module.css";
 
@@ -21,7 +21,7 @@ export function ClosingSection() {
           {translate("closing_title")}
         </h2>
         <p className={styles.closingBody}>{translate("closing_body")}</p>
-        <LinkButton href={DASHBOARD_PATH}>{translate("closing_cta")}</LinkButton>
+        <LinkButton href={LOGIN_PATH} plain>{translate("closing_cta")}</LinkButton>
       </Container>
     </section>
   );

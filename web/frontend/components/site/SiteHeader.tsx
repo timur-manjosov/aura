@@ -1,17 +1,22 @@
 "use client";
 
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { AuraMark } from "@/components/brand/AuraMark";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LinkButton } from "@/components/ui/Button";
-import { DASHBOARD_PATH, REPOSITORY_URL, SECTION_IDS } from "@/lib/site";
+import { LOGIN_PATH, REPOSITORY_URL, SECTION_IDS } from "@/lib/site";
 
 import styles from "./SiteHeader.module.css";
 
 type SiteHeaderProps = {
-  /** Hide "Open dashboard" on the dashboard itself, where it would link to the current page. */
-  showDashboardButton?: boolean;
+  /**
+   * What sits at the right end of the header. Defaults to "Open dashboard",
+   * which starts the Discord login; the dashboard replaces it with the
+   * signed-in account.
+   */
+  action?: ReactNode;
 };
 
 /**
@@ -22,7 +27,7 @@ type SiteHeaderProps = {
  * sideways instead of collapsing into a menu button: four short links fit,
  * and a menu would need script and state for no gain.
  */
-export function SiteHeader({ showDashboardButton = true }: SiteHeaderProps) {
+export function SiteHeader({ action }: SiteHeaderProps) {
   const { translate } = useTranslation();
   const sectionLinks = [
     { id: SECTION_IDS.features, key: "nav_features" },
@@ -54,11 +59,13 @@ export function SiteHeader({ showDashboardButton = true }: SiteHeaderProps) {
             </li>
           </ul>
         </nav>
-        {showDashboardButton && (
-          <LinkButton href={DASHBOARD_PATH} size="small" className={styles.cta}>
-            {translate("nav_open_dashboard")}
-          </LinkButton>
-        )}
+        <div className={styles.cta}>
+          {action ?? (
+            <LinkButton href={LOGIN_PATH} size="small" plain>
+              {translate("nav_open_dashboard")}
+            </LinkButton>
+          )}
+        </div>
       </div>
     </header>
   );

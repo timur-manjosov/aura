@@ -9,8 +9,8 @@ import { SiteHeader } from "./SiteHeader";
 
 type PageShellProps = {
   children: ReactNode;
-  /** Passed to the header; false on the dashboard itself. */
-  showDashboardButton?: boolean;
+  /** The header's right-hand action; see SiteHeader. */
+  headerAction?: ReactNode;
 };
 
 /**
@@ -19,14 +19,14 @@ type PageShellProps = {
  * (contentinfo). `main` takes focus from the skip link, so a keyboard user
  * lands on the content rather than on the next header link.
  */
-export function PageShell({ children, showDashboardButton = true }: PageShellProps) {
+export function PageShell({ children, headerAction }: PageShellProps) {
   const { translate } = useTranslation();
   return (
     <>
       <a className="skip-link" href="#main">
         {translate("skip_to_content")}
       </a>
-      <SiteHeader showDashboardButton={showDashboardButton} />
+      <SiteHeader action={headerAction} />
       <main id="main" tabIndex={-1}>
         {children}
       </main>

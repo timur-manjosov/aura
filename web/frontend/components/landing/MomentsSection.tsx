@@ -31,7 +31,7 @@ export function MomentsSection() {
       title={translate("moments_title")}
       subtitle={translate("moments_subtitle")}
     >
-      <ul className={styles.grid}>
+      <ul className={`${styles.grid} ${styles.gridFour}`}>
         {MOMENTS.map((moment) => (
           <FeatureCard
             key={moment.key}

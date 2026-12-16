@@ -3,7 +3,7 @@
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { LinkButton } from "@/components/ui/Button";
-import { DASHBOARD_PATH, SECTION_IDS } from "@/lib/site";
+import { LOGIN_PATH, SECTION_IDS } from "@/lib/site";
 
 import styles from "./Hero.module.css";
 
@@ -33,7 +33,7 @@ export function Hero() {
         </h1>
         <p className={styles.body}>{translate("hero_body")}</p>
         <div className={styles.actions}>
-          <LinkButton href={DASHBOARD_PATH}>{translate("hero_cta_primary")}</LinkButton>
+          <LinkButton href={LOGIN_PATH} plain>{translate("hero_cta_primary")}</LinkButton>
           <LinkButton href={`#${SECTION_IDS.features}`} variant="secondary" plain>
             {translate("hero_cta_secondary")}
           </LinkButton>

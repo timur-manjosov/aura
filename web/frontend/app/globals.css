@@ -243,3 +243,9 @@ img {
     transform: none;
   }
 }
+
+/* Korean wraps between words, not inside them; Japanese has no spaces and
+   keeps the browser's default line breaking. */
+:lang(ko) {
+  word-break: keep-all;
+}
