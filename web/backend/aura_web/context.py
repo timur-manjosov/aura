@@ -19,6 +19,7 @@ from fastapi import Request
 
 from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
+from aura_web.bot_setup import BotSetupClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError, DiscordClient
 from aura_web.sessions import (
@@ -27,6 +28,7 @@ from aura_web.sessions import (
     SessionStore,
     utc_now,
 )
+from aura_web.setup_limits import SetupWriteLimiter
 from aura_web.stripe_api import StripeClient
 from aura_web.user_guilds import UserGuildCache
 
@@ -45,6 +47,8 @@ class ServiceContext:
     user_guilds: UserGuildCache
     stripe: StripeClient
     bot_billing: BotBillingClient
+    bot_setup: BotSetupClient
+    setup_limiter: SetupWriteLimiter
 
 
 def get_context(request: Request) -> ServiceContext:

@@ -23,6 +23,7 @@ import pytest_asyncio
 
 from aura_web.config import WebSettings
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
+from fake_bot_setup import FakeBotSetupState, add_fake_bot_setup_routes
 from fake_discord import (
     PERMISSION_MANAGE_GUILD,
     FakeDiscordState,
@@ -107,6 +108,12 @@ def bot_billing_state() -> FakeBotBillingState:
 
 
 @pytest.fixture
+def bot_setup_state(bot_billing_state: FakeBotBillingState) -> FakeBotSetupState:
+    """The bot's setup API stand-in, switched on, in no server until a test adds one."""
+    return FakeBotSetupState(secret=bot_billing_state.secret)
+
+
+@pytest.fixture
 def web_settings(
     discord_state: FakeDiscordState,
     stripe_state: FakeStripeState,
@@ -143,8 +150,11 @@ async def app_client(
     discord_state: FakeDiscordState,
     stripe_state: FakeStripeState,
     bot_billing_state: FakeBotBillingState,
+    bot_setup_state: FakeBotSetupState,
 ) -> AsyncIterator[httpx.AsyncClient]:
     """The real application, with a real cookie jar, talking to the three stand-ins."""
+    bot_app = create_fake_bot_billing(bot_billing_state)
+    add_fake_bot_setup_routes(bot_app, bot_setup_state)
     async with (
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=create_fake_discord(discord_state)),
@@ -155,7 +165,7 @@ async def app_client(
             base_url=FAKE_STRIPE_BASE,
         ) as stripe_http,
         httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=create_fake_bot_billing(bot_billing_state)),
+            transport=httpx.ASGITransport(app=bot_app),
             base_url=FAKE_BOT_BASE,
         ) as bot_http,
     ):

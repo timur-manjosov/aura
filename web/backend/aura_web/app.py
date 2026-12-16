@@ -32,13 +32,26 @@ from starlette.responses import Response
 from aura_web.billing_sync import run_reconciler
 from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
+from aura_web.bot_setup import BotSetupClient
 from aura_web.client_address import ClientAddressMiddleware
 from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
 from aura_web.context import ServiceContext
 from aura_web.discord_api import DiscordClient
-from aura_web.rate_limit import RateLimiter, RateLimitMiddleware, rate_limiter_from_settings
-from aura_web.routes import auth_router, billing_router, dashboard_router, stripe_webhook_router
+from aura_web.rate_limit import (
+    BucketPolicy,
+    RateLimiter,
+    RateLimitMiddleware,
+    rate_limiter_from_settings,
+)
+from aura_web.routes import (
+    auth_router,
+    billing_router,
+    dashboard_router,
+    setup_router,
+    stripe_webhook_router,
+)
 from aura_web.sessions import OAuthStateStore, SessionStore
+from aura_web.setup_limits import SetupWriteLimiter
 from aura_web.stripe_api import StripeClient
 from aura_web.upstream_http import (
     MAX_UPSTREAM_RESPONSE_BYTES,
@@ -123,6 +136,8 @@ def create_app(
     stripe_client_factory: Callable[[httpx.AsyncClient, WebSettings], StripeClient] | None = None,
     bot_billing_client_factory: Callable[[httpx.AsyncClient, WebSettings], BotBillingClient]
     | None = None,
+    bot_setup_client_factory: Callable[[httpx.AsyncClient, WebSettings], BotSetupClient]
+    | None = None,
     check_stripe_key_at_startup: bool = True,
     rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
@@ -132,7 +147,8 @@ def create_app(
     ----------
     settings
         Validated web configuration.
-    discord_client_factory, stripe_client_factory, bot_billing_client_factory
+    discord_client_factory, stripe_client_factory, bot_billing_client_factory, \
+    bot_setup_client_factory
         Build each network-owning client from the shared httpx client and the
         settings. Each defaults to the real implementation; tests pass fakes, so
         the whole application can be driven with no socket.
@@ -239,6 +255,15 @@ def create_app(
                     secret=settings.bot_internal_api_secret,
                 )
             )
+            bot_setup = (
+                bot_setup_client_factory(http, settings)
+                if bot_setup_client_factory is not None
+                else BotSetupClient(
+                    http,
+                    base_url=settings.bot_internal_api_url,
+                    secret=settings.bot_internal_api_secret,
+                )
+            )
             app.state.context = ServiceContext(
                 settings=settings,
                 discord=discord,
@@ -263,6 +288,18 @@ def create_app(
                 ),
                 stripe=stripe_client,
                 bot_billing=bot_billing,
+                bot_setup=bot_setup,
+                setup_limiter=SetupWriteLimiter(
+                    user_policy=BucketPolicy(
+                        burst=settings.rate_limit_setup_user_burst,
+                        per_minute=settings.rate_limit_setup_user_per_minute,
+                    ),
+                    guild_policy=BucketPolicy(
+                        burst=settings.rate_limit_setup_guild_burst,
+                        per_minute=settings.rate_limit_setup_guild_per_minute,
+                    ),
+                    max_tracked_keys=settings.rate_limit_max_tracked_clients,
+                ),
             )
             logger.info(
                 "Aura web backend ready: redirect_uri=%s, cookie=%s (secure=%s, samesite=%s), "
@@ -346,6 +383,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(dashboard_router)
     app.include_router(billing_router)
+    app.include_router(setup_router)
     app.include_router(stripe_webhook_router)
     return app
 
