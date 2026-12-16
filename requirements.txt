@@ -13,4 +13,4 @@ fastembed>=0.10.0
 numpy>=2.5.5
 litellm>=1.113.5
 pytest>=9.2.0
-pytest-asyncio>=0.23.0
+pytest-asyncio>=1.5.0
