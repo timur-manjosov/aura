@@ -15,7 +15,23 @@
  * web/backend/tests/test_frontend_api_shapes.py).
  */
 
-import type { BillingGuild, CurrentUser, GuildPlan, ManageableGuild, RedirectTarget } from "./api";
+import type {
+  ApplyResult,
+  BillingGuild,
+  ChangeKind,
+  ChangeResult,
+  ChangeStatus,
+  ChannelProblem,
+  CurrentUser,
+  GuildPlan,
+  ManageableGuild,
+  RedirectTarget,
+  SetupChannel,
+  SetupFeature,
+  SetupGuild,
+  SetupState,
+  SetupView,
+} from "./api";
 
 // Type-only import: erased at runtime, so this module still loads on its own.
 // Each list below must name exactly its type's members; `satisfies` rejects
@@ -44,8 +60,82 @@ const PLAN_LISTS_ARE_EXHAUSTIVE: [
 ] = [true, true, true];
 void PLAN_LISTS_ARE_EXHAUSTIVE;
 
+const SETUP_FEATURES = [
+  "extraction",
+  "digest",
+  "onboarding",
+  "proactive",
+] as const satisfies readonly SetupFeature[];
+const CHANNEL_PROBLEMS = [
+  "not_found",
+  "not_text",
+  "view_channel",
+  "send_messages",
+  "embed_links",
+] as const satisfies readonly ChannelProblem[];
+const CHANGE_KINDS = [
+  "extraction_on",
+  "extraction_off",
+  "digest_on",
+  "digest_update",
+  "digest_off",
+  "onboarding_on",
+  "onboarding_update",
+  "onboarding_off",
+  "proactive_on",
+  "proactive_off",
+] as const satisfies readonly ChangeKind[];
+const CHANGE_STATUSES = ["applied", "skipped", "failed"] as const satisfies readonly ChangeStatus[];
+const APPLY_OUTCOMES = [
+  "complete",
+  "partial",
+  "nothing_to_do",
+] as const satisfies readonly ApplyResult["outcome"][];
+const CHANNEL_KINDS = ["text", "news"] as const satisfies readonly SetupChannel["kind"][];
+
+const SETUP_LISTS_ARE_EXHAUSTIVE: [
+  Exhaustive<(typeof SETUP_FEATURES)[number], SetupFeature>,
+  Exhaustive<(typeof CHANNEL_PROBLEMS)[number], ChannelProblem>,
+  Exhaustive<(typeof CHANGE_KINDS)[number], ChangeKind>,
+  Exhaustive<(typeof CHANGE_STATUSES)[number], ChangeStatus>,
+  Exhaustive<(typeof APPLY_OUTCOMES)[number], ApplyResult["outcome"]>,
+  Exhaustive<(typeof CHANNEL_KINDS)[number], SetupChannel["kind"]>,
+] = [true, true, true, true, true, true];
+void SETUP_LISTS_ARE_EXHAUSTIVE;
+
+/** The most channels one list may hold; the backend sends no more. */
+const MAX_SETUP_CHANNELS = 500;
+
+/** The most digest cadences offered at once. */
+const MAX_DIGEST_INTERVAL_CHOICES = 12;
+
+/** The most changes one apply can report: every channel twice, plus digest and welcome. */
+const MAX_CHANGE_RESULTS = 4 * MAX_SETUP_CHANNELS + 2;
+
+/** The shortest and longest digest cadence the bot stores, in seconds. */
+const MIN_DIGEST_INTERVAL_SECONDS = 60;
+const MAX_DIGEST_INTERVAL_SECONDS = 10 * 365 * 24 * 60 * 60;
+
+/** Longest name shown, in code points; Discord allows 100. */
+const MAX_NAME_LENGTH = 100;
+
+/** The bot's fingerprint of a setup: a SHA-256 in hex. */
+const REVISION = /^[0-9a-f]{64}$/;
+
+/**
+ * Characters that are never part of a readable name: controls, format
+ * characters (which include the bidirectional overrides that could make a
+ * name read backwards next to it), surrogates and private-use or unassigned
+ * code points. The backend removes them already; removing them again here
+ * keeps that true for any answer that reaches the page.
+ */
+const UNREADABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}]/gu;
+
 /** A Discord snowflake as the backend sends it: decimal digits, at most 20. */
 const SNOWFLAKE = /^[0-9]{1,20}$/;
+
+/** A canonical snowflake, as the setup routes take and give it: no leading zero. */
+const CANONICAL_SNOWFLAKE = /^[1-9][0-9]{0,19}$/;
 
 /** A Discord icon hash: 32 hex digits, `a_` first for an animated one. */
 const ICON_HASH = /^(a_)?[0-9a-f]{32}$/;
@@ -77,8 +167,13 @@ function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value
   return typeof value === "string" && (allowed as readonly string[]).includes(value);
 }
 
-function isSnowflake(value: unknown): value is string {
+function isDiscordId(value: unknown): value is string {
   return typeof value === "string" && SNOWFLAKE.test(value);
+}
+
+/** Whether `value` is a canonical Discord ID (the form the setup routes accept). */
+export function isSnowflake(value: unknown): value is string {
+  return typeof value === "string" && CANONICAL_SNOWFLAKE.test(value);
 }
 
 function isTimestampOrNull(value: unknown): value is number | null {
@@ -97,7 +192,7 @@ function stringOrNull(value: unknown): string | null | undefined {
 
 /** The signed-in user, or null when the answer is not one. */
 export function parseCurrentUser(value: unknown): CurrentUser | null {
-  if (!isRecord(value) || !isSnowflake(value.id) || typeof value.username !== "string") {
+  if (!isRecord(value) || !isDiscordId(value.id) || typeof value.username !== "string") {
     return null;
   }
   const globalName = stringOrNull(value.global_name);
@@ -120,7 +215,7 @@ export function parseManageableGuilds(value: unknown): ManageableGuild[] | null 
   }
   const guilds: ManageableGuild[] = [];
   for (const entry of value) {
-    if (!isRecord(entry) || !isSnowflake(entry.id) || typeof entry.name !== "string") {
+    if (!isRecord(entry) || !isDiscordId(entry.id) || typeof entry.name !== "string") {
       return null;
     }
     const icon = typeof entry.icon === "string" && ICON_HASH.test(entry.icon) ? entry.icon : null;
@@ -164,7 +259,7 @@ export function parseBillingGuilds(value: unknown): BillingGuild[] | null {
   }
   const guilds: BillingGuild[] = [];
   for (const entry of value) {
-    if (!isRecord(entry) || !isSnowflake(entry.id)) {
+    if (!isRecord(entry) || !isDiscordId(entry.id)) {
       return null;
     }
     const plan = parseGuildPlan(entry.plan);
@@ -198,4 +293,216 @@ export function parseRedirectTarget(value: unknown): RedirectTarget | null {
     return null;
   }
   return { url: value.url };
+}
+
+/**
+ * A name as plain, bounded text: unreadable characters removed, cut to 100
+ * code points. It is rendered as a text node, never as markup; this only
+ * keeps it readable and keeps one name from taking over the layout.
+ */
+export function cleanName(raw: string): string {
+  return Array.from(raw.replace(UNREADABLE, "")).slice(0, MAX_NAME_LENGTH).join("").trim();
+}
+
+function isDigestInterval(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= MIN_DIGEST_INTERVAL_SECONDS &&
+    value <= MAX_DIGEST_INTERVAL_SECONDS
+  );
+}
+
+function parseIdList(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > MAX_SETUP_CHANNELS || !value.every(isSnowflake)) {
+    return null;
+  }
+  return [...new Set(value as string[])];
+}
+
+function parseOptionalId(value: unknown): string | null | undefined {
+  if (value === null) {
+    return null;
+  }
+  return isSnowflake(value) ? value : undefined;
+}
+
+function parseSetupState(value: unknown): SetupState | null {
+  if (!isRecord(value)) {
+    return null;
+  }
+  const extraction = parseIdList(value.extraction_channel_ids);
+  const proactive = parseIdList(value.proactive_channel_ids);
+  const digest = parseOptionalId(value.digest_channel_id);
+  const onboarding = parseOptionalId(value.onboarding_channel_id);
+  if (
+    extraction === null ||
+    proactive === null ||
+    digest === undefined ||
+    onboarding === undefined ||
+    !isDigestInterval(value.digest_interval_seconds)
+  ) {
+    return null;
+  }
+  return {
+    extraction_channel_ids: extraction,
+    proactive_channel_ids: proactive,
+    digest_channel_id: digest,
+    digest_interval_seconds: value.digest_interval_seconds,
+    onboarding_channel_id: onboarding,
+  };
+}
+
+function parseProblems(value: unknown): ChannelProblem[] | null {
+  if (
+    !Array.isArray(value) ||
+    value.length > CHANNEL_PROBLEMS.length ||
+    !value.every((problem) => isOneOf(problem, CHANNEL_PROBLEMS))
+  ) {
+    return null;
+  }
+  return [...new Set(value as ChannelProblem[])];
+}
+
+function parseChannel(value: unknown): SetupChannel | null {
+  if (
+    !isRecord(value) ||
+    !isSnowflake(value.id) ||
+    typeof value.name !== "string" ||
+    !isOneOf(value.kind, CHANNEL_KINDS) ||
+    !isRecord(value.problems)
+  ) {
+    return null;
+  }
+  const problems = {} as Record<SetupFeature, ChannelProblem[]>;
+  for (const feature of SETUP_FEATURES) {
+    const parsed = parseProblems(value.problems[feature]);
+    if (parsed === null) {
+      return null;
+    }
+    problems[feature] = parsed;
+  }
+  return { id: value.id, name: cleanName(value.name), kind: value.kind, problems };
+}
+
+function parseGuild(value: unknown): ManageableGuild | null {
+  if (!isRecord(value) || !isSnowflake(value.id) || typeof value.name !== "string") {
+    return null;
+  }
+  const icon = typeof value.icon === "string" && ICON_HASH.test(value.icon) ? value.icon : null;
+  return { id: value.id, name: cleanName(value.name), icon };
+}
+
+/** The servers for the setup overview, or null when the answer is not a list of them. */
+export function parseSetupGuilds(value: unknown): SetupGuild[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const guilds: SetupGuild[] = [];
+  for (const entry of value) {
+    const guild = parseGuild(entry);
+    if (guild === null || !isRecord(entry) || typeof entry.aura_present !== "boolean") {
+      return null;
+    }
+    guilds.push({ ...guild, aura_present: entry.aura_present });
+  }
+  return guilds;
+}
+
+/**
+ * One server's setup, or null when the answer is not one -- or is about
+ * another server than the one asked for.
+ */
+export function parseSetupView(value: unknown, guildId: string): SetupView | null {
+  if (!isRecord(value) || typeof value.revision !== "string" || !REVISION.test(value.revision)) {
+    return null;
+  }
+  const guild = parseGuild(value.guild);
+  const state = parseSetupState(value.state);
+  const plan = value.plan;
+  if (
+    guild === null ||
+    guild.id !== guildId ||
+    state === null ||
+    !isRecord(plan) ||
+    !isOneOf(plan.tier, PLAN_TIERS) ||
+    typeof plan.pro_allowed !== "boolean" ||
+    typeof value.capture_notice !== "boolean" ||
+    !Array.isArray(value.channels) ||
+    value.channels.length > MAX_SETUP_CHANNELS ||
+    !Array.isArray(value.digest_intervals) ||
+    value.digest_intervals.length > MAX_DIGEST_INTERVAL_CHOICES ||
+    !value.digest_intervals.every(isDigestInterval)
+  ) {
+    return null;
+  }
+  const channels: SetupChannel[] = [];
+  const seen = new Set<string>();
+  for (const entry of value.channels) {
+    const channel = parseChannel(entry);
+    if (channel === null || seen.has(channel.id)) {
+      return null;
+    }
+    seen.add(channel.id);
+    channels.push(channel);
+  }
+  return {
+    guild,
+    revision: value.revision,
+    state,
+    channels,
+    plan: { tier: plan.tier, pro_allowed: plan.pro_allowed },
+    capture_notice: value.capture_notice,
+    digest_intervals: [...new Set(value.digest_intervals as number[])],
+  };
+}
+
+function parseChangeResult(value: unknown): ChangeResult | null {
+  if (
+    !isRecord(value) ||
+    !isOneOf(value.kind, CHANGE_KINDS) ||
+    !isSnowflake(value.channel_id) ||
+    !(value.interval_seconds === null || isDigestInterval(value.interval_seconds)) ||
+    !isOneOf(value.status, CHANGE_STATUSES)
+  ) {
+    return null;
+  }
+  const problems = parseProblems(value.problems);
+  if (problems === null) {
+    return null;
+  }
+  return {
+    kind: value.kind,
+    channel_id: value.channel_id,
+    interval_seconds: value.interval_seconds,
+    status: value.status,
+    problems,
+  };
+}
+
+/** The result of one apply, or null when the answer is not one. */
+export function parseApplyResult(value: unknown): ApplyResult | null {
+  if (
+    !isRecord(value) ||
+    !isOneOf(value.outcome, APPLY_OUTCOMES) ||
+    typeof value.revision !== "string" ||
+    !REVISION.test(value.revision) ||
+    !Array.isArray(value.results) ||
+    value.results.length > MAX_CHANGE_RESULTS
+  ) {
+    return null;
+  }
+  const state = parseSetupState(value.state);
+  if (state === null) {
+    return null;
+  }
+  const results: ChangeResult[] = [];
+  for (const entry of value.results) {
+    const result = parseChangeResult(entry);
+    if (result === null) {
+      return null;
+    }
+    results.push(result);
+  }
+  return { outcome: value.outcome, results, revision: value.revision, state };
 }

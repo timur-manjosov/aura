@@ -14,10 +14,14 @@
  */
 
 import {
+  isSnowflake,
+  parseApplyResult,
   parseBillingGuilds,
   parseCurrentUser,
   parseManageableGuilds,
   parseRedirectTarget,
+  parseSetupGuilds,
+  parseSetupView,
 } from "./apiShapes";
 
 export type ApiError = { kind: "error"; code: string };
@@ -60,6 +64,82 @@ export type GuildPlan = {
 export type BillingGuild = { id: string; plan: GuildPlan };
 
 export type RedirectTarget = { url: string };
+
+/** The four settings the setup page changes, named as the bot names them. */
+export type SetupFeature = "extraction" | "digest" | "onboarding" | "proactive";
+
+/** Why Aura cannot use a channel for a feature, as the bot's `ChannelProblem`. */
+export type ChannelProblem = "not_found" | "not_text" | "view_channel" | "send_messages" | "embed_links";
+
+/** One concrete change, as the bot's `ChangeKind`. */
+export type ChangeKind =
+  | "extraction_on"
+  | "extraction_off"
+  | "digest_on"
+  | "digest_update"
+  | "digest_off"
+  | "onboarding_on"
+  | "onboarding_update"
+  | "onboarding_off"
+  | "proactive_on"
+  | "proactive_off";
+
+/** A server's four settings; a null channel means the feature is off. */
+export type SetupState = {
+  extraction_channel_ids: string[];
+  proactive_channel_ids: string[];
+  digest_channel_id: string | null;
+  digest_interval_seconds: number;
+  onboarding_channel_id: string | null;
+};
+
+/** A channel a setting can name, with what stops each feature there (empty: nothing). */
+export type SetupChannel = {
+  id: string;
+  name: string;
+  kind: "text" | "news";
+  problems: Record<SetupFeature, ChannelProblem[]>;
+};
+
+/** A server the user may manage, and whether Aura is in it. */
+export type SetupGuild = ManageableGuild & { aura_present: boolean };
+
+/** One server's setup as the page shows it. */
+export type SetupView = {
+  guild: ManageableGuild;
+  /** The bot's fingerprint of the setup read; an apply against an older one is refused. */
+  revision: string;
+  state: SetupState;
+  channels: SetupChannel[];
+  plan: { tier: "free" | "pro"; pro_allowed: boolean };
+  /** Whether Aura posts a one-time notice in a channel it starts learning from. */
+  capture_notice: boolean;
+  digest_intervals: number[];
+};
+
+export type ChangeStatus = "applied" | "skipped" | "failed";
+
+export type ChangeResult = {
+  kind: ChangeKind;
+  channel_id: string;
+  interval_seconds: number | null;
+  status: ChangeStatus;
+  problems: ChannelProblem[];
+};
+
+export type ApplyResult = {
+  outcome: "complete" | "partial" | "nothing_to_do";
+  results: ChangeResult[];
+  revision: string;
+  state: SetupState;
+};
+
+/**
+ * The header every setup change carries. A cross-site form cannot set a
+ * custom header, and the backend refuses a change without it.
+ */
+const SETUP_REQUEST_HEADER = "X-Aura-Request";
+const SETUP_REQUEST_HEADER_VALUE = "setup";
 
 /**
  * How long one attempt may take before it is abandoned. The backend's own
@@ -181,6 +261,50 @@ export function fetchManageableGuilds(): Promise<ApiResult<ManageableGuild[]>> {
 
 export function fetchBillingGuilds(): Promise<ApiResult<BillingGuild[]>> {
   return requestParsed("/api/billing/guilds", parseBillingGuilds);
+}
+
+/** Every server the user may manage, and whether Aura is in each. */
+export function fetchSetupGuilds(): Promise<ApiResult<SetupGuild[]>> {
+  return requestParsed("/api/setup/guilds", parseSetupGuilds);
+}
+
+/** The setup path of one server, or null for an ID that is not a snowflake. */
+function setupPath(guildId: string, suffix = ""): string | null {
+  return isSnowflake(guildId) ? `/api/setup/guilds/${guildId}${suffix}` : null;
+}
+
+/** One server's current setup, its channels and its plan. */
+export function fetchSetupView(guildId: string): Promise<ApiResult<SetupView>> {
+  const path = setupPath(guildId);
+  if (path === null) {
+    return Promise.resolve({ kind: "error", code: "invalid_request" });
+  }
+  return requestParsed(path, (value) => parseSetupView(value, guildId));
+}
+
+/**
+ * Ask for `desired` to become the server's setup, if it is still at `revision`.
+ *
+ * Sent exactly once, like every write. A `setup_stale` error means someone
+ * changed the setup since the page read it, and nothing was written.
+ */
+export function applySetup(
+  guildId: string,
+  revision: string,
+  desired: SetupState,
+): Promise<ApiResult<ApplyResult>> {
+  const path = setupPath(guildId, "/apply");
+  if (path === null) {
+    return Promise.resolve({ kind: "error", code: "invalid_request" });
+  }
+  return requestParsed(path, parseApplyResult, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      [SETUP_REQUEST_HEADER]: SETUP_REQUEST_HEADER_VALUE,
+    },
+    body: JSON.stringify({ expected_revision: revision, desired }),
+  });
 }
 
 function postForRedirect(path: string, guildId: string): Promise<ApiResult<RedirectTarget>> {
