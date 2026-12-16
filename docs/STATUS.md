@@ -25,3 +25,194 @@ check environment runs as root, and root ignores file permissions.
 
 No secrets, `.env` files or databases are tracked (`git ls-files`): `data/`
 holds only `.gitkeep`.
+
+## Timeline
+
+Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
+names are the ones the commits and CLAUDE.md use.
+
+| Date | Phase | What landed |
+|---|---|---|
+| 2026-07-23 | 0, 1 | Docker skeleton, the knowledge model, manual fact entry |
+| 2026-07-25 – 07-27 | 2a, 2b | Proactive relief with its grace period (2b-1), `/aura-supersede`, the confidence-gap gate retired (2b-4); DEPLOYMENT.md |
+| 2026-07-31 | 3a | Automatic fact extraction |
+| 2026-08-01 | — | Fact variants, generation and their use in similarity search |
+| 2026-08-15 | — | The independent grounding check on every answer |
+| 2026-08-16 | 3e | Periodic digest |
+| 2026-08-19 | 3d | Onboarding |
+| 2026-08-27 | 3b | Links activated (`/aura-link`), channel and date context for synthesis, backfill |
+| 2026-09-12 | 4a-2, 4b | Cross-guild budget; Discord OAuth2 and the web skeleton |
+| 2026-09-29 | 4c | Stripe billing, the plan gate, the internal billing API; one docstring standard across the codebase |
+| 2026-09-30 – 10-01 | 4c audit, web deployment | Audit fixes, Stripe verification, rate limiting, deployment behind Caddy (PRs #2–#7) |
+| 2026-10-02 | P1 | Cost bounds and a daily ledger for `/aura-ask` (#8) |
+| 2026-10-03 | P2 | Hybrid retrieval for `/aura-ask` (#9) |
+| 2026-10-04 | P4 | The v2 answer format, dark (#10, #12) |
+| 2026-10-05 | P5, P5c | Background-function routes and bounds, extraction verification, card looks (#13, #14) |
+| 2026-10-10 | P7a | Data obligations: deletion, ledger, purge job, encryption, privacy commands (#15, #16) |
+| 2026-12-16 | — | Quality-diagnosis scripts (`scripts/quality_diagnosis_*`), commit message "." |
+
+The private phase reports that CLAUDE.md and DEPLOYMENT.md cite live in
+`reports/`, which is gitignored; they are not in the repository and could not
+be checked here (unverified).
+
+## What is active, dark and planned
+
+**Active** with the default configuration: the four triggers in the legacy
+answer format, manual and automatic fact maintenance, backfill, variants (when
+`VARIANT_AUDIT_MODEL` is set), every daily cap, the cross-guild budget in
+`warn` mode, the deletion ledger and the purge job in `report` mode, and the
+web interface (OAuth2 login, dashboard; billing in Stripe test mode).
+
+**Dark** (finished, switched off; see [CONFIGURATION.md](CONFIGURATION.md)):
+
+| Switch | Default | Feature |
+|---|---|---|
+| `ANSWER_FORMAT`, `PROACTIVE_ANSWER_FORMAT` | `legacy` | The v2 answer contract and cards |
+| `ANSWER_CARD_STYLE` | `embed` | Components V2 cards (`container`) |
+| `DIGEST_LOOK`, `ONBOARDING_LOOK`, `PLAN_LOOK`, `NOTICE_LOOK` | `classic` | Card looks |
+| `EXTRACTION_VERIFY_MODEL` | unset | Extraction verification |
+| `PROACTIVE_REQUEST_TIMEOUT_SECONDS` | unset | Hard deadline on the proactive answer call |
+| `BILLING_MODE` | `disabled` | Plan enforcement |
+| `CROSS_GUILD_BUDGET_MODE` | `warn` | Refusing calls over the budget (`hard`) |
+| `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` | `false` | Live Stripe keys |
+| `DATABASE_ENCRYPTION_KEY` | unset | Encryption at rest |
+| `DATA_PURGE_MODE` | `report` | Deleting in the purge job |
+| `PRIVACY_INFO_ENABLED`, `DATA_DELETION_ENABLED`, `DATA_EXPORT_ENABLED`, `AI_LABEL_ENABLED` | `false` | Privacy summary, deletion, export, AI label |
+
+**Planned or open** (from CLAUDE.md, "Open Items", and DEPLOYMENT.md): the
+legal texts before Gate 3 of the data obligations; Stripe Tax before live
+payments; a calibration before `PROACTIVE_ANSWER_FORMAT=v2`; a hard deadline on
+`/aura-ask`'s answer call; hybrid retrieval for proactive relief and dedup
+(needs a recalibration); native-speaker review of the non-German card and P7a
+texts; durable web sessions when a feature needs them; Discord verification
+near 100 servers.
+
+## Dependency updates in this pull request
+
+Every requirement floor now names the version the checks ran with; the pin
+style (`>=` floors in Python, exact pins in `package.json`) is unchanged.
+
+| Package | Floor before | Floor after | Note |
+|---|---|---|---|
+| discord.py | 2.4.0 | 2.7.1 | The code already used 2.6 APIs (`LayoutView`); intents unchanged |
+| aiohttp | 3.9 | 3.14.5 | |
+| python-dotenv | 1.0.1 | 1.2.4 | |
+| pydantic | 2.7.0 | 2.14.4 | bot and web |
+| pydantic-settings | 2.3.0 | 2.16.4 | bot and web |
+| aiosqlite | 0.20.0 | 0.22.1 | |
+| sqlcipher3 | 0.6.3 | 0.6.5 | SQLCipher 4.12 → 4.20; files written by either open in the other |
+| fastembed | 0.8.0 | 0.10.0 | Embeddings of 12 multilingual texts bit-identical |
+| numpy | 2.0.0 | 2.5.5 | |
+| litellm | 1.93.0 | 1.113.5 | Model names and parameters unchanged |
+| pytest | 8.2.0 | 9.2.0 | Major |
+| pytest-asyncio | 0.23.0 | 1.5.0 | Major (the removed `event_loop` fixture is not used) |
+| ruff | 0.16 | 0.17.7 | dev |
+| mypy | 1.11 | 2.4.1 | dev, major |
+| fastapi | 0.115.0 | 0.168.1 | web; OpenAPI of the backend unchanged |
+| uvicorn | 0.32.0 | 0.57.0 | web |
+| httpx | 0.28.0 | 0.29.0 | web |
+| stripe | 15.6.0,<16 | 15.6.2,<16 | web; `STRIPE_API_VERSION` unchanged |
+| next | 16.3.5 | 16.5.2 | frontend, exact pin |
+| react, react-dom | 19.3.0 | 19.3.1 | frontend, exact pin |
+
+The lockfile also moved `@types/node` to 22.20.8, `@types/react` to 19.3.4 and,
+through `npm audit fix`, `source-map-js` to 1.3.0. There are no GitHub Actions
+workflows in the repository.
+
+## Deferred dependency updates
+
+| Update | Why it was not made |
+|---|---|
+| stripe 17.x (and 16.x) | Major; each major pins a newer Stripe API version, and the API version must stay as it is |
+| TypeScript 7 | Major; its release notes could not be read from this environment, and Next.js 16 support was not verified |
+| `@types/node` 23+ | Would describe a newer Node than the images run (Node 22) |
+| tokenizers 1.0, importlib_metadata 10 | Transitive; held by their dependents' own bounds |
+| Docker base images | `python:3.12-slim` and `node:22-alpine` stay. Recommended: Python 3.13 (this branch was tested on 3.13), and Node 24 LTS later |
+
+## Findings
+
+Reported, not changed, unless a commit is named.
+
+- **`/aura-ask`'s answer call has no hard deadline.** litellm's `timeout` is a
+  limit per read; proactive relief has `PROACTIVE_REQUEST_TIMEOUT_SECONDS`,
+  `/aura-ask` has nothing equivalent (already open in CLAUDE.md).
+- **Similarity scoring runs on the event loop.** `find_similar_facts` offloads
+  the query embedding but scores every fact in Python on the loop. Measured:
+  22.6 ms for 200 facts, 88.8 ms for 2,000 facts (including one embedding).
+  Harmless at today's volume.
+- **`load_settings()` is called per model call** in `aura.synthesis`,
+  `aura.extraction.distiller`, `aura.extraction.supersession` and
+  `aura.variants_service` (median 2.8 ms each). It re-reads the environment and
+  `.env`, so a `.env` edited while the bot runs changes those calls but not the
+  rest of the process. The Docker image has no `.env`, so production reads the
+  environment only.
+- **`LLM_PROVIDER`** is read and validated but no runtime code uses it.
+- **`PROACTIVE_CONFIDENCE_GAP`** is retired but still a setting.
+- **pytest and pytest-asyncio are in `requirements.txt`**, so they are installed
+  in the runtime image.
+- **pytest-asyncio warns** that `asyncio_default_fixture_loop_scope` is unset.
+- **Environment variables outside the example files:** `AURA_WEB_HOST`,
+  `AURA_WEB_PORT`, `AURA_WEB_BACKEND_ORIGIN`, `DATABASE_ENCRYPTION_NEW_KEY`,
+  `LITELLM_MODE` (see CONFIGURATION.md).
+- **`.env.example` names `/aura-operator-forget`**, which does not exist; the
+  command is `/aura-operator-privacy`.
+- **CLAUDE.md lists APScheduler** in the tech stack; it is not a dependency
+  (the digest scheduler explains why).
+- **`/ping`** is tested only through its locale keys.
+- **No TODO or FIXME** comments in the code.
+- **No LICENSE file.** The licence is undecided (CLAUDE.md).
+- **Coverage** (measured once, not part of the checks): 96 % of 10,728
+  statements. Lowest: `aura.backfill.gateway` 57 %, `aura_web.__main__` 68 %,
+  `aura.commands.operator_privacy` 65 % (99 % with the tests added in this pull
+  request), `aura.privacy.gateway` 77 %, `aura.commands.data_admin` 78 %,
+  `aura.commands.privacy` 81 %, `aura.main` 82 %.
+
+## Unused-code candidates
+
+Public functions that no production module calls. Each is used by tests or
+scripts; removing any of them is a decision for the maintainer.
+
+| Function | Module | Used by |
+|---|---|---|
+| `plain_answer_text` | `aura.answer_card` | tests |
+| `count_ask_calls_on` | `aura.db.ask_state` | tests |
+| `count_extraction_calls_on` | `aura.db.extraction_state` | tests |
+| `count_supersession_calls_on` | `aura.db.supersession_state` | tests |
+| `count_variant_calls_on` | `aura.db.variant_state` | tests |
+| `count_onboarding_sends_on` | `aura.db.onboarding_state` | tests |
+| `get_pending_fact` | `aura.db.pending_facts` | tests |
+| `count_processed_events` | `aura.db.subscriptions` | tests |
+
+`aura.db.maintenance` is an operator command-line module
+(`python -m aura.db.maintenance`), imported by no other module; it is used.
+`aura.commands.proactive` (`/aura-debug-signals`) describes itself as a module
+that "goes away with the scaffolding it reads" (the Phase 2 diagnostics).
+
+## The 15 largest source files
+
+Production code only (`src/`, `web/backend/aura_web/`, `web/frontend/app`,
+`web/frontend/lib`), in lines, after this pull request.
+
+| Lines | File | Responsibility |
+|---|---|---|
+| 1948 | `src/aura/config.py` | Every bot setting, its bounds and the reasoning behind each default |
+| 1230 | `src/aura/db/repository.py` | Facts, supersession and links |
+| 1071 | `src/aura/extraction/pipeline.py` | Automatic extraction, message to staged candidate |
+| 996 | `src/aura/answer_contract.py` | The v2 answer contract and its call |
+| 945 | `src/aura/backfill/worker.py` | The backfill worker |
+| 907 | `src/aura/answer_card.py` | Rendering v2 answer cards |
+| 901 | `src/aura/db/pending_facts.py` | The candidate staging table |
+| 900 | `src/aura/main.py` | The client, its startup and event handlers |
+| 873 | `web/backend/aura_web/stripe_api.py` | Every Stripe API call and the validation of its answer |
+| 830 | `src/aura/commands/ask.py` | `/aura-ask` |
+| 709 | `src/aura/db/deletion.py` | Every deletion rule |
+| 668 | `src/aura/proactive/responder.py` | When an eligible message becomes a post |
+| 644 | `src/aura/commands/backfill.py` | `/aura-backfill` |
+| 624 | `src/aura/db/backfill_runs.py` | Backfill's run state machine |
+| 623 | `src/aura/grounding.py` | The legacy answer check |
+
+None of them was split. Each already has one responsibility, and their size is
+mostly documentation: code is 19 % of `config.py`'s lines (1,158 are comments),
+36 % of `repository.py`, 45 % of `pipeline.py` and about half of the others.
+Splitting them would move reasoning away from the code it explains without
+separating responsibilities.
