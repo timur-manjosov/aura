@@ -23,7 +23,7 @@
     "ask_limit_guild_reached": "Die KI-Antworten für heute sind auf diesem Server aufgebraucht, neue gibt es {reset}. Das habe ich zu deiner Frage gespeichert:",
     "ask_limit_user_reached": "Du hast deine KI-Antworten für heute auf diesem Server aufgebraucht, neue gibt es {reset}. Das habe ich zu deiner Frage gespeichert:",
     "config_permission_error": "Dafür brauchst du die Berechtigung „Server verwalten“.",
-    "config_no_options_error": "Gib mindestens „proactive“ oder „extraction“ an, damit es etwas zu ändern gibt.",
+    "config_no_options_error": "Gib mindestens `proactive` oder `extraction` an, damit es etwas zu ändern gibt.",
     "config_proactive_enabled": "Proaktive Antworten sind jetzt **aktiviert** in {channel}. Aura meldet sich dort von selbst, wenn sie sich sicher ist.",
     "config_proactive_disabled": "Proaktive Antworten sind jetzt **deaktiviert** in {channel}. Aura bleibt dort still, bis sie direkt gefragt wird.",
     "config_extraction_enabled": "Automatische Fakten-Erkennung ist jetzt **aktiviert** in {channel}. Aura darf dort Nachrichten auf Fakten hin lesen.",
