@@ -65,13 +65,16 @@
 
 .cta {
   grid-area: cta;
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 /* Below this width the four links no longer fit beside the logo and the
    button: they move to a row of their own that scrolls sideways. */
 @media (max-width: 52rem) {
   .inner {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
       "brand cta"
       "nav nav";

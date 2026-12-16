@@ -43,6 +43,27 @@ defaults, the web backend's OpenAPI schema, the internal API constants, every
 locale key set, the database schema and every prompt and classic message were
 compared with the baseline after every step and are unchanged.
 
+## Website (2026-12-16)
+
+The web frontend has a landing page and a design system
+([DESIGN.md](DESIGN.md)). `/` shows the landing page to visitors and the
+dashboard (servers, plans, billing actions) once signed in; the backend's
+redirect targets are unchanged. Every text is translated into the nine
+locales; the seven translations other than English and German are drafts
+that need a native speaker's review.
+
+Open before a public launch:
+
+- **TODO: bot-invite link.** The repository has no invite URL, so every call
+  to action on the landing page starts the dashboard's Discord login instead.
+- **TODO: legal texts.** Privacy policy, terms and imprint are not written;
+  the footer links none of them yet. They are required before launch.
+- **TODO: prices.** The pricing section describes Free and Pro by what they
+  include and says that prices are announced at launch.
+- **Licence.** Undecided; the site says "public repository" and nothing
+  about self-hosting.
+- **Unused images:** `hero/hero-3d.webp`, `trust/self-hosting.webp`.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
