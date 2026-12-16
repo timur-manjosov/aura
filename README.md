@@ -1,36 +1,208 @@
 # Aura
 
-Aura is a Discord bot with exactly one function: **it knows the server.**
+**A Discord bot that knows your server.**
 
-"Knowing the server" does not mean archiving every message ever written — that's what RAG-over-chat tools already do. It means maintaining a small, continuously distilled knowledge model of what's actually true about the server right now, including the information that something used to be true and no longer is. Aura answers questions from that knowledge model directly, proactively surfaces answers when it's confident enough to do so unprompted, greets new members with a live summary instead of a static welcome message, and posts a periodic digest of what's changed. It has no moderation authority — it never kicks, bans, deletes messages, or manages roles.
+Aura keeps a small, distilled model of what is true on a Discord server right
+now, and what used to be true and no longer is. It answers questions from that
+model with links to the messages each answer rests on. It is not an archive of
+every message, and it has no moderation authority: it never kicks, bans,
+deletes messages or manages roles.
 
-This repository is currently at **Phase 0**: the bot skeleton. It connects to Discord and responds to `/ping` with a translated message. The knowledge model (facts, embeddings, database) starts in Phase 1b.
+## What it does
 
-## Running locally
+One mechanism with four triggers, all reading the same knowledge model of
+facts (one distilled sentence with a link to its source message), timestamps,
+status (active, or superseded by a successor) and links between related facts:
 
-1. Copy the example environment file and fill in real values:
+1. **Direct query.** A member asks `/aura-ask`; Aura answers from the current
+   facts and cites its sources.
+2. **Proactive relief.** In channels a moderator enabled, Aura answers a
+   repeated question unprompted when it is confident, after giving humans a few
+   seconds to answer first.
+3. **Onboarding.** A new member gets a summary of the current facts instead of
+   a static welcome message.
+4. **Periodic digest.** A post of what changed since the last one.
 
-   ```sh
-   cp .env.example .env
-   ```
+Facts come from moderators ("Add as Aura Fact") and from automatic extraction
+of channel messages, which only proposes candidates for a moderator to
+confirm.
 
-   At minimum, set `DISCORD_TOKEN` to a bot token from the [Discord Developer Portal](https://discord.com/developers/applications). Under **Bot > Privileged Gateway Intents**, enable **Message Content Intent** and **Server Members Intent** *before* starting the bot — the code also requests both, but both are privileged, and if the portal setting is off for either one, Discord refuses the entire gateway connection (`discord.errors.PrivilegedIntentsRequired`). That takes down the **whole bot**, not just the feature needing the missing intent (message reading for Message Content; `on_member_join`, the onboarding trigger, for Server Members) — confirmed in production on 2026-08-27, see `reports/deployment-2026-08-27.txt`.
+Highlights (full list with modules, tests and switches in
+[docs/FEATURES.md](docs/FEATURES.md)):
 
-2. Build and start the bot:
+- Hybrid retrieval for `/aura-ask`: meaning and the question's own words
+- A second model checks every answer against the facts it cites
+- Supersession and links maintained by moderators, with proposals from a model
+- Backfill of a channel's existing history
+- Durable daily caps on every paid model call, plus a cross-guild budget
+- Free and Pro plans with Stripe billing through a separate web service
+- Nine languages (en-US, es-ES, pt-BR, de, fr, tr, pl, ja, ko)
+- Data obligations: deletion on request, export, retention, encryption at rest
+  (all switched off by default)
 
-   ```sh
-   docker compose up --build
-   ```
+## Slash commands
 
-3. Invite the bot to a server and run `/ping`. It replies with a translated "Pong!" based on your Discord client's language, falling back to English for any locale not yet translated.
+"Manage Server" is the Discord permission. "Pro" applies only while
+`BILLING_MODE=enforced`; by default every server has every feature.
 
-The SQLite database (from Phase 1b onward) lives in `./data`, which is bind-mounted into the container so it survives rebuilds.
+| Command | Purpose | Permission | Plan |
+|---|---|---|---|
+| `/aura-ask question` | Ask a question about this server | everyone (30 s cooldown) | Free (Free: 10 answers/day per server, 5 per member; Pro: 25 per server) |
+| `/aura-facts [query]` | List active facts, or the ones closest to a text | Manage Server | Free |
+| "Add as Aura Fact" (message menu) | Turn a message into a fact | Manage Server | Free |
+| `/aura-supersede old_fact_id new_fact_id` | Retire a fact in favour of another | Manage Server | Free |
+| `/aura-link`, `/aura-unlink` | Mark or unmark two facts as related | Manage Server | Free |
+| `/aura-pending` | Review the next extracted candidate | Manage Server | Free |
+| `/aura-config channel [proactive] [extraction]` | Per-channel switches | Manage Server | Pro to switch on |
+| `/aura-digest channel interval [enabled]` | Configure the digest | Manage Server | Pro to leave on |
+| `/aura-onboarding channel [enabled]` | Configure onboarding | Manage Server | Pro to leave on |
+| `/aura-backfill start / status / pause / cancel` | Read a channel's history for facts | Manage Server | Pro for `start` |
+| `/aura-plan` | Show this server's plan | Manage Server | Free |
+| `/aura-debug-signals [limit]` | Proactive relief's decision trail | Manage Server | Free |
+| `/aura-privacy` | What Aura stores, and deleting one's own data | everyone | Free (only with `PRIVACY_INFO_ENABLED`) |
+| `/aura-forget fact_id` | Delete one fact for good | Manage Server | Free (only with `DATA_DELETION_ENABLED`) |
+| `/aura-delete-server-data` | Delete everything for this server | Manage Server | Free (only with `DATA_DELETION_ENABLED`) |
+| `/aura-export` | Export the facts as CSV and Markdown | Manage Server | Free (only with `DATA_EXPORT_ENABLED`) |
+| `/aura-operator-budget` | Today's estimated spend across servers | operator | — |
+| `/aura-operator-preview [style]` | Sample answer cards, no model call | operator | — |
+| `/aura-operator-privacy forget-member / forget-server / lookup-authors / status` | Deletions that arrived by contact | operator | — (only with `DATA_DELETION_ENABLED`) |
+| `/ping` | Liveness check | everyone | Free |
 
-## Development
+"Operator" is the one Discord user named in `OPERATOR_DISCORD_USER_ID`.
 
-Run the test suite with:
+## How it works
 
-```sh
-pip install -r requirements.txt
-pytest
+```mermaid
+flowchart LR
+    MSG[Channel messages] -->|extraction, backfill| CAND[Candidates]
+    CAND -->|moderator confirms| KM[(Knowledge model:<br/>facts, status, links)]
+    MOD[Moderator commands] --> KM
+    KM --> ASK["/aura-ask"]
+    KM --> PRO[Proactive relief]
+    KM --> ONB[Onboarding]
+    KM --> DIG[Digest]
+    ASK --> LLM[Synthesis + check]
+    PRO --> LLM
+    LLM --> OUT[Answer with source links]
+    ONB --> OUT2[Summary, no model call]
+    DIG --> OUT2
 ```
+
+Facts are embedded locally with fastembed. A question is matched against a
+server's active facts, the matching facts and their linked facts go to one
+model call through litellm, and a second model checks the answer against the
+facts it cites before Aura sends it. Onboarding and the digest render stored
+facts and call no model. More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Tech stack
+
+- **Bot:** Python 3.12+, discord.py, aiosqlite (SQLite, optionally SQLCipher
+  through sqlcipher3), pydantic and pydantic-settings, fastembed and numpy,
+  litellm (OpenRouter), aiohttp for the internal billing API
+- **Web backend:** FastAPI, uvicorn, httpx, stripe (webhook verification only)
+- **Web frontend:** Next.js 16, React 19, TypeScript
+- **Quality:** pytest, pytest-asyncio, ruff, mypy
+
+## Quick start
+
+### Local
+
+```bash
+python3 -m venv .venv
+```
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+```bash
+cp .env.example .env
+```
+
+Set `DISCORD_TOKEN` in `.env`. In the Discord Developer Portal, enable the
+**Message Content** and **Server Members** intents first: Aura requests both,
+and Discord refuses the whole connection if either is off. For the answering
+features, set `LLM_API_KEY` as well. Then start the bot:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m aura.main
+```
+
+The first start downloads the embedding model.
+
+### Docker
+
+```bash
+docker compose up --build
+```
+
+The database lives in `./data`, bind-mounted into the container. The web
+interface is a separate compose project: see [web/README.md](web/README.md).
+The production setup is in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Configuration
+
+Every setting is an environment variable read from `.env`;
+[.env.example](.env.example) lists them all with explanations.
+[docs/CONFIGURATION.md](docs/CONFIGURATION.md) is the reference: type, default,
+bounds and effect of every variable, and which switches ship dark.
+
+## Testing and quality checks
+
+```bash
+.venv/bin/pytest
+```
+
+```bash
+.venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy
+```
+
+```bash
+cd web/frontend && npm ci && npm run typecheck && npm run build
+```
+
+`pytest` runs the bot's and the web backend's tests together (`pytest.ini`).
+They need no Discord connection, no LLM key and no Stripe account; the first
+run downloads the embedding model from Hugging Face.
+
+## Project layout
+
+```text
+src/aura/           the bot
+  commands/         slash commands, one module per command
+  db/               schema, repository, daily-cap ledgers, deletion, encryption
+  extraction/       automatic fact extraction and the supersession judge
+  backfill/         reading a channel's history
+  proactive/        proactive relief
+  onboarding/       onboarding
+  digest/           periodic digest
+  retrieval/        /aura-ask's word matching
+  billing/          plans, entitlement, internal billing API
+  privacy/          deletion ledger, purge job, export, notices
+  i18n/locales/     the nine locale files
+tests/              the bot's tests
+web/backend/        FastAPI backend (aura_web) and its tests
+web/frontend/       Next.js frontend
+web/deploy/         the Caddy site block
+scripts/            evaluation, calibration and verification harnesses
+docs/               features, architecture, configuration, status
+```
+
+## Privacy and security
+
+Aura stores distilled facts with a link to their source message, not copies of
+messages. Model calls receive only the facts retrieved from the server's own
+database. Logs hold no message content and no member IDs. Deletion on request,
+export, retention and encryption at rest are implemented and switched off by
+default ([DEPLOYMENT.md](DEPLOYMENT.md), "Data obligations (P7a)"). Please
+report security issues privately to the maintainer rather than in a public
+issue.
+
+## Status
+
+See [docs/STATUS.md](docs/STATUS.md) for what is active, what ships dark, what
+is open, and the history of the project.
+
+## License
+
+Not yet specified.
