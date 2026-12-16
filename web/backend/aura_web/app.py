@@ -51,7 +51,7 @@ from aura_web.routes import (
     stripe_webhook_router,
 )
 from aura_web.sessions import OAuthStateStore, SessionStore
-from aura_web.setup_limits import SetupWriteLimiter
+from aura_web.setup_limits import SetupLimiter
 from aura_web.stripe_api import StripeClient
 from aura_web.upstream_http import (
     MAX_UPSTREAM_RESPONSE_BYTES,
@@ -289,7 +289,7 @@ def create_app(
                 stripe=stripe_client,
                 bot_billing=bot_billing,
                 bot_setup=bot_setup,
-                setup_limiter=SetupWriteLimiter(
+                setup_limiter=SetupLimiter(
                     user_policy=BucketPolicy(
                         burst=settings.rate_limit_setup_user_burst,
                         per_minute=settings.rate_limit_setup_user_per_minute,
@@ -297,6 +297,10 @@ def create_app(
                     guild_policy=BucketPolicy(
                         burst=settings.rate_limit_setup_guild_burst,
                         per_minute=settings.rate_limit_setup_guild_per_minute,
+                    ),
+                    read_policy=BucketPolicy(
+                        burst=settings.rate_limit_setup_read_burst,
+                        per_minute=settings.rate_limit_setup_read_per_minute,
                     ),
                     max_tracked_keys=settings.rate_limit_max_tracked_clients,
                 ),

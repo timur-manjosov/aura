@@ -586,6 +586,23 @@ class TestSessionsAndLimits:
 
         assert (first.status_code, second.status_code) == (200, 429)
 
+    async def test_reads_are_limited_per_user(
+        self,
+        web_settings: WebSettings,
+        discord_state: FakeDiscordState,
+        bot_billing_state: FakeBotBillingState,
+        bot_setup_state: FakeBotSetupState,
+    ) -> None:
+        settings = web_settings.model_copy(
+            update={"rate_limit_setup_read_burst": 2, "rate_limit_setup_read_per_minute": 0.5}
+        )
+        async with running(settings, discord_state, bot_billing_state, bot_setup_state) as client:
+            await complete_login(client, discord_state, MODERATOR)
+            codes = [(await client.get(STATE)).status_code for _ in range(3)]
+
+        assert codes == [200, 200, 429]
+        assert [kind for kind, _ in bot_setup_state.requests] == ["state", "state"]
+
     async def test_a_server_limit_is_only_spent_by_people_who_manage_it(
         self,
         web_settings: WebSettings,

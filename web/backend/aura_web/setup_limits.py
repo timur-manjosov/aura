@@ -1,4 +1,4 @@
-"""Limits on changing a server's setup: per signed-in user and per server.
+"""Limits on reading and changing a server's setup, per signed-in user and per server.
 
 The per-address limits in aura_web.rate_limit run before a route reads a byte,
 so they cannot know who is signed in or which server a request is for. A setup
@@ -65,15 +65,17 @@ class _Buckets:
         return max(1, math.ceil((1.0 - allowance.tokens) / self._policy.refill_per_second))
 
 
-class SetupWriteLimiter:
-    """Token buckets per user and per server for setup changes.
+class SetupLimiter:
+    """Token buckets for setup: changes per user and per server, reads per user.
 
     Parameters
     ----------
     user_policy
-        Burst and refill rate per signed-in user.
+        Burst and refill rate of changes per signed-in user.
     guild_policy
-        Burst and refill rate per server.
+        Burst and refill rate of changes per server.
+    read_policy
+        Burst and refill rate of setup reads per signed-in user.
     max_tracked_keys
         How many users, and how many servers, are remembered at most.
     clock
@@ -95,27 +97,50 @@ class SetupWriteLimiter:
         *,
         user_policy: BucketPolicy,
         guild_policy: BucketPolicy,
+        read_policy: BucketPolicy,
         max_tracked_keys: int,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if max_tracked_keys < 1:
             raise ValueError("max_tracked_keys must be at least 1")
-        for policy in (user_policy, guild_policy):
+        for policy in (user_policy, guild_policy, read_policy):
             if policy.burst < 1 or not policy.per_minute > 0:
                 raise ValueError("a setup limit policy must be positive")
         self._users = _Buckets(user_policy, max_tracked_keys=max_tracked_keys)
         self._guilds = _Buckets(guild_policy, max_tracked_keys=max_tracked_keys)
+        self._reads = _Buckets(read_policy, max_tracked_keys=max_tracked_keys)
         self._clock = clock
 
-    def tracked(self) -> tuple[int, int]:
-        """Return how many users and servers are remembered.
+    def tracked(self) -> tuple[int, int, int]:
+        """Return how many keys each bucket remembers.
 
         Returns
         -------
-        tuple[int, int]
-            Users, then servers; never more than `max_tracked_keys` each.
+        tuple[int, int, int]
+            Users (changes), servers, users (reads); never more than
+            `max_tracked_keys` each.
         """
-        return len(self._users), len(self._guilds)
+        return len(self._users), len(self._guilds), len(self._reads)
+
+    def acquire_read(self, user_id: str) -> int | None:
+        """Take one token from the user's read bucket.
+
+        Parameters
+        ----------
+        user_id
+            The signed-in user.
+
+        Returns
+        -------
+        int or None
+            As `acquire_user`, for reads.
+
+        Notes
+        -----
+        Every read is a member lookup by the bot against Discord, spent on the
+        bot's own rate limits; one person may not spend them without bound.
+        """
+        return self._take(self._reads, user_id)
 
     def acquire_user(self, user_id: str) -> int | None:
         """Take one token from the user's bucket.

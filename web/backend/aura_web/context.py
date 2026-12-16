@@ -28,7 +28,7 @@ from aura_web.sessions import (
     SessionStore,
     utc_now,
 )
-from aura_web.setup_limits import SetupWriteLimiter
+from aura_web.setup_limits import SetupLimiter
 from aura_web.stripe_api import StripeClient
 from aura_web.user_guilds import UserGuildCache
 
@@ -48,7 +48,7 @@ class ServiceContext:
     stripe: StripeClient
     bot_billing: BotBillingClient
     bot_setup: BotSetupClient
-    setup_limiter: SetupWriteLimiter
+    setup_limiter: SetupLimiter
 
 
 def get_context(request: Request) -> ServiceContext:

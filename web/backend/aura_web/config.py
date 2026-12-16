@@ -356,6 +356,13 @@ class WebSettings(BaseSettings):
     rate_limit_setup_guild_per_minute: float = Field(
         default=4.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
     )
+    # Reading a server's setup (GET /api/setup/guilds/{id}) per signed-in
+    # user: each read is a member lookup the bot makes against Discord. The
+    # overview reads up to 12 servers at once, so the burst allows that twice.
+    rate_limit_setup_read_burst: int = Field(default=30, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_setup_read_per_minute: float = Field(
+        default=30.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
     # How many distinct clients each bucket remembers before forgetting the
     # least recently seen. The limiter's memory is bounded by this, not by
     # traffic: about 270 bytes per remembered client, so roughly 11 MB at the

@@ -29,7 +29,7 @@ from aura_web.bot_setup import (
 )
 from aura_web.discord_api import DiscordUnavailableError
 from aura_web.rate_limit import BucketPolicy
-from aura_web.setup_limits import SetupWriteLimiter
+from aura_web.setup_limits import SetupLimiter
 from aura_web.upstream_http import bound_responses
 from fake_bot_setup import DIGEST_INTERVALS, empty_state, revision_of, text_channel
 
@@ -37,15 +37,16 @@ SECRET = SecretStr("s" * 48)
 
 
 def limiter(clock: FakeClock, *, user: int = 2, guild_burst: int = 3, keys: int = 100):
-    return SetupWriteLimiter(
+    return SetupLimiter(
         user_policy=BucketPolicy(burst=user, per_minute=6.0),
         guild_policy=BucketPolicy(burst=guild_burst, per_minute=6.0),
+        read_policy=BucketPolicy(burst=user, per_minute=6.0),
         max_tracked_keys=keys,
         clock=clock,
     )
 
 
-class TestSetupWriteLimiter:
+class TestSetupLimiter:
     def test_a_user_is_limited_across_servers(self) -> None:
         clock = FakeClock()
         limits = limiter(clock)
@@ -94,8 +95,16 @@ class TestSetupWriteLimiter:
         for n in range(1000):
             limits.acquire_user(str(n))
             limits.acquire_guild(str(n))
+            limits.acquire_read(str(n))
 
-        assert limits.tracked() == (5, 5)
+        assert limits.tracked() == (5, 5, 5)
+
+    def test_reads_have_their_own_bucket(self) -> None:
+        limits = limiter(FakeClock(), user=1)
+        assert limits.acquire_read("u") is None
+        assert limits.acquire_read("u") is not None
+
+        assert limits.acquire_user("u") is None
 
     @pytest.mark.parametrize(
         "kwargs",
@@ -103,16 +112,18 @@ class TestSetupWriteLimiter:
             {"max_tracked_keys": 0},
             {"user_policy": BucketPolicy(burst=0, per_minute=1.0)},
             {"guild_policy": BucketPolicy(burst=1, per_minute=0.0)},
+            {"read_policy": BucketPolicy(burst=0, per_minute=1.0)},
         ],
     )
     def test_nonsense_limits_are_refused(self, kwargs: dict[str, Any]) -> None:
         values: dict[str, Any] = {
             "user_policy": BucketPolicy(burst=1, per_minute=1.0),
             "guild_policy": BucketPolicy(burst=1, per_minute=1.0),
+            "read_policy": BucketPolicy(burst=1, per_minute=1.0),
             "max_tracked_keys": 1,
         } | kwargs
         with pytest.raises(ValueError):
-            SetupWriteLimiter(**values)
+            SetupLimiter(**values)
 
 
 class TestFreshGuildLists:

@@ -463,8 +463,11 @@ bot's functions on the same inputs.
 - **Same-site only** (`aura_web.cross_site`): JSON content type, an
   `X-Aura-Request: setup` header a form cannot send, an `Origin` equal to the
   frontend's, and `Sec-Fetch-Site` same-origin where the browser sends it.
-- **Limits** (`aura_web.setup_limits`) per signed-in user and per server, on
-  top of the per-address limits; bounded memory.
+- **Limits** (`aura_web.setup_limits`) on top of the per-address limits, with
+  bounded memory: changes per signed-in user (taken before Discord is asked)
+  and per server (taken only once the caller is known to manage it, so nobody
+  else can spend it); reads per signed-in user, since each read is a member
+  lookup by the bot.
 - **Strict bodies and answers**: the request is validated before any Discord
   or bot call; the bot's answer is validated field by field, names are
   cleaned of control and direction characters and cut to 100, unknown fields

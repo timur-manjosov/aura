@@ -321,6 +321,10 @@ async def setup_state(
     guild = await _managed_guild_with_aura(caller, canonical, context)
     if isinstance(guild, Response):
         return guild
+    wait = context.setup_limiter.acquire_read(caller.session.user.id)
+    if wait is not None:
+        logger.info("Refused a setup read: over the user's limit")
+        return _rate_limited(wait)
     try:
         view = await context.bot_setup.get_state(
             guild_id=canonical, actor_user_id=caller.session.user.id

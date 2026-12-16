@@ -299,6 +299,8 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 | `AURA_WEB_RATE_LIMIT_SETUP_USER_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
 | `AURA_WEB_RATE_LIMIT_SETUP_GUILD_BURST` | int | `10` | ≥ 1, ≤ 10000 | commented out (`10`) | Setup changes one server may receive in a burst, whoever makes them. |
 | `AURA_WEB_RATE_LIMIT_SETUP_GUILD_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_SETUP_READ_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Setup reads one signed-in user may make in a burst (each is a member lookup by the bot). |
+| `AURA_WEB_RATE_LIMIT_SETUP_READ_PER_MINUTE` | float | `30.0` | > 0, ≤ 60000.0 | commented out (`30`) | Its refill rate. |
 | `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Oldest permission answer a setup change may rely on; older is fetched again from Discord, and a failed fetch refuses the change. |
 
 ### Logging
