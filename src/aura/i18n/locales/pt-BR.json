@@ -374,5 +374,6 @@
     "welcome_setup_button": "Configurar a Aura",
     "welcome_server_only": "Este botão só funciona dentro de um servidor.",
     "welcome_wrong_server": "Este botão não pode ser usado aqui.",
-    "ask_timeout": "Isso demorou demais, então a Aura parou. Tente de novo daqui a pouco."
+    "ask_timeout": "Isso demorou demais, então a Aura parou. Tente de novo daqui a pouco.",
+    "setup_busy": "O assistente de configuração acabou de ser aberto neste servidor. Tente de novo em {seconds} s."
 }

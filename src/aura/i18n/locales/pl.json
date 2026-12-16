@@ -374,5 +374,6 @@
     "welcome_setup_button": "Skonfiguruj Aurę",
     "welcome_server_only": "Ten przycisk działa tylko na serwerze.",
     "welcome_wrong_server": "Tego przycisku nie można tu użyć.",
-    "ask_timeout": "To trwało zbyt długo, więc Aura przerwała. Spróbuj ponownie za chwilę."
+    "ask_timeout": "To trwało zbyt długo, więc Aura przerwała. Spróbuj ponownie za chwilę.",
+    "setup_busy": "Asystent konfiguracji został właśnie otwarty na tym serwerze. Spróbuj ponownie za {seconds} s."
 }

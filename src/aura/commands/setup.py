@@ -23,6 +23,10 @@ Guarantees, each enforced here rather than trusted to Discord:
   through `post_capture_notice_once`, after the result is shown, only for
   channels whose learning switch was actually turned on, and only with
   `PRIVACY_INFO_ENABLED`.
+* **Opening is bounded**: one opening per server every
+  `SETUP_OPEN_COOLDOWN_SECONDS`, and at most `SETUP_LOAD_CONCURRENCY`
+  openings reading the settings at once across all servers, so the read of
+  every channel's switches cannot crowd out the rest of the bot.
 * **No mention ever pings**: every message is an embed sent with
   `AllowedMentions.none()`, so a channel or server name cannot reach anyone.
 
@@ -31,8 +35,11 @@ State lives only in the view (no table, no migration) and ends with it.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
+import time
+from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Final
@@ -90,6 +97,92 @@ _NO_MENTIONS: Final = discord.AllowedMentions.none()
 # from aura.theme: that module belongs to the answer format, and only the
 # answering paths may import it (tests/test_answer_format_boundaries.py).
 EMBED_DESCRIPTION_LIMIT: Final = 4096
+
+# Opening the assistant reads two switches per text channel (up to 500
+# channels, so up to 1,000 queries) on the one database connection every guild
+# shares. One opening per server in this many seconds is plenty for real use
+# (two admins opening it together wait a moment), and it keeps one server from
+# queueing those reads back to back.
+SETUP_OPEN_COOLDOWN_SECONDS: Final = 5.0
+
+# How many openings may read their settings at the same time, across all
+# servers. Further openings wait their turn (they are already deferred, so
+# Discord shows "thinking"); the connection always has room for other work.
+SETUP_LOAD_CONCURRENCY: Final = 2
+
+# How many servers the cooldown remembers; the oldest entries go first, and an
+# entry older than the cooldown is no longer needed anyway.
+SETUP_OPEN_MEMORY: Final = 4096
+
+
+class SetupOpenGate:
+    """Decides whether the assistant may be opened in a server right now.
+
+    Parameters
+    ----------
+    cooldown_seconds
+        Minimum time between two openings in one server.
+    capacity
+        How many servers it remembers at most.
+    concurrency
+        How many openings may read the settings at once.
+    clock
+        Monotonic clock; injectable for tests.
+
+    Notes
+    -----
+    In process only, like the welcome cache: a restart forgets it, which at
+    worst allows one extra opening per server.
+    """
+
+    def __init__(
+        self,
+        *,
+        cooldown_seconds: float = SETUP_OPEN_COOLDOWN_SECONDS,
+        capacity: int = SETUP_OPEN_MEMORY,
+        concurrency: int = SETUP_LOAD_CONCURRENCY,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._cooldown = cooldown_seconds
+        self._capacity = capacity
+        self._clock = clock
+        self._last_open: OrderedDict[int, float] = OrderedDict()
+        self.loading = asyncio.Semaphore(concurrency)
+
+    def claim(self, guild_id: int) -> float | None:
+        """Claim an opening for a server.
+
+        Parameters
+        ----------
+        guild_id
+            The server.
+
+        Returns
+        -------
+        float or None
+            None when the opening may go ahead (and is recorded); otherwise the
+            seconds left until the next one may.
+
+        Notes
+        -----
+        Synchronous, so two openings dispatched at once cannot both pass.
+        """
+        now = self._clock()
+        last = self._last_open.get(guild_id)
+        if last is not None and now - last < self._cooldown:
+            return self._cooldown - (now - last)
+        self._last_open[guild_id] = now
+        self._last_open.move_to_end(guild_id)
+        while len(self._last_open) > self._capacity:
+            self._last_open.popitem(last=False)
+        return None
+
+    def __len__(self) -> int:
+        """Return how many servers are remembered."""
+        return len(self._last_open)
+
+
+OPEN_GATE: Final = SetupOpenGate()
 
 # A component callback, as discord.py stores it on an item.
 type _Callback = Callable[[discord.Interaction[Any]], Coroutine[Any, Any, None]]
@@ -898,6 +991,12 @@ async def open_setup_wizard(interaction: discord.Interaction[AuraClient]) -> Non
     """
     assert interaction.guild_id is not None  # both callers check
     locale = str(interaction.locale)
+    wait = OPEN_GATE.claim(interaction.guild_id)
+    if wait is not None:
+        await _send_ephemeral(
+            interaction, t("setup_busy", locale, seconds=max(1, round(wait + 0.5)))
+        )
+        return
     await interaction.response.defer(ephemeral=True, thinking=True)
     client = interaction.client
     db = client.db
@@ -905,11 +1004,12 @@ async def open_setup_wizard(interaction: discord.Interaction[AuraClient]) -> Non
     if db is None or guild is None:
         await interaction.followup.send(t("setup_error", locale), ephemeral=True)
         return
-    current = await load_current_setup(
-        db,
-        guild_id=interaction.guild_id,
-        channel_ids=[channel.id for channel in guild.text_channels],
-    )
+    async with OPEN_GATE.loading:
+        current = await load_current_setup(
+            db,
+            guild_id=interaction.guild_id,
+            channel_ids=[channel.id for channel in guild.text_channels],
+        )
     settings = client.settings
     view = SetupWizardView(
         current=current,

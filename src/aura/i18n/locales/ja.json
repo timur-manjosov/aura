@@ -374,5 +374,6 @@
     "welcome_setup_button": "Aura を設定",
     "welcome_server_only": "このボタンはサーバー内でのみ使えます。",
     "welcome_wrong_server": "このボタンはここでは使えません。",
-    "ask_timeout": "時間がかかりすぎたため、Aura は処理を中止しました。少ししてからもう一度お試しください。"
+    "ask_timeout": "時間がかかりすぎたため、Aura は処理を中止しました。少ししてからもう一度お試しください。",
+    "setup_busy": "このサーバーでセットアップアシスタントが開かれたばかりです。{seconds}秒後にもう一度お試しください。"
 }

@@ -21,7 +21,10 @@ from discord import app_commands
 
 from aura.commands import setup as setup_ui
 from aura.commands.setup import (
+    SETUP_LOAD_CONCURRENCY,
+    SETUP_OPEN_COOLDOWN_SECONDS,
     WIZARD_TIMEOUT_SECONDS,
+    SetupOpenGate,
     SetupWizardView,
     _handle_setup_command_error,
     channel_facts,
@@ -40,6 +43,7 @@ from aura.db.repository import init_schema
 from aura.digest.intervals import DigestInterval
 from aura.i18n import SUPPORTED_LOCALES, t
 from aura.setup_flow import (
+    DEFAULT_DIGEST_INTERVAL_SECONDS,
     MAX_SELECTABLE_CHANNELS,
     ApplyOutcome,
     ApplyReport,
@@ -146,6 +150,14 @@ def _interaction(
     interaction.followup.send = AsyncMock(return_value=MagicMock(spec=discord.WebhookMessage))
     interaction.edit_original_response = AsyncMock()
     return interaction
+
+
+@pytest.fixture(autouse=True)
+def fresh_open_gate(monkeypatch: pytest.MonkeyPatch) -> SetupOpenGate:
+    """Give every test its own opening cooldown, so tests never wait on each other."""
+    gate = SetupOpenGate()
+    monkeypatch.setattr(setup_ui, "OPEN_GATE", gate)
+    return gate
 
 
 @pytest.fixture
@@ -855,7 +867,11 @@ class TestHostileNames:
 
 
 class TestManyOpenAssistants:
-    async def test_two_hundred_assistants_are_independent(self, conn: aiosqlite.Connection) -> None:
+    async def test_two_hundred_assistants_are_independent(
+        self, conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Many admins of one server, as if each opened it after the cooldown.
+        monkeypatch.setattr(setup_ui, "OPEN_GATE", SetupOpenGate(cooldown_seconds=0.0))
         client = _client(conn)
         guild = _guild()
         openers = [_interaction(client, guild, user_id=1000 + i) for i in range(200)]
@@ -882,3 +898,81 @@ def test_every_state_field_has_a_screen() -> None:
         "digest_interval_seconds",
         "onboarding_channel_id",
     }
+
+
+class TestOpeningIsBounded:
+    async def test_a_second_opening_in_the_same_server_waits_and_reads_nothing(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        await _open(conn)
+        client = _client(conn)
+        second = _interaction(client, _guild())
+        with patch.object(setup_ui, "load_current_setup", AsyncMock()) as load:
+            await open_setup_wizard(second)
+
+        load.assert_not_awaited()
+        second.response.defer.assert_not_awaited()
+        text = second.response.send_message.call_args.args[0]
+        assert text == t("setup_busy", "en-US", seconds=round(SETUP_OPEN_COOLDOWN_SECONDS))
+        assert second.response.send_message.call_args.kwargs["ephemeral"] is True
+
+    async def test_another_server_is_not_held_up(self, conn: aiosqlite.Connection) -> None:
+        await _open(conn)
+        other_guild = _guild()
+        other_guild.id = GUILD + 1
+        other = _interaction(_client(conn), other_guild)
+        other.guild_id = GUILD + 1
+        await open_setup_wizard(other)
+
+        assert isinstance(other.followup.send.call_args.kwargs["view"], SetupWizardView)
+
+    def test_the_cooldown_passes_and_its_memory_is_bounded(self) -> None:
+        now = [0.0]
+        gate = SetupOpenGate(cooldown_seconds=5.0, capacity=3, clock=lambda: now[0])
+
+        assert gate.claim(1) is None
+        assert gate.claim(1) == pytest.approx(5.0)
+        now[0] = 4.0
+        assert gate.claim(1) == pytest.approx(1.0)
+        now[0] = 5.0
+        assert gate.claim(1) is None
+        for guild_id in range(2, 10):
+            assert gate.claim(guild_id) is None
+        assert len(gate) == 3
+
+    async def test_simultaneous_openings_in_one_server_open_once(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        client = _client(conn)
+        openers = [_interaction(client, _guild()) for _ in range(10)]
+        await asyncio.gather(*(open_setup_wizard(opener) for opener in openers))
+
+        assert sum(opener.followup.send.await_count for opener in openers) == 1
+        assert sum(opener.response.send_message.await_count for opener in openers) == 9
+
+    async def test_reads_run_at_most_a_few_at_a_time_across_servers(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        running = 0
+        peak = 0
+
+        async def slow_load(*_args: object, **_kwargs: object) -> SetupState:
+            nonlocal running, peak
+            running += 1
+            peak = max(peak, running)
+            await asyncio.sleep(0.01)
+            running -= 1
+            return SetupState(frozenset(), frozenset(), None, DEFAULT_DIGEST_INTERVAL_SECONDS, None)
+
+        openers = []
+        for index in range(12):
+            guild = _guild()
+            guild.id = GUILD + index
+            opener = _interaction(_client(conn), guild)
+            opener.guild_id = GUILD + index
+            openers.append(opener)
+        with patch.object(setup_ui, "load_current_setup", slow_load):
+            await asyncio.gather(*(open_setup_wizard(opener) for opener in openers))
+
+        assert peak == SETUP_LOAD_CONCURRENCY
+        assert all(opener.followup.send.await_count == 1 for opener in openers)

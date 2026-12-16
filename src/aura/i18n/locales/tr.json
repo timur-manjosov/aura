@@ -374,5 +374,6 @@
     "welcome_setup_button": "Aura'yı kur",
     "welcome_server_only": "Bu düğme yalnızca bir sunucuda çalışır.",
     "welcome_wrong_server": "Bu düğme burada kullanılamaz.",
-    "ask_timeout": "Bu çok uzun sürdü, bu yüzden Aura durdu. Lütfen birazdan tekrar dene."
+    "ask_timeout": "Bu çok uzun sürdü, bu yüzden Aura durdu. Lütfen birazdan tekrar dene.",
+    "setup_busy": "Kurulum asistanı bu sunucuda az önce açıldı. Lütfen {seconds} saniye sonra tekrar dene."
 }

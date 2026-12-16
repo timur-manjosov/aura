@@ -374,5 +374,6 @@
     "welcome_setup_button": "Aura einrichten",
     "welcome_server_only": "Dieser Knopf funktioniert nur auf einem Server.",
     "welcome_wrong_server": "Dieser Knopf kann hier nicht benutzt werden.",
-    "ask_timeout": "Das hat zu lange gedauert, deshalb hat Aura abgebrochen. Bitte versuch es gleich noch einmal."
+    "ask_timeout": "Das hat zu lange gedauert, deshalb hat Aura abgebrochen. Bitte versuch es gleich noch einmal.",
+    "setup_busy": "Der Einrichtungsassistent wurde in diesem Server gerade erst geöffnet. Versuch es in {seconds} s noch einmal."
 }

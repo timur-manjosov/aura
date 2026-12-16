@@ -374,5 +374,6 @@
     "welcome_setup_button": "Aura 설정하기",
     "welcome_server_only": "이 버튼은 서버 안에서만 쓸 수 있어요.",
     "welcome_wrong_server": "이 버튼은 여기서 쓸 수 없어요.",
-    "ask_timeout": "시간이 너무 오래 걸려서 Aura가 멈췄어요. 잠시 후 다시 시도해 주세요."
+    "ask_timeout": "시간이 너무 오래 걸려서 Aura가 멈췄어요. 잠시 후 다시 시도해 주세요.",
+    "setup_busy": "이 서버에서 설정 도우미가 방금 열렸어요. {seconds}초 후에 다시 시도해 주세요."
 }
