@@ -1,232 +1,228 @@
-/* A deliberately small stylesheet: this sub-phase ships a shell, not a design
-   system. Colours are defined once as custom properties so 4d can restyle
-   without hunting through components, and the dark scheme is a media query
-   rather than a toggle because there is no place yet to store a preference. */
+/*
+ * Aura's design tokens and document-wide base styles.
+ *
+ * Every colour, size and duration used by a component comes from a custom
+ * property defined here, so a component never hard-codes a value and the
+ * whole look can be tuned in one place. Components style themselves with CSS
+ * Modules next to their TSX file; this file holds only tokens, the reset and
+ * rules that genuinely apply to every element (focus, selection, motion).
+ *
+ * Contrast (WCAG 2.x, computed): text #EDEDED on #161616 is 15.5:1, muted
+ * #A1A1A1 on #161616 is 7.0:1, subtle #8F8F8F on #161616 is 5.6:1, dark text
+ * #0A0A0A on the button gradient's darkest stop #B8860B is 6.1:1, gold
+ * #F5C542 on the page background is 12.2:1. The full gradient's last stop
+ * #8A6414 reaches only 3.7:1 against the background, so it is used for large
+ * headings and decorative lines, never for body text or behind button labels.
+ */
 
 :root {
-  color-scheme: light dark;
-  --surface: #ffffff;
-  --surface-raised: #f6f7f9;
-  --border: #e2e5ea;
-  --text: #16181d;
-  --text-muted: #5c6270;
-  --accent: #5865f2;
-  --accent-text: #ffffff;
-  --danger: #b3261e;
-  --warning: #8a5300;
+  color-scheme: dark;
+
+  /* Surfaces, darkest first. */
+  --color-bg: #0a0a0a;
+  --color-surface: #111111;
+  --color-surface-raised: #161616;
+
+  /* Text. */
+  --color-text: #ededed;
+  --color-text-muted: #a1a1a1;
+  --color-text-subtle: #8f8f8f;
+  --color-text-on-gold: #0a0a0a;
+
+  /* Gold, light to dark. */
+  --color-gold-300: #f5c542;
+  --color-gold-500: #b8860b;
+  --color-gold-700: #8a6414;
+  --gradient-gold: linear-gradient(135deg, #f5c542 0%, #b8860b 55%, #8a6414 100%);
+  /* The button stops at the middle stop so its dark label keeps AA contrast. */
+  --gradient-gold-button: linear-gradient(135deg, #f5c542 0%, #b8860b 100%);
+
+  /* Lines: gold at low opacity, so borders read as structure, not decoration. */
+  --color-line: rgb(245 197 66 / 0.14);
+  --color-line-strong: rgb(245 197 66 / 0.32);
+  --color-line-neutral: rgb(237 237 237 / 0.1);
+
+  /* Feedback. All three keep at least 7:1 on --color-surface-raised. */
+  --color-danger: #ff8a80;
+  --color-warning: #f4c77a;
+  --color-success: #9fd8a8;
+
+  --focus-ring: 2px solid var(--color-gold-300);
+  --focus-offset: 3px;
+
+  /* Type. The families come from next/font (app/layout.tsx); the fallbacks
+     cover Japanese and Korean, which the self-hosted families do not. */
+  --font-sans: var(--font-geist-sans), system-ui, -apple-system, "Segoe UI", "Noto Sans",
+    "Hiragino Sans", "Noto Sans JP", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", Menlo, Consolas,
+    monospace;
+
+  --text-xs: 0.75rem; /* 12px */
+  --text-sm: 0.875rem; /* 14px */
+  --text-base: 1rem; /* 16px */
+  --text-lg: 1.125rem; /* 18px */
+  --text-xl: 1.375rem; /* 22px */
+  --text-2xl: 1.75rem; /* 28px */
+  --text-3xl: clamp(2rem, 1.4rem + 2.4vw, 3rem); /* 32-48px */
+  --text-4xl: clamp(2.5rem, 1.6rem + 3.6vw, 4rem); /* 40-64px */
+
+  --leading-tight: 1.15;
+  --leading-snug: 1.35;
+  --leading-normal: 1.6;
+
+  --tracking-tight: -0.02em;
+  --tracking-wide: 0.08em;
+
+  /* Spacing on a 4px grid. */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.5rem;
+  --space-12: 3rem;
+  --space-16: 4rem;
+  --space-20: 5rem;
+  --space-24: 6rem;
+
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 999px;
+
+  --container-max: 72rem;
+  --container-narrow: 48rem;
+  --container-padding: clamp(1rem, 0.6rem + 2vw, 2rem);
+
+  /* WCAG 2.5.5: every control is at least this tall and wide. */
+  --tap-target: 44px;
+
+  --duration-fast: 120ms;
+  --duration-base: 220ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface: #16181d;
-    --surface-raised: #1e2127;
-    --border: #2c3039;
-    --text: #f2f3f5;
-    --text-muted: #9aa1ae;
-    --accent: #5865f2;
-    --accent-text: #ffffff;
-    --danger: #f2b8b5;
-    --warning: #f4c77a;
-  }
-}
-
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  scroll-behavior: smooth;
+  /* Keeps an anchored section's heading clear of the sticky header. */
+  scroll-padding-top: 5rem;
 }
 
 body {
   margin: 0;
-  padding: 0;
-  background: var(--surface);
-  color: var(--text);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
-    "Noto Sans", "Noto Sans JP", "Noto Sans KR", sans-serif;
-  line-height: 1.55;
+  min-height: 100vh;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
-.page {
-  max-width: 46rem;
-  margin: 0 auto;
-  padding: 3rem 1.25rem 4rem;
-}
-
-.masthead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 1rem;
-  margin-bottom: 2rem;
-}
-
-.masthead h1 {
-  font-size: 1.6rem;
+h1,
+h2,
+h3,
+h4 {
   margin: 0;
-  letter-spacing: -0.01em;
-}
-
-.tagline {
-  color: var(--text-muted);
-  margin: 0.25rem 0 0;
-}
-
-.notice {
-  background: var(--surface-raised);
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  padding: 0.75rem 1rem;
-  color: var(--text-muted);
-  font-size: 0.9rem;
-  margin-bottom: 2rem;
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: var(--accent);
-  color: var(--accent-text);
-  border: none;
-  border-radius: 0.5rem;
-  padding: 0.65rem 1.1rem;
-  font: inherit;
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-tight);
   font-weight: 600;
-  cursor: pointer;
-  text-decoration: none;
+  /* German compounds and Turkish or Polish words can be longer than a narrow
+     column; hyphenate with the document language, then break if still needed. */
+  hyphens: auto;
+  overflow-wrap: break-word;
 }
 
-.button.secondary {
-  background: transparent;
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  font-weight: 500;
-  padding: 0.4rem 0.8rem;
-}
-
-.button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.guild-list {
-  list-style: none;
+p {
   margin: 0;
+  hyphens: auto;
+  overflow-wrap: break-word;
+}
+
+a {
+  color: inherit;
+}
+
+img {
+  max-width: 100%;
+  height: auto;
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+  border-radius: var(--radius-sm);
+}
+
+::selection {
+  background: rgb(245 197 66 / 0.3);
+  color: var(--color-text);
+}
+
+/* The one place long-running motion could come from; everything animated
+   uses the duration tokens, so this turns all of it off at once. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Visible only to assistive technology. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
   padding: 0;
-  display: grid;
-  gap: 0.5rem;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.guild {
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  border: 1px solid var(--border);
-  border-radius: 0.6rem;
-  padding: 0.75rem 1rem;
-  background: var(--surface-raised);
+/* The first focusable element: lets keyboard users jump past the header. */
+.skip-link {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 100;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  transform: translateY(-200%);
 }
 
-.guild-icon,
-.guild-initial {
-  width: 2.5rem;
-  height: 2.5rem;
-  border-radius: 50%;
-  flex: none;
+.skip-link:focus-visible {
+  transform: none;
 }
 
-.guild-initial {
-  display: grid;
-  place-items: center;
-  background: var(--border);
-  color: var(--text-muted);
-  font-weight: 700;
-}
-
-.guild-name {
-  font-weight: 600;
-  /* A server name is user-supplied; long ones must not stretch the layout. */
-  overflow-wrap: anywhere;
-}
-
-.empty {
-  border: 1px dashed var(--border);
-  border-radius: 0.6rem;
-  padding: 1.5rem;
-  text-align: center;
-  color: var(--text-muted);
-}
-
-.empty h3 {
-  margin: 0 0 0.5rem;
-  color: var(--text);
-}
-
-.error {
-  color: var(--danger);
-}
-
-.identity {
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  color: var(--text-muted);
-  font-size: 0.9rem;
-}
-
-/* Phase 4c: plans and billing actions on each server row. */
-.notice.success {
-  color: var(--text);
-  border-color: var(--accent);
-}
-
-.guild-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  gap: 0.15rem;
-}
-
-.plan-badge {
-  display: inline-block;
-  margin-left: 0.5rem;
-  padding: 0 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 600;
-  vertical-align: middle;
-}
-
-.plan-badge.pro {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-
-.plan-line {
-  color: var(--text-muted);
-  font-size: 0.85rem;
-}
-
-.plan-line.warning {
-  color: var(--warning);
-}
-
-.plan-line.error {
-  color: var(--danger);
-}
-
-.guild-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.button:disabled {
-  cursor: progress;
-  opacity: 0.6;
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
