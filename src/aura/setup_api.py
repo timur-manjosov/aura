@@ -459,6 +459,9 @@ async def authorize_actor(
     except Exception as exc:
         logger.warning("Setup request refused: the member lookup failed (%s)", type(exc).__name__)
         return SetupApiErrorCode.PERMISSION_CHECK_FAILED
+    if member.bot:
+        # A setup change is always a person's; no bot account acts for one.
+        return SetupApiErrorCode.ACTOR_NOT_PERMITTED
     permissions = member.guild_permissions
     if not (permissions.administrator or permissions.manage_guild):
         return SetupApiErrorCode.ACTOR_NOT_PERMITTED

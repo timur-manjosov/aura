@@ -60,6 +60,7 @@ ADMIN = 4242
 MANAGER = 4343
 MEMBER = 5353
 STRANGER = 6464
+BOT_ACCOUNT = 7575
 TEXT_IDS = (11, 12, 13, 14)
 NEWS_ID = 15
 VOICE_ID = 21
@@ -136,6 +137,7 @@ def _guild(
             ADMIN: discord.Permissions(administrator=True),
             MANAGER: discord.Permissions(manage_guild=True),
             MEMBER: discord.Permissions(send_messages=True),
+            BOT_ACCOUNT: discord.Permissions(administrator=True),
         }
     )
 
@@ -149,6 +151,7 @@ def _guild(
             return await found()
         member = MagicMock(spec=discord.Member)
         member.id = user_id
+        member.bot = user_id == BOT_ACCOUNT
         member.guild_permissions = found
         return member
 
@@ -383,6 +386,7 @@ class TestWhoMayAsk:
         [
             (MEMBER, 403, "actor_not_permitted"),
             (STRANGER, 403, "actor_not_member"),
+            (BOT_ACCOUNT, 403, "actor_not_permitted"),
         ],
     )
     async def test_only_admins_and_managers_are_answered(
