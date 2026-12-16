@@ -86,8 +86,8 @@ class SetupWriteLimiter:
 
     Notes
     -----
-    Synchronous, awaiting nothing, so under asyncio a check-and-take of both
-    buckets can never interleave with another request's.
+    Synchronous, awaiting nothing, so under asyncio a check-and-take can never
+    interleave with another request's.
     """
 
     def __init__(
@@ -117,33 +117,42 @@ class SetupWriteLimiter:
         """
         return len(self._users), len(self._guilds)
 
-    def acquire(self, *, user_id: str, guild_id: str) -> int | None:
-        """Take one token from both buckets, or neither.
+    def acquire_user(self, user_id: str) -> int | None:
+        """Take one token from the user's bucket.
 
         Parameters
         ----------
         user_id
             The signed-in user.
-        guild_id
-            The server the change is for.
 
         Returns
         -------
         int or None
-            None when the change may go ahead (both tokens taken); otherwise
-            the whole seconds until both buckets have a token again (at least
-            1), and nothing taken.
+            None when the user may go ahead (token taken); otherwise the whole
+            seconds until the bucket has a token again (at least 1), and
+            nothing taken.
         """
-        now = self._clock()
-        user = self._users.refilled(user_id, now)
-        guild = self._guilds.refilled(guild_id, now)
-        waits = [
-            buckets.retry_after(allowance)
-            for buckets, allowance in ((self._users, user), (self._guilds, guild))
-            if allowance.tokens < 1.0
-        ]
-        if waits:
-            return max(waits)
-        user.tokens -= 1.0
-        guild.tokens -= 1.0
+        return self._take(self._users, user_id)
+
+    def acquire_guild(self, guild_id: str) -> int | None:
+        """Take one token from the server's bucket.
+
+        Parameters
+        ----------
+        guild_id
+            The server the change is for. Call only once the caller is known
+            to manage it, so nobody else can spend its allowance.
+
+        Returns
+        -------
+        int or None
+            As `acquire_user`, for the server's bucket.
+        """
+        return self._take(self._guilds, guild_id)
+
+    def _take(self, buckets: _Buckets, key: str) -> int | None:
+        allowance = buckets.refilled(key, self._clock())
+        if allowance.tokens < 1.0:
+            return buckets.retry_after(allowance)
+        allowance.tokens -= 1.0
         return None

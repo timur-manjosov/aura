@@ -19,9 +19,10 @@ shared secret alone never decides for whom a write happens.
 
 A CHANGE is refused before anything is asked of Discord or the bot when it
 could have come from another site (aura_web.cross_site), when its body is not
-exactly the expected shape (aura_web.bot_setup.ApplyBody), and when the user or
-the server is over its own limit (aura_web.setup_limits) -- on top of the
-per-address limit every route has.
+exactly the expected shape (aura_web.bot_setup.ApplyBody), and when the user is
+over their own limit; and before the bot is asked when the server is over its
+limit, which only someone who manages the server can spend
+(aura_web.setup_limits) -- on top of the per-address limit every route has.
 
 The browser receives only what the page shows: names cleaned and bounded,
 codes from closed sets, never a token, a secret or a raw answer from Discord
@@ -88,6 +89,12 @@ def _bot_refusal(error: BotSetupError) -> Response:
     code, status = _BOT_ERRORS[error.code]
     logger.info("A setup request ended with the bot's answer: %s", error.code.value)
     return error_response(code, status_code=status)
+
+
+def _rate_limited(wait_seconds: int) -> Response:
+    response = error_response(ErrorCode.RATE_LIMITED, status_code=429)
+    response.headers["Retry-After"] = str(wait_seconds)
+    return response
 
 
 def canonical_guild_id(raw: str) -> str | None:
@@ -376,12 +383,10 @@ async def apply_setup(
         return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
     if resolved is None:
         return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
-    wait = context.setup_limiter.acquire(user_id=resolved[1].user.id, guild_id=canonical)
+    wait = context.setup_limiter.acquire_user(resolved[1].user.id)
     if wait is not None:
-        logger.info("Refused a setup change: over the user's or the server's limit")
-        response = error_response(ErrorCode.RATE_LIMITED, status_code=429)
-        response.headers["Retry-After"] = str(wait)
-        return response
+        logger.info("Refused a setup change: over the user's limit")
+        return _rate_limited(wait)
 
     caller = await _resolve_caller(
         request,
@@ -393,6 +398,10 @@ async def apply_setup(
     guild = await _managed_guild_with_aura(caller, canonical, context)
     if isinstance(guild, Response):
         return guild
+    wait = context.setup_limiter.acquire_guild(canonical)
+    if wait is not None:
+        logger.info("Refused a setup change: over the server's limit")
+        return _rate_limited(wait)
     try:
         view = await context.bot_setup.apply(
             guild_id=canonical, actor_user_id=caller.session.user.id, request=body

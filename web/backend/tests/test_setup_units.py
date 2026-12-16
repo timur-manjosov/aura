@@ -50,48 +50,50 @@ class TestSetupWriteLimiter:
         clock = FakeClock()
         limits = limiter(clock)
 
-        assert limits.acquire(user_id="u", guild_id="1") is None
-        assert limits.acquire(user_id="u", guild_id="2") is None
-        assert limits.acquire(user_id="u", guild_id="3") == 10
+        assert limits.acquire_user("u") is None
+        assert limits.acquire_user("u") is None
+        assert limits.acquire_user("u") == 10
 
     def test_a_server_is_limited_across_users(self) -> None:
         clock = FakeClock()
         limits = limiter(clock, user=10, guild_burst=2)
 
-        assert limits.acquire(user_id="a", guild_id="1") is None
-        assert limits.acquire(user_id="b", guild_id="1") is None
-        assert limits.acquire(user_id="c", guild_id="1") is not None
+        assert limits.acquire_guild("1") is None
+        assert limits.acquire_guild("1") is None
+        assert limits.acquire_guild("1") is not None
 
-    def test_a_refusal_costs_neither_bucket(self) -> None:
+    def test_the_two_buckets_are_independent(self) -> None:
         clock = FakeClock()
         limits = limiter(clock, user=10, guild_burst=1)
-        assert limits.acquire(user_id="a", guild_id="1") is None
+        assert limits.acquire_guild("1") is None
         for _ in range(20):
-            assert limits.acquire(user_id="a", guild_id="1") is not None
+            assert limits.acquire_guild("1") is not None
 
-        # The user's own bucket was not drained by the server's refusals.
-        assert limits.acquire(user_id="a", guild_id="2") is None
+        # A server's refusals never drain a user's bucket, or another server's.
+        assert limits.acquire_user("a") is None
+        assert limits.acquire_guild("2") is None
 
     def test_tokens_come_back_with_time(self) -> None:
         clock = FakeClock()
         limits = limiter(clock, user=1)
-        assert limits.acquire(user_id="u", guild_id="1") is None
+        assert limits.acquire_user("u") is None
         clock.advance(10)
 
-        assert limits.acquire(user_id="u", guild_id="1") is None
+        assert limits.acquire_user("u") is None
 
     def test_a_clock_stepping_backwards_refills_nothing(self) -> None:
         clock = FakeClock()
         limits = limiter(clock, user=1)
-        assert limits.acquire(user_id="u", guild_id="1") is None
+        assert limits.acquire_user("u") is None
         clock.advance(-1000)
 
-        assert limits.acquire(user_id="u", guild_id="1") is not None
+        assert limits.acquire_user("u") is not None
 
     def test_memory_is_bounded(self) -> None:
         limits = limiter(FakeClock(), keys=5)
         for n in range(1000):
-            limits.acquire(user_id=str(n), guild_id=str(n))
+            limits.acquire_user(str(n))
+            limits.acquire_guild(str(n))
 
         assert limits.tracked() == (5, 5)
 

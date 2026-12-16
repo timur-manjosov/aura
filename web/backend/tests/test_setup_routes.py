@@ -586,6 +586,26 @@ class TestSessionsAndLimits:
 
         assert (first.status_code, second.status_code) == (200, 429)
 
+    async def test_a_server_limit_is_only_spent_by_people_who_manage_it(
+        self,
+        web_settings: WebSettings,
+        discord_state: FakeDiscordState,
+        bot_billing_state: FakeBotBillingState,
+        bot_setup_state: FakeBotSetupState,
+    ) -> None:
+        settings = web_settings.model_copy(
+            update={"rate_limit_setup_guild_burst": 1, "rate_limit_setup_guild_per_minute": 0.5}
+        )
+        async with running(settings, discord_state, bot_billing_state, bot_setup_state) as client:
+            await complete_login(client, discord_state, MEMBER)
+            refused = [(await apply(client, body())).status_code for _ in range(3)]
+            client.cookies.clear()
+            await complete_login(client, discord_state, MODERATOR)
+            admin = await apply(client, body())
+
+        assert refused == [403, 403, 403]
+        assert admin.status_code == 200
+
 
 class TestNothingLeaks:
     async def test_no_secret_token_or_id_reaches_a_response_or_a_log(
