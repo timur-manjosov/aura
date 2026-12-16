@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import secrets
 import sqlite3
 from pathlib import Path
@@ -255,6 +256,14 @@ class TestBackupAndRotation:
             shelf.chmod(0o700)
         assert (report.integrity, report.cipher_integrity) == ("ok", "ok")
 
+    @pytest.mark.skipif(
+        hasattr(os, "geteuid") and os.geteuid() == 0,
+        # The test makes its directory read-only so that SQLite cannot create
+        # the WAL file. root ignores directory permissions, the file is
+        # created, and the open succeeds -- so as root the situation the test
+        # describes cannot be set up, not that the code behaves differently.
+        reason="root ignores directory permissions, so the location stays writable",
+    )
     def test_an_unreadable_location_is_not_reported_as_a_wrong_key(
         self, plain: Path, tmp_path: Path
     ) -> None:
