@@ -64,6 +64,29 @@ Open before a public launch:
   about self-hosting.
 - **Unused images:** `hero/hero-3d.webp`, `trust/self-hosting.webp`.
 
+Security ([SECURITY.md](SECURITY.md) has the model and its deliberate limits):
+
+- **TODO Timur: enable GitHub private vulnerability reporting** (repository
+  settings, "Code security"). SECURITY.md already sends reporters there.
+
+### Not yet security-tested
+
+The web stack was tested locally against stand-ins for Discord, Stripe and
+the bot. These areas were not:
+
+- the bot process itself (gateway events, model calls, extraction, deletion,
+  encryption at rest), apart from a review of its internal billing API;
+- the production deployment: Caddy, TLS, the VPS, Docker at runtime (the
+  Dockerfiles, compose files and Caddyfile were only read);
+- real Discord and Stripe behaviour, including Stripe's own retries and
+  event ordering in live mode;
+- floods from many addresses at once, load above 200 concurrent clients or
+  longer than two minutes, and memory over days;
+- browsers other than Chromium, and the error pages under a real rendering
+  failure;
+- the base images and system packages (only Python and npm dependencies were
+  audited).
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase

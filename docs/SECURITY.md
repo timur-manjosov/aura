@@ -1,0 +1,108 @@
+# Security
+
+How Aura is meant to resist misuse, where it deliberately stops, and how to
+report a problem. This is the overview; the reasoning behind each decision
+lives next to the code and in [CLAUDE.md](../CLAUDE.md).
+
+## Reporting a vulnerability
+
+Please report it **privately through GitHub Security Advisories**: on the
+repository page, open the "Security" tab and choose "Report a vulnerability".
+Do not open a public issue, pull request or discussion for it.
+
+Include what you found, how to reproduce it, and what an attacker gains. Test
+only against your own installation. Never test against the public site, other
+people's servers or real Discord or Stripe accounts.
+
+## What runs, and who can reach it
+
+| Part | Reachable from | Holds |
+|---|---|---|
+| The bot (`src/aura`) | Discord's gateway only; no public port | The knowledge-model database, the model and Discord keys |
+| The bot's internal billing API | Containers on the internal `aura-billing` Docker network (the web backend), and the host itself; no published port | Nothing beyond the bot's database; access needs the shared secret |
+| The web backend (`web/backend`) | The frontend container and the `aura-billing` network; no published port | Sessions in memory, the bot token, the Stripe key, the internal API secret |
+| The web frontend (`web/frontend`) | The host's reverse proxy (Caddy) | No secrets |
+
+## The model in brief
+
+**The bot is advisory.** It has no moderation authority: it never kicks,
+bans, deletes messages or manages roles, so a compromised answer cannot turn
+into a moderation action. Its logs hold no message content and no member IDs.
+Encryption is **optional and at rest only**: with `DATABASE_ENCRYPTION_KEY`
+set, the database and the deletion ledger are SQLCipher files. That protects
+the files and their copies. It does not protect against someone logged in on
+the server, where the key also lives.
+
+**The web interface has one origin.** The frontend proxies `/api/*` to the
+backend, so the browser sees one site:
+
+- The session cookie is `HttpOnly` and `SameSite=Lax`.
+- The browser never receives a Discord token.
+- There is no CORS configuration, so there is none to get wrong.
+
+**Every request is checked on its own.**
+
+- *Login state.* The OAuth `state` is single-use and bound to the browser by a
+  cookie.
+- *Guild access.* Which servers a user may act for is asked of Discord again,
+  not remembered from an earlier page.
+- *Cross-site requests.* A state-changing request must be JSON and must come
+  from this origin (`Origin` / `Sec-Fetch-Site`).
+- *Webhooks.* A Stripe event counts only with a valid signature inside the
+  tolerance window. Each event is applied once.
+
+**Everything is bounded.**
+
+- *Request bodies.* Each route has a size ceiling, enforced again by Caddy.
+- *Rate limits.* They apply per client, with the client address taken from
+  the trusted proxy only.
+- *In-memory stores.* Sessions, pending logins, caches and the rate limiter
+  each have a size ceiling and an expiry.
+- *Outbound calls.* They go to configured hosts only, with per-operation
+  timeouts, one deadline for the whole response, and a ceiling on its size.
+  An upstream that is down, slow or answers nonsense makes the request fail
+  closed with a JSON error.
+
+**The frontend trusts nothing it is sent.**
+
+- Every answer from the backend is checked against its expected shape before
+  use. A malformed answer is treated like an outage.
+- A billing redirect is followed only to Stripe's hosted pages.
+- Text is rendered as text, never as HTML.
+- A Content-Security-Policy limits scripts, connections and images to the
+  site itself, plus Discord's image CDN for server icons.
+- Rendering failures show a translated error page, never the error itself.
+
+## Deliberate limits
+
+These are known and accepted for the current deployment of one server. Each
+is documented with its reasoning in CLAUDE.md or `web/README.md`.
+
+- **The web container holds the bot token.** Discord has no narrower
+  credential for "which servers is the bot in". Whoever controls that
+  container can use the token against Discord directly.
+- **Whoever holds `INTERNAL_API_SECRET` decides plans.** The bot trusts the web
+  backend's billing snapshots and holds no Stripe credential to re-check them.
+- **Sessions live in memory.** A restart signs everyone out. At their size
+  ceiling the stores drop their oldest entries, so a flood can end a session
+  or a pending login; the user signs in again and nothing is bypassed.
+- **The Content-Security-Policy allows inline scripts.** This is a Next.js
+  requirement for its hydration bootstrap. The policy still pins every origin.
+- **Two admins paying for one server within minutes** can both be charged.
+  This is detected and shown, not prevented.
+- **Page and static-file requests are not rate-limited.** The API is.
+- **Caddy's admin API** on `localhost:2019` lets any local user on the host
+  reconfigure it.
+
+## How this is checked
+
+The backend's and the bot's test suites include the adversarial cases next to
+the ordinary ones, for example:
+
+- `web/backend/tests/test_adversarial_inputs.py`
+- `web/backend/tests/test_audit_4c_webhook_and_csrf.py`
+- `web/backend/tests/test_upstream_bounds.py`
+- `web/backend/tests/test_frontend_api_client.py`
+
+What has not been security-tested yet is listed in
+[STATUS.md](STATUS.md#not-yet-security-tested).
