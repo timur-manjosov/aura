@@ -87,6 +87,21 @@ the bot. These areas were not:
 - the base images and system packages (only Python and npm dependencies were
   audited).
 
+The setup assistant, the welcome message, `/aura-help` and the `/aura-ask`
+deadline were attacked locally against stand-ins for Discord, the database
+and the model (permissions on every click, other members and servers,
+replays, forged values, timeouts, concurrency, failures, logs, memory). Not
+tested for them:
+
+- real Discord behaviour: how clients render the screens, how Discord
+  handles a stale or forged component on an ephemeral message, the
+  persistent button after a real restart, and the global command sync;
+- real rate limits when many members click at once, and a server with the
+  full 500 channels on a real database file over time;
+- two admins configuring the same feature at the same moment: each write is
+  whole, and the later one wins, as with the existing commands;
+- the seven translations other than English and German, which are drafts.
+
 ## Setup assistant (2026-12-16)
 
 Aura can now be set up without knowing its commands:
