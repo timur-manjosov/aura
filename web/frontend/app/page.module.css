@@ -1,0 +1,51 @@
+/* The dashboard view of "/". The landing page styles itself. */
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-block: var(--space-12) var(--space-20);
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--color-line);
+}
+
+.header h1 {
+  font-size: var(--text-3xl);
+}
+
+.lead {
+  max-width: var(--container-narrow);
+  color: var(--color-text-muted);
+}
+
+.loading {
+  color: var(--color-text-muted);
+}
+
+.guilds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.guilds h2 {
+  font-size: var(--text-xl);
+}
+
+.guildList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  list-style: none;
+}
+
+/* A failed first load, shown above the landing page. */
+.banner {
+  padding-block: var(--space-4);
+}

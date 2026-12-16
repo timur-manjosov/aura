@@ -37,6 +37,18 @@ const backendOrigin = process.env.AURA_WEB_BACKEND_ORIGIN ?? "http://127.0.0.1:8
 const nextConfig = {
   output: "standalone",
   reactStrictMode: true,
+  // The framework's name and version are of use to nobody but someone
+  // matching it against known vulnerabilities. Caddy also strips the header
+  // in production; this covers every other way the server is reached.
+  poweredByHeader: false,
+  /**
+   * Images are served as the files in public/images, without Next's runtime
+   * optimiser. They are already compressed WebP at their display sizes, and
+   * the optimiser would add a server-side image pipeline (CPU, a cache on
+   * disk, an endpoint that takes a URL parameter) for no visible gain.
+   * next/image still reserves each image's box and lazy-loads it.
+   */
+  images: { unoptimized: true },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${backendOrigin}/api/:path*` }];
   },
@@ -63,6 +75,15 @@ const nextConfig = {
           { key: "X-Frame-Options", value: "DENY" },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "no-referrer" },
+          // The site uses none of these; denying them means injected content
+          // cannot ask for them either.
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+          },
+          // Stripe's pages are opened by navigating away, never in a popup,
+          // so nothing needs a handle on this window across origins.
+          { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
           {
             key: "Content-Security-Policy",
             value: [
@@ -78,6 +99,8 @@ const nextConfig = {
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "object-src 'none'",
+              "worker-src 'none'",
+              "manifest-src 'self'",
             ].join("; "),
           },
         ],

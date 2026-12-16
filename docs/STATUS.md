@@ -43,6 +43,50 @@ defaults, the web backend's OpenAPI schema, the internal API constants, every
 locale key set, the database schema and every prompt and classic message were
 compared with the baseline after every step and are unchanged.
 
+## Website (2026-12-16)
+
+The web frontend has a landing page and a design system
+([DESIGN.md](DESIGN.md)). `/` shows the landing page to visitors and the
+dashboard (servers, plans, billing actions) once signed in; the backend's
+redirect targets are unchanged. Every text is translated into the nine
+locales; the seven translations other than English and German are drafts
+that need a native speaker's review.
+
+Open before a public launch:
+
+- **TODO: bot-invite link.** The repository has no invite URL, so every call
+  to action on the landing page starts the dashboard's Discord login instead.
+- **TODO: legal texts.** Privacy policy, terms and imprint are not written;
+  the footer links none of them yet. They are required before launch.
+- **TODO: prices.** The pricing section describes Free and Pro by what they
+  include and says that prices are announced at launch.
+- **Licence.** Undecided; the site says "public repository" and nothing
+  about self-hosting.
+- **Unused images:** `hero/hero-3d.webp`, `trust/self-hosting.webp`.
+
+Security ([SECURITY.md](SECURITY.md) has the model and its deliberate limits):
+
+- **TODO Timur: enable GitHub private vulnerability reporting** (repository
+  settings, "Code security"). SECURITY.md already sends reporters there.
+
+### Not yet security-tested
+
+The web stack was tested locally against stand-ins for Discord, Stripe and
+the bot. These areas were not:
+
+- the bot process itself (gateway events, model calls, extraction, deletion,
+  encryption at rest), apart from a review of its internal billing API;
+- the production deployment: Caddy, TLS, the VPS, Docker at runtime (the
+  Dockerfiles, compose files and Caddyfile were only read);
+- real Discord and Stripe behaviour, including Stripe's own retries and
+  event ordering in live mode;
+- floods from many addresses at once, load above 200 concurrent clients or
+  longer than two minutes, and memory over days;
+- browsers other than Chromium, and the error pages under a real rendering
+  failure;
+- the base images and system packages (only Python and npm dependencies were
+  audited).
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase

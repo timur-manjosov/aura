@@ -36,6 +36,9 @@ export const catalogues: Catalogues = {
 
 export { DEFAULT_LOCALE, resolveLocale };
 
+/** A bound translation function: a key and its placeholders in, the reader's text out. */
+export type Translate = (key: string, params?: Record<string, string | number>) => string;
+
 /** Resolve `key` for `locale`, falling back to en-US and then to `[key]`. */
 export function t(
   key: string,

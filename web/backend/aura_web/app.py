@@ -40,6 +40,11 @@ from aura_web.rate_limit import RateLimiter, RateLimitMiddleware, rate_limiter_f
 from aura_web.routes import auth_router, billing_router, dashboard_router, stripe_webhook_router
 from aura_web.sessions import OAuthStateStore, SessionStore
 from aura_web.stripe_api import StripeClient
+from aura_web.upstream_http import (
+    MAX_UPSTREAM_RESPONSE_BYTES,
+    UPSTREAM_DEADLINE_TIMEOUT_MULTIPLE,
+    bound_responses,
+)
 from aura_web.user_guilds import UserGuildCache
 
 logger = logging.getLogger(__name__)
@@ -192,6 +197,14 @@ def create_app(
             # it pointed.
             follow_redirects=False,
         ) as http:
+            # Every outbound call shares this client. On top of the
+            # per-operation timeout, each answer, body included, must arrive
+            # within a deadline and under a size ceiling (aura_web.upstream_http).
+            bound_responses(
+                http,
+                max_response_bytes=MAX_UPSTREAM_RESPONSE_BYTES,
+                deadline_seconds=settings.http_timeout_seconds * UPSTREAM_DEADLINE_TIMEOUT_MULTIPLE,
+            )
             discord = (
                 discord_client_factory(http, settings)
                 if discord_client_factory is not None

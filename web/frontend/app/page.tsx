@@ -1,15 +1,22 @@
 "use client";
 
 /**
- * The whole shell: sign in, see who you are, see the servers you can manage --
- * and, since Phase 4c, each server's plan with the one billing action that
- * fits it.
+ * "/": the landing page for visitors, the dashboard for a signed-in admin.
  *
- * One client component on purpose. Everything on this page depends on a
- * session cookie the server component tree cannot read without forwarding
- * headers, so the page loads, asks the backend who it is talking to, and
- * renders one of three states. When 4d adds real content, that is the point to
- * split.
+ * Both live at one address because the backend returns every browser here
+ * -- after Discord login, after Stripe Checkout (`/?checkout=...`) and from
+ * the billing portal -- and that target is backend configuration this
+ * frontend does not change. The page asks the backend who it is talking to
+ * and picks the view: the landing page while that question is open and for
+ * a visitor without a session; the dashboard (servers, plans, the one
+ * billing action that fits each) once signed in. A Stripe return shows the
+ * dashboard's loading state instead of the landing page, since a session is
+ * all but certain there.
+ *
+ * One client component for the logic on purpose. Everything on the
+ * dashboard depends on a session cookie the server component tree cannot
+ * read without forwarding headers. The views themselves are presentational
+ * components under components/.
  *
  * Billing never decides anything here. Whether a server may subscribe, who may
  * open the billing portal and what a plan is worth are all answered by the
@@ -19,7 +26,7 @@
  * servers must not depend on billing being reachable.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   fetchBillingGuilds,
@@ -34,7 +41,20 @@ import {
   type GuildPlan,
   type ManageableGuild,
 } from "@/lib/api";
-import { DEFAULT_LOCALE, resolveLocale, t } from "@/lib/locales";
+import { AccountMenu } from "@/components/dashboard/AccountMenu";
+import { GuildCard } from "@/components/dashboard/GuildCard";
+import type { GuildLine } from "@/components/dashboard/GuildCard";
+import { useTranslation } from "@/components/i18n/LocaleProvider";
+import { LandingPage } from "@/components/landing/LandingPage";
+import { PageShell } from "@/components/site/PageShell";
+import { Button } from "@/components/ui/Button";
+import { Container } from "@/components/ui/Container";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Notice } from "@/components/ui/Notice";
+
+import styles from "./page.module.css";
+import { DEFAULT_LOCALE } from "@/lib/locales";
+import type { Translate } from "@/lib/locales";
 
 type LoadState =
   | { status: "loading" }
@@ -47,8 +67,6 @@ type LoadState =
       plans: Record<string, GuildPlan> | null;
     }
   | { status: "error"; code: string };
-
-type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 /** Backend error codes a billing action can return, mapped to their catalogue keys. */
 const BILLING_ERROR_KEYS: Record<string, string> = {
@@ -78,9 +96,6 @@ const MILLISECONDS_PER_SECOND = 1000;
 
 /** How a plan's dates are shown, in every locale. */
 const PLAN_DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
-
-/** Width and height, in CSS pixels, of a server's icon in the list. */
-const GUILD_ICON_SIZE_PX = 40;
 
 /** Format a Unix timestamp in the reader's locale, or in the default one if theirs is unusable. */
 function formatDate(seconds: number, locale: string): string {
@@ -125,21 +140,50 @@ function planDescription(plan: GuildPlan, translate: Translate, locale: string):
   }
 }
 
+/** Ask the backend who is signed in, which servers they manage and each server's plan. */
+async function fetchPageState(): Promise<LoadState> {
+  const me = await fetchCurrentUser();
+  if (me.kind === "error") {
+    return stateAfterFailedLoad(me.code);
+  }
+
+  const guilds = await fetchManageableGuilds();
+  if (guilds.kind === "error") {
+    return stateAfterFailedLoad(guilds.code);
+  }
+
+  let plans: Record<string, GuildPlan> | null = null;
+  if (guilds.value.length > 0) {
+    const billing = await fetchBillingGuilds();
+    if (billing.kind === "ok") {
+      plans = Object.fromEntries(billing.value.map((entry) => [entry.id, entry.plan]));
+    }
+  } else {
+    plans = {};
+  }
+  return { status: "signed-in", user: me.value, guilds: guilds.value, plans };
+}
+
 export default function HomePage() {
+  const { locale, translate } = useTranslation();
   const [state, setState] = useState<LoadState>({ status: "loading" });
-  const [locale, setLocale] = useState<string>(DEFAULT_LOCALE);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyGuild, setBusyGuild] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ guildId: string; key: string } | null>(null);
+  // Whether this visit has seen a session, or is a Stripe return that all
+  // but certainly has one. Until then a visitor sees the landing page while
+  // the session is checked, and a failed check shows its error and retry on
+  // top of the landing page rather than in place of it.
+  const [expectSession, setExpectSession] = useState(false);
 
-  // Read the browser's language and the checkout return parameter after
-  // mount, never during render: the server has neither, and reading them
-  // during render would make the first client paint disagree with the HTML.
+  // Read the checkout return parameter after mount, never during render: the
+  // server does not have it, and reading it during render would make the
+  // first client paint disagree with the HTML.
   useEffect(() => {
-    setLocale(resolveLocale(typeof navigator === "undefined" ? null : navigator.language));
     const outcome = new URLSearchParams(window.location.search).get("checkout");
     if (outcome !== null && outcome in CHECKOUT_NOTICES) {
       setNotice(CHECKOUT_NOTICES[outcome]);
+      setExpectSession(true);
     }
     if (outcome !== null) {
       // Drop the parameter so a reload does not show the notice again.
@@ -147,35 +191,22 @@ export default function HomePage() {
     }
   }, []);
 
-  const translate = useMemo<Translate>(
-    () => (key, params) => t(key, locale, params),
-    [locale],
-  );
-
   const load = useCallback(async () => {
     setState({ status: "loading" });
-    const me = await fetchCurrentUser();
-    if (me.kind === "error") {
-      setState(stateAfterFailedLoad(me.code));
-      return;
+    let next: LoadState;
+    try {
+      next = await fetchPageState();
+    } catch {
+      // lib/api returns every failure as a value, so reaching this is a bug
+      // in the page itself; it must still end in the error view with its
+      // retry, never in a loading state that never ends or an unhandled
+      // rejection.
+      next = { status: "error", code: "error_generic" };
     }
-
-    const guilds = await fetchManageableGuilds();
-    if (guilds.kind === "error") {
-      setState(stateAfterFailedLoad(guilds.code));
-      return;
+    if (next.status === "signed-in") {
+      setExpectSession(true);
     }
-
-    let plans: Record<string, GuildPlan> | null = null;
-    if (guilds.value.length > 0) {
-      const billing = await fetchBillingGuilds();
-      if (billing.kind === "ok") {
-        plans = Object.fromEntries(billing.value.map((entry) => [entry.id, entry.plan]));
-      }
-    } else {
-      plans = {};
-    }
-    setState({ status: "signed-in", user: me.value, guilds: guilds.value, plans });
+    setState(next);
   }, []);
 
   useEffect(() => {
@@ -208,141 +239,138 @@ export default function HomePage() {
     state.plans !== null &&
     Object.values(state.plans).some((plan) => plan.tier === "free");
 
+  const loadError =
+    state.status === "error" ? (
+      <Notice tone="danger" live>
+        <span>{translate(LOAD_ERROR_KEYS[state.code] ?? "error_generic")}</span>
+        <Button size="small" onClick={() => void load()}>
+          {translate("retry_button")}
+        </Button>
+      </Notice>
+    ) : null;
+
+  if (state.status === "anonymous" || !expectSession) {
+    return (
+      <PageShell>
+        {loadError && <Container className={styles.banner}>{loadError}</Container>}
+        <LandingPage />
+      </PageShell>
+    );
+  }
+
+  const headerAction =
+    state.status === "signed-in" ? (
+      <AccountMenu
+        name={state.user.global_name ?? state.user.username}
+        onSignOut={() => void signOut()}
+      />
+    ) : undefined;
+
   return (
-    <main className="page">
-      <header className="masthead">
-        <div>
-          <h1>{translate("app_name")}</h1>
-          <p className="tagline">{translate("app_tagline")}</p>
-        </div>
-        {state.status === "signed-in" && (
-          <div className="identity">
-            <span>
-              {translate("signed_in_as", {
-                name: state.user.global_name ?? state.user.username,
-              })}
-            </span>
-            <button type="button" className="button secondary" onClick={() => void signOut()}>
-              {translate("logout_button")}
-            </button>
-          </div>
+    <PageShell headerAction={headerAction}>
+      <Container className={styles.dashboard}>
+        <header className={styles.header}>
+          <h1>{translate("dashboard_heading")}</h1>
+          <p className={styles.lead}>{translate("phase_notice")}</p>
+        </header>
+
+        {notice !== null && (
+          <Notice tone={notice === "checkout_success_notice" ? "success" : "info"} live>
+            {translate(notice)}
+          </Notice>
         )}
-      </header>
 
-      <p className="notice">{translate("phase_notice")}</p>
-      {notice !== null && <p className="notice success">{translate(notice)}</p>}
-
-      {state.status === "loading" && <p>{translate("loading")}</p>}
-
-      {state.status === "anonymous" && (
-        // A plain link, not a fetch: the login route answers with a redirect to
-        // Discord, which has to be a top-level navigation for the consent
-        // screen to appear and for the state cookie to be set on this origin.
-        <a className="button" href="/api/auth/login">
-          {translate("login_button")}
-        </a>
-      )}
-
-      {state.status === "error" && (
-        <div>
-          <p className="error">
-            {translate(LOAD_ERROR_KEYS[state.code] ?? "error_generic")}
+        {state.status === "loading" && (
+          <p className={styles.loading} role="status">
+            {translate("loading")}
           </p>
-          <button type="button" className="button" onClick={() => void load()}>
-            {translate("retry_button")}
-          </button>
-        </div>
-      )}
+        )}
 
-      {state.status === "signed-in" && (
-        <section>
-          <h2>{translate("guilds_heading")}</h2>
-          {state.plans === null && <p className="error">{translate("billing_unavailable")}</p>}
-          {anyFreeGuild && <p className="tagline">{translate("pro_features_note")}</p>}
-          {state.guilds.length === 0 ? (
-            <div className="empty">
-              <h3>{translate("guilds_empty_title")}</h3>
-              <p>{translate("guilds_empty_body")}</p>
-            </div>
-          ) : (
-            <ul className="guild-list">
-              {state.guilds.map((guild) => {
-                const iconUrl = guildIconUrl(guild);
-                const plan = state.plans?.[guild.id] ?? null;
-                const description = plan ? planDescription(plan, translate, locale) : null;
-                const busy = busyGuild === guild.id;
-                return (
-                  <li key={guild.id} className="guild">
-                    {iconUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element -- a
-                      // 40px avatar needs no optimisation pipeline, and next/image
-                      // would add a server-side fetch of a third-party URL.
-                      <img
-                        className="guild-icon"
-                        src={iconUrl}
-                        alt={translate("guild_icon_alt", { name: guild.name })}
-                        width={GUILD_ICON_SIZE_PX}
-                        height={GUILD_ICON_SIZE_PX}
-                      />
-                    ) : (
-                      <span className="guild-initial" aria-hidden="true">
-                        {guildInitial(guild.name)}
-                      </span>
-                    )}
-                    <div className="guild-body">
-                      <span className="guild-name">
-                        {guild.name}
-                        {plan && (
-                          <span className={`plan-badge ${plan.tier}`}>
-                            {translate(plan.tier === "pro" ? "plan_badge_pro" : "plan_badge_free")}
-                          </span>
-                        )}
-                      </span>
-                      {description && (
-                        <span className={`plan-line ${plan?.standing === "payment_grace" ? "warning" : ""}`}>
-                          {description}
-                        </span>
-                      )}
-                      {plan && plan.active_subscription_count > 1 && (
-                        <span className="plan-line warning">
-                          {translate("plan_multiple_subscriptions", { count: plan.active_subscription_count })}
-                        </span>
-                      )}
-                      {actionError?.guildId === guild.id && (
-                        <span className="plan-line error">{translate(actionError.key)}</span>
-                      )}
-                    </div>
-                    {plan && (
-                      <div className="guild-actions">
-                        {plan.can_subscribe && (
-                          <button
-                            type="button"
-                            className="button"
-                            disabled={busyGuild !== null}
-                            onClick={() => void redirectForBilling(guild.id, startCheckout)}
-                          >
-                            {translate(busy ? "redirecting" : "subscribe_button")}
-                          </button>
-                        )}
-                        {plan.is_billing_owner && (
-                          <button
-                            type="button"
-                            className="button secondary"
-                            disabled={busyGuild !== null}
-                            onClick={() => void redirectForBilling(guild.id, openBillingPortal)}
-                          >
-                            {translate(busy ? "redirecting" : "manage_billing_button")}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
-      )}
-    </main>
+        {loadError}
+
+
+        {state.status === "signed-in" && (
+          <section className={styles.guilds} aria-labelledby="guilds-heading">
+            <h2 id="guilds-heading">{translate("guilds_heading")}</h2>
+            {state.plans === null && <Notice tone="warning">{translate("billing_unavailable")}</Notice>}
+            {anyFreeGuild && <p className={styles.lead}>{translate("pro_features_note")}</p>}
+            {state.guilds.length === 0 ? (
+              <EmptyState
+                title={translate("guilds_empty_title")}
+                body={translate("guilds_empty_body")}
+                imageAlt={translate("image_alt_empty")}
+              />
+            ) : (
+              <ul className={styles.guildList}>
+                {state.guilds.map((guild) => {
+                  const plan = state.plans?.[guild.id] ?? null;
+                  const description = plan ? planDescription(plan, translate, locale) : null;
+                  const busy = busyGuild === guild.id;
+                  const lines: GuildLine[] = [];
+                  if (description) {
+                    lines.push({
+                      text: description,
+                      tone: plan?.standing === "payment_grace" ? "warning" : "plain",
+                    });
+                  }
+                  if (plan && plan.active_subscription_count > 1) {
+                    lines.push({
+                      text: translate("plan_multiple_subscriptions", { count: plan.active_subscription_count }),
+                      tone: "warning",
+                    });
+                  }
+                  if (actionError?.guildId === guild.id) {
+                    lines.push({ text: translate(actionError.key), tone: "danger" });
+                  }
+                  return (
+                    <GuildCard
+                      key={guild.id}
+                      name={guild.name}
+                      iconUrl={guildIconUrl(guild)}
+                      iconAlt={translate("guild_icon_alt", { name: guild.name })}
+                      initial={guildInitial(guild.name)}
+                      badge={
+                        plan
+                          ? {
+                              label: translate(plan.tier === "pro" ? "plan_badge_pro" : "plan_badge_free"),
+                              tone: plan.tier === "pro" ? "gold" : "neutral",
+                            }
+                          : null
+                      }
+                      lines={lines}
+                      actions={
+                        plan && (plan.can_subscribe || plan.is_billing_owner) ? (
+                          <>
+                            {plan.can_subscribe && (
+                              <Button
+                                size="small"
+                                disabled={busyGuild !== null}
+                                onClick={() => void redirectForBilling(guild.id, startCheckout)}
+                              >
+                                {translate(busy ? "redirecting" : "subscribe_button")}
+                              </Button>
+                            )}
+                            {plan.is_billing_owner && (
+                              <Button
+                                variant="secondary"
+                                size="small"
+                                disabled={busyGuild !== null}
+                                onClick={() => void redirectForBilling(guild.id, openBillingPortal)}
+                              >
+                                {translate(busy ? "redirecting" : "manage_billing_button")}
+                              </Button>
+                            )}
+                          </>
+                        ) : undefined
+                      }
+                    />
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        )}
+      </Container>
+    </PageShell>
   );
 }

@@ -13,6 +13,13 @@
  * process boundary.
  */
 
+import {
+  parseBillingGuilds,
+  parseCurrentUser,
+  parseManageableGuilds,
+  parseRedirectTarget,
+} from "./apiShapes";
+
 export type ApiError = { kind: "error"; code: string };
 export type ApiOk<T> = { kind: "ok"; value: T };
 export type ApiResult<T> = ApiOk<T> | ApiError;
@@ -52,32 +59,85 @@ export type GuildPlan = {
 
 export type BillingGuild = { id: string; plan: GuildPlan };
 
-type RedirectTarget = { url: string };
+export type RedirectTarget = { url: string };
 
 /**
- * Hosts a billing redirect may send the browser to. The backend already
- * validates every URL Stripe returns against the same list; checking again
- * here means a compromised or misconfigured backend still cannot turn
- * "Upgrade" into a redirect somewhere else.
+ * How long one attempt may take before it is abandoned. The backend's own
+ * upstream calls are bounded well inside this, so a request still open after
+ * it is one the browser would otherwise wait on indefinitely (a stalled
+ * proxy, a dropped connection the OS has not noticed).
  */
-const BILLING_REDIRECT_HOSTS = new Set(["checkout.stripe.com", "billing.stripe.com"]);
+const REQUEST_TIMEOUT_MS = 20_000;
 
-async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T>> {
-  let response: Response;
+/** One more attempt for a read that failed in transit, after this pause. */
+const READ_RETRY_DELAY_MS = 800;
+
+/**
+ * Statuses a proxy answers while the backend restarts or is briefly
+ * overloaded. A read that gets one is tried once more; any other status is
+ * the backend's real answer.
+ */
+const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/** The error code for a request that never got an answer. */
+const NETWORK_UNREACHABLE = "network_unreachable";
+
+/** The error code for an answer that arrived but is not what the backend sends. */
+const MALFORMED_RESPONSE = "error_generic";
+
+type Attempt = { kind: "response"; response: Response } | { kind: "unreachable" };
+
+async function attempt(path: string, init: RequestInit | undefined): Promise<Attempt> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    response = await fetch(path, {
+    const response = await fetch(path, {
       ...init,
       credentials: "same-origin",
       headers: { Accept: "application/json", ...(init?.headers ?? {}) },
+      signal: controller.signal,
     });
+    return { kind: "response", response };
   } catch {
-    // A rejected fetch is the network, not the backend: there is no code to
-    // read off a response that never arrived.
-    return { kind: "error", code: "network_unreachable" };
+    // A rejected or aborted fetch is the network, not the backend: there is
+    // no code to read off a response that never arrived.
+    return { kind: "unreachable" };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+function pause(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+/**
+ * Send one request and read its JSON body, or the backend's error code.
+ *
+ * Reads (no method given, so GET) are tried at most twice: once more after a
+ * transport failure or a transient proxy status. Writes are sent exactly
+ * once -- a checkout or a logout that may already have reached the backend is
+ * not this module's to repeat.
+ */
+async function request(
+  path: string,
+  init?: RequestInit,
+): Promise<ApiResult<unknown>> {
+  const isRead = init?.method === undefined;
+  let outcome = await attempt(path, init);
+  const transient =
+    outcome.kind === "unreachable" || TRANSIENT_STATUSES.has(outcome.response.status);
+  if (isRead && transient) {
+    await pause(READ_RETRY_DELAY_MS);
+    outcome = await attempt(path, init);
+  }
+  if (outcome.kind === "unreachable") {
+    return { kind: "error", code: NETWORK_UNREACHABLE };
+  }
+  const { response } = outcome;
 
   if (response.status === 204) {
-    return { kind: "ok", value: undefined as T };
+    return { kind: "ok", value: undefined };
   }
 
   let body: unknown = null;
@@ -94,41 +154,46 @@ async function request<T>(path: string, init?: RequestInit): Promise<ApiResult<T
         : "error_generic";
     return { kind: "error", code };
   }
-  return { kind: "ok", value: body as T };
+  return { kind: "ok", value: body };
+}
+
+/** Send a request and accept its answer only if `parse` recognises it. */
+async function requestParsed<T>(
+  path: string,
+  parse: (value: unknown) => T | null,
+  init?: RequestInit,
+): Promise<ApiResult<T>> {
+  const result = await request(path, init);
+  if (result.kind === "error") {
+    return result;
+  }
+  const value = parse(result.value);
+  return value === null ? { kind: "error", code: MALFORMED_RESPONSE } : { kind: "ok", value };
 }
 
 export function fetchCurrentUser(): Promise<ApiResult<CurrentUser>> {
-  return request<CurrentUser>("/api/me");
+  return requestParsed("/api/me", parseCurrentUser);
 }
 
 export function fetchManageableGuilds(): Promise<ApiResult<ManageableGuild[]>> {
-  return request<ManageableGuild[]>("/api/guilds");
+  return requestParsed("/api/guilds", parseManageableGuilds);
 }
 
 export function fetchBillingGuilds(): Promise<ApiResult<BillingGuild[]>> {
-  return request<BillingGuild[]>("/api/billing/guilds");
+  return requestParsed("/api/billing/guilds", parseBillingGuilds);
 }
 
-async function postForRedirect(path: string, guildId: string): Promise<ApiResult<RedirectTarget>> {
+function postForRedirect(path: string, guildId: string): Promise<ApiResult<RedirectTarget>> {
   // application/json on purpose: the backend refuses anything a cross-site
-  // form could send, and this is the content type a form cannot.
-  const result = await request<RedirectTarget>(path, {
+  // form could send, and this is the content type a form cannot. The answer
+  // must be a Stripe-hosted page (lib/apiShapes.isBillingRedirectUrl), so a
+  // compromised or misconfigured backend still cannot turn "Upgrade" into a
+  // redirect somewhere else.
+  return requestParsed(path, parseRedirectTarget, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ guild_id: guildId }),
   });
-  if (result.kind === "error") {
-    return result;
-  }
-  try {
-    const target = new URL(result.value.url);
-    if (target.protocol !== "https:" || !BILLING_REDIRECT_HOSTS.has(target.hostname)) {
-      return { kind: "error", code: "error_generic" };
-    }
-  } catch {
-    return { kind: "error", code: "error_generic" };
-  }
-  return result;
 }
 
 /** Ask the backend for a Stripe-hosted checkout for one guild; the guild is re-checked server-side. */
@@ -141,10 +206,11 @@ export function openBillingPortal(guildId: string): Promise<ApiResult<RedirectTa
   return postForRedirect("/api/billing/portal", guildId);
 }
 
-export function logout(): Promise<ApiResult<void>> {
+export async function logout(): Promise<ApiResult<void>> {
   // POST, not GET: a logout reachable by navigation is a logout any page can
   // trigger with an <img> tag.
-  return request<void>("/api/auth/logout", { method: "POST" });
+  const result = await request("/api/auth/logout", { method: "POST" });
+  return result.kind === "error" ? result : { kind: "ok", value: undefined };
 }
 
 /** Build the CDN URL for a guild icon whose hash the backend already validated. */

@@ -1,0 +1,30 @@
+.account {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+/* A long Discord display name must not push the button off a phone screen. */
+.name {
+  max-width: 14rem;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* On a phone the name gives way to the button: it shrinks to whatever
+   space is left rather than pushing the header wider than the screen. */
+@media (max-width: 30rem) {
+  .name {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .account > :last-child {
+    flex: none;
+  }
+}
