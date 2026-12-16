@@ -103,11 +103,9 @@ from aura.links_service import expand_with_linked_facts
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.rendering import source_link
 from aura.synthesis import SynthesisResult, synthesize_answer
+from aura.theme import EMBED_DESCRIPTION_LIMIT
 
 logger = logging.getLogger(__name__)
-
-# Discord's own embed-description hard cap, same limit /aura-ask truncates to.
-_ANSWER_DISPLAY_LIMIT = 4096
 
 # The client timeout both answer calls pass when PROACTIVE_REQUEST_TIMEOUT_SECONDS
 # is unset (aura.synthesis and aura.answer_contract, both 30; a test keeps the
@@ -265,8 +263,8 @@ def _build_proactive_embed(
     asked Aura this -- it spoke up on its own.
     """
     answer = result.answer
-    if len(answer) > _ANSWER_DISPLAY_LIMIT:
-        answer = answer[: _ANSWER_DISPLAY_LIMIT - 1] + "…"
+    if len(answer) > EMBED_DESCRIPTION_LIMIT:
+        answer = answer[: EMBED_DESCRIPTION_LIMIT - 1] + "…"
 
     embed = discord.Embed(description=answer, color=_PROACTIVE_EMBED_COLOR)
     embed.set_author(name=t("proactive_reply_label", locale))

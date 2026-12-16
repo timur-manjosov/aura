@@ -72,7 +72,7 @@ from aura.links_service import expand_with_linked_facts
 from aura.rendering import discord_timestamp, inline_fact_text, source_link
 from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 from aura.synthesis import synthesize_answer
-from aura.theme import MessageKind
+from aura.theme import EMBED_DESCRIPTION_LIMIT, MessageKind
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -86,8 +86,6 @@ logger = logging.getLogger(__name__)
 # this is the inner one).
 _COOLDOWN_USES = 1
 _COOLDOWN_SECONDS = 30.0
-
-_ANSWER_DISPLAY_LIMIT = 4096  # Discord's own embed description hard cap
 
 # A question is cut to this many characters before it is embedded and sent to
 # the model. Discord lets a slash-command option carry 6,000, which made the
@@ -301,7 +299,7 @@ def _fact_list_embed(note: str, facts: list[Fact]) -> discord.Embed:
         for fact in facts
     ]
     return discord.Embed(
-        description=_truncate(note + "\n\n" + "\n".join(lines), _ANSWER_DISPLAY_LIMIT)
+        description=_truncate(note + "\n\n" + "\n".join(lines), EMBED_DESCRIPTION_LIMIT)
     )
 
 
@@ -797,7 +795,7 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         await interaction.followup.send(t("ask_grounding_unverified", locale))
         return
 
-    embed = discord.Embed(description=_truncate(result.answer, _ANSWER_DISPLAY_LIMIT))
+    embed = discord.Embed(description=_truncate(result.answer, EMBED_DESCRIPTION_LIMIT))
     if cited_facts:
         links = "\n".join(source_link(fact) for fact in cited_facts)
         embed.add_field(name=t("ask_sources_label", locale), value=links, inline=False)
