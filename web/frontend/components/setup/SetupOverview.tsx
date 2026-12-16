@@ -1,0 +1,210 @@
+"use client";
+
+/**
+ * The setup overview: every server the user may manage, whether Aura is in
+ * it, its plan and how many of the four features are on.
+ *
+ * The status of each server comes from the same read the setup page makes,
+ * one server after another with at most two at a time and for at most
+ * `STATUS_LOOKUP_LIMIT` servers, so a long server list costs a bounded number
+ * of requests. A server beyond the limit, or whose read fails, simply shows
+ * no status; the list itself never depends on it. When the bot reports that
+ * web setup is switched off, the lookups stop and the page says so once.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+
+import { GuildCard } from "@/components/dashboard/GuildCard";
+import type { GuildLine } from "@/components/dashboard/GuildCard";
+import { useTranslation } from "@/components/i18n/LocaleProvider";
+import { Button, LinkButton } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Notice } from "@/components/ui/Notice";
+import {
+  fetchCurrentUser,
+  fetchSetupGuilds,
+  fetchSetupView,
+  guildIconUrl,
+  guildInitial,
+  type CurrentUser,
+  type SetupGuild,
+} from "@/lib/api";
+import { featuresOn } from "@/lib/setupChanges";
+import { setupErrorKey } from "@/lib/setupErrors";
+import { inviteUrl } from "@/lib/site";
+
+import { SetupShell, SignedOutNotice } from "./SetupShell";
+import styles from "./setup.module.css";
+
+/** The most servers whose status the overview reads. */
+const STATUS_LOOKUP_LIMIT = 12;
+
+/** How many status reads run at once. */
+const STATUS_LOOKUP_CONCURRENCY = 2;
+
+type GuildStatus = { featuresOn: number; tier: "free" | "pro" } | "unknown";
+
+type OverviewState =
+  | { status: "loading" }
+  | { status: "signed-out" }
+  | { status: "error"; code: string }
+  | { status: "ready"; user: CurrentUser; guilds: SetupGuild[] };
+
+async function loadOverview(): Promise<OverviewState> {
+  const me = await fetchCurrentUser();
+  if (me.kind === "error") {
+    return me.code === "not_authenticated" ? { status: "signed-out" } : { status: "error", code: me.code };
+  }
+  const guilds = await fetchSetupGuilds();
+  if (guilds.kind === "error") {
+    return guilds.code === "not_authenticated"
+      ? { status: "signed-out" }
+      : { status: "error", code: guilds.code };
+  }
+  return { status: "ready", user: me.value, guilds: guilds.value };
+}
+
+export function SetupOverview() {
+  const { translate } = useTranslation();
+  const [state, setState] = useState<OverviewState>({ status: "loading" });
+  const [statuses, setStatuses] = useState<Record<string, GuildStatus>>({});
+  const [setupDisabled, setSetupDisabled] = useState(false);
+
+  const load = useCallback(async () => {
+    setState({ status: "loading" });
+    setStatuses({});
+    setSetupDisabled(false);
+    let next: OverviewState;
+    try {
+      next = await loadOverview();
+    } catch {
+      next = { status: "error", code: "error_generic" };
+    }
+    setState(next);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  // Read each present server's setup, a bounded number and a few at a time.
+  useEffect(() => {
+    if (state.status !== "ready") {
+      return;
+    }
+    let cancelled = false;
+    const queue = state.guilds.filter((guild) => guild.aura_present).slice(0, STATUS_LOOKUP_LIMIT);
+    const worker = async () => {
+      for (let guild = queue.shift(); guild !== undefined && !cancelled; guild = queue.shift()) {
+        const answer = await fetchSetupView(guild.id);
+        if (cancelled) {
+          return;
+        }
+        if (answer.kind === "error" && answer.code === "setup_disabled") {
+          cancelled = true;
+          setSetupDisabled(true);
+          return;
+        }
+        const status: GuildStatus =
+          answer.kind === "ok"
+            ? { featuresOn: featuresOn(answer.value.state), tier: answer.value.plan.tier }
+            : "unknown";
+        const id = guild.id;
+        setStatuses((previous) => ({ ...previous, [id]: status }));
+      }
+    };
+    void Promise.all(Array.from({ length: STATUS_LOOKUP_CONCURRENCY }, worker));
+    return () => {
+      cancelled = true;
+    };
+  }, [state]);
+
+  const invite = inviteUrl();
+  const user = state.status === "ready" ? state.user : null;
+
+  return (
+    <SetupShell user={user} onSignedOut={() => setState({ status: "signed-out" })}>
+      <header className={styles.header}>
+        <h1>{translate("setup_overview_heading")}</h1>
+        <p className={styles.muted}>{translate("setup_overview_lead")}</p>
+      </header>
+
+      {state.status === "loading" && <p role="status">{translate("loading")}</p>}
+      {state.status === "signed-out" && <SignedOutNotice />}
+      {state.status === "error" && (
+        <Notice tone="danger" live>
+          <span>{translate(setupErrorKey(state.code))}</span>
+          <Button size="small" onClick={() => void load()}>
+            {translate("retry_button")}
+          </Button>
+        </Notice>
+      )}
+      {setupDisabled && <Notice tone="info">{translate("setup_error_disabled")}</Notice>}
+
+      {state.status === "ready" &&
+        (state.guilds.length === 0 ? (
+          <EmptyState
+            title={translate("setup_overview_empty_title")}
+            body={translate("setup_overview_empty_body")}
+            imageAlt={translate("image_alt_empty")}
+            headingLevel="h2"
+          />
+        ) : (
+          <section aria-labelledby="setup-guilds-heading">
+          <h2 id="setup-guilds-heading" className="visually-hidden">
+            {translate("guilds_heading")}
+          </h2>
+          <ul className={styles.guildList}>
+            {state.guilds.map((guild) => {
+              const status = statuses[guild.id];
+              const lines: GuildLine[] = [];
+              if (!guild.aura_present) {
+                lines.push({ text: translate("setup_aura_absent"), tone: "plain" });
+                if (invite === null) {
+                  lines.push({ text: translate("setup_aura_absent_hint"), tone: "plain" });
+                }
+              } else if (status === "unknown") {
+                lines.push({ text: translate("setup_features_unknown"), tone: "plain" });
+              } else if (status !== undefined) {
+                lines.push({
+                  text: translate("setup_features_count", { count: status.featuresOn }),
+                  tone: "plain",
+                });
+              }
+              const tier = status !== undefined && status !== "unknown" ? status.tier : null;
+              return (
+                <GuildCard
+                  key={guild.id}
+                  name={guild.name}
+                  iconUrl={guildIconUrl(guild)}
+                  iconAlt={translate("guild_icon_alt", { name: guild.name })}
+                  initial={guildInitial(guild.name)}
+                  badge={
+                    tier === null
+                      ? null
+                      : {
+                          label: translate(tier === "pro" ? "plan_badge_pro" : "plan_badge_free"),
+                          tone: tier === "pro" ? "gold" : "neutral",
+                        }
+                  }
+                  lines={lines}
+                  actions={
+                    guild.aura_present ? (
+                      <LinkButton size="small" href={`/setup?guild=${guild.id}`}>
+                        {translate("setup_open_button")}
+                      </LinkButton>
+                    ) : invite !== null ? (
+                      <LinkButton size="small" variant="secondary" href={invite} external>
+                        {translate("setup_invite_button")}
+                      </LinkButton>
+                    ) : undefined
+                  }
+                />
+              );
+            })}
+          </ul>
+          </section>
+        ))}
+    </SetupShell>
+  );
+}
