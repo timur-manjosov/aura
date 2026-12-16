@@ -534,6 +534,9 @@ about 0.4 MB of memory for 2,000 ordinary facts.
 
 ## The v2 answer format (P4) -- ships dark
 
+The order in which to switch this and the card looks below, the checks after
+each step and the rollback are in [docs/ROLLOUT.md](docs/ROLLOUT.md).
+
 `/aura-ask` can answer in a structured format instead of free text: the model
 fills fixed fields (a lead, up to four points that each cite their own facts,
 the relation between facts, what was asked but is not recorded), code renders

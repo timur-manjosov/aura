@@ -146,6 +146,8 @@ Every setting is an environment variable read from `.env`;
 [.env.example](.env.example) lists them all with explanations.
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md) is the reference: type, default,
 bounds and effect of every variable, and which switches ship dark.
+[docs/ROLLOUT.md](docs/ROLLOUT.md) is the operator's guide to switching the
+dark features on: the order, the preview, the checks and the rollback.
 
 ## Testing and quality checks
 
