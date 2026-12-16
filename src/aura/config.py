@@ -1601,15 +1601,25 @@ class Settings(BaseSettings):
             return None
         return value
 
-    @field_validator("internal_api_secret", "billing_dashboard_url", mode="before")
+    @field_validator(
+        "internal_api_secret",
+        "billing_dashboard_url",
+        "database_encryption_key",
+        "privacy_policy_url",
+        "privacy_contact",
+        mode="before",
+    )
     @classmethod
-    def _blank_optional_billing_string_means_unset(cls, value: object) -> object:
-        """Treat `INTERNAL_API_SECRET=` and `BILLING_DASHBOARD_URL=` left blank as unset.
+    def _blank_optional_string_means_unset(cls, value: object) -> object:
+        """Treat an optional string or secret left blank in `.env` as unset.
 
-        .env.example ships both lines blank. Without this, a blank secret
-        would reach the length check below and crash startup for a deployment
-        that never asked for billing at all -- the same "routine git pull
-        becomes an outage" shape _blank_operator_id_means_unset exists for.
+        Covers the billing settings (`INTERNAL_API_SECRET`,
+        `BILLING_DASHBOARD_URL`) and the P7a ones (`DATABASE_ENCRYPTION_KEY`,
+        `PRIVACY_POLICY_URL`, `PRIVACY_CONTACT`), several of which
+        .env.example ships blank. Without this, a blank secret would reach the
+        length check below and crash startup for a deployment that never asked
+        for billing at all -- the same "routine git pull becomes an outage"
+        shape _blank_operator_id_means_unset exists for.
         """
         if isinstance(value, SecretStr):
             stripped_secret = value.get_secret_value().strip()
@@ -1678,19 +1688,6 @@ class Settings(BaseSettings):
         if not stripped:
             raise ValueError("INTERNAL_API_HOST must not be blank.")
         return stripped
-
-    @field_validator(
-        "database_encryption_key", "privacy_policy_url", "privacy_contact", mode="before"
-    )
-    @classmethod
-    def _blank_privacy_setting_means_unset(cls, value: object) -> object:
-        """Treat the P7a optional strings left blank in .env as unset."""
-        if isinstance(value, SecretStr):
-            stripped_secret = value.get_secret_value().strip()
-            return SecretStr(stripped_secret) if stripped_secret else None
-        if isinstance(value, str):
-            return value.strip() or None
-        return value
 
     @field_validator("database_encryption_key")
     @classmethod
