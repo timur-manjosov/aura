@@ -205,4 +205,11 @@ is open, and the history of the project.
 
 ## License
 
-Not yet specified.
+The source code in this repository is licensed under the
+[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). You may
+use, modify and self-host it; if you offer a modified version to others over
+a network, you must make your modified source available under the same
+licence.
+
+The name "Aura", the Aura logo and the images in `assets/` and
+`web/frontend/public/` are not covered by that licence; all rights reserved.

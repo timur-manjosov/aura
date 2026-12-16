@@ -410,8 +410,8 @@ Therefore, for every implementation, without exception:
   (`guild_subscriptions`, `stripe_processed_events`) must stay -- they are kept
   by every rule. (3) Diagnostic rows that point at a member's message without
   naming its author (`proactive_signals`, `proactive_escalations`) are not
-  found by a member's request; they leave by retention (90 days). (4) The
-  repository has no LICENSE file -- the licence is undecided. (5) Discord
+  found by a member's request; they leave by retention (90 days). (4) Resolved:
+  the code is AGPL-3.0-only (`LICENSE`); name, logo and images are excluded. (5) Discord
   verification and the Message Content application are due only when Aura
   approaches 100 servers / 10,000 users (P6). (6) No native-speaker review of
   the eight non-German P7a texts.
