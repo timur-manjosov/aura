@@ -151,5 +151,7 @@
   "image_alt_pricing": "Three open rings of growing size holding one, four and nine gold squares",
   "image_alt_empty": "An outlined open ring with a dashed square waiting in its gap",
   "image_alt_not_found": "The ring's gold square drifts away to the right on a dotted trail",
-  "image_alt_social": "Aura ring logo on a faint grid with concentric rings"
+  "image_alt_social": "Aura ring logo on a faint grid with concentric rings",
+  "error_page_title": "This page ran into a problem.",
+  "error_page_body": "Something on this page did not work as expected. Try again, or go back to the start."
 }

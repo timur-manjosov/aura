@@ -151,5 +151,7 @@
   "image_alt_pricing": "Bir, dört ve dokuz altın kare taşıyan, giderek büyüyen üç açık halka",
   "image_alt_empty": "Açıklığında kesikli bir karenin beklediği içi boş, açık bir halka",
   "image_alt_not_found": "Halkanın altın karesi noktalı bir iz boyunca sağa doğru uzaklaşıyor",
-  "image_alt_social": "Silik bir ızgara ve iç içe halkalar üzerinde Aura halka logosu"
+  "image_alt_social": "Silik bir ızgara ve iç içe halkalar üzerinde Aura halka logosu",
+  "error_page_title": "Bu sayfada bir sorun oluştu.",
+  "error_page_body": "Bu sayfadaki bir şey beklendiği gibi çalışmadı. Tekrar deneyin veya başlangıca dönün."
 }

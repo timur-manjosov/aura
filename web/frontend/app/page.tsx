@@ -140,6 +140,30 @@ function planDescription(plan: GuildPlan, translate: Translate, locale: string):
   }
 }
 
+/** Ask the backend who is signed in, which servers they manage and each server's plan. */
+async function fetchPageState(): Promise<LoadState> {
+  const me = await fetchCurrentUser();
+  if (me.kind === "error") {
+    return stateAfterFailedLoad(me.code);
+  }
+
+  const guilds = await fetchManageableGuilds();
+  if (guilds.kind === "error") {
+    return stateAfterFailedLoad(guilds.code);
+  }
+
+  let plans: Record<string, GuildPlan> | null = null;
+  if (guilds.value.length > 0) {
+    const billing = await fetchBillingGuilds();
+    if (billing.kind === "ok") {
+      plans = Object.fromEntries(billing.value.map((entry) => [entry.id, entry.plan]));
+    }
+  } else {
+    plans = {};
+  }
+  return { status: "signed-in", user: me.value, guilds: guilds.value, plans };
+}
+
 export default function HomePage() {
   const { locale, translate } = useTranslation();
   const [state, setState] = useState<LoadState>({ status: "loading" });
@@ -169,29 +193,20 @@ export default function HomePage() {
 
   const load = useCallback(async () => {
     setState({ status: "loading" });
-    const me = await fetchCurrentUser();
-    if (me.kind === "error") {
-      setState(stateAfterFailedLoad(me.code));
-      return;
+    let next: LoadState;
+    try {
+      next = await fetchPageState();
+    } catch {
+      // lib/api returns every failure as a value, so reaching this is a bug
+      // in the page itself; it must still end in the error view with its
+      // retry, never in a loading state that never ends or an unhandled
+      // rejection.
+      next = { status: "error", code: "error_generic" };
     }
-
-    const guilds = await fetchManageableGuilds();
-    if (guilds.kind === "error") {
-      setState(stateAfterFailedLoad(guilds.code));
-      return;
+    if (next.status === "signed-in") {
+      setExpectSession(true);
     }
-
-    let plans: Record<string, GuildPlan> | null = null;
-    if (guilds.value.length > 0) {
-      const billing = await fetchBillingGuilds();
-      if (billing.kind === "ok") {
-        plans = Object.fromEntries(billing.value.map((entry) => [entry.id, entry.plan]));
-      }
-    } else {
-      plans = {};
-    }
-    setExpectSession(true);
-    setState({ status: "signed-in", user: me.value, guilds: guilds.value, plans });
+    setState(next);
   }, []);
 
   useEffect(() => {

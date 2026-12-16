@@ -151,5 +151,7 @@
   "image_alt_pricing": "Trzy coraz większe otwarte pierścienie z jednym, czterema i dziewięcioma złotymi kwadratami",
   "image_alt_empty": "Pusty otwarty pierścień z kwadratem z przerywaną linią czekającym w jego szczelinie",
   "image_alt_not_found": "Złoty kwadrat pierścienia oddala się w prawo wzdłuż kropkowanej ścieżki",
-  "image_alt_social": "Logo Aury w kształcie pierścienia na delikatnej siatce z koncentrycznymi okręgami"
+  "image_alt_social": "Logo Aury w kształcie pierścienia na delikatnej siatce z koncentrycznymi okręgami",
+  "error_page_title": "Na tej stronie wystąpił problem.",
+  "error_page_body": "Coś na tej stronie nie zadziałało zgodnie z oczekiwaniami. Spróbuj ponownie lub wróć na początek."
 }

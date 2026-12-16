@@ -151,5 +151,7 @@
   "image_alt_pricing": "Trois anneaux ouverts de taille croissante contenant un, quatre et neuf carrés dorés",
   "image_alt_empty": "Un anneau ouvert évidé avec un carré en pointillés qui attend dans son ouverture",
   "image_alt_not_found": "Le carré doré de l'anneau s'éloigne vers la droite le long d'une trace pointillée",
-  "image_alt_social": "Logo en anneau d'Aura sur une grille discrète avec des anneaux concentriques"
+  "image_alt_social": "Logo en anneau d'Aura sur une grille discrète avec des anneaux concentriques",
+  "error_page_title": "Cette page a rencontré un problème.",
+  "error_page_body": "Quelque chose sur cette page n'a pas fonctionné comme prévu. Réessayez ou revenez à l'accueil."
 }

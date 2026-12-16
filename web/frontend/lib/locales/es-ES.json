@@ -151,5 +151,7 @@
   "image_alt_pricing": "Tres anillos abiertos de tamaño creciente con uno, cuatro y nueve cuadrados dorados",
   "image_alt_empty": "Un anillo abierto de contorno con un cuadrado discontinuo esperando en su hueco",
   "image_alt_not_found": "El cuadrado dorado del anillo se aleja hacia la derecha por un rastro punteado",
-  "image_alt_social": "Logotipo de anillo de Aura sobre una cuadrícula tenue con anillos concéntricos"
+  "image_alt_social": "Logotipo de anillo de Aura sobre una cuadrícula tenue con anillos concéntricos",
+  "error_page_title": "Esta página ha tenido un problema.",
+  "error_page_body": "Algo en esta página no ha funcionado como se esperaba. Inténtalo de nuevo o vuelve al inicio."
 }
