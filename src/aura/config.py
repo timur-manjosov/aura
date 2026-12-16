@@ -1088,6 +1088,21 @@ class Settings(BaseSettings):
     # misconfiguration from silencing every answer.
     ask_synthesis_max_output_tokens: int = Field(default=700, ge=256, le=8192)
 
+    # The hard deadline of /aura-ask's answer call, in either format. litellm's
+    # own 30-second timeout is a limit per read, not on the call (measured in
+    # P5c: OpenRouter keeps a slow non-streaming request alive, and a proactive
+    # call with that timeout still answered after 43 seconds), so this is
+    # enforced around the call with asyncio.wait_for, as proactive relief does
+    # with PROACTIVE_REQUEST_TIMEOUT_SECONDS. Unlike that setting it always
+    # applies: someone is waiting in Discord. 60 seconds covers every proactive
+    # answer measured in P5 (max 43.4 s, with reasoning on, which /aura-ask's
+    # model does not use) and leaves the rest of Discord's 15-minute
+    # interaction window for the answer check (ASK_GROUNDING_TIMEOUT_SECONDS)
+    # and the reply. When it passes, the asker gets a private "took too long,
+    # please try again" and nothing else is sent; the daily slot stays spent,
+    # as for every other failed answer (it is never refunded).
+    ask_request_timeout_seconds: float = Field(default=60.0, ge=5.0, le=300.0, allow_inf_nan=False)
+
     # --- The answer format (P4) ----------------------------------------------
     # Which format each answering trigger uses: ANSWER_FORMAT for /aura-ask,
     # PROACTIVE_ANSWER_FORMAT for proactive relief. Two settings, not one,

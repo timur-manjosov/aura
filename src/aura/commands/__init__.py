@@ -6,6 +6,7 @@ from aura.commands.config import register_config_command
 from aura.commands.data_admin import register_data_admin_commands
 from aura.commands.digest import register_digest_command
 from aura.commands.facts import register_fact_commands
+from aura.commands.help import register_help_command
 from aura.commands.links import register_link_commands
 from aura.commands.onboarding import register_onboarding_command
 from aura.commands.operator import register_operator_commands
@@ -24,6 +25,7 @@ __all__ = [
     "register_data_admin_commands",
     "register_digest_command",
     "register_fact_commands",
+    "register_help_command",
     "register_link_commands",
     "register_onboarding_command",
     "register_operator_commands",
