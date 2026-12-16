@@ -450,8 +450,9 @@ class AuraClient(discord.Client):
             if task is None:
                 continue
             task.cancel()
-            # Both tasks only ever end by cancellation, so suppressing that one
-            # exception here is awaiting them, not swallowing a failure.
+            # Every task here either loops until it is cancelled or, like the
+            # author lookup, catches its own failures and returns; so
+            # suppressing CancelledError is awaiting it, not swallowing one.
             with suppress(asyncio.CancelledError):
                 await task
             setattr(self, task_name, None)

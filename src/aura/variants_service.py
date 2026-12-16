@@ -27,9 +27,11 @@ call can add anything the canonical fact does not already say -- the audit
 model's whole job is to catch it if the generator tried.
 
 **This module only generates and stores.** It is never called from
-/aura-ask's retrieval, the proactive trigger, or the extraction dedup check --
-wiring the read side into any similarity search is Part 2, entirely out of
-scope here (see CLAUDE.md's Multi-Representation Indexing note).
+/aura-ask's retrieval, the proactive trigger, or the extraction dedup check.
+The read side is Part 2 and lives in aura.embeddings, where a fact is scored
+by the best of its own embedding and its stored variants'
+(`group_variants_by_fact` and the similarity functions built on it); this
+module neither knows nor depends on how they are read.
 """
 
 from __future__ import annotations

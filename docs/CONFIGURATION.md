@@ -1,0 +1,334 @@
+# Configuration reference
+
+Aura is configured entirely through environment variables. This page lists
+every one of them, grouped by what it controls. The tables are generated from
+the settings classes themselves (`aura.config.Settings` and
+`aura_web.config.WebSettings`), so the type, default and bounds columns are what
+the code enforces. The `.env.example` column shows what the example files
+ship, which is not always the code default (see
+[Deviations](#deviations-between-the-code-and-the-example-files)).
+
+A **dark switch** is a setting whose default leaves a finished feature off. Dark
+switches are documented here and in [DEPLOYMENT.md](../DEPLOYMENT.md); none of
+them is switched on by default.
+
+## Where the settings are read
+
+| Process | Read by | Sources, highest priority first |
+|---|---|---|
+| Bot | `aura.config.Settings` (`load_settings()`) | process environment, then `.env` in the working directory |
+| Web backend | `aura_web.config.WebSettings` (prefix `AURA_WEB_`) | process environment, then `web/.env` |
+| Web frontend | `web/frontend/next.config.mjs` | `AURA_WEB_BACKEND_ORIGIN` at **build** time |
+
+An invalid bot setting stops startup with one plain-text `ConfigurationError`
+naming the problem. Several settings are also checked against each other:
+
+- `PRIVACY_INFO_ENABLED=true` requires `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`.
+- `DATA_DELETION_ENABLED=true` requires `PRIVACY_INFO_ENABLED=true`.
+- `DELETION_LEDGER_PATH` must not resolve to `DATABASE_PATH`.
+- `BILLING_MODE=enforced` requires `INTERNAL_API_SECRET`.
+- `ANSWER_FORMAT=v2` or `PROACTIVE_ANSWER_FORMAT=v2` requires
+  `ANSWER_V2_CHECK_MODEL` or `GROUNDING_CHECK_MODEL`.
+- Optional strings and secrets left blank (`INTERNAL_API_SECRET`,
+  `BILLING_DASHBOARD_URL`, `DATABASE_ENCRYPTION_KEY`, `PRIVACY_POLICY_URL`,
+  `PRIVACY_CONTACT`, `OPERATOR_DISCORD_USER_ID`) count as unset.
+
+## Bot settings (`.env`)
+
+### Discord, storage and logging
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `DISCORD_TOKEN` | secret string | empty | — | empty | The bot token. Startup fails if it is missing or blank. |
+| `DATABASE_PATH` | string | `data/aura.db` | — | `data/aura.db` | The SQLite (or SQLCipher) database file. |
+| `EMBEDDING_MODEL` | string | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | — | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | The fastembed model loaded at startup. Changing it makes every stored embedding incompatible; the Docker image bakes in the default. |
+| `LOG_LEVEL` | string | `INFO` | — | `INFO` | Log level of Aura's own loggers. `discord`, `LiteLLM` and `aiosqlite` never log below INFO. |
+
+### LLM access and model choice
+
+Every model setting is a litellm model string. `Settings.resolve_model` applies the fallbacks named below; a component counts as configured only when `LLM_API_KEY` and its resolved model are both present (`Settings.is_llm_configured`). The code defaults are all unset; `.env.example` ships the measured choices.
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `LLM_PROVIDER` | string (optional) | unset | — | `anthropic` | Read and validated, but no runtime code reads it: litellm takes the provider from the model string. |
+| `LLM_API_KEY` | secret string (optional) | unset | — | empty | The one API key for every model call. Unset = every LLM feature reports itself as not configured; everything else runs. |
+| `SYNTHESIS_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Writes `/aura-ask` answers in the legacy format. The fallback for `PROACTIVE_MODEL`, `EXTRACTION_MODEL`, `SUPERSESSION_MODEL`, `VARIANT_MODEL` and `ANSWER_V2_MODEL`. |
+| `PROACTIVE_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Writes proactive answers (either format). Unset = `SYNTHESIS_MODEL`. |
+| `EXTRACTION_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | The distillation call of live extraction and backfill. Unset = `SYNTHESIS_MODEL`. |
+| `SUPERSESSION_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Judges what a dedup hit means (successor, complement, conflict, false positive). Unset = `SYNTHESIS_MODEL`. |
+| `VARIANT_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Writes paraphrased variants of a new fact. Unset = `SYNTHESIS_MODEL`. |
+| `VARIANT_AUDIT_MODEL` | string (optional) | unset | — | `openrouter/openai/gpt-4o-mini` | Audits every variant before it is stored. No fallback: unset = no variants. |
+| `GROUNDING_CHECK_MODEL` | string (optional) | unset | — | `openrouter/openai/gpt-4o-mini` | The legacy answer check before `/aura-ask` replies and before a proactive post. No fallback: unset = answers are sent unchecked (logged at every send). |
+| `ANSWER_V2_MODEL` | string (optional) | unset | — | commented out (`openrouter/anthropic/claude-haiku-4.5`) | Writes v2 `/aura-ask` answers. Unset = `SYNTHESIS_MODEL`. |
+| `ANSWER_V2_CHECK_MODEL` | string (optional) | unset | — | commented out (`openrouter/openai/gpt-4o-mini`) | Checks v2 answers of both triggers. Unset = `GROUNDING_CHECK_MODEL`; selecting v2 without either refuses to start. |
+| `EXTRACTION_VERIFY_MODEL` | string (optional) | unset | — | commented out (`openrouter/z-ai/glm-5.3-flash`) | **Dark switch.** The extraction verification: drops candidates their batch does not support. Unset = no verification. No fallback. |
+
+### /aura-ask: retrieval, caps and output ceilings
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `SIMILARITY_THRESHOLD` | float | `0.4` | — | `0.4` | Minimum cosine similarity at which a fact qualifies for `/aura-ask` on similarity alone. |
+| `ASK_LEXICAL_COVERAGE_THRESHOLD` | float | `0.5` | > 0.0, ≤ 1.0 | `0.5` | Lexical coverage at which a fact below `SIMILARITY_THRESHOLD` still qualifies for `/aura-ask`. |
+| `ASK_LEXICAL_SIMILARITY_FLOOR` | float | `0.05` | ≥ -1.0, ≤ 1.0 | `0.05` | The similarity a fact still needs to qualify by its words. |
+| `ASK_LEXICAL_RANKING_WEIGHT` | float | `0.5` | ≥ 0.0, ≤ 10.0 | `0.5` | Weight of coverage in the ranking (similarity + weight × coverage). |
+| `ASK_DAILY_CAP_FREE` | int | `10` | ≥ 0, ≤ 1000000 | `10` | Paid `/aura-ask` answers per guild per UTC day on Free. |
+| `ASK_DAILY_CAP_PRO` | int | `25` | ≥ 0, ≤ 1000000 | `25` | The same on Pro (also with `BILLING_MODE=disabled` and for complimentary guilds). |
+| `ASK_USER_DAILY_CAP_FREE` | int | `5` | ≥ 0, ≤ 1000000 | `5` | Paid answers per member per UTC day on Free. |
+| `ASK_SYNTHESIS_MAX_OUTPUT_TOKENS` | int | `700` | ≥ 256, ≤ 8192 | `700` | Output ceiling of every legacy synthesis call (`/aura-ask` and proactive relief). A reply cut off is not sent. |
+| `GROUNDING_MAX_OUTPUT_TOKENS` | int | `300` | ≥ 128, ≤ 4096 | `300` | Output ceiling of every legacy grounding check. A check cut off fails closed. |
+
+### Proactive relief
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `PROACTIVE_QUESTION_THRESHOLD` | float | `-0.22` | > -2.0, ≤ 2.0 | `-0.22` | Stage 1: how question-like a message must score. |
+| `PROACTIVE_SIMILARITY_THRESHOLD` | float | `0.2` | ≥ -1.0, ≤ 1.0 | `0.20` | Stage 2: the similarity a fact needs, both to escalate and to be handed to synthesis. |
+| `PROACTIVE_CONFIDENCE_GAP` | float | `0.05` | ≥ 0.0, ≤ 2.0 | `0.05` | **Retired** (Phase 2b-4): read and validated, used by nothing. |
+| `PROACTIVE_COOLDOWN_SECONDS` | float | `900.0` | ≥ 0.0, ≤ 2592000.0 | `900` | Per-channel cooldown between eligible messages. |
+| `PROACTIVE_DAILY_CAP` | int | `60` | ≥ 0, ≤ 1000000 | `60` | Eligible messages per guild per UTC day. `0` disables proactive relief. |
+| `PROACTIVE_GRACE_PERIOD_SECONDS` | float | `13.0` | ≥ 0.0, ≤ 86400.0 | `13` | Wait between eligibility and the paid call; another member writing in the channel cancels the answer. |
+| `PROACTIVE_MAX_OUTPUT_TOKENS` | int (optional) | unset | ≥ 256, ≤ 16384 | commented out (`4000`) | Output ceiling of the proactive v2 answer. Unset = `ANSWER_V2_MAX_OUTPUT_TOKENS`. |
+| `PROACTIVE_REQUEST_TIMEOUT_SECONDS` | float (optional) | unset | ≥ 5.0, ≤ 300.0 | commented out (`60`) | **Dark switch.** Hard deadline (`asyncio.wait_for`) on the proactive answer call. Unset = a 30 s client timeout, which is a limit per read, not per call. |
+| `PROACTIVE_PROVIDERS` | string | empty | — | commented out (`Google`) | OpenRouter providers to pin for the proactive answer (comma-separated, no fallback). Empty = no extra field. |
+| `PROACTIVE_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`low`) | OpenRouter reasoning effort for the proactive answer. Empty = model default. |
+| `PROACTIVE_DENY_DATA_COLLECTION` | bool | `false` | — | `false` | Use only providers that neither retain nor train on the data. |
+
+### Automatic extraction, its verification and the supersession judge
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `EXTRACTION_FACT_WORTHINESS_THRESHOLD` | float | `-0.04` | > -2.0, ≤ 2.0 | `-0.04` | The free local filter's score a message needs to be queued for distillation. |
+| `EXTRACTION_BATCH_WINDOW_SECONDS` | float | `300.0` | ≥ 0.0, ≤ 86400.0 | `300` | How long messages collect per channel before one distillation call. |
+| `EXTRACTION_BATCH_MAX_MESSAGES` | int | `20` | ≥ 1, ≤ 1000 | `20` | Most messages in one distillation call; overflow waits for the next sweep. |
+| `EXTRACTION_DAILY_CAP` | int | `50` | ≥ 0, ≤ 1000000 | `50` | Distillation calls per guild per UTC day. `0` disables automatic extraction. |
+| `EXTRACTION_DEDUP_SIMILARITY_THRESHOLD` | float | `0.53` | ≥ -1.0, ≤ 1.0 | `0.53` | Similarity at which a candidate is flagged as possibly restating an active fact (a hint, and the trigger for the supersession judge). |
+| `EXTRACTION_MAX_OUTPUT_TOKENS` | int | `4096` | ≥ 1024, ≤ 16384 | `4096` | Output ceiling of the distillation call. |
+| `EXTRACTION_PROVIDERS` | string | empty | — | commented out (`DeepInfra,Together`) | OpenRouter providers for live extraction and backfill. |
+| `EXTRACTION_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`off`) | OpenRouter reasoning effort for extraction. |
+| `EXTRACTION_DENY_DATA_COLLECTION` | bool | `false` | — | `false` | Data policy for extraction (and the verification call). |
+| `EXTRACTION_VERIFY_PROVIDERS` | string | empty | — | commented out (`Together`) | OpenRouter providers for the verification call. |
+| `EXTRACTION_VERIFY_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`low`) | OpenRouter reasoning effort for the verification call. |
+| `EXTRACTION_VERIFY_MAX_OUTPUT_TOKENS` | int | `2048` | ≥ 512, ≤ 8192 | `2048` | Output ceiling of the verification call. |
+| `EXTRACTION_VERIFY_MAX_ATTEMPTS` | int | `4` | ≥ 1, ≤ 10 | `4` | Attempts, in total, for a batch whose extraction or verification call failed outside the request. |
+| `EXTRACTION_VERIFY_RETRY_DELAY_SECONDS` | float | `600.0` | ≥ 1.0, ≤ 86400.0 | `600` | First pause before such a retry; it doubles each time. |
+| `SUPERSESSION_DAILY_CAP` | int | `50` | ≥ 0, ≤ 1000000 | `50` | Supersession-judge calls per guild per UTC day. |
+| `SUPERSESSION_MAX_OUTPUT_TOKENS` | int | `1024` | ≥ 256, ≤ 8192 | `1024` | Output ceiling of the supersession judge. |
+| `SUPERSESSION_PROVIDERS` | string | empty | — | commented out (`DeepInfra,Together`) | OpenRouter providers for the supersession judge. |
+| `SUPERSESSION_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`off`) | OpenRouter reasoning effort for the supersession judge. |
+| `SUPERSESSION_DENY_DATA_COLLECTION` | bool | `false` | — | `false` | Data policy for the supersession judge. |
+
+### Backfill
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `BACKFILL_DAILY_CAP` | int | `30` | ≥ 0, ≤ 1000000 | `30` | Backfill distillation calls per guild per UTC day, independent of `EXTRACTION_DAILY_CAP`. |
+| `BACKFILL_PAGE_PAUSE_SECONDS` | float | `1.0` | ≥ 0.0, ≤ 60.0 | `1.0` | Pause between two history pages of one run. |
+| `BACKFILL_CHECK_INTERVAL_SECONDS` | float | `30.0` | ≥ 1.0, ≤ 86400.0 | `30` | How often the idle worker looks for runs. |
+
+### Fact variants
+
+Variants are generated only when `VARIANT_MODEL` (falling back to `SYNTHESIS_MODEL`), `VARIANT_AUDIT_MODEL` and `LLM_API_KEY` are all set.
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `VARIANT_COUNT` | int | `6` | ≥ 1, ≤ 20 | `6` | Variants requested per new active fact (the audit may reject some). |
+| `VARIANT_DAILY_CAP` | int | `200` | ≥ 0, ≤ 1000000 | `200` | Variant episodes (generation + audit) per guild per UTC day. |
+| `VARIANT_MAX_OUTPUT_TOKENS` | int | `1024` | ≥ 256, ≤ 8192 | `1024` | Output ceiling of the variant generation call. |
+| `VARIANT_AUDIT_MAX_OUTPUT_TOKENS` | int | `1024` | ≥ 256, ≤ 8192 | `1024` | Output ceiling of the variant audit call. |
+
+### The v2 answer format
+
+Dark by default: with both format switches on `legacy`, none of these settings changes a prompt or a message.
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `ANSWER_FORMAT` | `legacy` / `v2` | `legacy` | — | `legacy` | **Dark switch.** `/aura-ask`'s answer format. `v2` = structured contract, checked statement by statement, rendered as a card. |
+| `PROACTIVE_ANSWER_FORMAT` | `legacy` / `v2` | `legacy` | — | `legacy` | **Dark switch.** The same for proactive relief. |
+| `ANSWER_CARD_STYLE` | `embed` / `container` | `embed` | — | `embed` | How v2 cards and card looks are drawn: embed or Components V2 container. |
+| `ANSWER_V2_MAX_OUTPUT_TOKENS` | int | `1000` | ≥ 256, ≤ 8192 | `1000` | Output ceiling of one v2 answer. |
+| `ANSWER_V2_CHECK_MAX_OUTPUT_TOKENS` | int | `600` | ≥ 128, ≤ 4096 | `600` | Output ceiling of one v2 check. |
+| `ANSWER_V2_PROVIDERS` | string | empty | — | commented out (`DeepInfra`) | OpenRouter providers for `/aura-ask`'s v2 answer. |
+| `ANSWER_V2_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`off`) | OpenRouter reasoning effort for `/aura-ask`'s v2 answer. |
+| `ANSWER_V2_CHECK_PROVIDERS` | string | empty | — | commented out (`Together`) | OpenRouter providers for the v2 check (both triggers). |
+| `ANSWER_V2_CHECK_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`low`) | OpenRouter reasoning effort for the v2 check. |
+| `ANSWER_V2_DENY_DATA_COLLECTION` | bool | `false` | — | `false` | Data policy for both v2 calls. |
+
+### Card looks
+
+Each switch is independent; `classic` sends the old message byte for byte.
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `DIGEST_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = the digest in the card look. |
+| `ONBOARDING_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = the onboarding message in the card look. |
+| `PLAN_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = `/aura-plan` in the card look. |
+| `NOTICE_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = command confirmations and the Pro refusal in the card look. |
+
+### Digest and onboarding
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `DIGEST_CHECK_INTERVAL_SECONDS` | float | `3600.0` | ≥ 1.0, ≤ 86400.0 | `3600` | How often the scheduler asks which guilds are due. Not the digest interval, which each guild sets with `/aura-digest`. |
+| `ONBOARDING_FACT_LIMIT` | int | `15` | ≥ 1, ≤ 100 | `15` | Most facts in one onboarding message. |
+| `ONBOARDING_DAILY_CAP` | int | `20` | ≥ 0, ≤ 1000000 | `20` | Onboarding messages per guild per UTC day (a flood control; no LLM call is involved). |
+
+### Cross-guild budget and the operator
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `CROSS_GUILD_BUDGET_MODE` | `warn` / `hard` | `warn` | — | `warn` | `warn` logs a crossed budget; `hard` refuses new paid calls at every call site until the next UTC day. |
+| `CROSS_GUILD_DAILY_BUDGET_USD` | float | `15.0` | ≥ 0.0 | `15.0` | Estimated daily spend across all six ledgers and all guilds. |
+| `OPERATOR_DISCORD_USER_ID` | int (optional) | unset | — | empty | The one Discord user who may run the operator commands. Unset = they refuse everyone. |
+
+### Plans and billing
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `BILLING_MODE` | `disabled` / `enforced` | `disabled` | — | `disabled` | **Dark switch.** `disabled` = every guild gets every feature. `enforced` = the Pro features need a subscription or a complimentary entry; requires `INTERNAL_API_SECRET`. |
+| `INTERNAL_API_SECRET` | secret string (optional) | unset | — | empty | Shared secret of the internal billing API (at least 32 characters). Unset = the API does not start. |
+| `INTERNAL_API_HOST` | string | `127.0.0.1` | — | commented out (`127.0.0.1`) | Listen address of the internal billing API (`docker-compose.yml` sets `0.0.0.0`). |
+| `INTERNAL_API_PORT` | int | `8081` | ≥ 1, ≤ 65535 | commented out (`8081`) | Listen port of the internal billing API. |
+| `BILLING_RENEWAL_GRACE_HOURS` | float | `72.0` | ≥ 0.0, ≤ 720.0 | `72` | How long Pro survives past the paid-through date while a renewal is unconfirmed. |
+| `BILLING_PAYMENT_GRACE_DAYS` | float | `7.0` | ≥ 0.0, ≤ 60.0 | `7` | How long Pro survives a failed renewal payment. |
+| `BILLING_COMPLIMENTARY_GUILD_IDS` | string | empty | — | empty | Comma-separated guild IDs on Pro without a subscription. |
+| `BILLING_DASHBOARD_URL` | string (optional) | unset | — | empty | Absolute URL shown in `/aura-plan` and in the Pro refusal. |
+
+### Data obligations (P7a)
+
+Everything here ships dark. The ledger re-application and the purge job always run; with `DATA_PURGE_MODE=report` the purge job only logs what it would delete.
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `DATABASE_ENCRYPTION_KEY` | secret string (optional) | unset | — | commented out | **Dark switch.** 64 hex characters: SQLCipher encryption of the database, its backups and the ledger. With a key, a plaintext, wrongly keyed or missing file is refused at start. |
+| `DELETION_LEDGER_PATH` | string | `data/deletion-ledger.db` | — | `data/deletion-ledger.db` | The deletion ledger file. Must not be `DATABASE_PATH`. |
+| `DATA_PURGE_MODE` | `report` / `delete` | `report` | — | `report` | **Dark switch.** `report` logs what the purge job would delete; `delete` deletes. |
+| `GUILD_PURGE_GRACE_DAYS` | int | `30` | ≥ 1, ≤ 365 | `30` | Days between leaving a server and purging its data. |
+| `DATA_PURGE_CHECK_INTERVAL_SECONDS` | float | `3600.0` | ≥ 60.0, ≤ 86400.0 | `3600` | How often the purge job runs. |
+| `PROACTIVE_SIGNAL_RETENTION_DAYS` | int | `90` | ≥ 1, ≤ 3650 | `90` | Retention of the proactive diagnostic rows. |
+| `ASK_MEMBER_ID_RETENTION_DAYS` | int | `2` | ≥ 1, ≤ 3650 | `2` | Days after which the member ID on `/aura-ask` counters is replaced by 0. |
+| `ONBOARDING_SEND_RETENTION_DAYS` | int | `30` | ≥ 1, ≤ 3650 | `30` | Retention of the welcome records. |
+| `DATA_DELETION_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-forget`, `/aura-delete-server-data`, `/aura-operator-privacy` and the member's delete button. Requires `PRIVACY_INFO_ENABLED`. |
+| `DATA_EXPORT_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-export`. |
+| `EXPORT_COOLDOWN_SECONDS` | float | `600.0` | ≥ 60.0, ≤ 86400.0 | `600` | Cooldown between two exports. |
+| `PRIVACY_INFO_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-privacy` and shows the privacy line under answers, the capture notice and the welcome line. Requires `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`. |
+| `PRIVACY_POLICY_URL` | string (optional) | unset | — | commented out (`https://example.org/privacy`) | Absolute https URL of the privacy policy. |
+| `PRIVACY_CONTACT` | string (optional) | unset | — | commented out (`privacy@example.org`) | One short line naming the privacy contact. |
+| `AI_LABEL_ENABLED` | bool | `false` | — | `false` | **Dark switch.** "🤖 AI-generated" on both answer types. |
+
+## Web backend settings (`web/.env`)
+
+The web service shares no configuration with the bot. Only two values must
+match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
+`DISCORD_TOKEN`, and `AURA_WEB_BOT_INTERNAL_API_SECRET` equals the bot's
+`INTERNAL_API_SECRET`. Refused values are never echoed into an error
+(`hide_input_in_errors`).
+
+### Discord OAuth2 and the bot token
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `AURA_WEB_DISCORD_CLIENT_ID` | string | empty | — | empty | The Discord application's OAuth2 client ID. |
+| `AURA_WEB_DISCORD_CLIENT_SECRET` | secret string | empty | — | empty | Its client secret. |
+| `AURA_WEB_DISCORD_BOT_TOKEN` | secret string | empty | — | empty | The bot's own token, used only to list the guilds Aura is in. |
+| `AURA_WEB_OAUTH_REDIRECT_URI` | string | `http://localhost:3000/api/auth/callback` | — | `http://localhost:3000/api/auth/callback` | OAuth2 redirect URI; must match the one registered on the application byte for byte. |
+| `AURA_WEB_POST_LOGIN_REDIRECT_URL` | string | `http://localhost:3000/` | — | `http://localhost:3000/` | Where the browser goes after login. Config only, never a query parameter. |
+| `AURA_WEB_DISCORD_API_BASE` | string | `https://discord.com/api/v10` | — | commented out (`https://discord.com/api/v10`) | Discord API base URL. |
+| `AURA_WEB_HTTP_TIMEOUT_SECONDS` | float | `10.0` | > 0 | commented out (`10.0`) | Timeout of every outbound HTTP call. |
+
+### Sessions and cookies
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `AURA_WEB_SESSION_COOKIE_SECURE` | bool | `true` | — | commented out (`true`) | `Secure` flag on the session cookie. |
+| `AURA_WEB_SESSION_COOKIE_SAMESITE` | `lax` / `strict` / `none` | `lax` | — | commented out (`lax`) | `SameSite` of the cookies; `strict` breaks the OAuth2 state check. |
+| `AURA_WEB_SESSION_COOKIE_NAME` | string | `aura_session` | — | commented out (`aura_session`) | Session cookie name. |
+| `AURA_WEB_OAUTH_STATE_COOKIE_NAME` | string | `aura_oauth_state` | — | commented out (`aura_oauth_state`) | OAuth2 state cookie name. |
+| `AURA_WEB_SESSION_TTL_SECONDS` | int | `604800` | > 0 | commented out (`604800`) | Session lifetime (sessions are in memory only). |
+| `AURA_WEB_OAUTH_STATE_TTL_SECONDS` | int | `600` | > 0 | commented out (`600`) | Lifetime of a pending OAuth2 state. |
+| `AURA_WEB_MAX_SESSIONS` | int | `10000` | > 0 | commented out (`10000`) | Most sessions kept; the oldest is evicted first. |
+| `AURA_WEB_MAX_PENDING_STATES` | int | `10000` | > 0 | commented out (`10000`) | Most pending OAuth2 states kept. |
+
+### Guild-list caches
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `AURA_WEB_BOT_GUILDS_CACHE_TTL_SECONDS` | float | `60.0` | > 0 | commented out (`60`) | How long Aura's own guild list is reused. |
+| `AURA_WEB_BOT_GUILDS_STALE_TOLERANCE_SECONDS` | float | `300.0` | ≥ 0 | commented out (`300`) | How long past that it may be served while a refresh fails. |
+| `AURA_WEB_USER_GUILDS_CACHE_TTL_SECONDS` | float | `30.0` | > 0 | commented out (`30`) | How long a user's guild list is reused. |
+| `AURA_WEB_USER_GUILDS_STALE_TOLERANCE_SECONDS` | float | `60.0` | ≥ 0 | commented out (`60`) | How long past that it may be served while a refresh fails. |
+
+### Stripe
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `AURA_WEB_STRIPE_SECRET_KEY` | secret string | empty | — | empty | Stripe API key (a restricted test key). A live key refuses to start unless live mode is allowed. |
+| `AURA_WEB_STRIPE_WEBHOOK_SECRET` | secret string | empty | — | empty | Webhook signing secret; every webhook is verified against it before its body is read. |
+| `AURA_WEB_STRIPE_PRICE_ID` | string | empty | — | empty | The Pro price. A subscription is Pro only while every item is on it at quantity ≥ 1. |
+| `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID` | string (optional) | unset | — | commented out | Customer-portal configuration every portal session opens with. Unset = the account default. |
+| `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` | bool | `false` | — | commented out (`false`) | **Dark switch.** Allows a live Stripe key. |
+| `AURA_WEB_STRIPE_API_BASE` | string | `https://api.stripe.com` | — | commented out (`https://api.stripe.com`) | Stripe API base URL. |
+| `AURA_WEB_CHECKOUT_SUCCESS_URL` | string | `http://localhost:3000/?checkout=success` | — | commented out (`http://localhost:3000/?checkout=success`) | Return URL after a completed checkout. |
+| `AURA_WEB_CHECKOUT_CANCEL_URL` | string | `http://localhost:3000/?checkout=cancelled` | — | commented out (`http://localhost:3000/?checkout=cancelled`) | Return URL after a cancelled checkout. |
+| `AURA_WEB_BILLING_PORTAL_RETURN_URL` | string | `http://localhost:3000/` | — | commented out (`http://localhost:3000/`) | Return URL from the billing portal. |
+| `AURA_WEB_STRIPE_RECONCILE_INTERVAL_SECONDS` | float | `21600.0` | ≥ 60.0, ≤ 604800.0 | commented out (`21600`) | How often every subscription is re-fetched from Stripe, independent of webhooks. |
+
+### The bot's internal billing API
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `AURA_WEB_BOT_INTERNAL_API_URL` | string | empty | — | `http://aura-bot:8081` | URL of the bot's internal billing API. |
+| `AURA_WEB_BOT_INTERNAL_API_SECRET` | secret string | empty | — | empty | Must equal the bot's `INTERNAL_API_SECRET`. |
+
+### Client address and rate limits
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `AURA_WEB_TRUSTED_PROXY_ADDRESSES` | string | empty | — | commented out | Peer addresses whose `X-Forwarded-For` is believed (single IPs). `web/docker-compose.yml` sets it. |
+| `AURA_WEB_RATE_LIMIT_AUTH_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Burst of the sign-in / callback / sign-out bucket. |
+| `AURA_WEB_RATE_LIMIT_AUTH_PER_MINUTE` | float | `10.0` | > 0, ≤ 60000.0 | commented out (`10`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_BILLING_BURST` | int | `6` | ≥ 1, ≤ 10000 | commented out (`6`) | Burst of the checkout / portal bucket. |
+| `AURA_WEB_RATE_LIMIT_BILLING_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_WEBHOOK_BURST` | int | `60` | ≥ 1, ≤ 10000 | commented out (`60`) | Burst of the webhook bucket (only failed verifications count). |
+| `AURA_WEB_RATE_LIMIT_WEBHOOK_PER_MINUTE` | float | `60.0` | > 0, ≤ 60000.0 | commented out (`60`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_GLOBAL_BURST` | int | `60` | ≥ 1, ≤ 10000 | commented out (`60`) | Burst of the bucket for every other route. |
+| `AURA_WEB_RATE_LIMIT_GLOBAL_PER_MINUTE` | float | `60.0` | > 0, ≤ 60000.0 | commented out (`60`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_MAX_TRACKED_CLIENTS` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Clients each bucket remembers before forgetting the least recently seen. |
+
+### Logging
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `AURA_WEB_LOG_LEVEL` | string | `INFO` | — | commented out (`INFO`) | Log level of the web backend. |
+
+## Variables read outside the settings classes
+
+| Variable | Read by | Default | Effect |
+|---|---|---|---|
+| `AURA_WEB_HOST` | `aura_web.__main__` (`os.environ`) | `0.0.0.0` | Listen address of the web backend. |
+| `AURA_WEB_PORT` | `aura_web.__main__` (`os.environ`) | `8080` | Listen port of the web backend. |
+| `AURA_WEB_BACKEND_ORIGIN` | `web/frontend/next.config.mjs`, at build time | `http://127.0.0.1:8080` (the frontend Dockerfile passes `http://backend:8080`) | Where the frontend proxies `/api/*`. Baked into the build. |
+| `AURA_WEB_FRONTEND_PORT` | `web/docker-compose.yml` only | `3000` | Host port the frontend is published on (`127.0.0.1` only). |
+| `DATABASE_ENCRYPTION_NEW_KEY` | `python -m aura.db.maintenance rekey` | — | The new key when re-encrypting a file. |
+| `LITELLM_MODE` | litellm, set in the bot's `Dockerfile` | `PRODUCTION` in the image | litellm's runtime mode. |
+
+## Deviations between the code and the example files
+
+Checked mechanically: every `Settings` field appears in `.env.example` and every
+`WebSettings` field in `web/.env.example` (active or commented out), and
+neither example file names a variable the code does not read, except
+`AURA_WEB_FRONTEND_PORT`, which is a compose variable (above). The variables in
+the table above are not in either example file.
+
+Where an **active** line in an example file differs from the code default:
+
+| Variable | Code default | Example file | Why it differs |
+|---|---|---|---|
+| `LLM_PROVIDER` | unset | `anthropic` | No runtime code reads this setting. |
+| `SYNTHESIS_MODEL`, `PROACTIVE_MODEL`, `EXTRACTION_MODEL`, `SUPERSESSION_MODEL`, `VARIANT_MODEL` | unset | `openrouter/anthropic/claude-haiku-4.5` | Model defaults stay unset in code on purpose (a model without a key must not look configured); the example ships the measured choice. |
+| `VARIANT_AUDIT_MODEL`, `GROUNDING_CHECK_MODEL` | unset | `openrouter/openai/gpt-4o-mini` | As above. |
+| `AURA_WEB_BOT_INTERNAL_API_URL` | empty | `http://aura-bot:8081` | The example points at the bot's alias on the `aura-billing` network. |
+
+One comment in `.env.example` is out of date: the `DATA_DELETION_ENABLED`
+comment names `/aura-operator-forget`; the command is
+`/aura-operator-privacy forget-member` (and `forget-server`). The example file
+is left unchanged in this pull request.

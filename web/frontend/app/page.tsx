@@ -74,13 +74,27 @@ const CHECKOUT_NOTICES: Record<string, string> = {
   cancelled: "checkout_cancelled_notice",
 };
 
+const MILLISECONDS_PER_SECOND = 1000;
+
+/** How a plan's dates are shown, in every locale. */
+const PLAN_DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
+/** Width and height, in CSS pixels, of a server's icon in the list. */
+const GUILD_ICON_SIZE_PX = 40;
+
+/** Format a Unix timestamp in the reader's locale, or in the default one if theirs is unusable. */
 function formatDate(seconds: number, locale: string): string {
-  const moment = new Date(seconds * 1000);
+  const moment = new Date(seconds * MILLISECONDS_PER_SECOND);
   try {
-    return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(moment);
+    return new Intl.DateTimeFormat(locale, PLAN_DATE_FORMAT).format(moment);
   } catch {
-    return new Intl.DateTimeFormat(DEFAULT_LOCALE, { dateStyle: "medium", timeStyle: "short" }).format(moment);
+    return new Intl.DateTimeFormat(DEFAULT_LOCALE, PLAN_DATE_FORMAT).format(moment);
   }
+}
+
+/** The page state after a failed load: not being signed in is the ordinary first visit, not a failure. */
+function stateAfterFailedLoad(code: string): LoadState {
+  return code === "not_authenticated" ? { status: "anonymous" } : { status: "error", code };
 }
 
 /** The one sentence describing a plan, or null when there is nothing to add to the badge. */
@@ -142,22 +156,13 @@ export default function HomePage() {
     setState({ status: "loading" });
     const me = await fetchCurrentUser();
     if (me.kind === "error") {
-      // Not being signed in is the ordinary first visit, not a failure.
-      setState(
-        me.code === "not_authenticated"
-          ? { status: "anonymous" }
-          : { status: "error", code: me.code },
-      );
+      setState(stateAfterFailedLoad(me.code));
       return;
     }
 
     const guilds = await fetchManageableGuilds();
     if (guilds.kind === "error") {
-      setState(
-        guilds.code === "not_authenticated"
-          ? { status: "anonymous" }
-          : { status: "error", code: guilds.code },
-      );
+      setState(stateAfterFailedLoad(guilds.code));
       return;
     }
 
@@ -276,8 +281,8 @@ export default function HomePage() {
                         className="guild-icon"
                         src={iconUrl}
                         alt={translate("guild_icon_alt", { name: guild.name })}
-                        width={40}
-                        height={40}
+                        width={GUILD_ICON_SIZE_PX}
+                        height={GUILD_ICON_SIZE_PX}
                       />
                     ) : (
                       <span className="guild-initial" aria-hidden="true">

@@ -663,3 +663,24 @@ class TestLoadSettings:
         monkeypatch.setenv("DISCORD_TOKEN", "from-real-env")
         settings = load_settings()
         assert settings.discord_token.get_secret_value() == "from-real-env"
+
+
+class TestBlankOptionalStringsMeanUnset:
+    """One validator owns every optional string a blank `.env` line must leave unset."""
+
+    @pytest.mark.parametrize(
+        ("env_key", "field"),
+        [
+            ("INTERNAL_API_SECRET", "internal_api_secret"),
+            ("BILLING_DASHBOARD_URL", "billing_dashboard_url"),
+            ("DATABASE_ENCRYPTION_KEY", "database_encryption_key"),
+            ("PRIVACY_POLICY_URL", "privacy_policy_url"),
+            ("PRIVACY_CONTACT", "privacy_contact"),
+        ],
+    )
+    @pytest.mark.parametrize("blank", ["", "   ", "\t \n"])
+    def test_a_blank_environment_value_reads_as_unset(
+        self, monkeypatch: pytest.MonkeyPatch, env_key: str, field: str, blank: str
+    ) -> None:
+        monkeypatch.setenv(env_key, blank)
+        assert getattr(_settings(discord_token="abc123"), field) is None
