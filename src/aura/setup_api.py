@@ -721,6 +721,9 @@ async def _handle_state(request: web.Request) -> web.Response:
             "channels": channel_payloads(guild),
             "plan": {"tier": plan.tier.value, "pro_allowed": api.gate.allows_pro(guild_id)},
             "capture_notice": api.capture_notice,
+            # The cadences a NEW digest may have, so the dashboard offers
+            # exactly the assistant's choices without a copy of them.
+            "digest_intervals": [int(interval) for interval in DigestInterval],
         }
     )
 

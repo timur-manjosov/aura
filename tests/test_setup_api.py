@@ -320,6 +320,7 @@ class TestState:
         assert len(body["revision"]) == 64
         assert body["plan"] == {"tier": "pro", "pro_allowed": True}
         assert body["capture_notice"] is False
+        assert body["digest_intervals"] == [int(interval) for interval in DigestInterval]
         ids = [channel["id"] for channel in body["channels"]]
         assert ids == [str(cid) for cid in (*TEXT_IDS, NEWS_ID)]
         assert str(VOICE_ID) not in ids
