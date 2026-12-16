@@ -1246,8 +1246,20 @@ The web backend reaches the bot's internal billing API only once the bot has
 `AURA_WEB_BOT_INTERNAL_API_SECRET`. Adding it is a bot restart: take the full
 deploy discipline (online backup of the database, integrity check, row counts,
 a tagged rollback image), add the line, `docker compose up -d aura`, and look
-for `Internal billing API listening on 0.0.0.0:8081`. `BILLING_MODE` is a
-separate decision (see "Plans and billing").
+for `Internal billing API listening on 0.0.0.0:8081 (web dashboard setup off)`.
+`BILLING_MODE` is a separate decision (see "Plans and billing").
+
+### Setting servers up from the web (Stufe 4) -- ships dark
+
+The same internal API carries two setup routes, switched off until
+`INTERNAL_SETUP_API_ENABLED=true` is in the bot's `.env`. Deploy the bot
+first (switch off), then the web stack, check the notice on the test server,
+then switch on: docs/ROLLOUT.md, "Web setup (Stufe 4)", has the steps and the
+rollback. The web backend needs no new required setting; its setup limits
+(`AURA_WEB_RATE_LIMIT_SETUP_*`, `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS`)
+have defaults. Each applied change logs one line, `Setup applied through the
+web dashboard: <outcome> (<n> applied, <n> skipped, <n> failed; <kind>=<n>
+...)`, with no server, channel or member named.
 
 ### The client address and rate limiting
 

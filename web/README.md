@@ -3,7 +3,9 @@
 Discord OAuth2 login, the list of servers a signed-in user may configure, and
 — since Phase 4c — each server's plan: a Stripe-hosted checkout for Pro, the
 Stripe billing portal for the person who paid, and the webhook that keeps the
-bot's view of every subscription current. No fact editing yet (4d).
+bot's view of every subscription current. Since Stufe 4, admins can also set
+a server up here: the same four settings as `/aura-setup` (see "Setting a
+server up from the web"). No fact editing yet.
 
 ```
 web/
@@ -424,3 +426,74 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
   enforcement. A Checkout Session handed out under enforcement and paid only
   after enforcement was switched off still completes: Stripe's hosted page is
   not this service's to withdraw.
+
+## Setting a server up from the web (Stufe 4)
+
+`/setup` lists the servers a user may manage; `/setup?guild=<id>` changes one
+server's four settings (where Aura learns, the digest, the welcome, proactive
+relief). It ships dark: the bot's `INTERNAL_SETUP_API_ENABLED` is `false` by
+default, and the page then says that web setup is not switched on yet.
+
+### Who writes what
+
+The bot stays the only writer of its database. This service sends the
+desired setup to two internal routes of the bot
+(`POST /internal/v1/guilds/setup/state` and `.../apply`, `aura.setup_api`),
+which compute, check and apply the change with the same functions as the
+`/aura-setup` wizard. The frontend's review list (`lib/setupChanges.ts`)
+mirrors the wizard's change list for display only; a test runs it against the
+bot's functions on the same inputs.
+
+### Two permission checks
+
+1. **Here**, per request: a valid session, and Manage Server or Administrator
+   in Discord's own answer about the user. A read may use the short-lived
+   cache; a change needs an answer at most
+   `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` (5 s) old, fetched again
+   otherwise, and a failed fetch refuses the change -- so a right taken away
+   stops writes within seconds.
+2. **In the bot**, per request: the request names the acting user; the bot
+   looks the member up freshly and checks membership and the same permission,
+   and that it is in the server. A failed lookup refuses. The shared secret
+   alone never decides for whom a change happens; what it cannot prevent is in
+   CLAUDE.md, "Whoever holds `INTERNAL_API_SECRET` decides plans".
+
+### Writes
+
+- **Same-site only** (`aura_web.cross_site`): JSON content type, an
+  `X-Aura-Request: setup` header a form cannot send, an `Origin` equal to the
+  frontend's, and `Sec-Fetch-Site` same-origin where the browser sends it.
+- **Limits** (`aura_web.setup_limits`) on top of the per-address limits, with
+  bounded memory: changes per signed-in user (taken before Discord is asked)
+  and per server (taken only once the caller is known to manage it, so nobody
+  else can spend it); reads per signed-in user, since each read is a member
+  lookup by the bot.
+- **Strict bodies and answers**: the request is validated before any Discord
+  or bot call; the bot's answer is validated field by field, names are
+  cleaned of control and direction characters and cut to 100, unknown fields
+  are dropped, codes come from closed sets. The browser gets only what the
+  page shows.
+- **A revision** (a hash of the setup read) goes with every change. If the
+  setup changed in the meantime -- in Discord or in another tab -- the bot
+  writes nothing (`setup_stale`); the page reads it again and makes the
+  admin's own edits again on top, so nothing is dropped silently. A per-server
+  lock in the bot serialises changes.
+- **Partial success is reported honestly**: one result per change (applied,
+  skipped with the reason, failed). Switching anything on without Pro refuses
+  the whole change (`pro_required`), as in the wizard.
+
+### Errors the page shows
+
+`setup_disabled` (switch off), `setup_unsupported` (a bot without the routes),
+`setup_unavailable` (bot unreachable, timed out, not ready, or its permission
+check failed), `setup_busy`, `setup_stale`, `pro_required`,
+`guild_not_manageable`, `aura_not_in_guild`, `rate_limited`. Each is a
+translated sentence in all nine locales.
+
+### Known limits
+
+- The bot cannot tell "unknown server" from "Aura is not in that server"; both
+  are `aura_not_in_guild`.
+- The overview reads the status of at most 12 servers, two at a time.
+- There is no invite link until `BOT_INVITE_URL` in `frontend/lib/site.ts` is
+  set; only an https link on discord.com is used.

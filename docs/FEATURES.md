@@ -159,7 +159,8 @@ database and imports nothing from `src/aura`.
 | Billing | `GET /api/billing/guilds`, `POST /api/billing/checkout`, `POST /api/billing/portal` | `aura_web.routes.billing`, `aura_web.stripe_api`, `aura_web.bot_billing` | `test_billing_routes`, `test_stripe_api` | built; test mode only unless `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` |
 | Stripe webhook and reconciliation | `POST /api/stripe/webhook`; a periodic re-fetch | `aura_web.routes.stripe_webhook`, `aura_web.stripe_events`, `aura_web.billing_sync` | `test_stripe_webhook`, `test_billing_sync` | built |
 | Rate limits and client address | every route | `aura_web.rate_limit`, `aura_web.client_address` | `test_rate_limit`, `test_client_address` | deployed |
-| Frontend | one page, nine locales | `web/frontend/app/page.tsx`, `web/frontend/lib` | `test_frontend_i18n`, `test_deploy_artifacts` | deployed |
+| Setup from the web (Stufe 4) | `GET /api/setup/guilds`, `GET /api/setup/guilds/{id}`, `POST /api/setup/guilds/{id}/apply`; bot: `/internal/v1/guilds/setup/state`, `/apply` | `aura_web.routes.setup`, `aura_web.bot_setup`, `aura_web.setup_limits`, `aura_web.cross_site`; `aura.setup_api` | `test_setup_routes`, `test_setup_units`, `test_frontend_setup`; `tests/test_setup_api.py`, `tests/test_setup_contract.py`, `tests/test_web_setup_changes_parity.py` | built; dark until `INTERNAL_SETUP_API_ENABLED=true` |
+| Frontend | `/` (dashboard), `/setup` (overview and per-server setup), nine locales | `web/frontend/app`, `web/frontend/components`, `web/frontend/lib` | `test_frontend_i18n`, `test_frontend_setup`, `test_deploy_artifacts` | `/` deployed; `/setup` new |
 
 "Deployed" is taken from DEPLOYMENT.md and CLAUDE.md; it was not checked
 against the live server (unverified).

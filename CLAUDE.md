@@ -62,6 +62,14 @@ Phase 4c adds one thing to the bot's side: a small internal billing API
 snapshots. The bot stays the only writer of its database; see `web/README.md`,
 "Where subscription state lives, and why".
 
+Stufe 4 adds the second and last kind of write the web may ask for: a server's
+setup (the same four settings as `/aura-setup`), through two more routes of
+the same internal API (`aura.setup_api`, dark behind
+`INTERNAL_SETUP_API_ENABLED`). The bot computes, checks and applies the change
+with the wizard's own functions (`aura.setup_flow`) and checks the acting
+user's permission itself; the web never writes a setting any other way. See
+`web/README.md`, "Setting a server up from the web".
+
 Its tests live in `web/backend/tests` and run in the repository's single
 `pytest` invocation alongside the bot's.
 
@@ -526,6 +534,17 @@ Therefore, for every implementation, without exception:
   publishes no host port, but the host itself can still reach the container's
   IPs, so the secret, not the network, is the control. The web container
   now holds, besides the bot token, the Stripe key and this secret.
+  **Since Stufe 4 it also decides, within the four setup settings, what is
+  changed on whose behalf.** Every setup request names the acting user, and
+  the bot checks that user's membership and Manage Server / Administrator
+  permission in the server itself, freshly, before it reads or writes -- so
+  the secret alone cannot change a server for someone without the right. What
+  it cannot rule out: a holder of the secret can name a real admin's Discord
+  ID (Discord IDs are public) and change that server's setup as that admin.
+  The bot has no way to verify that the admin is actually present; only the
+  web backend saw the login. Bounded by: four settings only, the same
+  per-channel checks and Pro rule as the wizard, a log line per change, and
+  the switch (`INTERNAL_SETUP_API_ENABLED`) to close it.
 
 - **The billing portal and plan switching — RESOLVED in the Phase 4c audit
   fixes.** The entitlement rules used to ignore which Price a subscription was

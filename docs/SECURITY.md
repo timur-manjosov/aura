@@ -14,6 +14,11 @@ Include what you found, how to reproduce it, and what an attacker gains. Test
 only against your own installation. Never test against the public site, other
 people's servers or real Discord or Stripe accounts.
 
+In scope: the bot, its internal API (billing and setup routes), the web
+backend and frontend in this repository, and the deployment files under
+`web/deploy` and the compose files. Out of scope: Discord, Stripe and the
+model providers themselves, and denial of service by volume.
+
 ## What runs, and who can reach it
 
 | Part | Reachable from | Holds |
@@ -105,8 +110,12 @@ is documented with its reasoning in CLAUDE.md or `web/README.md`.
 - **The web container holds the bot token.** Discord has no narrower
   credential for "which servers is the bot in". Whoever controls that
   container can use the token against Discord directly.
-- **Whoever holds `INTERNAL_API_SECRET` decides plans.** The bot trusts the web
-  backend's billing snapshots and holds no Stripe credential to re-check them.
+- **Whoever holds `INTERNAL_API_SECRET` decides plans,** and, once web setup
+  is switched on, can change a server's four setup settings in the name of any
+  of its real admins (Discord IDs are public). The bot trusts the web
+  backend's billing snapshots and holds no Stripe credential to re-check them;
+  for setup it does check that the named user is an admin of that server, but
+  it cannot check that the admin is the one asking.
 - **Sessions live in memory.** A restart signs everyone out. At their size
   ceiling the stores drop their oldest entries, so a flood can end a session
   or a pending login; the user signs in again and nothing is bypassed.
@@ -127,6 +136,9 @@ the ordinary ones, for example:
 - `web/backend/tests/test_audit_4c_webhook_and_csrf.py`
 - `web/backend/tests/test_upstream_bounds.py`
 - `web/backend/tests/test_frontend_api_client.py`
+- `web/backend/tests/test_setup_routes.py`, `web/backend/tests/test_setup_units.py`,
+  `web/backend/tests/test_frontend_setup.py`, `tests/test_setup_api.py`,
+  `tests/test_setup_contract.py`
 - `tests/test_setup_command.py`, `tests/test_setup_flow.py`, `tests/test_welcome.py`,
   `tests/test_ask_deadline.py`
 

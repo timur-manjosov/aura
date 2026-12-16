@@ -26,6 +26,7 @@ from aura.main import AuraClient, build_intents
 from aura.proactive.gate import ProactiveGateConfig
 from aura.proactive.grace import GraceRegistry
 from aura.retrieval.stopwords import StopwordLoadError
+from aura.setup_api import SetupApi
 
 GUILD_A = 100000000000000001
 
@@ -615,6 +616,11 @@ class TestBillingWiring:
         # Handed over still wrapped: the internal API unwraps it where it is used.
         assert isinstance(secret, SecretStr)
         assert secret.get_secret_value() == "s" * 48
+        setup = kwargs.pop("setup")
+        # The web dashboard's setup routes ride on the same API, dark by default.
+        assert isinstance(setup, SetupApi)
+        assert setup.enabled is False
+        assert setup.gate is client.plan_gate and setup.conn is client.db
         assert kwargs == {"host": "0.0.0.0", "port": 9191}
         assert client.internal_api is server
 

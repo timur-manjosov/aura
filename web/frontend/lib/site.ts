@@ -6,6 +6,33 @@
  * action starts the dashboard login instead (see docs/STATUS.md).
  */
 
+/**
+ * CONFIGURATION ENTRY, NOT SET: the link that adds Aura to a server.
+ *
+ * `null` until the operator has a real one; while it is null the setup page
+ * tells an admin that Aura is not in a server without offering a link, rather
+ * than inventing one. Set it to the Discord authorisation URL of Aura's
+ * application (https://discord.com/oauth2/authorize?client_id=...) before
+ * launch; anything that is not an https URL on discord.com is ignored
+ * (see `inviteUrl`).
+ */
+export const BOT_INVITE_URL: string | null = null;
+
+/** The invite link if it is configured and points at Discord, otherwise null. */
+export function inviteUrl(configured: string | null = BOT_INVITE_URL): string | null {
+  if (configured === null) {
+    return null;
+  }
+  try {
+    const target = new URL(configured);
+    return target.protocol === "https:" && target.hostname === "discord.com" && target.username === ""
+      ? target.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The public source repository. */
 export const REPOSITORY_URL = "https://github.com/timur-manjosov/aura";
 

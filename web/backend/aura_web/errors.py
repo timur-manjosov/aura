@@ -46,6 +46,24 @@ class ErrorCode(StrEnum):
     LIVEMODE_MISMATCH = "livemode_mismatch"
     # Web deployment: a client over its request-rate limit (aura_web.rate_limit).
     RATE_LIMITED = "rate_limited"
+    # Stage 4: setting a server up in the dashboard (aura_web.routes.setup).
+    # The bot's setup routes are switched off (INTERNAL_SETUP_API_ENABLED).
+    SETUP_DISABLED = "setup_disabled"
+    # The bot could not be reached, timed out, answered nonsense, was still
+    # starting, or could not finish its own permission check.
+    SETUP_UNAVAILABLE = "setup_unavailable"
+    # The bot is older than this service and has no setup routes yet.
+    SETUP_UNSUPPORTED = "setup_unsupported"
+    # The setup changed since the page read it; nothing was written.
+    SETUP_STALE = "setup_stale"
+    # Another change for the same server is still being applied.
+    SETUP_BUSY = "setup_busy"
+    # A change would switch a Pro feature on and the server is on Free.
+    PRO_REQUIRED = "pro_required"
+    # The user manages the server, but Aura is not in it.
+    AURA_NOT_IN_GUILD = "aura_not_in_guild"
+    # A write without the request header only this frontend sends.
+    MISSING_REQUEST_HEADER = "missing_request_header"
 
 
 def error_response(code: ErrorCode, status_code: int) -> JSONResponse:

@@ -11,6 +11,7 @@ import httpx
 
 from aura_web.app import create_app
 from aura_web.bot_billing import BotBillingClient
+from aura_web.bot_setup import BotSetupClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordClient
 from aura_web.rate_limit import RateLimiter
@@ -87,11 +88,20 @@ def build_app(
             secret=settings.bot_internal_api_secret,
         )
 
+    def bot_setup_factory(_: httpx.AsyncClient, settings: WebSettings) -> BotSetupClient:
+        assert bot_http is not None
+        return BotSetupClient(
+            bot_http,
+            base_url=settings.bot_internal_api_url,
+            secret=settings.bot_internal_api_secret,
+        )
+
     return create_app(
         web_settings,
         discord_client_factory=build_discord_client_factory(discord_http),
         stripe_client_factory=stripe_factory if stripe_http is not None else None,
         bot_billing_client_factory=bot_factory if bot_http is not None else None,
+        bot_setup_client_factory=bot_setup_factory if bot_http is not None else None,
         check_stripe_key_at_startup=check_stripe_key_at_startup,
         rate_limiter=rate_limiter,
     )

@@ -271,6 +271,12 @@ class WebSettings(BaseSettings):
     # How far past that TTL a user's list may still be served when Discord
     # fails or rate-limits the refresh. A rejected token is never bridged.
     user_guilds_stale_tolerance_seconds: float = Field(default=60.0, ge=0)
+    # The oldest a user's guild list may be when it decides a CHANGE to a
+    # server's setup. Reads may use the cached list above; a write asks Discord
+    # again unless the list is younger than this, and never bridges a failure
+    # with an older one -- so Manage Server taken away stops writes within
+    # these seconds, not within the cache's TTL.
+    setup_write_permission_max_age_seconds: float = Field(default=5.0, gt=0, le=30.0)
 
     # --- Stripe (Phase 4c) ---------------------------------------------------
     # The API key this service calls Stripe with. A restricted key (rk_) with
@@ -338,6 +344,25 @@ class WebSettings(BaseSettings):
     rate_limit_webhook_per_minute: float = Field(default=60.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE)
     rate_limit_global_burst: int = Field(default=60, ge=1, le=MAX_RATE_LIMIT_BURST)
     rate_limit_global_per_minute: float = Field(default=60.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE)
+    # Changing a server's setup (POST /api/setup/guilds/{id}/apply), limited
+    # per signed-in user AND per server, on top of the per-address global
+    # bucket: each apply is a fresh Discord permission check, a member lookup
+    # by the bot and up to a few hundred database writes, and a person makes a
+    # handful. The per-server limit holds however many admins or sessions act
+    # for one server. Memory is bounded by rate_limit_max_tracked_clients.
+    rate_limit_setup_user_burst: int = Field(default=10, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_setup_user_per_minute: float = Field(default=4.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE)
+    rate_limit_setup_guild_burst: int = Field(default=10, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_setup_guild_per_minute: float = Field(
+        default=4.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
+    # Reading a server's setup (GET /api/setup/guilds/{id}) per signed-in
+    # user: each read is a member lookup the bot makes against Discord. The
+    # overview reads up to 12 servers at once, so the burst allows that twice.
+    rate_limit_setup_read_burst: int = Field(default=30, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_setup_read_per_minute: float = Field(
+        default=30.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
     # How many distinct clients each bucket remembers before forgetting the
     # least recently seen. The limiter's memory is bounded by this, not by
     # traffic: about 270 bytes per remembered client, so roughly 11 MB at the

@@ -64,6 +64,7 @@ from aura.privacy.sweeper import run_purge_sweeper
 from aura.proactive import GraceRegistry, ProactiveGateConfig, QuestionDetector, handle_message
 from aura.retrieval.hybrid import HybridRetrievalConfig
 from aura.retrieval.stopwords import StopwordLoadError, shipped_stopword_lists
+from aura.setup_api import SetupApi
 
 logger = logging.getLogger(__name__)
 
@@ -207,11 +208,19 @@ class AuraClient(discord.Client):
                 secret=self.settings.internal_api_secret,
                 host=self.settings.internal_api_host,
                 port=self.settings.internal_api_port,
+                setup=SetupApi(
+                    conn=self.db,
+                    gate=plan_gate,
+                    client=self,
+                    enabled=self.settings.internal_setup_api_enabled,
+                    capture_notice=self.settings.privacy_info_enabled,
+                ),
             )
             logger.info(
-                "Internal billing API listening on %s:%d",
+                "Internal billing API listening on %s:%d (web dashboard setup %s)",
                 self.settings.internal_api_host,
                 self.settings.internal_api_port,
+                "on" if self.settings.internal_setup_api_enabled else "off",
             )
         else:
             logger.info(

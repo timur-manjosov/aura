@@ -47,7 +47,7 @@ import type { GuildLine } from "@/components/dashboard/GuildCard";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LandingPage } from "@/components/landing/LandingPage";
 import { PageShell } from "@/components/site/PageShell";
-import { Button } from "@/components/ui/Button";
+import { Button, LinkButton } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Notice } from "@/components/ui/Notice";
@@ -339,29 +339,30 @@ export default function HomePage() {
                       }
                       lines={lines}
                       actions={
-                        plan && (plan.can_subscribe || plan.is_billing_owner) ? (
-                          <>
-                            {plan.can_subscribe && (
-                              <Button
-                                size="small"
-                                disabled={busyGuild !== null}
-                                onClick={() => void redirectForBilling(guild.id, startCheckout)}
-                              >
-                                {translate(busy ? "redirecting" : "subscribe_button")}
-                              </Button>
-                            )}
-                            {plan.is_billing_owner && (
-                              <Button
-                                variant="secondary"
-                                size="small"
-                                disabled={busyGuild !== null}
-                                onClick={() => void redirectForBilling(guild.id, openBillingPortal)}
-                              >
-                                {translate(busy ? "redirecting" : "manage_billing_button")}
-                              </Button>
-                            )}
-                          </>
-                        ) : undefined
+                        <>
+                          <LinkButton variant="secondary" size="small" href={`/setup?guild=${guild.id}`}>
+                            {translate("setup_nav_link")}
+                          </LinkButton>
+                          {plan?.can_subscribe && (
+                            <Button
+                              size="small"
+                              disabled={busyGuild !== null}
+                              onClick={() => void redirectForBilling(guild.id, startCheckout)}
+                            >
+                              {translate(busy ? "redirecting" : "subscribe_button")}
+                            </Button>
+                          )}
+                          {plan?.is_billing_owner && (
+                            <Button
+                              variant="secondary"
+                              size="small"
+                              disabled={busyGuild !== null}
+                              onClick={() => void redirectForBilling(guild.id, openBillingPortal)}
+                            >
+                              {translate(busy ? "redirecting" : "manage_billing_button")}
+                            </Button>
+                          )}
+                        </>
                       }
                     />
                   );
