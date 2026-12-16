@@ -66,8 +66,8 @@ Open before a public launch:
 
 Security ([SECURITY.md](SECURITY.md) has the model and its deliberate limits):
 
-- **TODO Timur: enable GitHub private vulnerability reporting** (repository
-  settings, "Code security"). SECURITY.md already sends reporters there.
+- GitHub private vulnerability reporting is enabled (checked through the
+  GitHub API on 2026-12-16); SECURITY.md sends reporters there.
 
 ### Not yet security-tested
 
@@ -102,6 +102,14 @@ tested for them:
   whole, and the later one wins, as with the existing commands;
 - the seven translations other than English and German, which are drafts.
 
+Web setup (Stufe 4) was attacked locally against stand-ins for Discord and the
+bot and against the real bot routes on a temporary database (permissions on
+every request, revoked rights, forged and oversized bodies, cross-site
+requests, stale revisions, concurrent changes, bot outages and timeouts,
+logs). Not tested: the production deployment, real Discord permission
+answers and their caching delays, real Caddy, and browsers other than
+Chromium.
+
 ## Setup assistant (2026-12-16)
 
 Aura can now be set up without knowing its commands:
@@ -123,6 +131,29 @@ Aura can now be set up without knowing its commands:
 
 All new texts exist in the nine locales; the seven translations other than
 English and German are drafts that need a native speaker's review.
+
+## Setting a server up from the web (Stufe 4, 2026-12-16)
+
+Admins can set a server up on the website with the same four settings and
+rules as `/aura-setup`:
+
+- **`/setup`** lists every server the user may manage (Manage Server or
+  Administrator), whether Aura is in it, its plan and how many of the four
+  features are on. A server without Aura gets a neutral hint; there is no
+  invite link until the operator sets `BOT_INVITE_URL` in
+  `web/frontend/lib/site.ts`.
+- **`/setup?guild=<id>`** shows the four settings prefilled, the channels
+  with what stops Aura in each, a review list worded like the wizard's
+  summary, one Apply and the result per change. A change made elsewhere in
+  the meantime is detected; the page reloads and keeps the admin's edits.
+- **The bot does the work** (`aura.setup_api`): same functions as the
+  wizard, its own permission check per request, a per-server lock, a revision
+  check, logs without IDs or names.
+- **Dark:** `INTERNAL_SETUP_API_ENABLED=false` by default; ROLLOUT.md has the
+  order for switching it on.
+
+Not in this stage: editing facts (Stufe 5), a real invite link, native-speaker
+review of the seven draft translations of the new texts.
 
 ## Timeline
 
@@ -159,7 +190,8 @@ be checked here (unverified).
 answer format, manual and automatic fact maintenance, backfill, variants (when
 `VARIANT_AUDIT_MODEL` is set), every daily cap, the cross-guild budget in
 `warn` mode, the deletion ledger and the purge job in `report` mode, and the
-web interface (OAuth2 login, dashboard; billing in Stripe test mode).
+web interface (OAuth2 login, dashboard; billing in Stripe test mode; the
+setup pages, which show "not switched on yet" while the bot switch is off).
 
 **Dark** (finished, switched off; see [CONFIGURATION.md](CONFIGURATION.md)):
 
@@ -176,6 +208,7 @@ web interface (OAuth2 login, dashboard; billing in Stripe test mode).
 | `DATABASE_ENCRYPTION_KEY` | unset | Encryption at rest |
 | `DATA_PURGE_MODE` | `report` | Deleting in the purge job |
 | `PRIVACY_INFO_ENABLED`, `DATA_DELETION_ENABLED`, `DATA_EXPORT_ENABLED`, `AI_LABEL_ENABLED` | `false` | Privacy summary, deletion, export, AI label |
+| `INTERNAL_SETUP_API_ENABLED` | `false` | Setting a server up from the web |
 
 **Planned or open** (from CLAUDE.md, "Open Items", and DEPLOYMENT.md): the
 legal texts before Gate 3 of the data obligations; Stripe Tax before live

@@ -114,3 +114,38 @@ looks, `legacy` for the formats) and restart the bot with the same command as
 in step 3. None of these settings touches the database, so switching back
 needs no migration and loses nothing: a v2 answer writes the same single
 `ask_calls` row as a legacy one.
+
+## Web setup (Stufe 4): `INTERNAL_SETUP_API_ENABLED`
+
+The web dashboard can change a server's setup -- the four settings of
+`/aura-setup` -- through two routes of the bot's internal API. The bot setting
+`INTERNAL_SETUP_API_ENABLED` (default `false`) switches those routes on. While
+it is off the bot answers every setup request with `setup_disabled`, the web
+shows a calm "not switched on yet" notice, and nothing can be changed from the
+web. It needs `INTERNAL_API_SECRET` (the internal API does not start without
+it).
+
+Switch it on in this order, each step checked before the next:
+
+1. **Deploy the bot with the switch off.** The new routes exist and answer
+   `setup_disabled`. `/aura-setup` and every other command behave as before.
+   The log line reads `Internal billing API listening on ... (web dashboard
+   setup off)`.
+2. **Deploy the web stack.** The dashboard shows a "Set up" button per server
+   and `/setup` lists the servers; opening one shows the "not switched on yet"
+   notice. A web stack deployed before the bot shows "this version can't be
+   set up on the web yet" instead (the bot answers 404) -- harmless, but deploy
+   the bot first.
+3. **Check on the test server**, with the switch still off: sign in as an
+   admin, open the test server's setup page, confirm the notice.
+4. **Switch it on**: append `INTERNAL_SETUP_API_ENABLED=true` to the bot's
+   `.env` and restart the bot only, as in "Switching one setting on". The log
+   line now ends `(web dashboard setup on)`.
+5. **Run the click checklist of the pull request** on the test server: change
+   a setting as an admin and compare with `/aura-config`; try as a non-admin;
+   take the right away and save again; change the same setting in Discord and
+   on the web at the same time.
+
+**Rollback:** remove the line (or set it to `false`) and restart the bot. The
+web needs no change; it shows the notice again. Nothing in the database
+depends on the switch.

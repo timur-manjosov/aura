@@ -179,6 +179,14 @@ meet at two points:
    Stripe subscription snapshots; the bot stores them and moves the plan gate.
    The bot stays the only writer of its database and holds no Stripe
    credential.
+3. **The internal setup routes** (Stufe 4, dark behind
+   `INTERNAL_SETUP_API_ENABLED`): `POST /internal/v1/guilds/setup/state` and
+   `/guilds/setup/apply` on the same server and secret (`aura.setup_api`).
+   Each request names the acting user; the bot checks that user's permission
+   in the server itself, then reads, or computes, checks and applies the
+   change with the same functions as `/aura-setup` (`aura.setup_flow`) under a
+   per-server lock and a revision check, so a change made in Discord in the
+   meantime is never overwritten silently.
 
 ## Security boundaries
 
@@ -203,7 +211,10 @@ meet at two points:
 - **Web.** OAuth2 state cookie and server-side sessions in memory; per-client
   rate limits before a body is read; `X-Forwarded-For` believed only from the
   frontend's pinned address; Stripe webhooks verified before parsing; live
-  Stripe keys refused unless explicitly allowed. Details: `web/README.md`.
+  Stripe keys refused unless explicitly allowed. A setup change is checked
+  twice -- by the web (a permission read at most seconds old, a same-site
+  check, limits per user and server) and by the bot (a fresh member lookup).
+  Details: `web/README.md`.
 - **Structural tests** pin these boundaries: `test_structural_boundaries.py`,
   `test_answer_format_boundaries.py`, `test_secret_typing.py`,
   `web/backend/tests/test_no_token_leakage.py`,

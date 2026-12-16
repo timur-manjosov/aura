@@ -189,6 +189,7 @@ Each switch is independent; `classic` sends the old message byte for byte.
 | `INTERNAL_API_SECRET` | secret string (optional) | unset | — | empty | Shared secret of the internal billing API (at least 32 characters). Unset = the API does not start. |
 | `INTERNAL_API_HOST` | string | `127.0.0.1` | — | commented out (`127.0.0.1`) | Listen address of the internal billing API (`docker-compose.yml` sets `0.0.0.0`). |
 | `INTERNAL_API_PORT` | int | `8081` | ≥ 1, ≤ 65535 | commented out (`8081`) | Listen port of the internal billing API. |
+| `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read and change a server's setup through the internal API. Off = the setup routes answer `setup_disabled`. See ROLLOUT.md. |
 | `BILLING_RENEWAL_GRACE_HOURS` | float | `72.0` | ≥ 0.0, ≤ 720.0 | `72` | How long Pro survives past the paid-through date while a renewal is unconfirmed. |
 | `BILLING_PAYMENT_GRACE_DAYS` | float | `7.0` | ≥ 0.0, ≤ 60.0 | `7` | How long Pro survives a failed renewal payment. |
 | `BILLING_COMPLIMENTARY_GUILD_IDS` | string | empty | — | empty | Comma-separated guild IDs on Pro without a subscription. |
@@ -294,6 +295,11 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 | `AURA_WEB_RATE_LIMIT_GLOBAL_BURST` | int | `60` | ≥ 1, ≤ 10000 | commented out (`60`) | Burst of the bucket for every other route. |
 | `AURA_WEB_RATE_LIMIT_GLOBAL_PER_MINUTE` | float | `60.0` | > 0, ≤ 60000.0 | commented out (`60`) | Its refill rate. |
 | `AURA_WEB_RATE_LIMIT_MAX_TRACKED_CLIENTS` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Clients each bucket remembers before forgetting the least recently seen. |
+| `AURA_WEB_RATE_LIMIT_SETUP_USER_BURST` | int | `10` | ≥ 1, ≤ 10000 | commented out (`10`) | Setup changes one signed-in user may make in a burst. |
+| `AURA_WEB_RATE_LIMIT_SETUP_USER_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_SETUP_GUILD_BURST` | int | `10` | ≥ 1, ≤ 10000 | commented out (`10`) | Setup changes one server may receive in a burst, whoever makes them. |
+| `AURA_WEB_RATE_LIMIT_SETUP_GUILD_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
+| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Oldest permission answer a setup change may rely on; older is fetched again from Discord, and a failed fetch refuses the change. |
 
 ### Logging
 
