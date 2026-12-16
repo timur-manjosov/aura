@@ -1,0 +1,165 @@
+# Features
+
+Everything Aura does is one mechanism (answer from the knowledge model) with four
+triggers, plus the tools moderators use to maintain that model and the
+operator's tools around it. This page lists every feature with its entry point,
+the modules that implement it, the tests that cover it, its status and its
+switches. Status is one of:
+
+- **active**: runs with the default configuration (given the Discord intents,
+  an LLM key where a model is involved, and a moderator switching it on per
+  channel or server where that applies);
+- **dark**: finished and tested, but its switch defaults to off
+  (see [CONFIGURATION.md](CONFIGURATION.md));
+- **retired**: still in the code, used by nothing.
+
+"Pro" means the feature needs a Pro plan **only while `BILLING_MODE=enforced`**.
+With the default `BILLING_MODE=disabled` every guild has every feature.
+
+## The four triggers
+
+### 1. Direct query: `/aura-ask`
+
+| | |
+|---|---|
+| Entry point | `/aura-ask question:` (everyone; 30-second cooldown per member) |
+| Modules | `aura.commands.ask`, `aura.retrieval` (hybrid retrieval), `aura.embeddings`, `aura.links_service`, `aura.synthesis`, `aura.grounding`; v2: `aura.answer_contract`, `aura.answer_check`, `aura.answer_card`; ledger `aura.db.ask_state` |
+| Tests | `test_ask_command`, `test_ask_cost_bounds`, `test_ask_hybrid_retrieval`, `test_ask_retrieval_settings_and_scale`, `test_ask_settings_and_views`, `test_ask_state`, `test_retrieval_*`, `test_synthesis`, `test_grounding`, `test_link_retrieval`, `test_answer_*` |
+| Status | active (legacy format); v2 format dark |
+| Switches | `ANSWER_FORMAT`, `ANSWER_CARD_STYLE`, `AI_LABEL_ENABLED`, `PRIVACY_INFO_ENABLED` |
+| Plan | Free and Pro; the daily caps differ (Free: 10 per guild, 5 per member; Pro: 25 per guild) |
+
+Every active fact is scored by embedding similarity and by lexical coverage of
+the question's words. Qualifying facts (at most five) and their linked facts go
+to one synthesis call. A second model (from another vendor, by configuration;
+the code does not enforce the vendor) checks the answer against the cited facts
+before it is sent. When no fact qualifies, up to three
+facts that share words with the question are listed with no model call. Once a
+cap is reached, the member gets a free answer listing matching facts with no
+model call.
+
+Gap: the answer call has no hard deadline (`asyncio.wait_for`); litellm's
+timeout is a limit per read (CLAUDE.md, P5c).
+
+### 2. Proactive relief
+
+| | |
+|---|---|
+| Entry point | every message in a channel where `/aura-config proactive:on` was set |
+| Modules | `aura.proactive.listener`, `.gate`, `.question_detector`, `.grace`, `.responder`; ledgers `aura.db.proactive_state`, `aura.db.proactive_signals` |
+| Tests | `test_proactive_*`, `test_question_detector`, `test_multi_fact_escalation` |
+| Status | active (legacy format); v2 format dark |
+| Switches | `PROACTIVE_ANSWER_FORMAT`, `PROACTIVE_REQUEST_TIMEOUT_SECONDS`, `AI_LABEL_ENABLED` |
+| Plan | Pro |
+
+Three free gates run first: question-likeness, a fact above
+`PROACTIVE_SIMILARITY_THRESHOLD`, and the per-channel cooldown plus per-guild
+daily cap. An eligible message then waits a grace period; if another member
+writes, or the message is edited or deleted, Aura stays silent. Otherwise one
+synthesis call and the grounding check decide whether a public answer is
+posted. `/aura-debug-signals` shows the decision trail.
+
+### 3. Onboarding
+
+| | |
+|---|---|
+| Entry point | a member joins (`on_member_join`); configured with `/aura-onboarding channel: enabled:` |
+| Modules | `aura.onboarding.listener`, `.builder`, `.formatter`, `.gateway`; `aura.db.onboarding_config`, `aura.db.onboarding_state` |
+| Tests | `test_onboarding_*` |
+| Status | active |
+| Switches | `ONBOARDING_LOOK` (dark card look), `ONBOARDING_FACT_LIMIT`, `ONBOARDING_DAILY_CAP` |
+| Plan | Pro |
+
+Posts a summary of the active facts (rules and policies first, then current
+status, then the rest; milestones left out) to one channel, never as a DM. No
+LLM call. Needs the Server Members intent.
+
+### 4. Periodic digest
+
+| | |
+|---|---|
+| Entry point | background scheduler; configured with `/aura-digest channel: interval: enabled:` |
+| Modules | `aura.digest.scheduler`, `.builder`, `.formatter`, `.gateway`, `.intervals`; `aura.db.digest_config`, `aura.db.digest_state` |
+| Tests | `test_digest_*` |
+| Status | active |
+| Switches | `DIGEST_LOOK` (dark card look), `DIGEST_CHECK_INTERVAL_SECONDS` |
+| Plan | Pro |
+
+Reports what changed in the knowledge model since the last finished window
+(daily, weekly, every 14 days or every 30 days). One catch-up message after
+downtime, never one per missed interval. No LLM call. The scheduler is an
+asyncio task, not APScheduler (the reasoning is in `aura.digest.scheduler`).
+
+## Maintaining the knowledge model
+
+| Feature | Entry point | Modules | Tests | Status | Plan |
+|---|---|---|---|---|---|
+| Add a fact by hand | message context menu "Add as Aura Fact" (a modal prefilled with the message) | `aura.commands.facts`, `aura.facts_service`, `aura.db.repository` | `test_facts_commands`, `test_facts_service`, `test_repository` | active | Free |
+| List facts | `/aura-facts [query]` | `aura.commands.facts` | `test_facts_commands` | active | Free |
+| Retire a fact | `/aura-supersede old_fact_id new_fact_id` (asks for confirmation) | `aura.commands.supersede`, `aura.db.repository` | `test_supersede_command` | active | Free |
+| Link two facts | `/aura-link`, `/aura-unlink` `fact_a_id fact_b_id` | `aura.commands.links`, `aura.links_service` | `test_link_command`, `test_fact_links`, `test_links_service` | active | Free |
+| Automatic extraction | `/aura-config extraction:on` per channel, then every message | `aura.extraction.pipeline`, `.fact_worthiness`, `.distiller`, `.supersession`; `aura.db.extraction_queue`, `extraction_state`, `pending_facts`, `supersession_state` | `test_extraction_*`, `test_distiller`, `test_fact_worthiness`, `test_supersession_*`, `test_p5c_supersession` | active | Pro |
+| Extraction verification | a second call per batch | `aura.extraction.verifier`, `.verify_retry` | `test_extraction_verifier`, `test_verify_retry`, `test_extraction_call_retry` | dark (`EXTRACTION_VERIFY_MODEL`) | Pro |
+| Review candidates | `/aura-pending` (Confirm / Discard, one at a time) | `aura.commands.pending`, `aura.db.pending_facts` | `test_pending_command`, `test_pending_facts` | active | Free |
+| Backfill history | `/aura-backfill start / status / pause / cancel` | `aura.backfill.worker`, `.history`, `.gateway`; `aura.db.backfill_runs`, `backfill_state` | `test_backfill_*` | active | Pro (`start`) |
+| Fact variants | generated when a fact becomes active; read by `aura.embeddings` (best of canonical and variants) | `aura.variants_service`, `aura.db.fact_variants`, `aura.db.variant_state` | `test_variants_service`, `test_fact_variants`, `test_variant_state` | active when `VARIANT_AUDIT_MODEL` is set | Free |
+
+Nothing automatic creates or retires a fact: extraction and backfill only stage
+candidates, and a supersession judgement is a proposal shown to the moderator.
+
+## Server settings and plans
+
+| Feature | Entry point | Modules | Tests | Status |
+|---|---|---|---|---|
+| Channel switches | `/aura-config channel: [proactive:] [extraction:]` | `aura.commands.config`, `aura.db.proactive_channel_config`, `aura.db.extraction_channel_config` | `test_config_command`, `test_channel_config`, `test_extraction_channel_config` | active |
+| Plan view | `/aura-plan` | `aura.commands.plan`, `aura.billing` | `test_billing_*`, `test_plan_gate` | active |
+| Pro refusal | any command that would switch a Pro feature on | `aura.commands.plan.pro_feature_refusal` | `test_billing_gating`, `test_audit_4c_gating` | active (refuses only when `BILLING_MODE=enforced`) |
+| Plan enforcement | `aura.billing.plan_gate`, checked by every Pro trigger at run time | `aura.billing.*`, `aura.db.subscriptions` | `test_billing_*`, `test_audit_4c_*`, `test_payment_grace_ordering` | dark (`BILLING_MODE`) |
+| Internal billing API | `POST {prefix}/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans` | `aura.billing.internal_api`, `aura.billing.apply` | `test_internal_api`, `test_billing_contract` | starts only with `INTERNAL_API_SECRET` |
+| Card looks | digest, onboarding, `/aura-plan`, confirmations | `aura.cards`, `aura.card_delivery`, `aura.commands.notices` | `test_cards`, `test_card_looks_wiring` | dark (`*_LOOK`) |
+
+## Data obligations (P7a)
+
+| Feature | Entry point | Modules | Tests | Status |
+|---|---|---|---|---|
+| Privacy summary and member deletion | `/aura-privacy` (everyone; delete button with `DATA_DELETION_ENABLED`) | `aura.commands.privacy`, `aura.privacy.requests`, `aura.db.deletion` | `test_p7a_commands`, `test_p7a_surface`, `test_data_deletion` | dark (`PRIVACY_INFO_ENABLED`) |
+| Delete one fact | `/aura-forget fact_id` | `aura.commands.data_admin` | `test_p7a_commands` | dark (`DATA_DELETION_ENABLED`) |
+| Delete a server's data | `/aura-delete-server-data` (confirmed by typing the server name) | `aura.commands.data_admin` | `test_p7a_commands` | dark (`DATA_DELETION_ENABLED`) |
+| Export | `/aura-export` (CSV and Markdown) | `aura.commands.data_admin`, `aura.privacy.export` | `test_p7a_commands` | dark (`DATA_EXPORT_ENABLED`) |
+| Operator deletions | `/aura-operator-privacy forget-member / forget-server / lookup-authors / status` | `aura.commands.operator_privacy`, `aura.privacy.author_lookup` | `test_operator_privacy_command` | dark (`DATA_DELETION_ENABLED`) |
+| Deletion ledger | re-applied at every start and every purge tick | `aura.privacy.ledger` | `test_deletion_ledger` | active |
+| Purge job and retention | background task | `aura.privacy.sweeper`, `aura.db.guild_departures` | `test_data_deletion` | runs; deletes only with `DATA_PURGE_MODE=delete` |
+| Encryption at rest | SQLCipher, `python -m aura.db.maintenance` | `aura.db.encryption`, `aura.db.maintenance` | `test_database_encryption` | dark (`DATABASE_ENCRYPTION_KEY`) |
+| Capture notice, AI label, privacy line | answers, welcome message, channel notice | `aura.privacy.notices`, answer paths | `test_p7a_answer_paths`, `test_p7a_surface` | dark (`PRIVACY_INFO_ENABLED`, `AI_LABEL_ENABLED`) |
+
+## Operator tools
+
+| Feature | Entry point | Modules | Tests | Status |
+|---|---|---|---|---|
+| Cross-guild budget | every paid call site; `/aura-operator-budget` | `aura.db.cross_guild_budget`, `aura.commands.operator` | `test_cross_guild_budget`, `test_operator_command` | active in `warn` mode; `hard` is opt-in |
+| Card preview | `/aura-operator-preview [style]` (invented facts, no model call) | `aura.commands.operator`, `aura.commands.preview_samples` | `test_operator_command` | active (needs `OPERATOR_DISCORD_USER_ID`) |
+| Liveness | `/ping` | `aura.main.create_client` | only its texts (`test_i18n`) | active |
+| Key-refusal alarm | logged and shown in `/aura-operator-budget` | `aura.llm_failures` | `test_llm_failures` | active |
+
+## Web interface
+
+A separate service in `web/` (FastAPI backend, Next.js frontend). It opens no
+database and imports nothing from `src/aura`.
+
+| Feature | Route | Modules | Tests | Status |
+|---|---|---|---|---|
+| Discord login | `GET /api/auth/login`, `GET /api/auth/callback`, `POST /api/auth/logout` | `aura_web.routes.auth`, `aura_web.sessions` | `test_oauth_flow`, `test_sessions`, `test_session_refresh` | deployed |
+| Dashboard data | `GET /api/me`, `GET /api/guilds`, `GET /api/health` | `aura_web.routes.dashboard`, `aura_web.guild_selection`, `aura_web.bot_guilds`, `aura_web.user_guilds` | `test_dashboard_routes`, `test_guild_selection`, `test_permissions` | deployed |
+| Billing | `GET /api/billing/guilds`, `POST /api/billing/checkout`, `POST /api/billing/portal` | `aura_web.routes.billing`, `aura_web.stripe_api`, `aura_web.bot_billing` | `test_billing_routes`, `test_stripe_api` | built; test mode only unless `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` |
+| Stripe webhook and reconciliation | `POST /api/stripe/webhook`; a periodic re-fetch | `aura_web.routes.stripe_webhook`, `aura_web.stripe_events`, `aura_web.billing_sync` | `test_stripe_webhook`, `test_billing_sync` | built |
+| Rate limits and client address | every route | `aura_web.rate_limit`, `aura_web.client_address` | `test_rate_limit`, `test_client_address` | deployed |
+| Frontend | one page, nine locales | `web/frontend/app/page.tsx`, `web/frontend/lib` | `test_frontend_i18n`, `test_deploy_artifacts` | deployed |
+
+"Deployed" is taken from DEPLOYMENT.md and CLAUDE.md; it was not checked
+against the live server (unverified).
+
+## Retired or unused
+
+- `PROACTIVE_CONFIDENCE_GAP`: retired in Phase 2b-4, still read and validated.
+- `LLM_PROVIDER`: read and validated, read by no runtime code.
+- Candidates for removal are listed in [STATUS.md](STATUS.md#unused-code-candidates).
