@@ -97,36 +97,67 @@ _LEDGER_TABLES: dict[Ledger, tuple[str, str]] = {
 # hardcoded "0.70" and went stale when the field was recalibrated to 0.60
 # elsewhere -- see that field's own comment in config.py for the incident).
 _COST_PER_CALL_USD: dict[Ledger, float] = {
-    # PROACTIVE_DAILY_CAP's comment: "~$0.001-0.003 per Stage 3 call" at the
-    # shipped model's pricing. The conservative (higher) end is used here,
-    # since this module exists to be a brake, not an average.
-    Ledger.PROACTIVE: 0.003,
-    # EXTRACTION_DAILY_CAP's comment: "about $0.011" for a full
-    # EXTRACTION_BATCH_MAX_MESSAGES batch at the shipped model's pricing.
-    Ledger.EXTRACTION: 0.011,
-    # SUPERSESSION_DAILY_CAP's comment: "about $0.001" per judgment call.
-    Ledger.SUPERSESSION: 0.001,
+    # Stufe 6a: every figure below except VARIANT is the CEILING of one call of
+    # that kind with the models in use today, at list price and with the
+    # largest prompt the call can have (every input at its cut, the output at
+    # its *_MAX_OUTPUT_TOKENS bound). The earlier figures were typical costs at
+    # Haiku's prices; a brake priced at typical cost lets the real total run
+    # past the budget whenever calls are larger than typical.
+    #
+    # One eligible proactive escalation: the proactive answer call plus its
+    # check, at the largest fact context and the message cut to
+    # PLAN_MESSAGE_PROMPT_CHARS.
+    Ledger.PROACTIVE: 0.0173,
+    # One distillation call over a full EXTRACTION_BATCH_MAX_MESSAGES batch.
+    Ledger.EXTRACTION: 0.0078,
+    # One supersession-judge call at its output bound.
+    Ledger.SUPERSESSION: 0.0095,
     # VARIANT_DAILY_CAP's own comment calls the cost "negligible" without
     # giving a figure (variant generation runs at human click-speed, not
     # message speed, so the realistic per-day total is small regardless of
     # this constant). One episode is a generation call plus an independent
-    # audit call, both short prompts structurally closer to supersession's
-    # single judgment call than to extraction's full batch -- priced here as
-    # 2x supersession's per-call cost rather than as zero, so this module's
-    # worst-case math never silently drops a ledger to nothing.
+    # audit call, both short prompts -- priced as a small non-zero figure, so
+    # this module's math never silently drops a ledger to nothing. Unchanged
+    # by Stufe 6a.
     Ledger.VARIANT: 0.002,
-    # BACKFILL_DAILY_CAP's comment: backfill spends the SAME distillation call
-    # extraction does, at the same per-call cost.
-    Ledger.BACKFILL: 0.011,
-    # One /aura-ask row is one synthesis call plus its grounding check. Measured
-    # at about $0.0020 for a typical answer (reports/quality-diagnosis-2026-10-02.md
-    # Section 6.2, from real token counts); doubled to $0.004 as margin for
-    # longer answers and larger fact sets. Not the bounded worst case (~$0.011
-    # with every fact at the 1,000-character cut and the full 700 output
-    # tokens): this brake estimates realistic spend conservatively, as the
-    # figures above do, rather than pricing every call at its ceiling.
-    Ledger.ASK: 0.004,
+    # Backfill spends the SAME distillation call extraction does.
+    Ledger.BACKFILL: 0.0078,
+    # One /aura-ask row: the answer call plus its check, with every fact at
+    # the 1,000-character cut and the question at its cut.
+    Ledger.ASK: 0.0158,
 }
+
+
+def cost_per_call_usd(ledger: Ledger) -> float:
+    """Return the per-call ceiling the brake prices one row of a ledger at.
+
+    Parameters
+    ----------
+    ledger
+        Which ledger.
+
+    Returns
+    -------
+    float
+        USD; see `_COST_PER_CALL_USD` for where each figure comes from.
+    """
+    return _COST_PER_CALL_USD[ledger]
+
+
+def ledger_table(ledger: Ledger) -> tuple[str, str]:
+    """Return a ledger's table and its UTC-day column.
+
+    Parameters
+    ----------
+    ledger
+        Which ledger.
+
+    Returns
+    -------
+    tuple[str, str]
+        (table name, day column), both fixed names from this module.
+    """
+    return _LEDGER_TABLES[ledger]
 
 
 class LedgerSpend(BaseModel):

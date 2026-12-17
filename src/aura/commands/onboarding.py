@@ -24,9 +24,10 @@ import discord
 from discord import app_commands
 
 from aura.commands.notices import send_confirmation
-from aura.commands.plan import pro_feature_refusal, send_pro_refusal
+from aura.commands.plan import send_pro_refusal, setup_change_refusal
 from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
 from aura.i18n import t
+from aura.setup_flow import ChangeKind, SetupChange
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -146,7 +147,9 @@ async def onboarding_command(
     # Phase 4c: the same rule /aura-digest applies -- leaving onboarding ON
     # needs Pro, switching it off never does.
     if target_enabled:
-        refusal = pro_feature_refusal(interaction)
+        refusal = await setup_change_refusal(
+            interaction, [SetupChange(ChangeKind.ONBOARDING_ON, target_channel_id)]
+        )
         if refusal is not None:
             await send_pro_refusal(interaction, refusal)
             return

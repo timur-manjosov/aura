@@ -47,9 +47,12 @@ from typing import TYPE_CHECKING, Any, Final
 import discord
 from discord import app_commands
 
-from aura.commands.plan import pro_feature_refusal
+from aura.billing.plan_gate import tiers_on
+from aura.commands.plan import plan_name, plan_refusal_text, pro_feature_refusal
 from aura.digest.intervals import DigestInterval, describe_interval
 from aura.i18n import t
+from aura.plans.limits import Capability
+from aura.plans.setup_rules import setup_plan_rules
 from aura.privacy.notices import post_capture_notice_once
 from aura.setup_discord import channel_facts
 from aura.setup_flow import (
@@ -873,13 +876,24 @@ class SetupWizardView(discord.ui.View):
                 embed=_embed(t("setup_title_summary", self._locale), t("setup_error", self._locale))
             )
             return
-        refusal = pro_feature_refusal(interaction)
+        gate = getattr(client, "plan_gate", None)
+        plan_rules = (
+            await setup_plan_rules(db, gate, guild_id=self._guild_id)
+            if gate is not None and tiers_on(gate)
+            else None
+        )
+        refusal = None if plan_rules is not None else pro_feature_refusal(interaction)
         report = await apply_setup(
             confirmed,
             facts_by_channel=channel_facts(guild, _changed_channel_ids(confirmed)),
             pro_allowed=refusal is None,
             writer=DatabaseSetupWriter(db, guild_id=self._guild_id, actor_id=interaction.user.id),
+            plan_rules=plan_rules,
         )
+        if report.plan_refusal is not None:
+            # Stufe 6a: the plan's own reason -- a feature it lacks, or its
+            # capture channel limit.
+            refusal = plan_refusal_text(interaction, report.plan_refusal)
         logger.info(
             "Setup applied in a server: %s (%d change(s))",
             report.outcome.value,
@@ -1009,10 +1023,38 @@ def pro_feature_refusal_note(interaction: discord.Interaction[AuraClient]) -> st
     (`pro_feature_refusal`), so a plan that changes while the assistant is open
     is honoured either way.
     """
+    gate = interaction.client.plan_gate
+    if gate is not None and tiers_on(gate):
+        return _plan_note(interaction)
     if pro_feature_refusal(interaction) is None:
         return None
     locale = str(interaction.locale)
     lines = [t("setup_pro_note", locale)]
+    dashboard_url = interaction.client.settings.billing_dashboard_url
+    if dashboard_url:
+        lines.append(t("plan_upgrade_link", locale, url=dashboard_url))
+    return "\n".join(lines)
+
+
+def _plan_note(interaction: discord.Interaction[AuraClient]) -> str | None:
+    """Return the screens' note about the guild's plan while plans are on (Stufe 6a).
+
+    Returns None when the plan includes every feature without a channel limit;
+    otherwise which features stay off and how many channels capture may run in,
+    with the dashboard link when one is configured.
+    """
+    assert interaction.guild_id is not None  # both callers check
+    gate = interaction.client.plan_gate
+    assert gate is not None  # checked by the caller
+    limits = gate.safe_limits_for(interaction.guild_id)
+    locale = str(interaction.locale)
+    lines: list[str] = []
+    if not (limits.includes(Capability.PROACTIVE) and limits.includes(Capability.DIGEST)):
+        lines.append(t("setup_plan_note_features", locale, plan=plan_name(limits.tier, locale)))
+    if limits.capture_channels is not None:
+        lines.append(t("setup_plan_note_capture", locale, limit=limits.capture_channels))
+    if not lines:
+        return None
     dashboard_url = interaction.client.settings.billing_dashboard_url
     if dashboard_url:
         lines.append(t("plan_upgrade_link", locale, url=dashboard_url))

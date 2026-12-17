@@ -92,12 +92,13 @@ def retention_policy(settings: Settings) -> RetentionPolicy:
     Returns
     -------
     RetentionPolicy
-        The three periods.
+        The three periods, and with PLAN_TIERS_ENABLED the held queue's.
     """
     return RetentionPolicy(
         proactive_signal_days=settings.proactive_signal_retention_days,
         ask_member_id_days=settings.ask_member_id_retention_days,
         onboarding_send_days=settings.onboarding_send_retention_days,
+        held_queue_days=(settings.plan_held_queue_days if settings.plan_tiers_enabled else None),
     )
 
 

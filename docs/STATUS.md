@@ -202,6 +202,37 @@ Not in this stage: editing, superseding or linking facts on the web, deletion
 or export on the web (until the legal texts exist), native-speaker review of
 the seven draft translations of the new texts.
 
+## Plans and quotas (Stufe 6a, 2026-12-17)
+
+Three plans in the bot, dark behind `PLAN_TIERS_ENABLED` (default `false`,
+effective only with `BILLING_MODE=enforced`); nothing Stripe, nothing web.
+
+- **Plans:** Free, Pro, Pro Plus (Pro Plus = Pro's features with bigger
+  limits; operator list `BILLING_COMPLIMENTARY_PLUS_GUILD_IDS`). Every limit is
+  a setting (CONFIGURATION.md, "Plans and quotas (Stufe 6a)").
+- **Monthly AI answers** (100 / 750 / 2,500): `/aura-ask` answers when the paid
+  slot is claimed, proactive answers when posted. At the limit `/aura-ask`
+  gives the free fact list with the reset date; proactive relief pauses
+  silently. `/aura-plan` shows plan, basis, use and reset dates.
+- **Capture:** Free runs in 2 channels (first by channel ID; more stay
+  switched on), fair use per day in batches, batches over the day wait in a
+  bounded queue (7 days at most), Free pauses after 14 days without a review
+  decision. One import of older messages per server ID on Free, monthly on Pro
+  and Pro Plus.
+- **Trial:** 14 days of Pro for a new server with an empty knowledge base, once
+  per server ID (`guild_trials`, kept by every deletion rule).
+- **Cost brakes:** the cross-guild estimator uses ceiling costs; a Free-wide
+  daily budget (`FREE_GLOBAL_DAILY_BUDGET_USD`); a monthly brake per server at
+  twice its plan's full-use cost with one operator alarm.
+- **Checks on this branch:** `pytest -q` 7260 passed, 9 skipped, 8 failed (the
+  same order-dependent web log tests as on `main`, green alone); 208 new tests
+  in `tests/test_plans_*.py`; `ruff` clean; `mypy` clean, 172 source files.
+
+Not in this stage (6b and later): Stripe prices, the web's plan texts,
+double-payment protection, Discord subscriptions, top-ups,
+fact export, 80 %/100 % notices; native-speaker review of the seven draft
+translations of the new texts.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
@@ -226,6 +257,7 @@ names are the ones the commits and CLAUDE.md use.
 | 2026-10-05 | P5, P5c | Background-function routes and bounds, extraction verification, card looks (#13, #14) |
 | 2026-10-10 | P7a | Data obligations: deletion, ledger, purge job, encryption, privacy commands (#15, #16) |
 | 2026-12-16 | — | Quality-diagnosis scripts (`scripts/quality_diagnosis_*`), commit message "." |
+| 2026-12-17 | 6a | Plans and quotas in the bot, dark (`PLAN_TIERS_ENABLED`) |
 
 The private phase reports that CLAUDE.md and DEPLOYMENT.md cite live in
 `reports/`, which is gitignored; they are not in the repository and could not
@@ -258,6 +290,7 @@ setup pages, which show "not switched on yet" while the bot switch is off).
 | `INTERNAL_SETUP_API_ENABLED` | `false` | Setting a server up from the web |
 | `INTERNAL_KNOWLEDGE_API_ENABLED` | `false` | Reading a server's knowledge, candidates and data overview on the web |
 | `INTERNAL_REVIEW_API_ENABLED` | `false` | Confirming and discarding candidates on the web |
+| `PLAN_TIERS_ENABLED` | `false` | Free, Pro and Pro Plus with quotas, trial and cost brakes |
 
 **Planned or open** (from CLAUDE.md, "Open Items", and DEPLOYMENT.md): the
 legal texts before Gate 3 of the data obligations; Stripe Tax before live

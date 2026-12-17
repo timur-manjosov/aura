@@ -38,7 +38,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
-from aura.commands.plan import pro_feature_refusal, send_pro_refusal
+from aura.commands.plan import import_refusal, send_pro_refusal
 from aura.db.backfill_runs import (
     BackfillAlreadyActiveError,
     BackfillRun,
@@ -287,7 +287,9 @@ async def backfill_start(
     # Phase 4c: starting or resuming a backfill needs Pro. status, pause and
     # cancel deliberately do not -- a moderator on Free must still be able to
     # see and stop a run started while the server was on Pro.
-    refusal = pro_feature_refusal(interaction)
+    # Stufe 6a: with plans on, the import is a Free feature too, within the
+    # plan's allowance (aura.plans.imports); off, the two-plan rule.
+    refusal = await import_refusal(interaction)
     if refusal is not None:
         await send_pro_refusal(interaction, refusal)
         return

@@ -15,6 +15,7 @@ from fastembed import TextEmbedding
 from aura.backfill import ClientBackfillGateway, run_backfill_worker
 from aura.billing import PlanGate
 from aura.billing.internal_api import InternalApiServer, start_internal_api
+from aura.billing.plan_gate import tiers_on
 from aura.commands import (
     register_ask_command,
     register_backfill_command,
@@ -41,6 +42,7 @@ from aura.db.connection import utc_now
 from aura.db.deletion import guilds_with_data
 from aura.db.encryption import DatabaseOpenError, connect_database
 from aura.db.guild_departures import clear_departure, mark_departed, reconcile_departures
+from aura.db.guild_trials import load_trials
 from aura.db.pending_facts import verify_pending_facts_schema
 from aura.db.privacy_schema import verify_data_obligations_schema
 from aura.db.proactive_signals import OutdatedDiagnosticTableError, verify_signal_schema
@@ -57,6 +59,7 @@ from aura.i18n import DEFAULT_LOCALE, TranslationLoadError, Translator, get_tran
 from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
 from aura.logging_config import configure_logging
 from aura.onboarding import ClientOnboardingGateway, handle_member_join
+from aura.plans.trials import start_trial_if_eligible
 from aura.privacy.author_lookup import run_author_lookup
 from aura.privacy.gateway import ClientGuildPresence, ClientMessageAuthorSource
 from aura.privacy.ledger import DeletionLedger
@@ -191,7 +194,12 @@ class AuraClient(discord.Client):
         # before any background task starts or any event arrives, so no Pro
         # trigger can ever run against a gate that has not seen the table.
         subscription_records = await load_subscription_records(self.db)
-        plan_gate = PlanGate.from_settings(self.settings, records=subscription_records)
+        plan_gate = PlanGate.from_settings(
+            self.settings,
+            records=subscription_records,
+            # Stufe 6a: the stored trials, read only with plans switched on.
+            trials=await load_trials(self.db) if self.settings.plan_tiers_enabled else None,
+        )
         self.plan_gate = plan_gate
         logger.info(
             "Plans ready: billing %s, %d stored subscription(s), %d complimentary guild(s), "
@@ -720,6 +728,7 @@ class AuraClient(discord.Client):
         )
         if self.db is None:
             return
+        await self._start_trials({guild.id for guild in self.guilds})
         try:
             marked, cleared = await reconcile_departures(
                 self.db,
@@ -788,6 +797,7 @@ class AuraClient(discord.Client):
         """
         if self.db is None:
             return
+        await self._start_trials({guild.id})
         try:
             if await clear_departure(self.db, guild_id=guild.id):
                 logger.info("Aura is back in server %s; its data is kept", guild.id)
@@ -796,6 +806,38 @@ class AuraClient(discord.Client):
             logger.exception("Could not clear the departure of server %s", guild.id)
             return
         await post_welcome(guild, self.welcomed_guilds)
+
+    async def _start_trials(self, guild_ids: set[int]) -> None:
+        """Give each guild its 14-day trial if it is eligible (Stufe 6a).
+
+        Parameters
+        ----------
+        guild_ids
+            Guilds Aura has just joined, or is in at start.
+
+        Returns
+        -------
+        None
+
+        Notes
+        -----
+        A no-op with PLAN_TIERS_ENABLED off or billing not enforced
+        (aura.plans.trials). Never raises: a failure is logged and the guild
+        simply has no trial, the cheaper direction.
+        """
+        if self.db is None or self.plan_gate is None or not tiers_on(self.plan_gate):
+            return
+        for guild_id in sorted(guild_ids):
+            try:
+                await start_trial_if_eligible(
+                    self.db,
+                    self.plan_gate,
+                    guild_id=guild_id,
+                    now=utc_now(),
+                    days=self.settings.plan_trial_days,
+                )
+            except Exception:
+                logger.exception("Could not decide a server's trial")
 
     async def _lookup_authors_when_ready(self) -> None:
         """Fill in the authors of sources stored before P7a, once the gateway is ready.

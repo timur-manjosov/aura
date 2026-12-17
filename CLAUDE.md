@@ -279,6 +279,40 @@ the welcome message, a one-time notice in a channel when capture is switched
 on there, and "🤖 AI-generated" on both answer types -- each behind a switch,
 the cards byte for byte unchanged while it is off.
 
+## Plans and Quotas (Stufe 6a)
+
+`PLAN_TIERS_ENABLED` (default `false`, effective only with
+`BILLING_MODE=enforced`) turns the one Pro plan into three: Free, Pro and Pro
+Plus. Off, every message, behaviour and row is byte for byte what it was.
+
+**Every number is a setting.** The plan table (monthly AI answers, daily and
+per-member answers, capture channels, capture batches, supersession hints,
+imports, the trial's length, the cost-brake references) lives in
+`PLAN_FREE_*` / `PLAN_PRO_*` / `PLAN_PRO_PLUS_*` and friends, bounded and
+validated at start, and is turned into one frozen `PlanLimits` per plan
+(`aura.plans.limits`). Logic asks the gate (`limits_for`, `allows`), never a
+constant. **Pro Plus sells no better model, only bigger limits**: it has the
+same capabilities and the same model routes as Pro.
+
+**What counts against the month**: an `/aura-ask` answer when its paid slot is
+claimed (the month is a third ceiling in the same guarded INSERT as the day's
+two, never refunded) and a proactive answer when it is posted
+(`proactive_posts`). The free fact list, unposted escalations, the answer
+check, the digest and onboarding never count, and the digest and onboarding
+never stop because of a quota.
+
+**What the attack phase secured** (tests `tests/test_plans_*.py`): no
+concurrent request passes the month, the day or a member's share, on one
+connection or several; month and day turn at 00:00 UTC, naive times are
+refused and a clock turned back gives nothing back; a failing plan decision
+or slot claim means the Free limits or the free fact list, never Pro; the
+trial starts once per server ID, only with an empty knowledge base, survives
+leaving, re-inviting and a purge, and a doubled join starts one; held
+extraction batches are bounded (`PLAN_HELD_QUEUE_DAYS` of the plan's fair
+use, nothing older) and every deletion path reaches them; questions and
+proactive messages are cut to `PLAN_MESSAGE_PROMPT_CHARS` without ever
+splitting a character.
+
 ## Core Principles
 
 ### Performance
@@ -435,7 +469,24 @@ Therefore, for every implementation, without exception:
   the code is AGPL-3.0-only (`LICENSE`); name, logo and images are excluded. (5) Discord
   verification and the Message Content application are due only when Aura
   approaches 100 servers / 10,000 users (P6). (6) No native-speaker review of
-  the eight non-German P7a texts.
+  the eight non-German P7a texts. (7) Stufe 6a: `guild_trials` and
+  `guild_import_allowance` hold only a server ID and timestamps and are kept by
+  every deletion rule, including `purge_guild`, so a trial or the one-time
+  import cannot be had again by removing and re-inviting Aura (abuse
+  protection). The legal texts must name them, their purpose and that they
+  are not deleted.
+
+- **Open from Stufe 6a.** (1) Held extraction batches keep raw message text
+  for up to `PLAN_HELD_QUEUE_DAYS` (7) instead of minutes; bounded, aged out by
+  the trim and by retention, and reached by `forget_member` and `purge_guild`.
+  (2) Proactive relief checks the month before escalating and counts at the
+  post, so answers whose checks ran before another was posted can overshoot
+  the month by a few -- bounded by the channel cooldown and
+  `PROACTIVE_DAILY_CAP`. (3) The web's setup view still decides "Pro features
+  allowed" with `allows_pro`; a capture-limit refusal reaches it as
+  `pro_required`. Plan-aware web texts are Stufe 6b. (4) The cross-guild
+  estimator's per-call costs are now the measured ceilings, also with the
+  switch off, so its warnings come earlier than before.
 
 - **Cross-guild shared budget — RESOLVED in Phase 4a-2.** The note that used to
   stand here said the five per-guild daily caps bound one guild's worst case

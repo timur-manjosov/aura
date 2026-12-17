@@ -194,3 +194,67 @@ checked before the next:
 reads, or both lines to close everything; restart the bot. The web needs no
 change. Nothing in the database depends on either switch; candidates already
 decided stay decided, as they would after `/aura-pending`.
+
+## Plans and quotas (Stufe 6a): `PLAN_TIERS_ENABLED`
+
+One bot setting, `false` by default, turns the single Pro plan into three --
+Free, Pro and Pro Plus -- with a monthly AI-answer quota, the limits in
+CONFIGURATION.md ("Plans and quotas (Stufe 6a)"), a 14-day trial for new
+servers and two cost brakes. Off, every message, every behaviour and every
+database row is what it was before. Only the bot changes; the web stack is
+not redeployed (it keeps seeing the tiers `free` and `pro`: Pro Plus reports
+as `pro`, the trial as a subscription basis).
+
+The switch has an effect only together with `BILLING_MODE=enforced`. With
+`BILLING_MODE=disabled` every server stays on Pro and simply uses the Pro rows
+of the table, and no trial starts.
+
+Switch it on in this order, each step checked before the next:
+
+1. **Deploy the bot with the switch off.** The new tables (`proactive_posts`,
+   `guild_trials`, `guild_import_allowance`) and one index are created
+   empty. The log shows `Aura is ready` and no `Traceback`; `/aura-plan` and
+   every other command look exactly as before.
+2. **On the test server, set `BILLING_MODE=enforced`** (with
+   `INTERNAL_API_SECRET`, as in DEPLOYMENT.md) if it is not enforced yet, and
+   restart the bot only. This is still the two-plan behaviour.
+3. **Append `PLAN_TIERS_ENABLED=true`** and restart the bot only, as in
+   "Switching one setting on". At start the bot offers every server it is in a
+   trial -- only servers whose knowledge base is empty and that never had one
+   get it; each start logs `Started a 14-day trial for a new server`.
+4. **Run the test matrix** on test servers:
+   - **Free:** a server in neither list. `/aura-plan` shows Free, this month's
+     and today's AI answers with their reset dates; `/aura-config` refuses
+     proactive relief and a third capture channel; the digest cannot be
+     switched on; `/aura-ask` still answers.
+   - **Pro:** put the server ID in `BILLING_COMPLIMENTARY_GUILD_IDS`, restart.
+     `/aura-plan` shows Pro and 750 answers a month.
+   - **Pro Plus:** put the server ID in `BILLING_COMPLIMENTARY_PLUS_GUILD_IDS`,
+     restart. `/aura-plan` shows Pro Plus and 2,500 answers a month.
+   - **Trial:** invite the bot to a fresh, empty server. `/aura-plan` shows Pro
+     with the trial's end date. Kick and re-invite it: no second trial.
+   - **Limits:** set deliberately low values on the test server for one
+     restart, for example `PLAN_FREE_MONTHLY_ANSWERS=2`,
+     `PLAN_FREE_MEMBER_DAILY_ANSWERS=1` and `PLAN_FREE_CAPTURE_DAILY_BATCHES=1`.
+     The third `/aura-ask` answers privately with the stored facts and the
+     date answers come back; a second question by the same member that day
+     the same with "tomorrow"; extraction holds further batches and
+     `/aura-plan` names the messages waiting. Remove the low values afterwards
+     and restart.
+   Each `/aura-ask` writes one count-only log line naming the plan, for
+   example `/aura-ask in guild 1000…: granted (free plan; month 1 of 100, ...)`.
+
+**Rollback:** remove the `PLAN_TIERS_ENABLED` line and recreate the bot
+(`docker compose up -d --force-recreate --no-deps aura`). Nothing is lost and
+nothing needs a migration: the new tables stay and are read again the next
+time the switch is on, so a trial already given is never given twice and the
+once-per-server import stays used.
+
+**When to set `CROSS_GUILD_BUDGET_MODE=hard`.** Stufe 6a raises the
+cross-guild estimator's per-call costs to the measured ceilings, so its
+estimate is now an upper bound. Leave the mode at `warn` while plans are first
+switched on, and watch the `Cross-guild operator budget exceeded` warnings for a week.
+Once `CROSS_GUILD_DAILY_BUDGET_USD` sits comfortably above a normal day,
+switching to `hard` is an operator step of its own: append
+`CROSS_GUILD_BUDGET_MODE=hard` and restart the bot. From then on a day over the
+budget gives every server only the fact list until 00:00 UTC.

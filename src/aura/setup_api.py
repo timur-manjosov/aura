@@ -70,6 +70,7 @@ from pydantic import (
     field_validator,
 )
 
+from aura.billing.entitlement import contract_tier
 from aura.billing.plan_gate import PlanGate
 from aura.db.digest_config import MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS
 from aura.digest.intervals import DigestInterval
@@ -82,6 +83,7 @@ from aura.internal_access import (
     authorize_manager,
 )
 from aura.internal_json import SNOWFLAKE_PATTERN, parse_strict_json_object, snowflake_to_int
+from aura.plans.setup_rules import setup_plan_rules
 from aura.privacy.notices import post_capture_notice_once
 from aura.setup_discord import channel_facts
 from aura.setup_flow import (
@@ -595,7 +597,10 @@ async def _handle_state(request: web.Request) -> web.Response:
             "revision": state_revision(state),
             "state": state_payload(state),
             "channels": channel_payloads(guild),
-            "plan": {"tier": plan.tier.value, "pro_allowed": api.gate.allows_pro(guild_id)},
+            "plan": {
+                "tier": contract_tier(plan.tier),
+                "pro_allowed": api.gate.allows_pro(guild_id),
+            },
             "capture_notice": api.capture_notice,
             # The cadences a NEW digest may have, so the dashboard offers
             # exactly the assistant's choices without a copy of them.
@@ -669,6 +674,11 @@ async def _apply_locked(
         facts_by_channel=facts,
         pro_allowed=api.gate.allows_pro(guild.id),
         writer=DatabaseSetupWriter(api.conn, guild_id=guild.id, actor_id=actor_user_id),
+        # Stufe 6a: the plan's rules (None with PLAN_TIERS_ENABLED off). A
+        # refusal for the capture channel limit reaches the web as the same
+        # "pro_required" a missing feature does: the web contract is unchanged
+        # until 6b.
+        plan_rules=await setup_plan_rules(api.conn, api.gate, guild_id=guild.id),
     )
     if report.outcome is ApplyOutcome.REFUSED_PRO:
         return _refused(SetupApiErrorCode.PRO_REQUIRED)

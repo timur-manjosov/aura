@@ -56,6 +56,7 @@ import numpy as np
 from fastembed import TextEmbedding
 
 from aura.billing import PlanGate
+from aura.billing.plan_gate import tiers_on
 from aura.config import ModelComponent, Settings
 from aura.db.connection import utc_day, utc_now
 from aura.db.cross_guild_budget import enforce_cross_guild_budget
@@ -84,6 +85,12 @@ from aura.extraction.distiller import DistillationUnavailable, DistilledFact, di
 from aura.extraction.supersession import judge_relationship
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
 from aura.extraction.verify_retry import VERIFICATION_RETRIES, live_key
+from aura.plans.capture import (
+    FlushAction,
+    bound_held_queue,
+    capture_admits_message,
+    flush_decision,
+)
 from aura.proactive.question_detector import QuestionDetector
 
 logger = logging.getLogger(__name__)
@@ -290,7 +297,20 @@ async def handle_extraction_message(
         # Phase 4c: automatic extraction is a Pro trigger. After the channel
         # switch, before any embedding inference and before any raw message
         # text is written to the queue.
-        if not plan_gate.allows_pro(message.guild.id):
+        if not tiers_on(plan_gate):
+            if not plan_gate.allows_pro(message.guild.id):
+                return
+        elif not await capture_admits_message(
+            db,
+            plan_gate,
+            guild_id=message.guild.id,
+            channel_id=message.channel.id,
+            settings=settings,
+            now=utc_now(),
+        ):
+            # Stufe 6a: capture is a Free feature too, but within the plan's
+            # channel limit, and on Free only while candidates are reviewed
+            # (aura.plans.capture). Checked before any raw text is stored.
             return
 
         score = await detector.question_likeness(message.content)
@@ -308,6 +328,10 @@ async def handle_extraction_message(
             now=utc_now(),
             author_id=message.author.id,
         )
+        if tiers_on(plan_gate):
+            await bound_held_queue(
+                db, plan_gate, guild_id=message.guild.id, settings=settings, now=utc_now()
+            )
     except Exception:
         logger.exception("Extraction intake failed for message %s", _log_reference(message))
 
@@ -496,15 +520,39 @@ async def _flush_channel(
     # gives: holding raw message text for a pipeline that may not run is not
     # what "no spend" should mean. Checked before either budget, so a Free
     # guild never claims a slot.
-    if not plan_gate.allows_pro(guild_id):
-        logger.info(
-            "Dropping a %d-message extraction batch in channel %s: guild %s is not on Pro",
-            len(batch),
-            channel_id,
-            guild_id,
+    capture_cap = settings.extraction_daily_cap
+    supersession_cap: int | None = None
+    if not tiers_on(plan_gate):
+        if not plan_gate.allows_pro(guild_id):
+            logger.info(
+                "Dropping a %d-message extraction batch in channel %s: guild %s is not on Pro",
+                len(batch),
+                channel_id,
+                guild_id,
+            )
+            await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
+            return False
+    else:
+        # Stufe 6a: the plan decides whether this batch runs now, waits for a
+        # later day, or is dropped (aura.plans.capture.flush_decision).
+        verdict = await flush_decision(
+            db, plan_gate, guild_id=guild_id, channel_id=channel_id, settings=settings, now=now
         )
-        await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
-        return False
+        if verdict.action is FlushAction.DROP:
+            logger.info(
+                "Dropping a %d-message extraction batch in channel %s: capture does not "
+                "run there on guild %s's plan",
+                len(batch),
+                channel_id,
+                guild_id,
+            )
+            await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
+            return False
+        if verdict.action is FlushAction.HOLD:
+            # Waits in the queue (bounded, aura.plans.capture); nothing spent.
+            return False
+        capture_cap = verdict.capture_daily_batches
+        supersession_cap = verdict.supersession_daily_hints
 
     # Phase 4a-2's operator-wide brake, checked ahead of this guild's own
     # daily cap below -- see aura.db.cross_guild_budget. A HARD-mode refusal
@@ -531,9 +579,22 @@ async def _flush_channel(
         guild_id=guild_id,
         channel_id=channel_id,
         message_count=len(batch),
-        daily_cap=settings.extraction_daily_cap,
+        daily_cap=capture_cap,
         now=now,
     )
+    if not attempt.granted and tiers_on(plan_gate):
+        # Stufe 6a: over the day's fair use the batch waits for the next UTC
+        # day instead of being dropped; the queue's bound keeps that finite.
+        logger.info(
+            "Holding a %d-message extraction batch in channel %s: guild %s has spent "
+            "%d of %d distillation calls today",
+            len(batch),
+            channel_id,
+            guild_id,
+            attempt.daily_count,
+            attempt.daily_cap,
+        )
+        return False
     if not attempt.granted:
         logger.warning(
             "Dropping a %d-message extraction batch in channel %s: guild %s has spent "
@@ -616,6 +677,7 @@ async def _flush_channel(
             distilled=distilled,
             settings=settings,
             now=now,
+            supersession_daily_cap=supersession_cap,
         )
 
     await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
@@ -713,6 +775,7 @@ async def stage_distilled_candidates(
     distilled: list[DistilledFact],
     settings: Settings,
     now: datetime,
+    supersession_daily_cap: int | None = None,
 ) -> int:
     """Embed, dedup-check, stage and (where flagged) judge every candidate in a batch.
 
@@ -733,6 +796,9 @@ async def stage_distilled_candidates(
         Loaded configuration: the dedup threshold, the judgment cap, the model.
     now
         Timezone-aware moment for the judgment ledger's day key.
+    supersession_daily_cap
+        Stufe 6a: the plan's daily supersession hints, or None (the default,
+        and always with PLAN_TIERS_ENABLED off) for SUPERSESSION_DAILY_CAP.
 
     Returns
     -------
@@ -845,6 +911,11 @@ async def stage_distilled_candidates(
                 predecessor=similar_fact,
                 settings=settings,
                 now=now,
+                daily_cap=(
+                    settings.supersession_daily_cap
+                    if supersession_daily_cap is None
+                    else supersession_daily_cap
+                ),
             )
 
     return staged_count
@@ -857,6 +928,7 @@ async def _judge_staged_candidate(
     predecessor: Fact,
     settings: Settings,
     now: datetime,
+    daily_cap: int,
 ) -> None:
     """Ask the model what one dedup hit means, and store the answer beside the candidate.
 
@@ -908,7 +980,7 @@ async def _judge_staged_candidate(
             db,
             guild_id=candidate.guild_id,
             pending_fact_id=candidate.id,
-            daily_cap=settings.supersession_daily_cap,
+            daily_cap=daily_cap,
             now=now,
         )
         if not attempt.granted:

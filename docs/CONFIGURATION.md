@@ -197,6 +197,31 @@ Each switch is independent; `classic` sends the old message byte for byte.
 | `BILLING_COMPLIMENTARY_GUILD_IDS` | string | empty | — | empty | Comma-separated guild IDs on Pro without a subscription. |
 | `BILLING_DASHBOARD_URL` | string (optional) | unset | — | empty | Absolute URL shown in `/aura-plan` and in the Pro refusal. |
 
+### Plans and quotas (Stufe 6a)
+
+All of these take effect only with `PLAN_TIERS_ENABLED=true` **and** `BILLING_MODE=enforced`; with `BILLING_MODE=disabled` every server keeps Pro and the Pro rows apply. Every integer is bounded ≥ 0, ≤ 1,000,000 unless noted; every float rejects NaN and infinity.
+
+| Variable | Type | Default | Bounds | `.env.example` | Effect |
+|---|---|---|---|---|---|
+| `PLAN_TIERS_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Off = one Pro plan exactly as in Phase 4c, byte for byte. On = Free, Pro and Pro Plus with the limits below, the trial and the cost brakes. See ROLLOUT.md, "Plans and quotas (Stufe 6a)". |
+| `BILLING_COMPLIMENTARY_PLUS_GUILD_IDS` | string | empty | guild IDs only | empty | Comma-separated guild IDs on Pro Plus without a subscription. Spaces are tolerated; anything else is refused at start. |
+| `PLAN_FREE_MONTHLY_ANSWERS` / `PLAN_PRO_MONTHLY_ANSWERS` / `PLAN_PRO_PLUS_MONTHLY_ANSWERS` | int | `100` / `750` / `2500` | as above | same | AI answers per calendar month (UTC): `/aura-ask` answers when their paid slot is claimed, plus proactive answers actually posted. |
+| `PLAN_FREE_DAILY_ANSWERS` / `PLAN_PRO_DAILY_ANSWERS` / `PLAN_PRO_PLUS_DAILY_ANSWERS` | int | `10` / `100` / `300` | as above | same | `/aura-ask` answers per server per UTC day (replace `ASK_DAILY_CAP_FREE` / `_PRO` while plans are on). |
+| `PLAN_FREE_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_PLUS_MEMBER_DAILY_ANSWERS` | int | `5` / `20` / `30` | as above | same | `/aura-ask` answers per member per UTC day, counted by Discord user ID. |
+| `PLAN_FREE_CAPTURE_CHANNELS` / `PLAN_PRO_CAPTURE_CHANNELS` / `PLAN_PRO_PLUS_CAPTURE_CHANNELS` | int (optional) | `2` / unset / unset | ≥ 0, ≤ 10,000; blank = unlimited | `2` / empty / empty | Channels in which automatic fact extraction runs. More channels can stay switched on; only the first N by channel ID run. |
+| `PLAN_FREE_CAPTURE_DAILY_BATCHES` / `PLAN_PRO_CAPTURE_DAILY_BATCHES` / `PLAN_PRO_PLUS_CAPTURE_DAILY_BATCHES` | int | `5` / `12` / `35` | as above | same | Extraction batches (up to 20 candidate messages each) per server per UTC day; replace `EXTRACTION_DAILY_CAP` while plans are on. Further batches wait for the next day. |
+| `PLAN_FREE_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_PLUS_SUPERSESSION_DAILY_HINTS` | int | `2` / `3` / `8` | as above | same | Supersession judge calls per server per UTC day; replace `SUPERSESSION_DAILY_CAP` while plans are on. |
+| `PLAN_FREE_IMPORT_BATCHES_ONCE` | int | `25` | as above | `25` | Batches of older messages Free may import, once per server ID (survives leaving and re-inviting). |
+| `PLAN_PRO_IMPORT_MONTHLY_BATCHES` / `PLAN_PRO_PLUS_IMPORT_MONTHLY_BATCHES` | int | `100` / `200` | as above | same | Import batches per calendar month; `BACKFILL_DAILY_CAP` still bounds each day. |
+| `PLAN_FREE_FULL_USE_COST_EUR` / `PLAN_PRO_FULL_USE_COST_EUR` / `PLAN_PRO_PLUS_FULL_USE_COST_EUR` | float | `0.80` / `3.42` / `10.60` | > 0, ≤ 10,000 | same | A plan's typical cost at full use; the monthly cost brake's reference. |
+| `PLAN_COST_BRAKE_FACTOR` | float | `2.0` | ≥ 1, ≤ 100 | `2.0` | A server whose estimated month exceeds this times its plan's full-use cost gets only the fact list until the month ends; one operator alarm per server and month. Extraction continues. |
+| `PLAN_TYPICAL_COST_ASK_EUR`, `_PROACTIVE_EUR`, `_EXTRACTION_EUR`, `_SUPERSESSION_EUR`, `_IMPORT_EUR` | float | `0.00144`, `0.00120`, `0.00105`, `0.00161`, `0.00105` | ≥ 0, ≤ 1 | same | Typical cost of one call, used only by the monthly cost brake. |
+| `PLAN_TRIAL_DAYS` | int | `14` | ≥ 1, ≤ 90 | `14` | Pro limits for a new server whose knowledge base is empty; once per server ID. |
+| `PLAN_MESSAGE_PROMPT_CHARS` | int | `1000` | ≥ 100, ≤ 6000 | `1000` | Questions and proactive messages are cut to this many characters, ellipsis included, never inside a character. |
+| `PLAN_HELD_QUEUE_DAYS` | int | `7` | ≥ 1, ≤ 30 | `7` | Waiting extraction batches are kept at most this many days of the plan's daily allowance, and nothing older. |
+| `PLAN_FREE_REVIEW_PAUSE_DAYS` | int | `14` | ≥ 1, ≤ 365 | `14` | On Free, extraction pauses once a candidate has waited this long with no confirm or discard decision in that time. |
+| `FREE_GLOBAL_DAILY_BUDGET_USD` | float | `3.0` | ≥ 0, ≤ 100,000 | `3.0` | Estimated daily spend of all Free servers together (ceiling costs). Above it, Free servers get only the fact list until the next UTC day; Pro and Pro Plus are not affected. |
+
 ### Data obligations (P7a)
 
 Everything here ships dark. The ledger re-application and the purge job always run; with `DATA_PURGE_MODE=report` the purge job only logs what it would delete.

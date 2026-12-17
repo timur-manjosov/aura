@@ -157,7 +157,7 @@ class TestCommandBody:
         proactive_field = next(f for f in embed.fields if f.name == "Proactive")
         assert proactive_field.value is not None
         assert "1 call(s)" in proactive_field.value
-        assert "0.0030" in proactive_field.value
+        assert "0.0173" in proactive_field.value
 
     async def test_over_budget_is_visibly_flagged(self, conn: aiosqlite.Connection) -> None:
         await try_acquire_escalation_slot(

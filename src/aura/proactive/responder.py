@@ -101,6 +101,7 @@ from aura.grounding import (
 from aura.i18n import DEFAULT_LOCALE, t
 from aura.links_service import expand_with_linked_facts
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
+from aura.plans.text_limit import cut_message
 from aura.rendering import source_link
 from aura.synthesis import SynthesisResult, synthesize_answer
 from aura.theme import EMBED_DESCRIPTION_LIMIT
@@ -287,6 +288,7 @@ async def _respond_in_v2(
     locale: str,
     proactive_model: str,
     freshness: AnswerFreshness | None,
+    question: str,
 ) -> ProactiveResponseOutcome:
     """Trigger 2 in the v2 answer format: the same hard code-gate, an answer card.
 
@@ -294,6 +296,8 @@ async def _respond_in_v2(
     ----------
     message
         The message that cleared the gate.
+    question
+        Its text as it goes into the prompt (`question_text`).
     db
         Open database connection, for the channel re-check.
     settings
@@ -328,7 +332,7 @@ async def _respond_in_v2(
         answer = await _within_deadline(
             synthesize_contract_answer(
                 synthesis_facts,
-                message.content,
+                question,
                 locale,
                 model=proactive_model,
                 settings=settings,
@@ -412,6 +416,29 @@ async def _respond_in_v2(
     return ProactiveResponseOutcome(answers_question=answer.answers_question, posted=True)
 
 
+def question_text(content: str, settings: Settings) -> str:
+    """Return a member's message as it may enter a proactive prompt.
+
+    Parameters
+    ----------
+    content
+        The message text as Discord delivered it.
+    settings
+        Loaded configuration.
+
+    Returns
+    -------
+    str
+        `content` unchanged with PLAN_TIERS_ENABLED off (exactly the text used
+        before Stufe 6a); with it on, cut to PLAN_MESSAGE_PROMPT_CHARS without
+        splitting a character (aura.plans.text_limit), because the cost ceiling
+        of one answer depends on its prompt's size.
+    """
+    if not settings.plan_tiers_enabled:
+        return content
+    return cut_message(content, settings.plan_message_prompt_chars)
+
+
 async def respond_with_synthesis(
     message: discord.Message,
     *,
@@ -484,8 +511,9 @@ async def respond_with_synthesis(
     # unprompted call the number of facts entering the prompt is a cost ceiling
     # (see SYNTHESIS_FACT_LIMIT), and a ceiling should be stated where it is
     # relied upon.
+    question = question_text(message.content, settings)
     results = await find_similar_facts(
-        db, model, guild_id=guild.id, query=message.content, top_k=SYNTHESIS_FACT_LIMIT
+        db, model, guild_id=guild.id, query=question, top_k=SYNTHESIS_FACT_LIMIT
     )
     relevant_facts = [
         fact for fact, score in results if score >= settings.proactive_similarity_threshold
@@ -567,12 +595,13 @@ async def respond_with_synthesis(
             locale=locale,
             proactive_model=proactive_model,
             freshness=freshness,
+            question=question,
         )
     try:
         result = await _within_deadline(
             synthesize_answer(
                 synthesis_facts,
-                message.content,
+                question,
                 locale,
                 model=proactive_model,
                 question_channel_name=channel_display_name(channel, channel.id),

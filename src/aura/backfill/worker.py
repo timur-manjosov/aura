@@ -106,6 +106,7 @@ from fastembed import TextEmbedding
 from aura.backfill.gateway import BackfillGateway
 from aura.backfill.history import ChannelUnreadable, fetch_history_page
 from aura.billing import PlanGate
+from aura.billing.plan_gate import tiers_on
 from aura.config import ModelComponent, Settings
 from aura.db.backfill_runs import (
     BackfillRun,
@@ -121,12 +122,15 @@ from aura.db.backfill_state import (
 from aura.db.connection import utc_day, utc_now
 from aura.db.cross_guild_budget import enforce_cross_guild_budget
 from aura.db.extraction_queue import QueuedMessage, queued_message_ids
+from aura.db.import_allowance import record_import_batch
 from aura.db.pending_facts import staged_message_ids
 from aura.discord_context import channel_display_name
 from aura.extraction.distiller import DistillationUnavailable, distill_facts
 from aura.extraction.pipeline import should_extract, stage_distilled_candidates
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
 from aura.extraction.verify_retry import VERIFICATION_RETRIES, backfill_key
+from aura.plans.imports import import_daily_cap
+from aura.plans.limits import Capability
 from aura.proactive.question_detector import QuestionDetector
 
 logger = logging.getLogger(__name__)
@@ -282,12 +286,31 @@ async def _advance_one(
         # feed. The run stays exactly where it is.
         return False
 
-    if not plan_gate.allows_pro(run.guild_id):
-        # Phase 4c: backfill is a Pro trigger. The run is left exactly as it
-        # is -- still running, cursor untouched -- so nothing is read or spent
-        # while the guild is on Free and the run continues from the same place
-        # the moment it is on Pro again.
-        return False
+    daily_cap = settings.backfill_daily_cap
+    supersession_cap: int | None = None
+    if not tiers_on(plan_gate):
+        if not plan_gate.allows_pro(run.guild_id):
+            # Phase 4c: backfill is a Pro trigger. The run is left exactly as it
+            # is -- still running, cursor untouched -- so nothing is read or spent
+            # while the guild is on Free and the run continues from the same place
+            # the moment it is on Pro again.
+            return False
+    else:
+        # Stufe 6a: the import is a Free feature too, bounded by the plan's
+        # allowance (once per guild ID on Free, per month on Pro and Pro Plus).
+        # A run past its allowance waits exactly like one past the daily cap:
+        # running, cursor untouched.
+        limits = plan_gate.safe_limits_for(run.guild_id)
+        if not limits.includes(Capability.IMPORT):
+            return False
+        daily_cap = await import_daily_cap(
+            db,
+            guild_id=run.guild_id,
+            limits=limits,
+            backfill_daily_cap=settings.backfill_daily_cap,
+            now=now,
+        )
+        supersession_cap = limits.supersession_daily_hints
 
     if VERIFICATION_RETRIES.is_waiting(backfill_key(run.id), now):
         # P5/P5c: this run's batch failed its distillation or verification call
@@ -296,7 +319,7 @@ async def _advance_one(
         return False
 
     spent = await count_backfill_calls_on(db, guild_id=run.guild_id, day=utc_day(now))
-    if spent >= settings.backfill_daily_cap:
+    if spent >= daily_cap:
         return False
 
     try:
@@ -360,6 +383,9 @@ async def _advance_one(
             candidates=scan.candidates,
             settings=settings,
             now=now,
+            daily_cap=daily_cap,
+            supersession_cap=supersession_cap,
+            count_import=tiers_on(plan_gate),
         )
         if outcome is None:
             # The daily cap refused the call. The cursor stays put, so this exact
@@ -630,8 +656,18 @@ async def _distill_and_stage(
     candidates: list[QueuedMessage],
     settings: Settings,
     now: datetime,
+    daily_cap: int,
+    supersession_cap: int | None = None,
+    count_import: bool = False,
 ) -> tuple[int, int] | Literal["verification-held"] | None:
     """Claim a slot, distill one batch and stage what it produced.
+
+    `daily_cap` is BACKFILL_DAILY_CAP, or with PLAN_TIERS_ENABLED the plan's
+    import allowance for today (aura.plans.imports), and `supersession_cap` the
+    plan's daily hints (None = SUPERSESSION_DAILY_CAP). With `count_import` the
+    batch is counted against the guild's lifetime import total
+    (aura.db.import_allowance) just before the slot is claimed, so a crash in
+    between over-counts by one batch -- the cheaper direction.
 
     Returns (candidates staged, calls spent), or None if the daily cap refused
     the call -- which the caller must distinguish from "the call ran and found
@@ -674,12 +710,14 @@ async def _distill_and_stage(
         )
         return None
 
+    if count_import:
+        await record_import_batch(db, guild_id=run.guild_id, now=now)
     attempt = await try_acquire_backfill_call_slot(
         db,
         guild_id=run.guild_id,
         run_id=run.id,
         message_count=len(ordered),
-        daily_cap=settings.backfill_daily_cap,
+        daily_cap=daily_cap,
         now=now,
     )
     if not attempt.granted:
@@ -775,6 +813,7 @@ async def _distill_and_stage(
         distilled=distilled,
         settings=settings,
         now=now,
+        supersession_daily_cap=supersession_cap,
     )
     return staged, calls_spent
 

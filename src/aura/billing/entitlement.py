@@ -54,6 +54,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import StrEnum
+from typing import Final
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
@@ -506,18 +507,35 @@ def resolve_standing(
 
 
 class PlanTier(StrEnum):
-    """The two plans. There is deliberately no third."""
+    """The plans.
+
+    Notes
+    -----
+    Two until Stufe 6a. PRO_PLUS is the third, and it differs from PRO only in
+    larger limits (aura.plans.limits) -- never in features or in the model
+    that answers -- so every Pro-only question (`GuildPlan.is_pro`) answers it
+    exactly as it answers PRO. It is only ever decided while
+    PLAN_TIERS_ENABLED is on; with the switch off there are still exactly two.
+    """
 
     FREE = "free"
     PRO = "pro"
+    PRO_PLUS = "pro_plus"
 
 
 class PlanBasis(StrEnum):
-    """Why a guild has the tier it has."""
+    """Why a guild has the tier it has.
+
+    Notes
+    -----
+    TRIAL (Stufe 6a) is the 14-day Pro trial of a guild with an empty knowledge
+    base; decided only while PLAN_TIERS_ENABLED is on.
+    """
 
     BILLING_NOT_ENFORCED = "billing_not_enforced"
     COMPLIMENTARY = "complimentary"
     SUBSCRIPTION = "subscription"
+    TRIAL = "trial"
 
 
 @dataclass(frozen=True)
@@ -536,9 +554,29 @@ class GuildPlan:
         Returns
         -------
         bool
-            Whether the decided tier is PRO, whatever the basis for it.
+            Whether the decided tier is PRO or PRO_PLUS, whatever the basis for
+            it.
         """
-        return self.tier is PlanTier.PRO
+        return self.tier in _PRO_TIERS
+
+
+_PRO_TIERS: Final = frozenset({PlanTier.PRO, PlanTier.PRO_PLUS})
+
+
+@dataclass(frozen=True)
+class TierInputs:
+    """What decides a guild's plan beyond Free and Pro (Stufe 6a).
+
+    Attributes
+    ----------
+    complimentary_plus
+        Whether the operator put this guild on Pro Plus by decision.
+    trial_ends_at
+        When this guild's trial ends, or None when it never had one.
+    """
+
+    complimentary_plus: bool = False
+    trial_ends_at: datetime | None = None
 
 
 def decide_plan(
@@ -549,6 +587,7 @@ def decide_plan(
     policy: GracePolicy,
     enforced: bool,
     complimentary: bool,
+    tiers: TierInputs | None = None,
 ) -> GuildPlan:
     """Decide one guild's plan.
 
@@ -566,6 +605,9 @@ def decide_plan(
         Whether Free is an answer this deployment can give at all.
     complimentary
         Whether the operator has put this guild on Pro by decision.
+    tiers
+        The Stufe 6a inputs, or None while PLAN_TIERS_ENABLED is off -- then
+        the decision is exactly the two-plan one.
 
     Returns
     -------
@@ -588,7 +630,49 @@ def decide_plan(
     standing = resolve_standing(records, now=now, policy=policy)
     if not enforced:
         return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.BILLING_NOT_ENFORCED, standing)
+    if tiers is not None and tiers.complimentary_plus:
+        return GuildPlan(guild_id, PlanTier.PRO_PLUS, PlanBasis.COMPLIMENTARY, standing)
     if complimentary:
         return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.COMPLIMENTARY, standing)
-    tier = PlanTier.PRO if standing.grants_access else PlanTier.FREE
-    return GuildPlan(guild_id, tier, PlanBasis.SUBSCRIPTION, standing)
+    if standing.grants_access:
+        # Stufe 6a: a subscription buys Pro; which price buys Pro Plus is 6b's.
+        return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.SUBSCRIPTION, standing)
+    if tiers is not None and tiers.trial_ends_at is not None and now < tiers.trial_ends_at:
+        # Half-open like every access window here: Pro while now < end.
+        return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.TRIAL, standing)
+    return GuildPlan(guild_id, PlanTier.FREE, PlanBasis.SUBSCRIPTION, standing)
+
+
+def contract_tier(tier: PlanTier) -> str:
+    """Return the tier as the internal API's contract with the web names it.
+
+    Parameters
+    ----------
+    tier
+        The decided tier.
+
+    Returns
+    -------
+    str
+        "free" or "pro". Pro Plus is reported as "pro": the web contract has
+        two tiers until Stufe 6b, and Pro Plus has every Pro feature.
+    """
+    return PlanTier.PRO.value if tier is PlanTier.PRO_PLUS else tier.value
+
+
+def contract_basis(basis: PlanBasis) -> str:
+    """Return the basis as the internal API's contract with the web names it.
+
+    Parameters
+    ----------
+    basis
+        The decided basis.
+
+    Returns
+    -------
+    str
+        One of the three bases the web knows. A trial is reported as
+        "subscription": the guild's plan is decided by whether it pays, so the
+        dashboard keeps offering a subscription during the trial.
+    """
+    return PlanBasis.SUBSCRIPTION.value if basis is PlanBasis.TRIAL else basis.value

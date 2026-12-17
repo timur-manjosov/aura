@@ -25,17 +25,32 @@ of nine locale files and out of this module entirely.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime
 from typing import TYPE_CHECKING
 
 import discord
 from discord import app_commands
 
-from aura.billing import GuildPlan, PlanBasis, Standing
+from aura.billing import GuildPlan, PlanBasis, PlanGate, PlanTier, Standing
+from aura.billing.plan_gate import tiers_on
 from aura.card_delivery import reply_with_card
-from aura.cards import build_plan_card, build_pro_refusal_card
+from aura.cards import (
+    build_notice,
+    build_plan_card,
+    build_pro_refusal_card,
+    build_tiered_plan_card,
+)
 from aura.config import MessageLook
+from aura.db.connection import utc_now
 from aura.i18n import t
+from aura.plans.calendar import month_window
+from aura.plans.imports import import_batches_left
+from aura.plans.limits import Capability, ImportWindow
+from aura.plans.setup_rules import setup_plan_rules
+from aura.plans.usage import PlanUsage, read_plan_usage
+from aura.setup_flow import PlanRefusal, SetupChange, plan_refusal
+from aura.theme import MessageKind
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -68,6 +83,142 @@ def discord_timestamp(moment: datetime) -> str:
         timezone.
     """
     return f"<t:{int(moment.timestamp())}:f>"
+
+
+_PLAN_NAME_KEYS: dict[PlanTier, str] = {
+    PlanTier.FREE: "plan_name_free",
+    PlanTier.PRO: "plan_name_pro",
+    PlanTier.PRO_PLUS: "plan_name_pro_plus",
+}
+
+
+def plan_name(tier: PlanTier, locale: str) -> str:
+    """Return a plan's display name.
+
+    Parameters
+    ----------
+    tier
+        The plan.
+    locale
+        Language to write in.
+
+    Returns
+    -------
+    str
+        "Free", "Pro" or "Pro Plus", from the locale files.
+    """
+    return t(_PLAN_NAME_KEYS[tier], locale)
+
+
+def _with_upgrade_link(interaction: discord.Interaction[AuraClient], text: str) -> str:
+    dashboard_url = interaction.client.settings.billing_dashboard_url
+    if not dashboard_url:
+        return text
+    return text + "\n" + t("plan_upgrade_link", str(interaction.locale), url=dashboard_url)
+
+
+def plan_refusal_text(interaction: discord.Interaction[AuraClient], refusal: PlanRefusal) -> str:
+    """Return the localized text for a setup change the plan refuses (Stufe 6a).
+
+    Parameters
+    ----------
+    interaction
+        The refused invocation (an admin's command or the assistant's Apply).
+    refusal
+        Why the plan refused it.
+
+    Returns
+    -------
+    str
+        FEATURE: the feature is not part of this plan, nothing was changed.
+        CAPTURE_LIMIT: the plan's channel limit is reached, nothing was
+        changed. Both with the dashboard link when one is configured -- an
+        admin sees this, never a member.
+    """
+    assert interaction.guild_id is not None  # every caller is guild_only
+    gate = interaction.client.plan_gate
+    assert gate is not None  # setup_hook always finishes before commands go live
+    locale = str(interaction.locale)
+    limits = gate.safe_limits_for(interaction.guild_id)
+    if refusal is PlanRefusal.CAPTURE_LIMIT:
+        text = t("plan_capture_limit_reached", locale, limit=limits.capture_channels)
+    else:
+        text = t("plan_feature_unavailable", locale, plan=plan_name(limits.tier, locale))
+    return _with_upgrade_link(interaction, text)
+
+
+async def setup_change_refusal(
+    interaction: discord.Interaction[AuraClient], changes: Sequence[SetupChange]
+) -> str | None:
+    """Return the refusal for switching features on, under either plan model.
+
+    Parameters
+    ----------
+    interaction
+        The invocation; guild-only.
+    changes
+        What the command would change.
+
+    Returns
+    -------
+    str or None
+        None when the changes are allowed. With PLAN_TIERS_ENABLED off, the
+        two-plan rule: any change that leaves a feature on needs Pro
+        (`pro_feature_refusal`). With it on, aura.setup_flow.plan_refusal --
+        the rule the setup assistant and the web apply too.
+    """
+    assert interaction.guild_id is not None  # every caller is guild_only
+    gate = interaction.client.plan_gate
+    assert gate is not None  # setup_hook always finishes before commands go live
+    if not tiers_on(gate):
+        if any(change.leaves_feature_on for change in changes):
+            return pro_feature_refusal(interaction)
+        return None
+    db = interaction.client.db
+    assert db is not None  # setup_hook always finishes before commands go live
+    rules = await setup_plan_rules(db, gate, guild_id=interaction.guild_id)
+    assert rules is not None  # plans are on
+    refused = plan_refusal(changes, rules)
+    return None if refused is None else plan_refusal_text(interaction, refused)
+
+
+async def import_refusal(interaction: discord.Interaction[AuraClient]) -> str | None:
+    """Return the refusal for starting an import of older messages, or None.
+
+    Parameters
+    ----------
+    interaction
+        The /aura-backfill start invocation; guild-only.
+
+    Returns
+    -------
+    str or None
+        With PLAN_TIERS_ENABLED off, `pro_feature_refusal`. With it on: None
+        while the plan's import allowance has batches left; otherwise that the
+        one-time import is used up (Free) or this month's is, and when it is
+        back (Pro, Pro Plus).
+    """
+    assert interaction.guild_id is not None  # every caller is guild_only
+    gate = interaction.client.plan_gate
+    assert gate is not None  # setup_hook always finishes before commands go live
+    if not tiers_on(gate):
+        return pro_feature_refusal(interaction)
+    db = interaction.client.db
+    assert db is not None  # setup_hook always finishes before commands go live
+    locale = str(interaction.locale)
+    limits = gate.safe_limits_for(interaction.guild_id)
+    if not limits.includes(Capability.IMPORT):
+        return plan_refusal_text(interaction, PlanRefusal.FEATURE)
+    now = utc_now()
+    if await import_batches_left(db, guild_id=interaction.guild_id, limits=limits, now=now) > 0:
+        return None
+    if limits.import_window is ImportWindow.ONCE:
+        return _with_upgrade_link(interaction, t("plan_import_used_once", locale))
+    return t(
+        "plan_import_used_month",
+        locale,
+        date=discord_timestamp(month_window(now).resets_at),
+    )
 
 
 def pro_feature_refusal(interaction: discord.Interaction[AuraClient]) -> str | None:
@@ -232,8 +383,11 @@ async def plan_command(interaction: discord.Interaction[AuraClient]) -> None:
     gate = interaction.client.plan_gate
     assert gate is not None  # setup_hook always finishes before commands go live
     settings = interaction.client.settings
-    plan = gate.plan_for(interaction.guild_id)
     locale = str(interaction.locale)
+    if tiers_on(gate):
+        await _reply_with_tiered_plan(interaction, gate=gate, locale=locale)
+        return
+    plan = gate.plan_for(interaction.guild_id)
     if settings.plan_look is MessageLook.CARD:
         # P5's card look (aura.cards), switched by PLAN_LOOK: the same standing
         # sentences, with what the plan includes and the management link.
@@ -252,6 +406,124 @@ async def plan_command(interaction: discord.Interaction[AuraClient]) -> None:
         return
     message = describe_plan(plan, locale=locale, dashboard_url=settings.billing_dashboard_url)
     await interaction.response.send_message(message, ephemeral=True)
+
+
+def _basis_line(usage: PlanUsage, *, locale: str) -> str | None:
+    """The sentence saying why the plan is what it is, when the tier line needs one."""
+    basis = usage.plan.basis
+    if basis is PlanBasis.TRIAL and usage.trial_ends_at is not None:
+        return t("plan_basis_trial", locale, date=discord_timestamp(usage.trial_ends_at))
+    if basis is PlanBasis.COMPLIMENTARY:
+        return t("plan_basis_complimentary", locale)
+    if basis is PlanBasis.BILLING_NOT_ENFORCED:
+        return t("plan_state_not_enforced", locale)
+    return None
+
+
+def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
+    """Return /aura-plan's sentences while plans are on (Stufe 6a).
+
+    Parameters
+    ----------
+    usage
+        The guild's plan and its use.
+    locale
+        Language to write in.
+
+    Returns
+    -------
+    list[str]
+        The plan and why; the subscription's standing when a subscription
+        decides it or grants access; this month's and today's AI answers with
+        when each resets; and, only when they apply, the capture channels that
+        do not run, the candidates waiting, the Free review pause and the
+        monthly cost brake. Shared by the classic reply and the card.
+    """
+    plan = usage.plan
+    limits = usage.limits
+    lines = [t("plan_tier_line", locale, plan=plan_name(plan.tier, locale))]
+    basis = _basis_line(usage, locale=locale)
+    if basis is not None:
+        lines.append(basis)
+    standing = plan.standing
+    if (
+        plan.basis is PlanBasis.SUBSCRIPTION and standing.standing is not Standing.NO_SUBSCRIPTION
+    ) or (plan.basis is not PlanBasis.SUBSCRIPTION and standing.grants_access):
+        key = _STANDING_KEYS[standing.standing]
+        shown_date = _shown_date(plan)
+        lines.append(
+            t(key, locale)
+            if shown_date is None
+            else t(key, locale, date=discord_timestamp(shown_date))
+        )
+    lines.append(
+        t(
+            "plan_usage_month",
+            locale,
+            used=usage.month_used,
+            cap=limits.monthly_answers,
+            date=discord_timestamp(usage.month_resets_at),
+        )
+    )
+    lines.append(
+        t(
+            "plan_usage_today",
+            locale,
+            used=usage.today_used,
+            cap=limits.daily_answers,
+            member=limits.member_daily_answers,
+            date=discord_timestamp(usage.today_resets_at),
+        )
+    )
+    if usage.capture_running < usage.capture_enabled:
+        lines.append(
+            t(
+                "plan_capture_channels_over",
+                locale,
+                running=usage.capture_running,
+                enabled=usage.capture_enabled,
+                limit=limits.capture_channels,
+            )
+        )
+    if usage.candidates_waiting:
+        lines.append(t("plan_capture_waiting", locale, count=usage.candidates_waiting))
+    if usage.capture_paused:
+        lines.append(t("plan_capture_paused", locale, days=usage.review_pause_days))
+    if usage.answers_braked:
+        lines.append(t("plan_answers_braked", locale))
+    return lines
+
+
+async def _reply_with_tiered_plan(
+    interaction: discord.Interaction[AuraClient], *, gate: PlanGate, locale: str
+) -> None:
+    """Send /aura-plan while plans are on: classic text or the card, per PLAN_LOOK."""
+    assert interaction.guild_id is not None  # guaranteed by guild_only()
+    client = interaction.client
+    settings = client.settings
+    db = client.db
+    assert db is not None  # setup_hook always finishes before commands go live
+    usage = await read_plan_usage(
+        db, gate, guild_id=interaction.guild_id, settings=settings, now=utc_now()
+    )
+    lines = tiered_plan_lines(usage, locale=locale)
+    if settings.plan_look is MessageLook.CARD:
+        card = build_tiered_plan_card(
+            usage,
+            locale=locale,
+            lines=lines,
+            dashboard_url=settings.billing_dashboard_url,
+        )
+        await reply_with_card(interaction, card, style=settings.answer_card_style)
+        return
+    if usage.limits.tier is PlanTier.FREE:
+        lines.append(t("plan_includes_free_tiers", locale, channels=usage.limits.capture_channels))
+    granting = len(usage.plan.standing.granting_subscription_ids)
+    if granting > 1:
+        lines.append(t("plan_multiple_subscriptions", locale, count=granting))
+    if settings.billing_dashboard_url:
+        lines.append(t("plan_manage_link", locale, url=settings.billing_dashboard_url))
+    await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
 
 async def send_pro_refusal(interaction: discord.Interaction[AuraClient], refusal: str) -> None:
@@ -275,6 +547,16 @@ async def send_pro_refusal(interaction: discord.Interaction[AuraClient], refusal
     aura.cards: the same sentence, and the upgrade link as a masked link.
     """
     settings = interaction.client.settings
+    gate = interaction.client.plan_gate
+    if settings.notice_look is MessageLook.CARD and gate is not None and tiers_on(gate):
+        # Stufe 6a: the refusal text names the plan or the limit, so the card
+        # carries that text rather than the two-plan sentence.
+        await reply_with_card(
+            interaction,
+            build_notice(MessageKind.PLAN, refusal),
+            style=settings.answer_card_style,
+        )
+        return
     if settings.notice_look is MessageLook.CARD:
         card = build_pro_refusal_card(
             str(interaction.locale), dashboard_url=settings.billing_dashboard_url

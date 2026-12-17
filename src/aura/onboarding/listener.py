@@ -35,6 +35,7 @@ import aiosqlite
 import discord
 
 from aura.billing import PlanGate
+from aura.billing.plan_gate import gate_permits
 from aura.card_delivery import send_card_to_channel
 from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
@@ -45,6 +46,7 @@ from aura.discord_context import fact_channel_names
 from aura.onboarding.builder import build_onboarding_content
 from aura.onboarding.formatter import build_onboarding_embed, onboarding_locale
 from aura.onboarding.gateway import OnboardingGateway
+from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
 
@@ -93,8 +95,9 @@ async def handle_member_join(
         return
 
     guild = member.guild
-    if not plan_gate.allows_pro(guild.id):
-        # Phase 4c: onboarding is a Pro trigger. Checked before the
+    if not gate_permits(plan_gate, guild.id, Capability.ONBOARDING):
+        # Phase 4c: onboarding is a Pro trigger (Stufe 6a: every plan, Free
+        # included; no model is called). Checked before the
         # configuration read, since the answer does not depend on it; the
         # configuration itself is kept, so onboarding resumes with Pro.
         return

@@ -49,6 +49,28 @@ WHERE (
     ) < ?
 """
 
+# Stufe 6a (PLAN_TIERS_ENABLED): the same statement with the monthly answer
+# quota as a third ceiling. The month counts this ledger's rows AND the
+# proactive answers actually posted (proactive_posts), both by UTC day key, so
+# one statement re-checks all three ceilings at write time.
+_ACQUIRE_ASK_SLOT_WITH_MONTH_SQL: Final = (
+    _ACQUIRE_ASK_SLOT_SQL
+    + """
+  AND (
+        (SELECT COUNT(*) FROM ask_calls
+         WHERE guild_id = ? AND call_day BETWEEN ? AND ?)
+      + (SELECT COUNT(*) FROM proactive_posts
+         WHERE guild_id = ? AND post_day BETWEEN ? AND ?)
+    ) < ?
+"""
+)
+
+_COUNT_MONTH_SQL: Final = """
+SELECT
+    (SELECT COUNT(*) FROM ask_calls WHERE guild_id = ? AND call_day BETWEEN ? AND ?)
+  + (SELECT COUNT(*) FROM proactive_posts WHERE guild_id = ? AND post_day BETWEEN ? AND ?)
+"""
+
 _COUNT_GUILD_SQL: Final = "SELECT COUNT(*) FROM ask_calls WHERE guild_id = ? AND call_day = ?"
 _COUNT_USER_SQL: Final = (
     "SELECT COUNT(*) FROM ask_calls WHERE guild_id = ? AND call_day = ? AND user_id = ?"
@@ -67,6 +89,9 @@ class AskCallOutcome(StrEnum):
     GRANTED = "granted"
     GUILD_CAP_REACHED = "guild_cap_reached"
     USER_CAP_REACHED = "user_cap_reached"
+    # Stufe 6a: the monthly answer quota. Only reported when a month cap was
+    # passed in (PLAN_TIERS_ENABLED on).
+    MONTH_CAP_REACHED = "month_cap_reached"
 
 
 class AskCallAttempt(BaseModel):
@@ -87,6 +112,12 @@ class AskCallAttempt(BaseModel):
         The guild ceiling the count was measured against.
     user_cap
         The member ceiling, or None when the plan has no per-member ceiling.
+    month_count
+        AI answers this guild has spent this UTC month (/aura-ask and posted
+        proactive answers), including this attempt when granted; None when no
+        month cap was given.
+    month_cap
+        The monthly ceiling, or None when none was given.
     """
 
     outcome: AskCallOutcome
@@ -94,6 +125,8 @@ class AskCallAttempt(BaseModel):
     user_count: int
     guild_cap: int
     user_cap: int | None
+    month_count: int | None = None
+    month_cap: int | None = None
 
     @property
     def granted(self) -> bool:
@@ -156,6 +189,39 @@ async def count_ask_calls_on(
     return int(row[0]) if row else 0
 
 
+async def count_month_answers(
+    conn: aiosqlite.Connection, *, guild_id: int, first_day: str, last_day: str
+) -> int:
+    """Return the AI answers a guild spent in a UTC month: /aura-ask plus posted proactive ones.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        Guild to count.
+    first_day, last_day
+        The month's first and last UTC day keys (aura.plans.calendar), inclusive.
+
+    Returns
+    -------
+    int
+        `ask_calls` rows plus `proactive_posts` rows in the month.
+
+    Notes
+    -----
+    Read-only. The same count the guarded INSERT below runs as its third
+    ceiling, so what /aura-plan shows and what the slot is measured against
+    are one computation.
+    """
+    async with connection_lock(conn):
+        async with conn.execute(
+            _COUNT_MONTH_SQL, (guild_id, first_day, last_day, guild_id, first_day, last_day)
+        ) as cursor:
+            row = await cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
 async def try_acquire_ask_call_slot(
     conn: aiosqlite.Connection,
     *,
@@ -164,6 +230,8 @@ async def try_acquire_ask_call_slot(
     guild_cap: int,
     user_cap: int | None,
     now: datetime,
+    month_cap: int | None = None,
+    month_days: tuple[str, str] | None = None,
 ) -> AskCallAttempt:
     """Atomically take one slot from the guild's and the member's daily /aura-ask budget.
 
@@ -184,17 +252,26 @@ async def try_acquire_ask_call_slot(
     now
         Timezone-aware moment; supplies both the timestamp and the UTC day
         key, so the two can never straddle midnight in opposite directions.
+    month_cap
+        Stufe 6a: the guild's monthly answer quota, or None (the default, and
+        always with PLAN_TIERS_ENABLED off) for no monthly ceiling -- then the
+        statement is exactly the two-ceiling one.
+    month_days
+        The month's first and last UTC day keys, required with `month_cap`
+        and taken from the same `now` (aura.plans.calendar.month_window).
 
     Returns
     -------
     AskCallAttempt
         GRANTED with the post-write counts when a slot was taken; otherwise
-        GUILD_CAP_REACHED or USER_CAP_REACHED with the current counts.
+        MONTH_CAP_REACHED, GUILD_CAP_REACHED or USER_CAP_REACHED with the
+        current counts.
 
     Raises
     ------
     ValueError
-        If `guild_cap` or `user_cap` is outside [0, MAX_DAILY_CAP], or `now`
+        If `guild_cap`, `user_cap` or `month_cap` is outside
+        [0, MAX_DAILY_CAP], `month_cap` comes without `month_days`, or `now`
         is naive.
 
     Notes
@@ -213,11 +290,21 @@ async def try_acquire_ask_call_slot(
     The caps are the caller's, read at the moment of the call. A guild whose
     plan changes mid-day is measured against its new caps at once, and the
     rows it already spent today keep counting.
+
+    When several ceilings are full, the one reported is the month, then the
+    guild's day, then the member's: the refusal names the ceiling that lasts
+    longest, so the reset time the asker is told is one at which an answer is
+    actually possible again -- naming the member's day while the month is spent
+    would promise an answer tomorrow that cannot come.
     """
     if not 0 <= guild_cap <= MAX_DAILY_CAP:
         raise ValueError(f"guild_cap must be between 0 and {MAX_DAILY_CAP}, got {guild_cap}")
     if user_cap is not None and not 0 <= user_cap <= MAX_DAILY_CAP:
         raise ValueError(f"user_cap must be between 0 and {MAX_DAILY_CAP}, got {user_cap}")
+    if month_cap is not None and not 0 <= month_cap <= MAX_DAILY_CAP:
+        raise ValueError(f"month_cap must be between 0 and {MAX_DAILY_CAP}, got {month_cap}")
+    if month_cap is not None and month_days is None:
+        raise ValueError("month_cap needs month_days")
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
 
@@ -230,24 +317,39 @@ async def try_acquire_ask_call_slot(
     day = utc_day(now)
     created_at = utc_iso(now)
 
+    parameters: tuple[int | str, ...] = (
+        guild_id,
+        user_id,
+        created_at,
+        day,
+        guild_id,
+        day,
+        guild_cap,
+        guild_id,
+        day,
+        user_id,
+        effective_user_cap,
+    )
+    statement = _ACQUIRE_ASK_SLOT_SQL
+    if month_cap is not None:
+        assert month_days is not None  # checked above
+        first_day, last_day = month_days
+        statement = _ACQUIRE_ASK_SLOT_WITH_MONTH_SQL
+        parameters = (
+            *parameters,
+            guild_id,
+            first_day,
+            last_day,
+            guild_id,
+            first_day,
+            last_day,
+            month_cap,
+        )
+
+    month_count: int | None = None
     async with connection_lock(conn):
         try:
-            cursor = await conn.execute(
-                _ACQUIRE_ASK_SLOT_SQL,
-                (
-                    guild_id,
-                    user_id,
-                    created_at,
-                    day,
-                    guild_id,
-                    day,
-                    guild_cap,
-                    guild_id,
-                    day,
-                    user_id,
-                    effective_user_cap,
-                ),
-            )
+            cursor = await conn.execute(statement, parameters)
             granted = cursor.rowcount == 1
             if granted:
                 await conn.commit()
@@ -256,12 +358,28 @@ async def try_acquire_ask_call_slot(
             guild_count, user_count = await _read_counts(
                 conn, guild_id=guild_id, user_id=user_id, day=day
             )
+            if month_days is not None and month_cap is not None:
+                async with conn.execute(
+                    _COUNT_MONTH_SQL,
+                    (
+                        guild_id,
+                        month_days[0],
+                        month_days[1],
+                        guild_id,
+                        month_days[0],
+                        month_days[1],
+                    ),
+                ) as month_cursor:
+                    month_row = await month_cursor.fetchone()
+                month_count = int(month_row[0]) if month_row else 0
         except BaseException:
             await conn.rollback()
             raise
 
     if granted:
         outcome = AskCallOutcome.GRANTED
+    elif month_cap is not None and month_count is not None and month_count >= month_cap:
+        outcome = AskCallOutcome.MONTH_CAP_REACHED
     elif guild_count >= guild_cap:
         outcome = AskCallOutcome.GUILD_CAP_REACHED
     else:
@@ -272,4 +390,6 @@ async def try_acquire_ask_call_slot(
         user_count=user_count,
         guild_cap=guild_cap,
         user_cap=user_cap,
+        month_count=month_count,
+        month_cap=month_cap,
     )
