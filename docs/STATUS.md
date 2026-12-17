@@ -61,8 +61,7 @@ Open before a public launch:
 - **TODO: prices.** The pricing section describes Free and Pro by what they
   include and says that prices are announced at launch.
 - **Licence.** AGPL-3.0-only (2026-12-16); the name, logo and images are
-  excluded. The site still says only "public repository".
-- **Unused images:** `hero/hero-3d.webp`, `trust/self-hosting.webp`.
+  excluded. Since Stufe 4b the privacy section and the footer say so.
 
 Security ([SECURITY.md](SECURITY.md) has the model and its deliberate limits):
 
@@ -154,6 +153,29 @@ rules as `/aura-setup`:
 
 Not in this stage: editing facts (Stufe 5), a real invite link, native-speaker
 review of the seven draft translations of the new texts.
+
+## Design polish (Stufe 4b, 2026-12-17)
+
+- **Images load in production.** The frontend image never contained
+  `public/` (Next's `standalone` output leaves it out), so every `/images/*`
+  request answered 404. The Dockerfile now copies it; a test keeps it so and
+  checks that every referenced image exists at its declared size. Brand
+  images are cached for a day with revalidation.
+- **Every brand image is used:** `hero-3d` is the wide-screen hero,
+  `hero-flat` the narrow one; `trust/self-hosting` illustrates the licence
+  block in the privacy section (docs/brand/IMAGE-MAPPING.md).
+- **Motion** ([DESIGN.md](DESIGN.md), "Motion"): the hero's knowledge-chain
+  scene, numbered sections that fade in once, gold hairlines on hover and
+  focus, entrances on the 404, error, setup and dashboard views. Only
+  `opacity` and `transform`; reduced motion turns all of it off.
+- **Dashboard:** the servers are a card grid with a presence mark, plan badge
+  and Set up as the main action, placeholder cards while loading, and a
+  filter from nine servers on.
+- **Unchanged:** the CSP and every other security header (pinned by a test),
+  the backend, the bot, every setting and route.
+
+Open: native-speaker review of the new texts in seven languages; the hero
+scene and the dashboard were checked in headless Chromium only.
 
 ## Timeline
 

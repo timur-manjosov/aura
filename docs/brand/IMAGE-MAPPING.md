@@ -34,6 +34,18 @@ Bedeutung der Formen (konsistent in allen Bildern): offener Ring = Aura/Logo, go
 
 `manifest.json` enthält dieselbe Liste maschinenlesbar, dazu englische Alt-Texte (`alt_en`), die pro Sprache übersetzt werden können.
 
+## Verwendung auf der Website (Stand Stufe 4b, 2026-12-17)
+
+Jedes Bild unter `web/frontend/public/images` ist eingebaut; die vollständige Liste steht in `docs/DESIGN.md`, Abschnitt "Images". Entscheidungen dieser Runde:
+
+| Datei | Wo | Begründung |
+|---|---|---|
+| `hero/hero-3d.webp` | Hero der Startseite auf breiten Bildschirmen (ab 56rem), rechts hinter dem freien Textbereich | Der gebürstete 3D-Ring wirkt groß als ruhiges, physisches "Tresor"-Objekt; sein grauer Boden wird nach unten in den Seitenhintergrund ausgeblendet (Hinweis Nr. 6). |
+| `hero/hero-flat.webp` | Hero der Startseite auf schmalen Bildschirmen, unter dem Text | Klein wirkt die flache Version mit klarem Ring und Bahnen besser als die feine 3D-Schattierung. Beide stehen im selben `<picture>`, es lädt immer nur eines; nie beide zugleich. |
+| `trust/self-hosting.webp` | Lizenzblock am Ende des Abschnitts "Kontrolle und Datenschutz" | Illustriert den wahren Satz "Quellcode öffentlich unter AGPL-3.0-only, selbst betreibbar"; keine Zusage zu Preis, Hilfe oder Funktionsumfang. |
+
+Keine Bilddatei wurde erzeugt, geändert oder umbenannt.
+
 ## Nicht enthalten (ersetzt)
 
 - Nr. 9 erster Versuch: Quadrat wirkte, als flöge es hinaus; ersetzt
