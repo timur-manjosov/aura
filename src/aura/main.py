@@ -54,6 +54,7 @@ from aura.extraction import (
     withdraw_message,
 )
 from aura.i18n import DEFAULT_LOCALE, TranslationLoadError, Translator, get_translator
+from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
 from aura.logging_config import configure_logging
 from aura.onboarding import ClientOnboardingGateway, handle_member_join
 from aura.privacy.author_lookup import run_author_lookup
@@ -215,12 +216,26 @@ class AuraClient(discord.Client):
                     enabled=self.settings.internal_setup_api_enabled,
                     capture_notice=self.settings.privacy_info_enabled,
                 ),
+                knowledge=KnowledgeApi(
+                    conn=self.db,
+                    client=self,
+                    embedding_model=lambda: self.embedding_model,
+                    knowledge_enabled=self.settings.internal_knowledge_api_enabled,
+                    review_enabled=self.settings.internal_review_api_enabled,
+                    policy=data_policy_from_settings(self.settings),
+                ),
             )
             logger.info(
-                "Internal billing API listening on %s:%d (web dashboard setup %s)",
+                "Internal billing API listening on %s:%d (web dashboard setup %s, "
+                "knowledge %s, review %s)",
                 self.settings.internal_api_host,
                 self.settings.internal_api_port,
                 "on" if self.settings.internal_setup_api_enabled else "off",
+                "on" if self.settings.internal_knowledge_api_enabled else "off",
+                "on"
+                if self.settings.internal_knowledge_api_enabled
+                and self.settings.internal_review_api_enabled
+                else "off",
             )
         else:
             logger.info(

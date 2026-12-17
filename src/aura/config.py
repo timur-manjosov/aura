@@ -1554,6 +1554,16 @@ class Settings(BaseSettings):
     # has been deployed and checked on a test server (docs/ROLLOUT.md). Needs
     # INTERNAL_API_SECRET, without which the internal API does not start.
     internal_setup_api_enabled: bool = False
+    # The web dashboard's knowledge view (aura.knowledge_api): a server's facts,
+    # their history and links, its open candidates and what Aura keeps, read
+    # for one admin. Off by default -- the routes then answer
+    # "knowledge_disabled". Needs INTERNAL_API_SECRET.
+    internal_knowledge_api_enabled: bool = False
+    # Confirming and discarding candidates from the web dashboard, with
+    # /aura-pending's logic. Off by default ("review_disabled"); works only
+    # together with INTERNAL_KNOWLEDGE_API_ENABLED. Switched on last
+    # (docs/ROLLOUT.md).
+    internal_review_api_enabled: bool = False
 
     # --- Data obligations (P7a) ------------------------------------------------
     # Encryption at rest (SQLCipher) for the database and the deletion ledger:
