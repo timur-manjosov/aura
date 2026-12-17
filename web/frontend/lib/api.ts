@@ -138,8 +138,8 @@ export type ApplyResult = {
  * The header every setup change carries. A cross-site form cannot set a
  * custom header, and the backend refuses a change without it.
  */
-const SETUP_REQUEST_HEADER = "X-Aura-Request";
-const SETUP_REQUEST_HEADER_VALUE = "setup";
+export const SETUP_REQUEST_HEADER = "X-Aura-Request";
+export const SETUP_REQUEST_HEADER_VALUE = "setup";
 
 /**
  * How long one attempt may take before it is abandoned. The backend's own
@@ -238,7 +238,7 @@ async function request(
 }
 
 /** Send a request and accept its answer only if `parse` recognises it. */
-async function requestParsed<T>(
+export async function requestParsed<T>(
   path: string,
   parse: (value: unknown) => T | null,
   init?: RequestInit,
