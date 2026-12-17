@@ -24,12 +24,28 @@ finished their bookkeeping in the opposite order to their commits.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import logging
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from typing import TYPE_CHECKING
 
-from aura.billing.entitlement import GracePolicy, GuildPlan, SubscriptionRecord, decide_plan
+from aura.billing.entitlement import (
+    GracePolicy,
+    GuildPlan,
+    SubscriptionRecord,
+    TierInputs,
+    decide_plan,
+)
 from aura.config import BillingMode, Settings
 from aura.db.connection import utc_now
+
+if TYPE_CHECKING:
+    # Only for annotations: aura.plans.limits imports aura.billing.entitlement,
+    # so a runtime import here would make the package import itself.
+    from aura.plans.limits import Capability, PlanLimits, PlanTable
+
+logger = logging.getLogger(__name__)
 
 
 def grace_policy_from_settings(settings: Settings) -> GracePolicy:
@@ -51,6 +67,27 @@ def grace_policy_from_settings(settings: Settings) -> GracePolicy:
     )
 
 
+@dataclass
+class PlanTiers:
+    """What the gate needs to decide three plans (Stufe 6a, PLAN_TIERS_ENABLED on).
+
+    Attributes
+    ----------
+    table
+        The three plans' limits.
+    complimentary_plus_guild_ids
+        Guilds on Pro Plus by the operator's decision.
+    trial_ends_at
+        Every guild that has had its trial, and when the trial ends. Loaded
+        from guild_trials at startup and written through by
+        aura.plans.trials, the only writer, so it never needs re-reading.
+    """
+
+    table: PlanTable
+    complimentary_plus_guild_ids: frozenset[int] = frozenset()
+    trial_ends_at: dict[int, datetime] = field(default_factory=dict)
+
+
 class PlanGate:
     """Decides each guild's plan from the subscriptions this process knows about.
 
@@ -68,6 +105,10 @@ class PlanGate:
     clock
         Reads the current time. Injected so the grace boundaries are testable to
         the second.
+    tiers
+        The three-plan inputs, or None while PLAN_TIERS_ENABLED is off -- then
+        every answer is exactly the two-plan one and `limits_for` / `allows`
+        must not be asked.
     """
 
     def __init__(
@@ -78,7 +119,9 @@ class PlanGate:
         complimentary_guild_ids: frozenset[int],
         records: Iterable[SubscriptionRecord],
         clock: Callable[[], datetime] = utc_now,
+        tiers: PlanTiers | None = None,
     ) -> None:
+        self._tiers = tiers
         self._enforced = enforced
         self._policy = policy
         self._complimentary_guild_ids = complimentary_guild_ids
@@ -95,29 +138,45 @@ class PlanGate:
         *,
         records: Iterable[SubscriptionRecord],
         clock: Callable[[], datetime] = utc_now,
+        trials: Mapping[int, datetime] | None = None,
     ) -> PlanGate:
         """Build the production gate from settings.
 
         Parameters
         ----------
         settings
-            Loaded configuration: billing mode, grace periods, complimentary guilds.
+            Loaded configuration: billing mode, grace periods, complimentary
+            guilds and, with PLAN_TIERS_ENABLED, the plan limits.
         records
             The subscriptions known at startup.
         clock
             Reads the current time.
+        trials
+            Every stored trial (guild ID to end), read only with
+            PLAN_TIERS_ENABLED on.
 
         Returns
         -------
         PlanGate
-            A gate that enforces exactly when BILLING_MODE is `enforced`.
+            A gate that enforces exactly when BILLING_MODE is `enforced`, and
+            decides three plans exactly when PLAN_TIERS_ENABLED is on.
         """
+        tiers: PlanTiers | None = None
+        if settings.plan_tiers_enabled:
+            from aura.plans.limits import plan_table_from_settings
+
+            tiers = PlanTiers(
+                table=plan_table_from_settings(settings),
+                complimentary_plus_guild_ids=settings.complimentary_plus_guild_ids,
+                trial_ends_at=dict(trials or {}),
+            )
         return cls(
             enforced=settings.billing_mode is BillingMode.ENFORCED,
             policy=grace_policy_from_settings(settings),
             complimentary_guild_ids=settings.complimentary_guild_ids,
             records=records,
             clock=clock,
+            tiers=tiers,
         )
 
     @classmethod
@@ -240,6 +299,12 @@ class PlanGate:
             The plan and the standing behind it, including the basis -- subscription,
             complimentary, or unenforced -- so a display surface can explain itself.
         """
+        tier_inputs: TierInputs | None = None
+        if self._tiers is not None:
+            tier_inputs = TierInputs(
+                complimentary_plus=guild_id in self._tiers.complimentary_plus_guild_ids,
+                trial_ends_at=self._tiers.trial_ends_at.get(guild_id),
+            )
         return decide_plan(
             guild_id=guild_id,
             records=self._by_guild.get(guild_id, {}).values(),
@@ -247,6 +312,7 @@ class PlanGate:
             policy=self._policy,
             enforced=self._enforced,
             complimentary=guild_id in self._complimentary_guild_ids,
+            tiers=tier_inputs,
         )
 
     def allows_pro(self, guild_id: int) -> bool:
@@ -266,3 +332,206 @@ class PlanGate:
         if not self._enforced:
             return True
         return self.plan_for(guild_id).is_pro
+
+    @property
+    def tiers_enabled(self) -> bool:
+        """Report whether this gate decides three plans (PLAN_TIERS_ENABLED).
+
+        Returns
+        -------
+        bool
+            False while the switch is off: every call site then takes its
+            pre-Stufe-6a path.
+        """
+        return self._tiers is not None
+
+    def _require_tiers(self) -> PlanTiers:
+        if self._tiers is None:
+            raise RuntimeError("plan limits are only defined while PLAN_TIERS_ENABLED is on")
+        return self._tiers
+
+    def free_limits(self) -> PlanLimits:
+        """Return the Free plan's limits: the answer whenever a plan cannot be decided.
+
+        Returns
+        -------
+        PlanLimits
+            The smallest limits, the cheaper direction for every failure.
+
+        Raises
+        ------
+        RuntimeError
+            If PLAN_TIERS_ENABLED is off.
+        """
+        return self._require_tiers().table.free
+
+    def limits_for(self, guild_id: int) -> PlanLimits:
+        """Return the limits of the guild's plan at this instant.
+
+        Parameters
+        ----------
+        guild_id
+            Guild to decide for.
+
+        Returns
+        -------
+        PlanLimits
+            Free, Pro or Pro Plus; a trial reads as Pro. With BILLING_MODE
+            disabled every guild is Pro, so the Pro limits apply.
+
+        Raises
+        ------
+        RuntimeError
+            If PLAN_TIERS_ENABLED is off.
+
+        Notes
+        -----
+        Never fails on its own inputs. A caller that must keep working whatever
+        happens uses `safe_limits_for`.
+        """
+        tiers = self._require_tiers()
+        return tiers.table.for_tier(self.plan_for(guild_id).tier)
+
+    def safe_limits_for(self, guild_id: int) -> PlanLimits:
+        """Return `limits_for`, or the Free limits if deciding the plan failed.
+
+        Parameters
+        ----------
+        guild_id
+            Guild to decide for.
+
+        Returns
+        -------
+        PlanLimits
+            The guild's limits, or Free's on any exception (logged, without
+            content).
+
+        Raises
+        ------
+        RuntimeError
+            If PLAN_TIERS_ENABLED is off.
+        """
+        tiers = self._require_tiers()
+        try:
+            return tiers.table.for_tier(self.plan_for(guild_id).tier)
+        except Exception:
+            logger.exception("The plan gate failed for a guild; using the Free limits")
+            return tiers.table.free
+
+    def allows(self, guild_id: int, capability: Capability) -> bool:
+        """Report whether the guild's plan includes a feature right now.
+
+        Parameters
+        ----------
+        guild_id
+            Guild to check.
+        capability
+            The feature.
+
+        Returns
+        -------
+        bool
+            Whether the plan's limits include it. A failing decision answers
+            with the Free plan's capabilities.
+
+        Raises
+        ------
+        RuntimeError
+            If PLAN_TIERS_ENABLED is off.
+        """
+        return self.safe_limits_for(guild_id).includes(capability)
+
+    def trial_ends_at(self, guild_id: int) -> datetime | None:
+        """Return when the guild's trial ends, or None if it never had one.
+
+        Parameters
+        ----------
+        guild_id
+            Guild to look up.
+
+        Returns
+        -------
+        datetime or None
+            The stored end; None also while PLAN_TIERS_ENABLED is off.
+        """
+        if self._tiers is None:
+            return None
+        return self._tiers.trial_ends_at.get(guild_id)
+
+    def record_trial(self, guild_id: int, ends_at: datetime) -> None:
+        """Adopt a trial just committed to guild_trials.
+
+        Parameters
+        ----------
+        guild_id
+            The guild.
+        ends_at
+            When its trial ends. Timezone-aware.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        RuntimeError
+            If PLAN_TIERS_ENABLED is off.
+        ValueError
+            If `ends_at` is naive.
+
+        Notes
+        -----
+        Called only by aura.plans.trials after its INSERT committed, the same
+        write-through as `record_applied`. A trial already held is never
+        replaced: one trial per guild ID.
+        """
+        tiers = self._require_tiers()
+        if ends_at.tzinfo is None:
+            raise ValueError("ends_at must be timezone-aware")
+        tiers.trial_ends_at.setdefault(guild_id, ends_at)
+
+
+def tiers_on(gate: PlanGate | None) -> bool:
+    """Report whether a gate decides three plans, treating anything doubtful as off.
+
+    Parameters
+    ----------
+    gate
+        The running plan gate, or None before it is built.
+
+    Returns
+    -------
+    bool
+        True only when `gate.tiers_enabled` is exactly True.
+
+    Notes
+    -----
+    Every Stufe 6a call site asks through here rather than reading the
+    property directly, so that only a real yes switches a path over: a
+    missing gate, or a stand-in object whose attribute is merely truthy,
+    keeps the pre-Stufe-6a path that PLAN_TIERS_ENABLED=false promises.
+    """
+    return gate is not None and gate.tiers_enabled is True
+
+
+def gate_permits(gate: PlanGate, guild_id: int, capability: Capability) -> bool:
+    """Report whether a feature may run for a guild, under either plan model.
+
+    Parameters
+    ----------
+    gate
+        The running plan gate.
+    guild_id
+        Guild to check.
+    capability
+        The feature.
+
+    Returns
+    -------
+    bool
+        With plans off (see `tiers_on`), exactly `gate.allows_pro`; with them
+        on, `gate.allows`.
+    """
+    if not tiers_on(gate):
+        return gate.allows_pro(guild_id)
+    return gate.allows(guild_id, capability)

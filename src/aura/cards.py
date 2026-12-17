@@ -61,6 +61,7 @@ if TYPE_CHECKING:
     # this module.
     from aura.digest.builder import DigestChange, DigestContent
     from aura.onboarding.builder import OnboardingContent
+    from aura.plans.usage import PlanUsage
 
 # How much of a server's name the onboarding greeting shows.
 _SERVER_NAME_MAX_CHARS: Final = 60
@@ -381,6 +382,79 @@ def build_plan_card(
         notes=tuple(notes),
         footer=t("plan_card_footer", locale),
         sections=tuple(sections),
+    )
+
+
+# Stufe 6a: which feature line each capability shows on the tiered plan card.
+_CAPABILITY_FEATURE_KEYS: Final[tuple[tuple[str, str], ...]] = (
+    ("capture", "plan_card_feature_extraction"),
+    ("import", "plan_card_feature_backfill"),
+    ("onboarding", "plan_card_feature_onboarding"),
+    ("proactive", "plan_card_feature_proactive"),
+    ("digest", "plan_card_feature_digest"),
+)
+
+
+def build_tiered_plan_card(
+    usage: PlanUsage,
+    *,
+    locale: str,
+    lines: Sequence[str],
+    dashboard_url: str | None,
+) -> AnswerCard:
+    """Render /aura-plan as a card while plans are on (Stufe 6a).
+
+    Parameters
+    ----------
+    usage
+        The guild's plan and its use.
+    locale
+        The admin's language.
+    lines
+        The sentences /aura-plan already writes (trusted locale text), from
+        `aura.commands.plan.tiered_plan_lines`.
+    dashboard_url
+        The operator's billing dashboard, or None.
+
+    Returns
+    -------
+    AnswerCard
+        Kind PLAN: the plan, its use and its notes, then one section listing
+        what the plan includes -- the answer numbers first, then each feature
+        -- and the management link when one is configured. The same neutral
+        wording as the two-plan card: what is included, no call to upgrade.
+    """
+    limits = usage.limits
+    included = [
+        CardItem(
+            t(
+                "plan_card_feature_answers",
+                locale,
+                month=limits.monthly_answers,
+                daily=limits.daily_answers,
+            )
+        ),
+        CardItem(t("plan_card_feature_manual", locale)),
+        *(
+            CardItem(t(key, locale))
+            for capability, key in _CAPABILITY_FEATURE_KEYS
+            if capability in {c.value for c in limits.capabilities}
+        ),
+    ]
+    paragraphs = list(lines)
+    notes: list[str] = []
+    granting = len(usage.plan.standing.granting_subscription_ids)
+    if granting > 1:
+        notes.append(t("plan_multiple_subscriptions", locale, count=granting))
+    if dashboard_url:
+        paragraphs.append(f"[{link_label(t('plan_card_manage', locale), 80)}](<{dashboard_url}>)")
+    return AnswerCard(
+        kind=MessageKind.PLAN,
+        top_line=f"{KIND_SYMBOLS[MessageKind.PLAN]} {t('plan_card_title', locale)}",
+        paragraphs=tuple(paragraphs),
+        notes=tuple(notes),
+        footer=t("plan_card_footer", locale),
+        sections=(CardSection(heading=t("plan_card_included", locale), items=tuple(included)),),
     )
 
 

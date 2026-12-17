@@ -32,11 +32,12 @@ import discord
 from discord import app_commands
 
 from aura.commands.notices import send_confirmation
-from aura.commands.plan import pro_feature_refusal, send_pro_refusal
+from aura.commands.plan import send_pro_refusal, setup_change_refusal
 from aura.db.extraction_channel_config import set_extraction_enabled
 from aura.db.proactive_channel_config import set_channel_enabled
 from aura.i18n import t
 from aura.privacy.notices import post_capture_notice_once
+from aura.setup_flow import ChangeKind, SetupChange
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -126,7 +127,18 @@ async def config_command(
     # Free server changes nothing rather than half of what was asked -- the
     # refusal says "nothing was changed", and that has to be true.
     if proactive is True or extraction is True:
-        refusal = pro_feature_refusal(interaction)
+        # Stufe 6a: with plans on, the rule is the one the setup assistant and
+        # the web apply (aura.setup_flow.plan_refusal): the plan's features and
+        # its capture channel limit. With plans off, exactly the two-plan rule.
+        switching_on = [
+            SetupChange(kind, channel.id)
+            for kind, on in (
+                (ChangeKind.PROACTIVE_ON, proactive is True),
+                (ChangeKind.EXTRACTION_ON, extraction is True),
+            )
+            if on
+        ]
+        refusal = await setup_change_refusal(interaction, switching_on)
         if refusal is not None:
             await send_pro_refusal(interaction, refusal)
             return

@@ -7,7 +7,14 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import (
+    Field,
+    SecretStr,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from aura.db.encryption import validate_database_key
@@ -1565,6 +1572,111 @@ class Settings(BaseSettings):
     # (docs/ROLLOUT.md).
     internal_review_api_enabled: bool = False
 
+    # --- Plans and quotas (Stufe 6a) --------------------------------------------
+    # The one switch for everything below. Off (the default): every behaviour,
+    # message and database row is what it was before Stufe 6a, and none of the
+    # PLAN_* settings is read. On: three plans (Free, Pro, Pro Plus), a monthly
+    # answer quota, per-plan fair-use limits, the 14-day trial and the cost
+    # brakes (aura.plans). Switched on by the operator after the bot is deployed
+    # with it off (docs/ROLLOUT.md, "Plans and quotas (Stufe 6a)").
+    plan_tiers_enabled: bool = False
+
+    # Guild IDs on Pro Plus without a subscription, the Pro Plus sibling of
+    # BILLING_COMPLIMENTARY_GUILD_IDS (same format, same validation). Read only
+    # with PLAN_TIERS_ENABLED and BILLING_MODE=enforced; a guild in both lists is
+    # Pro Plus.
+    billing_complimentary_plus_guild_ids: str = ""
+
+    # The per-plan limits. Every number of the plan table is one setting, so a
+    # deployment tunes a plan without touching code (aura.plans.limits builds
+    # one frozen PlanLimits per plan from them). The defaults are the plan
+    # table of Stufe 6a.
+    #
+    # AI answers per guild per calendar month (UTC): /aura-ask answers from the
+    # moment their slot is claimed, plus proactive answers actually posted.
+    plan_free_monthly_answers: int = Field(default=100, ge=0, le=1_000_000)
+    plan_pro_monthly_answers: int = Field(default=750, ge=0, le=1_000_000)
+    plan_pro_plus_monthly_answers: int = Field(default=2500, ge=0, le=1_000_000)
+    # /aura-ask answers per guild per UTC day (replaces ASK_DAILY_CAP_* while
+    # the switch is on).
+    plan_free_daily_answers: int = Field(default=10, ge=0, le=1_000_000)
+    plan_pro_daily_answers: int = Field(default=100, ge=0, le=1_000_000)
+    plan_pro_plus_daily_answers: int = Field(default=300, ge=0, le=1_000_000)
+    # /aura-ask answers per member per guild per UTC day.
+    plan_free_member_daily_answers: int = Field(default=5, ge=0, le=1_000_000)
+    plan_pro_member_daily_answers: int = Field(default=20, ge=0, le=1_000_000)
+    plan_pro_plus_member_daily_answers: int = Field(default=30, ge=0, le=1_000_000)
+    # Channels automatic capture runs in. Unset = no limit. A guild with more
+    # channels switched on keeps its settings; only the first N by channel ID
+    # (the oldest channels) are read.
+    plan_free_capture_channels: int | None = Field(default=2, ge=0, le=10_000)
+    plan_pro_capture_channels: int | None = Field(default=None, ge=0, le=10_000)
+    plan_pro_plus_capture_channels: int | None = Field(default=None, ge=0, le=10_000)
+    # Capture fair use: distillation batches per guild per UTC day. One batch
+    # holds up to EXTRACTION_BATCH_MAX_MESSAGES (20) candidate messages, so the
+    # defaults are 100, 240 and 700 candidate messages a day.
+    plan_free_capture_daily_batches: int = Field(default=5, ge=0, le=1_000_000)
+    plan_pro_capture_daily_batches: int = Field(default=12, ge=0, le=1_000_000)
+    plan_pro_plus_capture_daily_batches: int = Field(default=35, ge=0, le=1_000_000)
+    # Supersession hints (judge calls) per guild per UTC day.
+    plan_free_supersession_daily_hints: int = Field(default=2, ge=0, le=1_000_000)
+    plan_pro_supersession_daily_hints: int = Field(default=3, ge=0, le=1_000_000)
+    plan_pro_plus_supersession_daily_hints: int = Field(default=8, ge=0, le=1_000_000)
+    # Importing older messages, in batches of up to EXTRACTION_BATCH_MAX_MESSAGES:
+    # Free once per guild ID (25 batches = 500 messages), Pro and Pro Plus per
+    # calendar month (100 = 2,000 and 200 = 4,000 messages).
+    plan_free_import_batches_once: int = Field(default=25, ge=0, le=1_000_000)
+    plan_pro_import_monthly_batches: int = Field(default=100, ge=0, le=1_000_000)
+    plan_pro_plus_import_monthly_batches: int = Field(default=200, ge=0, le=1_000_000)
+    # What one plan costs the operator in a month when every limit above is
+    # used up (EUR, typical cost per call). A guild whose estimated month runs
+    # past PLAN_COST_BRAKE_FACTOR times this is braked (aura.plans.cost_brake).
+    plan_free_full_use_cost_eur: float = Field(
+        default=0.80, gt=0.0, le=10_000.0, allow_inf_nan=False
+    )
+    plan_pro_full_use_cost_eur: float = Field(
+        default=3.42, gt=0.0, le=10_000.0, allow_inf_nan=False
+    )
+    plan_pro_plus_full_use_cost_eur: float = Field(
+        default=10.60, gt=0.0, le=10_000.0, allow_inf_nan=False
+    )
+    plan_cost_brake_factor: float = Field(default=2.0, ge=1.0, le=100.0, allow_inf_nan=False)
+    # Typical (not worst-case) cost of one call, EUR, for the monthly brake's
+    # estimate. Typical on purpose: at the worst-case figures an ordinary guild
+    # using its plan in full would already read as twice its cost.
+    plan_typical_cost_ask_eur: float = Field(default=0.00144, ge=0.0, le=1.0, allow_inf_nan=False)
+    plan_typical_cost_proactive_eur: float = Field(
+        default=0.00120, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    plan_typical_cost_extraction_eur: float = Field(
+        default=0.00105, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    plan_typical_cost_supersession_eur: float = Field(
+        default=0.00161, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    plan_typical_cost_import_eur: float = Field(
+        default=0.00105, ge=0.0, le=1.0, allow_inf_nan=False
+    )
+    # The 14-day trial: Pro limits for a guild that joins with an empty
+    # knowledge base, once per guild ID.
+    plan_trial_days: int = Field(default=14, ge=1, le=90)
+    # Every proactive message and /aura-ask question is cut to this many
+    # characters (ellipsis included) before it is scored or put in a prompt:
+    # the cost ceiling of one answer depends on the prompt's size.
+    plan_message_prompt_chars: int = Field(default=1000, ge=100, le=6000)
+    # How long candidate messages held over the daily fair use may wait, and so
+    # how many days of fair use the held queue may hold per guild.
+    plan_held_queue_days: int = Field(default=7, ge=1, le=30)
+    # Free capture pauses when candidates have waited this long with no
+    # moderator decision in the same time.
+    plan_free_review_pause_days: int = Field(default=14, ge=1, le=365)
+    # The estimated daily spend (USD, worst case per call) of all Free guilds
+    # together past which Free guilds get only the free fact list for answers
+    # until the next UTC day. Always enforced (hard) while the switch is on.
+    free_global_daily_budget_usd: float = Field(
+        default=3.0, ge=0.0, le=100_000.0, allow_inf_nan=False
+    )
+
     # --- Data obligations (P7a) ------------------------------------------------
     # Encryption at rest (SQLCipher) for the database and the deletion ledger:
     # 64 hex characters, unset = plaintext exactly as before. Switching it on is
@@ -1611,7 +1723,13 @@ class Settings(BaseSettings):
             raise ValueError(f"DISCORD_TOKEN is missing or blank. {ENV_EXAMPLE_HINT}")
         return SecretStr(stripped)
 
-    @field_validator("operator_discord_user_id", mode="before")
+    @field_validator(
+        "operator_discord_user_id",
+        "plan_free_capture_channels",
+        "plan_pro_capture_channels",
+        "plan_pro_plus_capture_channels",
+        mode="before",
+    )
     @classmethod
     def _blank_operator_id_means_unset(cls, value: object) -> object:
         """Treat a blank OPERATOR_DISCORD_USER_ID the same as an absent one.
@@ -1686,9 +1804,9 @@ class Settings(BaseSettings):
             )
         return value
 
-    @field_validator("billing_complimentary_guild_ids")
+    @field_validator("billing_complimentary_guild_ids", "billing_complimentary_plus_guild_ids")
     @classmethod
-    def _complimentary_ids_are_guild_ids(cls, value: str) -> str:
+    def _complimentary_ids_are_guild_ids(cls, value: str, info: ValidationInfo) -> str:
         """Validate the comma-separated list once, at startup, and normalise it.
 
         A typo here is not harmless: an ID that silently fails to parse is a
@@ -1709,7 +1827,8 @@ class Settings(BaseSettings):
                 or int(entry) > MAX_SQLITE_INTEGER
             ):
                 raise ValueError(
-                    f"BILLING_COMPLIMENTARY_GUILD_IDS contains {entry!r}, which is not a Discord guild ID."
+                    f"{str(info.field_name).upper()} contains {entry!r}, which is not a "
+                    "Discord guild ID."
                 )
             normalised.append(str(int(entry)))
         return ",".join(normalised)
@@ -1853,6 +1972,22 @@ class Settings(BaseSettings):
         if not self.billing_complimentary_guild_ids:
             return frozenset()
         return frozenset(int(entry) for entry in self.billing_complimentary_guild_ids.split(","))
+
+    @property
+    def complimentary_plus_guild_ids(self) -> frozenset[int]:
+        """Return the operator's complimentary Pro Plus guilds.
+
+        Returns
+        -------
+        frozenset[int]
+            Guild IDs parsed from the validated setting; empty when none are
+            configured.
+        """
+        if not self.billing_complimentary_plus_guild_ids:
+            return frozenset()
+        return frozenset(
+            int(entry) for entry in self.billing_complimentary_plus_guild_ids.split(",")
+        )
 
     def resolve_model(self, component: ModelComponent) -> str | None:
         """Resolve the model a given LLM-calling component should use.

@@ -37,10 +37,11 @@ import discord
 from discord import app_commands
 
 from aura.commands.notices import send_confirmation
-from aura.commands.plan import pro_feature_refusal, send_pro_refusal
+from aura.commands.plan import send_pro_refusal, setup_change_refusal
 from aura.db.digest_config import get_digest_config, set_digest_config
 from aura.digest.intervals import DigestInterval, describe_interval
 from aura.i18n import t
+from aura.setup_flow import ChangeKind, SetupChange
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -213,7 +214,9 @@ async def digest_command(
     # a channel or interval change to an already-enabled digest, since saving
     # it would keep a Pro trigger configured to run. Turning it off never does.
     if target_enabled:
-        refusal = pro_feature_refusal(interaction)
+        refusal = await setup_change_refusal(
+            interaction, [SetupChange(ChangeKind.DIGEST_ON, target_channel_id)]
+        )
         if refusal is not None:
             await send_pro_refusal(interaction, refusal)
             return

@@ -56,6 +56,7 @@ from aura.answer_card import (
 from aura.answer_check import build_statements, verify_answer_v2
 from aura.answer_contract import synthesize_contract_answer
 from aura.billing import PlanGate
+from aura.billing.plan_gate import tiers_on
 from aura.config import AnswerFormat, CardStyle, ModelComponent, Settings
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
 from aura.db.connection import utc_day, utc_now
@@ -70,6 +71,9 @@ from aura.grounding import (
 )
 from aura.i18n import t
 from aura.links_service import expand_with_linked_facts
+from aura.plans.answers import AnswerBrake, answer_brake
+from aura.plans.calendar import month_window
+from aura.plans.text_limit import cut_message
 from aura.rendering import discord_timestamp, inline_fact_text, source_link
 from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 from aura.synthesis import synthesize_answer
@@ -182,6 +186,16 @@ async def _claim_paid_answer(
         )
         return AskCallOutcome.GUILD_CAP_REACHED
 
+    if settings.plan_tiers_enabled and tiers_on(plan_gate):
+        return await _claim_paid_answer_on_plan(
+            db,
+            settings=settings,
+            plan_gate=plan_gate,
+            guild_id=guild_id,
+            user_id=user_id,
+            now=now,
+        )
+
     # /aura-ask is a Free feature: the plan only picks which cap applies, it
     # never decides whether the question is answered. The gate is an in-memory
     # view that is not supposed to fail, but if it ever did, this command must
@@ -213,6 +227,91 @@ async def _claim_paid_answer(
         attempt.guild_cap,
         attempt.user_count,
         "no cap" if attempt.user_cap is None else attempt.user_cap,
+    )
+    return attempt.outcome
+
+
+async def _claim_paid_answer_on_plan(
+    db: aiosqlite.Connection,
+    *,
+    settings: Settings,
+    plan_gate: PlanGate,
+    guild_id: int,
+    user_id: int,
+    now: datetime,
+) -> AskCallOutcome:
+    """Stufe 6a's claim (PLAN_TIERS_ENABLED): the brakes, then all three ceilings in one slot.
+
+    Parameters
+    ----------
+    db
+        Open database connection.
+    settings
+        Loaded configuration.
+    plan_gate
+        The plan gate, with plans switched on.
+    guild_id, user_id
+        Who is asking, and where.
+    now
+        The same clock read the operator-wide brake used.
+
+    Returns
+    -------
+    AskCallOutcome
+        GRANTED with a slot claimed; MONTH_CAP_REACHED for the monthly quota
+        or the monthly cost brake; GUILD_CAP_REACHED for the day's cap or the
+        Free-wide daily brake; USER_CAP_REACHED for the member's day.
+
+    Notes
+    -----
+    Fails closed: if deciding the plan, reading a brake or claiming the slot
+    raises, the asker gets the free fact list (GUILD_CAP_REACHED) and no model
+    is called -- never an error, never an answer nobody could account for. A
+    failing plan decision already reads as the Free limits (`safe_limits_for`).
+    """
+    try:
+        limits = plan_gate.safe_limits_for(guild_id)
+        brake = await answer_brake(
+            db, plan_gate, guild_id=guild_id, limits=limits, settings=settings, now=now
+        )
+        if brake is AnswerBrake.FREE_DAILY_BUDGET:
+            logger.warning(
+                "/aura-ask in guild %s answered without a model call: Free's daily "
+                "budget is used up",
+                _guild_log_label(guild_id),
+            )
+            return AskCallOutcome.GUILD_CAP_REACHED
+        if brake is AnswerBrake.MONTHLY_COST:
+            return AskCallOutcome.MONTH_CAP_REACHED
+        window = month_window(now)
+        attempt = await try_acquire_ask_call_slot(
+            db,
+            guild_id=guild_id,
+            user_id=user_id,
+            guild_cap=limits.daily_answers,
+            user_cap=limits.member_daily_answers,
+            now=now,
+            month_cap=limits.monthly_answers,
+            month_days=(window.first_day, window.last_day),
+        )
+    except Exception:
+        logger.exception(
+            "/aura-ask in guild %s: the plan check failed; answering from the fact list",
+            _guild_log_label(guild_id),
+        )
+        return AskCallOutcome.GUILD_CAP_REACHED
+    logger.info(
+        "/aura-ask in guild %s: %s (%s plan; month %s of %s, guild %d of %d today, "
+        "member %d of %s)",
+        _guild_log_label(guild_id),
+        attempt.outcome.value,
+        limits.tier.value,
+        attempt.month_count,
+        attempt.month_cap,
+        attempt.guild_count,
+        attempt.guild_cap,
+        attempt.user_count,
+        attempt.user_cap,
     )
     return attempt.outcome
 
@@ -268,6 +367,11 @@ def _limit_note(outcome: AskCallOutcome, locale: str, *, now: datetime) -> str:
     str
         The localized note, with the reset as a relative Discord timestamp.
     """
+    if outcome is AskCallOutcome.MONTH_CAP_REACHED:
+        # Stufe 6a: the monthly quota names the date it comes back. No word
+        # about plans or upgrading -- this note is read by members.
+        month_reset = int(month_window(now).resets_at.timestamp())
+        return t("ask_limit_month_reached", locale, reset=f"<t:{month_reset}:D>")
     key = (
         "ask_limit_user_reached"
         if outcome is AskCallOutcome.USER_CAP_REACHED
@@ -685,7 +789,12 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
 
     # Cut before the embedding as well as before synthesis, so the question
     # retrieval matched is the question the model reads.
-    question = question[:_MAX_QUESTION_CHARS]
+    # Stufe 6a: with plans on, the cut is PLAN_MESSAGE_PROMPT_CHARS and never
+    # splits a character (aura.plans.text_limit); off, it is the plain slice.
+    if settings.plan_tiers_enabled and tiers_on(client.plan_gate):
+        question = cut_message(question, settings.plan_message_prompt_chars)
+    else:
+        question = question[:_MAX_QUESTION_CHARS]
 
     results = await find_similar_facts(
         db, model, guild_id=interaction.guild_id, query=question, top_k=_EVERY_ACTIVE_FACT

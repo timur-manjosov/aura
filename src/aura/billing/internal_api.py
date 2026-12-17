@@ -86,6 +86,8 @@ from aura.billing.entitlement import (
     InvoiceStatus,
     SubscriptionRecord,
     SubscriptionStatus,
+    contract_basis,
+    contract_tier,
 )
 from aura.billing.plan_gate import PlanGate
 from aura.config import require_strong_internal_api_secret
@@ -284,8 +286,8 @@ def plan_payload(plan: GuildPlan, records: tuple[SubscriptionRecord, ...]) -> di
     """
     standing = plan.standing
     return {
-        "tier": plan.tier.value,
-        "basis": plan.basis.value,
+        "tier": contract_tier(plan.tier),
+        "basis": contract_basis(plan.basis),
         "standing": standing.standing.value,
         "access_until": _unix_or_none(standing.access_until),
         "paid_through": _unix_or_none(standing.paid_through),

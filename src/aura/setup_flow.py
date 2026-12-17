@@ -298,6 +298,70 @@ class ChangeResult:
     problems: tuple[ChannelProblem, ...] = ()
 
 
+class PlanRefusal(StrEnum):
+    """Why the plan refused a setup (Stufe 6a); both are reported as REFUSED_PRO."""
+
+    FEATURE = "feature"
+    CAPTURE_LIMIT = "capture_limit"
+
+
+@dataclass(frozen=True)
+class SetupPlanRules:
+    """What the guild's plan allows the setup to switch on (PLAN_TIERS_ENABLED on).
+
+    Attributes
+    ----------
+    allowed_features
+        The features the plan includes.
+    capture_channel_limit
+        The most channels capture may be on in, or None for no limit.
+    enabled_capture_channels
+        The channels capture is on in right now.
+    """
+
+    allowed_features: frozenset[Feature]
+    capture_channel_limit: int | None
+    enabled_capture_channels: frozenset[int]
+
+
+def plan_refusal(changes: Iterable[SetupChange], rules: SetupPlanRules) -> PlanRefusal | None:
+    """Return why the plan refuses a set of changes, or None when it allows them.
+
+    Parameters
+    ----------
+    changes
+        The changes to apply.
+    rules
+        The plan's rules.
+
+    Returns
+    -------
+    PlanRefusal or None
+        FEATURE when a change leaves a feature on that the plan does not
+        include; CAPTURE_LIMIT when the changes switch capture on in a channel
+        and capture would afterwards be on in more channels than the plan
+        allows. Switching off is never refused, and neither is a set of changes
+        that adds no capture channel -- a guild over its limit after a
+        downgrade keeps its settings and can still change the others.
+    """
+    change_list = list(changes)
+    if any(
+        change.leaves_feature_on and change.feature not in rules.allowed_features
+        for change in change_list
+    ):
+        return PlanRefusal.FEATURE
+    if rules.capture_channel_limit is None:
+        return None
+    switched_on = {c.channel_id for c in change_list if c.kind is ChangeKind.EXTRACTION_ON}
+    switched_off = {c.channel_id for c in change_list if c.kind is ChangeKind.EXTRACTION_OFF}
+    if not switched_on - rules.enabled_capture_channels:
+        return None
+    after = (rules.enabled_capture_channels - switched_off) | switched_on
+    if len(after) > rules.capture_channel_limit:
+        return PlanRefusal.CAPTURE_LIMIT
+    return None
+
+
 class ApplyOutcome(StrEnum):
     """The overall result the assistant's last screen reports."""
 
@@ -324,6 +388,7 @@ class ApplyReport:
 
     outcome: ApplyOutcome
     results: tuple[ChangeResult, ...] = ()
+    plan_refusal: PlanRefusal | None = None
 
     def applied(self, kind: ChangeKind) -> tuple[SetupChange, ...]:
         """Return the changes of one kind that were applied.
@@ -690,6 +755,7 @@ async def apply_setup(
     facts_by_channel: Mapping[int, ChannelFacts],
     pro_allowed: bool,
     writer: SetupWriter,
+    plan_rules: SetupPlanRules | None = None,
 ) -> ApplyReport:
     """Write the confirmed changes, re-checking every channel first.
 
@@ -703,12 +769,17 @@ async def apply_setup(
         The plan gate's answer at that same moment.
     writer
         Performs each write.
+    plan_rules
+        Stufe 6a: the plan's rules, or None (the default, and always with
+        PLAN_TIERS_ENABLED off) for the two-plan rule `pro_allowed` decides.
+        Given, they replace `pro_allowed`.
 
     Returns
     -------
     ApplyReport
         REFUSED_PRO with no results when a confirmed change needs Pro and
-        `pro_allowed` is False -- nothing was written. Otherwise one result per
+        `pro_allowed` is False, or when `plan_rules` refuse the changes (the
+        reason in `plan_refusal`) -- nothing was written. Otherwise one result per
         confirmed change: SKIPPED when its channel no longer passes the check,
         FAILED when the write raised, APPLIED otherwise.
 
@@ -722,7 +793,11 @@ async def apply_setup(
     """
     if not confirmed:
         return ApplyReport(ApplyOutcome.NOTHING_TO_DO)
-    if requires_pro(confirmed) and not pro_allowed:
+    if plan_rules is not None:
+        refused = plan_refusal(confirmed, plan_rules)
+        if refused is not None:
+            return ApplyReport(ApplyOutcome.REFUSED_PRO, plan_refusal=refused)
+    elif requires_pro(confirmed) and not pro_allowed:
         return ApplyReport(ApplyOutcome.REFUSED_PRO)
     checked = check_changes(confirmed, facts_by_channel)
     problems_by_change = {rejected.change: rejected.problems for rejected in checked.rejected}

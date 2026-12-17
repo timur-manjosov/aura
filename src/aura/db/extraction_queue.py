@@ -457,3 +457,98 @@ async def queued_message_ids(
         ) as cursor:
             rows = await cursor.fetchall()
     return {int(row[0]) for row in rows}
+
+
+async def count_queued_for_guild(conn: aiosqlite.Connection, *, guild_id: int) -> int:
+    """Return how many candidate messages are waiting in a guild, every channel together.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        The guild.
+
+    Returns
+    -------
+    int
+        Rows in the queue for that guild (Stufe 6a: "N candidates waiting").
+    """
+    async with connection_lock(conn):
+        async with conn.execute(
+            "SELECT COUNT(*) FROM extraction_queue WHERE guild_id = ?", (guild_id,)
+        ) as cursor:
+            row = await cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
+async def trim_held_queue(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    max_messages: int,
+    oldest_allowed: datetime,
+) -> int:
+    """Bound one guild's held queue: drop what is too old, then the oldest over the bound.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        The guild whose queue to bound.
+    max_messages
+        The most rows the guild may keep (aura.plans.capture.held_queue_bound).
+        Must not be negative.
+    oldest_allowed
+        Timezone-aware; a row queued before this moment is dropped whatever
+        the count.
+
+    Returns
+    -------
+    int
+        Rows removed.
+
+    Raises
+    ------
+    ValueError
+        If `max_messages` is negative or `oldest_allowed` is naive.
+
+    Notes
+    -----
+    Stufe 6a's held queue keeps candidate messages over the day's fair use for
+    later days instead of dropping them, which makes the queue hold raw message
+    text for longer than one batch window. This is what keeps that bounded:
+    nothing older than the plan's days, and never more than its days of fair
+    use. One transaction, oldest first by queue time then message ID, the same
+    order a batch is read in, so what is dropped is what would have waited
+    longest. The rows are a buffer, not knowledge-model data; a member's
+    deletion request and purge_guild remove them as before (aura.db.deletion).
+    """
+    if max_messages < 0:
+        raise ValueError(f"max_messages must not be negative, got {max_messages}")
+    if oldest_allowed.tzinfo is None:
+        raise ValueError(f"oldest_allowed must be timezone-aware, got {oldest_allowed!r}")
+    async with connection_lock(conn):
+        try:
+            expired = await conn.execute(
+                "DELETE FROM extraction_queue WHERE guild_id = ? AND enqueued_at < ?",
+                (guild_id, utc_iso(oldest_allowed)),
+            )
+            surplus = await conn.execute(
+                """
+                DELETE FROM extraction_queue
+                WHERE guild_id = ? AND rowid IN (
+                    SELECT rowid FROM extraction_queue WHERE guild_id = ?
+                    ORDER BY enqueued_at DESC, message_id DESC
+                    LIMIT -1 OFFSET ?
+                )
+                """,
+                (guild_id, guild_id, max_messages),
+            )
+            removed = max(expired.rowcount, 0) + max(surplus.rowcount, 0)
+            await conn.commit()
+        except BaseException:
+            await conn.rollback()
+            raise
+    return removed

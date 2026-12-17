@@ -940,3 +940,50 @@ CREATE TABLE IF NOT EXISTS guild_departures (
     purge_after TEXT NOT NULL,
     CHECK (purge_after >= left_at)
 );
+
+-- ---------------------------------------------------------------------------
+-- Stufe 6a: plans and quotas. Written only while PLAN_TIERS_ENABLED is on;
+-- with it off these tables exist and stay empty.
+-- ---------------------------------------------------------------------------
+
+-- One row per proactive answer Aura actually POSTED, written right after the
+-- post. The monthly answer quota counts these beside /aura-ask's ask_calls
+-- (aura.db.plan_usage). Escalations that were not posted are not here: they
+-- are bounded by PROACTIVE_DAILY_CAP and never count against the quota. No
+-- message, channel or member: a guild ID and the moment.
+CREATE TABLE IF NOT EXISTS proactive_posts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    posted_at TEXT NOT NULL,
+    post_day TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_proactive_posts_guild_day
+    ON proactive_posts(guild_id, post_day);
+
+-- One row per server that has ever had the 14-day trial (aura.db.guild_trials).
+-- Never deleted, not even by purge_guild: it holds no personal data (a guild ID
+-- and two timestamps), and deleting it would let a server earn a second trial
+-- by having Aura removed and waiting out the purge period.
+CREATE TABLE IF NOT EXISTS guild_trials (
+    guild_id INTEGER PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    CHECK (ends_at > started_at)
+);
+
+-- How many import (backfill) batches a server has spent since plans were
+-- switched on, over its whole life (aura.db.import_allowance). Free's import is
+-- once per guild ID, so this count must outlive purge_guild for the same reason
+-- as guild_trials; it holds a guild ID, a number and two timestamps.
+CREATE TABLE IF NOT EXISTS guild_import_allowance (
+    guild_id INTEGER PRIMARY KEY,
+    batches_used INTEGER NOT NULL CHECK (batches_used >= 0),
+    first_used_at TEXT NOT NULL,
+    last_used_at TEXT NOT NULL
+);
+
+-- Stufe 6a: the held queue is bounded per guild, oldest first
+-- (aura.db.extraction_queue.trim_held_queue).
+CREATE INDEX IF NOT EXISTS idx_extraction_queue_guild_enqueued
+    ON extraction_queue(guild_id, enqueued_at);

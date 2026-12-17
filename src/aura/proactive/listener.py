@@ -40,9 +40,11 @@ import discord
 from fastembed import TextEmbedding
 
 from aura.billing import PlanGate
+from aura.billing.plan_gate import tiers_on
 from aura.config import Settings
 from aura.db.connection import utc_now
 from aura.db.proactive_channel_config import is_channel_enabled
+from aura.db.proactive_posts import record_proactive_post
 from aura.db.proactive_signals import (
     GracePeriodOutcome,
     record_signal,
@@ -50,10 +52,15 @@ from aura.db.proactive_signals import (
     update_synthesis_outcome,
 )
 from aura.db.proactive_state import is_still_freshest_escalation
+from aura.plans.answers import proactive_answer_allowed
 from aura.proactive.gate import ProactiveGateConfig, evaluate_message
 from aura.proactive.grace import GraceRegistry, GraceWaitOutcome
 from aura.proactive.question_detector import QuestionDetector
-from aura.proactive.responder import ProactiveResponseOutcome, respond_with_synthesis
+from aura.proactive.responder import (
+    ProactiveResponseOutcome,
+    question_text,
+    respond_with_synthesis,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +255,16 @@ async def handle_message(
         # in-memory lookup and nothing else. The grace-period notice above
         # deliberately still runs: a human answer must stand down a pending
         # answer whatever this guild's plan is.
-        if not plan_gate.allows_pro(message.guild.id):
+        if not tiers_on(plan_gate):
+            if not plan_gate.allows_pro(message.guild.id):
+                return
+        elif not await proactive_answer_allowed(
+            db, plan_gate, guild_id=message.guild.id, settings=settings, now=utc_now()
+        ):
+            # Stufe 6a: the plan must include proactive relief (Pro, Pro Plus,
+            # the trial), no cost brake may be engaged and the month's answers
+            # must be below the quota -- a read; the post is what counts.
+            # Pausing is silent: nothing is recorded and nothing is posted.
             return
 
         decision = await evaluate_message(
@@ -258,7 +274,7 @@ async def handle_message(
             guild_id=message.guild.id,
             channel_id=message.channel.id,
             message_id=message.id,
-            content=message.content,
+            content=question_text(message.content, settings),
             config=config,
             # One clock read for the whole decision, taken here rather than
             # inside the gate so the cooldown cutoff and the daily-cap day key
@@ -294,6 +310,12 @@ async def handle_message(
                 grace_registry=grace_registry,
                 plan_gate=plan_gate,
             )
+            if outcome.posted and tiers_on(plan_gate):
+                # Stufe 6a: the monthly quota counts a proactive answer once
+                # it is posted, and only then. Written before the diagnostic
+                # update below so a failure there cannot leave a post
+                # uncounted.
+                await record_proactive_post(db, guild_id=message.guild.id, now=utc_now())
             await update_synthesis_outcome(
                 db,
                 channel_id=message.channel.id,
@@ -368,6 +390,7 @@ async def _wait_then_respond(
         channel_id=channel_id,
         message_id=message.id,
         plan_gate=plan_gate,
+        settings=settings,
     ):
         await update_grace_outcome(
             db,
@@ -401,6 +424,7 @@ async def _still_fresh_enough_for_synthesis(
     channel_id: int,
     message_id: int,
     plan_gate: PlanGate,
+    settings: Settings | None = None,
 ) -> bool:
     """The wake-time freshness recheck, run once the grace period expires normally.
 
@@ -425,8 +449,17 @@ async def _still_fresh_enough_for_synthesis(
     Phase 4c adds the guild's plan to what can go stale during the wait: a
     subscription that ended during the grace period must not still buy the
     paid call it was granted a moment before.
+
+    Stufe 6a (PLAN_TIERS_ENABLED) re-reads the plan's whole allowance here --
+    capability, cost brakes and the monthly quota -- which narrows the overhang
+    of answers whose first check ran before another one was posted.
     """
-    if not plan_gate.allows_pro(guild_id):
+    if settings is None or not settings.plan_tiers_enabled or not tiers_on(plan_gate):
+        if not plan_gate.allows_pro(guild_id):
+            return False
+    elif not await proactive_answer_allowed(
+        conn, plan_gate, guild_id=guild_id, settings=settings, now=utc_now()
+    ):
         return False
     if not await is_channel_enabled(conn, channel_id=channel_id):
         return False

@@ -41,6 +41,7 @@ import aiosqlite
 import discord
 
 from aura.billing import PlanGate
+from aura.billing.plan_gate import gate_permits
 from aura.card_delivery import send_card_to_channel
 from aura.cards import build_digest_card
 from aura.config import CardStyle, MessageLook, Settings
@@ -58,6 +59,7 @@ from aura.digest.formatter import build_digest_embed, digest_locale
 from aura.digest.gateway import DigestGateway
 from aura.digest.intervals import describe_interval
 from aura.discord_context import fact_channel_names
+from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
 
@@ -167,8 +169,9 @@ async def send_due_digests(
 
     posted = 0
     for config in await get_enabled_digest_configs(db):
-        if not plan_gate.allows_pro(config.guild_id):
-            # Phase 4c: the digest is a Pro trigger. Skipped WITHOUT claiming
+        if not gate_permits(plan_gate, config.guild_id, Capability.DIGEST):
+            # Phase 4c: the digest is a Pro trigger (Stufe 6a: Pro, Pro Plus
+            # and the trial). Skipped WITHOUT claiming
             # the window, so the first digest after the guild is back on Pro
             # covers everything since its last one -- exactly one catch-up, the
             # same structural property a restart after downtime already has.

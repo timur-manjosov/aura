@@ -24,6 +24,14 @@ Invariants every public function keeps:
 - **Never billing.** `guild_subscriptions` and `stripe_processed_events` are not
   touched by any rule (whether and how long they must stay is a question for
   the tax advisor).
+- **Never the abuse guards (Stufe 6a).** `guild_trials` and
+  `guild_import_allowance` are not touched by any rule either, `purge_guild`
+  included. Each holds a guild ID, timestamps and (for the import) a count --
+  nothing about a member or a message -- and each exists so that a server
+  cannot earn a second trial or a second free import by removing Aura,
+  waiting out the purge period and inviting it back. Deleting them would undo
+  exactly that protection; CLAUDE.md lists the retention among the legal
+  texts' open points.
 - **Counts only.** Nothing here logs or returns content.
 - After a real (not dry) run the WAL is checkpointed and truncated, so the old
   page images leave the WAL file too; with `secure_delete` on, freed pages in
@@ -67,6 +75,7 @@ _GUILD_TABLES: Final[tuple[tuple[str, str, bool], ...]] = (
     ("supersession_calls", "called_at", False),
     ("variant_calls", "called_at", False),
     ("ask_calls", "created_at", False),
+    ("proactive_posts", "posted_at", False),
     ("digest_runs", "ran_at", False),
     ("digest_config", "updated_at", False),
     ("onboarding_config", "updated_at", False),
@@ -171,17 +180,24 @@ class RetentionPolicy:
         the member's ID.
     onboarding_send_days
         Welcome records (they name the member who joined).
+    held_queue_days
+        Stufe 6a: candidate messages waiting in the extraction queue (the held
+        queue) are deleted after this many days; None (the default, and always
+        with PLAN_TIERS_ENABLED off) leaves the queue to its batch window.
     """
 
     proactive_signal_days: int
     ask_member_id_days: int
     onboarding_send_days: int
+    held_queue_days: int | None = None
 
     def __post_init__(self) -> None:
         """Refuse a period below one day: today's caps and cooldowns read today's rows."""
         for name in ("proactive_signal_days", "ask_member_id_days", "onboarding_send_days"):
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1 day")
+        if self.held_queue_days is not None and self.held_queue_days < 1:
+            raise ValueError("held_queue_days must be at least 1 day")
 
 
 def latest_snowflake_at(moment: datetime) -> int:
@@ -684,6 +700,16 @@ async def apply_retention(
                 "DELETE FROM onboarding_sends WHERE sent_at < ?",
                 (onboarding_before,),
             )
+            if policy.held_queue_days is not None:
+                # Stufe 6a: the held queue keeps raw message text past one
+                # batch window; nothing in it lives longer than its days.
+                await _run(
+                    conn,
+                    counts,
+                    "extraction_queue",
+                    "DELETE FROM extraction_queue WHERE enqueued_at < ?",
+                    (utc_iso(now - timedelta(days=policy.held_queue_days)),),
+                )
             await _finish(conn, dry_run=dry_run, changed=bool(counts))
         except BaseException:
             await conn.rollback()
