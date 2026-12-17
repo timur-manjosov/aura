@@ -385,7 +385,8 @@ function parseChannel(value: unknown): SetupChannel | null {
   return { id: value.id, name: cleanName(value.name), kind: value.kind, problems };
 }
 
-function parseGuild(value: unknown): ManageableGuild | null {
+/** A server as the backend names it, or null when the answer is not one. */
+export function parseGuild(value: unknown): ManageableGuild | null {
   if (!isRecord(value) || !isSnowflake(value.id) || typeof value.name !== "string") {
     return null;
   }

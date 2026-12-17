@@ -363,6 +363,25 @@ class WebSettings(BaseSettings):
     rate_limit_setup_read_per_minute: float = Field(
         default=30.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
     )
+    # Reading a server's knowledge (facts, a fact, candidates, the data page)
+    # per signed-in user: each read is a member lookup the bot makes against
+    # Discord. Paging, filtering and searching a list are a few reads a
+    # minute; the burst covers opening the four views quickly.
+    rate_limit_knowledge_read_burst: int = Field(default=30, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_knowledge_read_per_minute: float = Field(
+        default=30.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
+    # Confirming or discarding a candidate, per signed-in user and per server.
+    # Working through a queue is one decision every few seconds at most, each
+    # a fresh Discord check and a member lookup by the bot.
+    rate_limit_review_user_burst: int = Field(default=20, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_review_user_per_minute: float = Field(
+        default=10.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
+    rate_limit_review_guild_burst: int = Field(default=30, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_review_guild_per_minute: float = Field(
+        default=15.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
     # How many distinct clients each bucket remembers before forgetting the
     # least recently seen. The limiter's memory is bounded by this, not by
     # traffic: about 270 bytes per remembered client, so roughly 11 MB at the

@@ -25,7 +25,20 @@ INTERNAL_SETUP_API_ENABLED is set), the web dashboard's two setup routes:
   POST /internal/v1/guilds/setup/state        -- one server's setup, for one admin
   POST /internal/v1/guilds/setup/apply        -- change it, if nothing changed since
 
-No route deletes anything, lists every guild, or reads a fact.
+and, implemented in aura.knowledge_api (dark until
+INTERNAL_KNOWLEDGE_API_ENABLED, and for the two writes also
+INTERNAL_REVIEW_API_ENABLED, are set), the dashboard's knowledge and review
+routes for one admin of one server:
+
+  POST /internal/v1/guilds/knowledge/facts    -- one page of facts
+  POST /internal/v1/guilds/knowledge/fact     -- one fact, its history, its links
+  POST /internal/v1/guilds/knowledge/data     -- what Aura keeps, in numbers
+  POST /internal/v1/guilds/review/candidates  -- open candidates, one page
+  POST /internal/v1/guilds/review/confirm     -- confirm one (as /aura-pending)
+  POST /internal/v1/guilds/review/discard     -- discard one (as /aura-pending)
+
+No route deletes anything or lists every guild; no route edits, supersedes or
+links a fact.
 
 AUTHENTICATION COMES FIRST. Every request -- including one for a route that does
 not exist -- must present the shared secret before anything else happens: no
@@ -84,6 +97,7 @@ from aura.internal_json import (
     parse_strict_json_object,
     snowflake_to_int,
 )
+from aura.knowledge_api import KnowledgeApi, register_knowledge_routes
 from aura.setup_api import SetupApi, register_setup_routes
 
 logger = logging.getLogger(__name__)
@@ -442,6 +456,7 @@ def create_internal_api_app(
     secret: SecretStr,
     clock: Callable[[], datetime] = utc_now,
     setup: SetupApi | None = None,
+    knowledge: KnowledgeApi | None = None,
 ) -> web.Application:
     """Build the aiohttp application, without starting a listener.
 
@@ -458,6 +473,9 @@ def create_internal_api_app(
     setup
         The web dashboard's setup service (aura.setup_api). None, the default,
         registers the setup routes answering `setup_disabled`.
+    knowledge
+        The web dashboard's knowledge and review service (aura.knowledge_api).
+        None, the default, registers its routes answering `knowledge_disabled`.
 
     Returns
     -------
@@ -495,6 +513,7 @@ def create_internal_api_app(
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/apply", _handle_apply)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/plans", _handle_plans)
     register_setup_routes(app, setup)
+    register_knowledge_routes(app, knowledge)
     return app
 
 
@@ -541,6 +560,7 @@ async def start_internal_api(
     port: int,
     clock: Callable[[], datetime] = utc_now,
     setup: SetupApi | None = None,
+    knowledge: KnowledgeApi | None = None,
 ) -> InternalApiServer:
     """Start listening on the configured address.
 
@@ -559,6 +579,9 @@ async def start_internal_api(
     setup
         The web dashboard's setup service, or None (its routes then answer
         `setup_disabled`).
+    knowledge
+        The web dashboard's knowledge and review service, or None (its routes
+        then answer `knowledge_disabled`).
 
     Returns
     -------
@@ -575,7 +598,9 @@ async def start_internal_api(
         cannot accept subscription updates should fail visibly at startup rather
         than run looking healthy while every guild silently stays on Free.
     """
-    app = create_internal_api_app(conn, gate, secret=secret, clock=clock, setup=setup)
+    app = create_internal_api_app(
+        conn, gate, secret=secret, clock=clock, setup=setup, knowledge=knowledge
+    )
     # aiohttp's access log is off: every request here is service-to-service,
     # and the apply path already logs each state change with its reason.
     runner = web.AppRunner(app, access_log=None)

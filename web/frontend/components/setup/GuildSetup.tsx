@@ -21,6 +21,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
+import { GuildNav } from "@/components/knowledge/GuildNav";
 import { Badge } from "@/components/ui/Badge";
 import { Button, LinkButton } from "@/components/ui/Button";
 import { LoadingLine } from "@/components/ui/LoadingLine";
@@ -257,6 +258,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
         )}
         <p className={styles.muted}>{translate("setup_page_lead")}</p>
       </header>
+      <GuildNav guildId={guildId} current="setup" />
 
       {load.status === "loading" && <LoadingLine label={translate("loading")} />}
       {load.status === "signed-out" && <SignedOutNotice />}

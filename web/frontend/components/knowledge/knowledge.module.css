@@ -1,0 +1,450 @@
+/*
+ * The server's knowledge, review and data pages. Mobile first; wider screens
+ * only add room. The shape language of docs/DESIGN.md: a solid gold square is
+ * a fact that holds, a dashed square one that was replaced or a candidate
+ * still open, thin lines are links. Gold is the only accent; red marks the
+ * one thing that must stop the eye, a candidate that contradicts a fact.
+ */
+
+/* --- the section navigation ------------------------------------------- */
+
+.nav {
+  border-bottom: 1px solid var(--color-line);
+}
+
+.navList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.navLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+
+.navLink:hover {
+  color: var(--color-text);
+}
+
+.navLink[aria-current="page"] {
+  color: var(--color-text);
+  border-bottom-color: var(--color-gold-500);
+}
+
+/* --- shared ------------------------------------------------------------- */
+
+.muted {
+  max-width: var(--container-narrow);
+  color: var(--color-text-muted);
+}
+
+.small {
+  font-size: var(--text-sm);
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-5);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+.panel h2 {
+  font-size: var(--text-xl);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  unicode-bidi: plaintext;
+}
+
+/* In the list a long sentence is cut after a few lines; the details show it whole. */
+.clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow: hidden;
+}
+
+.superseded .text {
+  color: var(--color-text-muted);
+}
+
+/* --- the fact list ------------------------------------------------------ */
+
+.toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.filterButton {
+  min-height: var(--tap-target);
+  padding: var(--space-2) var(--space-4);
+  background: transparent;
+  color: var(--color-text-muted);
+  border: 1px solid var(--color-text-subtle);
+  border-radius: var(--radius-full);
+  font: inherit;
+  cursor: pointer;
+}
+
+.filterButton[aria-pressed="true"] {
+  color: var(--color-text);
+  border-color: var(--color-gold-500);
+  box-shadow: inset 0 0 0 1px var(--color-gold-500);
+}
+
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.searchField {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.searchField input {
+  min-height: var(--tap-target);
+  min-width: 0;
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  color: var(--color-text);
+  /* 3:1 for a field's edge (WCAG 1.4.11); the gold line tokens reach ~2:1. */
+  border: 1px solid var(--color-text-subtle);
+  border-radius: var(--radius-md);
+  font: inherit;
+}
+
+.factList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--color-line);
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.factHead {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.factHead > :first-child {
+  margin-top: 0.4em;
+}
+
+.factBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-3) 0 var(--space-3) var(--space-3);
+  border-left: 1px solid var(--color-line);
+}
+
+.detail h3 {
+  font-size: var(--text-base);
+}
+
+/* The replacement history: a vertical thin line, one square per fact. */
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 0 0 var(--space-2);
+  list-style: none;
+  border-left: 1px solid var(--color-line-strong);
+}
+
+.timelineItem {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+}
+
+.timelineItem.superseded {
+  border-style: dashed;
+}
+
+.timelineItem.here {
+  border-color: var(--color-gold-500);
+}
+
+.timelineItem > :first-child {
+  margin-top: 0.4em;
+}
+
+/* Linked facts: a thin line from the fact to each. */
+.linkedList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.linkedItem {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.linkedItem::before {
+  content: "";
+  flex: none;
+  width: var(--space-4);
+  margin-top: 0.75em;
+  border-top: 1px solid var(--color-line-strong);
+}
+
+.linkedItem > :first-child {
+  margin-top: 0.4em;
+}
+
+/* --- the review inbox ---------------------------------------------------- */
+
+.count {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.candidate {
+  border-style: dashed;
+}
+
+.contradiction {
+  border: 1px solid var(--color-danger);
+  border-left-width: 4px;
+}
+
+.conflictLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+/* A square turned on its corner: the one mark that is not part of the fact shapes. */
+.conflictMark {
+  display: inline-block;
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 2px solid var(--color-danger);
+  transform: rotate(45deg);
+}
+
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.compareSide {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+}
+
+.compareSide.newSide {
+  border-style: dashed;
+}
+
+.compareSide h3,
+.reasoning h3 {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.reasoning {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--color-line-strong);
+}
+
+.confirmStep {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-danger);
+  border-radius: var(--radius-md);
+}
+
+@media (min-width: 40rem) {
+  .detail {
+    margin-left: var(--space-6);
+    padding: var(--space-4);
+  }
+
+  .timeline {
+    padding-left: var(--space-4);
+  }
+
+  .compare {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+/* --- the data overview ----------------------------------------------------- */
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-md);
+}
+
+.cardValue {
+  font-family: var(--font-mono);
+  font-size: var(--text-2xl);
+  color: var(--color-text);
+}
+
+.cardLabel {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.plainList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plainList > li {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.plainList > li > :first-child {
+  margin-top: 0.4em;
+}
+
+.commandList > li {
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .detail,
+  .candidateEnter {
+    animation: knowledge-appear 200ms ease-out both;
+  }
+
+  @keyframes knowledge-appear {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+}

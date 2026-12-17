@@ -37,6 +37,8 @@ lines carry counts and change kinds, never a server, channel or member ID or
 name (P7a).
 
 Imports: aiohttp, discord.py, pydantic, aura.setup_flow, aura.setup_discord,
+aura.internal_access (the actor check and the per-server locks, shared with
+aura.knowledge_api),
 aura.privacy.notices, aura.billing.plan_gate (the type), aura.digest.intervals,
 aura.db.digest_config (its bounds) and aura.internal_json. Nothing from aura.commands and nothing that calls a
 model.
@@ -49,12 +51,11 @@ import hashlib
 import json
 import logging
 import unicodedata
-from collections import Counter, OrderedDict
-from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Annotated, Any, Final, Protocol, TypedDict
+from typing import Annotated, Any, Final, TypedDict
 
 import aiosqlite
 import discord
@@ -72,6 +73,14 @@ from pydantic import (
 from aura.billing.plan_gate import PlanGate
 from aura.db.digest_config import MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS
 from aura.digest.intervals import DigestInterval
+from aura.internal_access import (
+    MEMBER_LOOKUP_TIMEOUT_SECONDS,
+    AccessRefusal,
+    GuildBusyError,
+    GuildLocks,
+    InternalDiscord,
+    authorize_manager,
+)
 from aura.internal_json import SNOWFLAKE_PATTERN, parse_strict_json_object, snowflake_to_int
 from aura.privacy.notices import post_capture_notice_once
 from aura.setup_discord import channel_facts
@@ -105,20 +114,6 @@ MAX_CHANNEL_NAME_LENGTH: Final = 100
 
 # A revision is a SHA-256 digest in lower-case hex.
 REVISION_PATTERN: Final = r"^[0-9a-f]{64}$"
-
-# How long one member lookup at Discord may take before the request is
-# refused. A permission check that cannot finish is a refusal, never a pass.
-MEMBER_LOOKUP_TIMEOUT_SECONDS: Final = 5.0
-
-# How long an apply waits for another apply in the same server to finish. One
-# apply is a few hundred local writes at most; waiting longer than this means
-# something is wrong, and the caller is told `busy` rather than queued forever.
-GUILD_LOCK_WAIT_SECONDS: Final = 10.0
-
-# How many servers' locks are remembered. A lock nobody holds or waits for is
-# forgotten first; if every remembered lock is in use, a new server is told
-# `busy` rather than growing the table.
-GUILD_LOCK_CAPACITY: Final = 1024
 
 # How many state reads (each up to two lookups per text channel) may run at
 # once across all servers, so the dashboard cannot crowd the one database
@@ -401,17 +396,8 @@ def channel_payloads(guild: discord.Guild) -> list[ChannelPayload]:
 
 # --- authorisation ----------------------------------------------------------------
 
-
-class SetupDiscord(Protocol):
-    """The part of the bot's Discord client the setup routes use."""
-
-    def is_ready(self) -> bool:
-        """Report whether the gateway has delivered the server list."""
-        ...
-
-    def get_guild(self, guild_id: int, /) -> discord.Guild | None:
-        """Return a server Aura is in, from the gateway cache."""
-        ...
+# The Discord client's part these routes use; shared with aura.knowledge_api.
+SetupDiscord = InternalDiscord
 
 
 async def authorize_actor(
@@ -437,128 +423,15 @@ async def authorize_actor(
 
     Notes
     -----
-    The member is fetched from Discord on every request rather than read from
-    the cache, so a role taken away a second ago counts. Administrator counts
-    as well as Manage Server, as in the web dashboard's own check
-    (aura_web.permissions.has_manage_guild). A lookup that times out, is
-    forbidden or fails in any other way refuses: a permission check that
-    cannot finish is never a pass.
+    `aura.internal_access.authorize_manager` decides; this only names its
+    refusal in this API's own codes, which carry the same values.
     """
-    if not client.is_ready():
-        return SetupApiErrorCode.BOT_NOT_READY
-    guild = client.get_guild(guild_id)
-    if guild is None:
-        return SetupApiErrorCode.AURA_NOT_IN_GUILD
-    if guild.unavailable:
-        return SetupApiErrorCode.GUILD_UNAVAILABLE
-    try:
-        async with asyncio.timeout(timeout_seconds):
-            member = await guild.fetch_member(actor_user_id)
-    except discord.NotFound:
-        return SetupApiErrorCode.ACTOR_NOT_MEMBER
-    except Exception as exc:
-        logger.warning("Setup request refused: the member lookup failed (%s)", type(exc).__name__)
-        return SetupApiErrorCode.PERMISSION_CHECK_FAILED
-    if member.bot:
-        # A setup change is always a person's; no bot account acts for one.
-        return SetupApiErrorCode.ACTOR_NOT_PERMITTED
-    permissions = member.guild_permissions
-    if not (permissions.administrator or permissions.manage_guild):
-        return SetupApiErrorCode.ACTOR_NOT_PERMITTED
-    return guild
-
-
-# --- the per-server lock ------------------------------------------------------------
-
-
-class GuildBusyError(Exception):
-    """Another apply holds the server's lock for too long, or the lock table is full."""
-
-
-class GuildLocks:
-    """One asyncio lock per server, with a bounded wait and a bounded table.
-
-    Parameters
-    ----------
-    capacity
-        How many servers' locks are remembered at most.
-    wait_seconds
-        The longest `hold` waits for a lock.
-
-    Notes
-    -----
-    A lock is forgotten only while nobody holds it or waits for it (counted in
-    `_users`), so two requests for one server can never end up holding two
-    different locks. Construct inside the running event loop.
-    """
-
-    def __init__(
-        self, *, capacity: int = GUILD_LOCK_CAPACITY, wait_seconds: float = GUILD_LOCK_WAIT_SECONDS
-    ) -> None:
-        if capacity < 1:
-            raise ValueError("capacity must be at least 1")
-        if wait_seconds <= 0:
-            raise ValueError("wait_seconds must be positive")
-        self._capacity = capacity
-        self._wait = wait_seconds
-        self._locks: OrderedDict[int, asyncio.Lock] = OrderedDict()
-        self._users: Counter[int] = Counter()
-
-    def __len__(self) -> int:
-        """Return how many servers' locks are remembered."""
-        return len(self._locks)
-
-    def _lock_for(self, guild_id: int) -> asyncio.Lock:
-        lock = self._locks.get(guild_id)
-        if lock is not None:
-            self._locks.move_to_end(guild_id)
-            return lock
-        if len(self._locks) >= self._capacity:
-            idle = next((gid for gid in self._locks if self._users[gid] == 0), None)
-            if idle is None:
-                raise GuildBusyError
-            del self._locks[idle]
-            del self._users[idle]
-        lock = asyncio.Lock()
-        self._locks[guild_id] = lock
-        return lock
-
-    @asynccontextmanager
-    async def hold(self, guild_id: int) -> AsyncIterator[None]:
-        """Hold the server's lock for the body of a `with` block.
-
-        Parameters
-        ----------
-        guild_id
-            The server.
-
-        Yields
-        ------
-        None
-            While the lock is held.
-
-        Raises
-        ------
-        GuildBusyError
-            If the lock is not free within the wait, or the table is full of
-            locks in use. Nothing is held then.
-        """
-        lock = self._lock_for(guild_id)
-        self._users[guild_id] += 1
-        try:
-            try:
-                async with asyncio.timeout(self._wait):
-                    await lock.acquire()
-            except TimeoutError as exc:
-                raise GuildBusyError from exc
-            try:
-                yield
-            finally:
-                lock.release()
-        finally:
-            self._users[guild_id] -= 1
-            if self._users[guild_id] <= 0:
-                del self._users[guild_id]
+    result = await authorize_manager(
+        client, guild_id=guild_id, actor_user_id=actor_user_id, timeout_seconds=timeout_seconds
+    )
+    if isinstance(result, AccessRefusal):
+        return SetupApiErrorCode(result.value)
+    return result
 
 
 # --- the service ----------------------------------------------------------------------

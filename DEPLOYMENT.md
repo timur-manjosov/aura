@@ -1261,6 +1261,22 @@ have defaults. Each applied change logs one line, `Setup applied through the
 web dashboard: <outcome> (<n> applied, <n> skipped, <n> failed; <kind>=<n>
 ...)`, with no server, channel or member named.
 
+### Knowledge, review and data in the web (Stufe 5) -- ships dark
+
+The same internal API carries six more routes, switched off until
+`INTERNAL_KNOWLEDGE_API_ENABLED=true` (reads) and
+`INTERNAL_REVIEW_API_ENABLED=true` (confirm and discard; needs the read switch
+too) are in the bot's `.env`. Order: deploy the bot with both off, then the
+web stack, check the notice on the test server, switch the reads on, check,
+then switch decisions on: docs/ROLLOUT.md, "Web knowledge and review
+(Stufe 5)", has the steps and the rollback. No migration and no new table.
+The web backend needs no new required setting; its limits
+(`AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`, `AURA_WEB_RATE_LIMIT_REVIEW_USER_*`,
+`AURA_WEB_RATE_LIMIT_REVIEW_GUILD_*`) have defaults. Each decision logs one
+line in the bot, `Candidate confirmed through the web dashboard (<judgement>)`
+or `Candidate discarded through the web dashboard`, with no server, candidate,
+fact or member named.
+
 ### The client address and rate limiting
 
 The backend limits requests per client in four buckets (sign-in, billing

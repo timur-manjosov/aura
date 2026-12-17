@@ -32,6 +32,7 @@ from starlette.responses import Response
 from aura_web.billing_sync import run_reconciler
 from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
+from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
 from aura_web.client_address import ClientAddressMiddleware
 from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
@@ -47,6 +48,7 @@ from aura_web.routes import (
     auth_router,
     billing_router,
     dashboard_router,
+    knowledge_router,
     setup_router,
     stripe_webhook_router,
 )
@@ -138,6 +140,8 @@ def create_app(
     | None = None,
     bot_setup_client_factory: Callable[[httpx.AsyncClient, WebSettings], BotSetupClient]
     | None = None,
+    bot_knowledge_client_factory: Callable[[httpx.AsyncClient, WebSettings], BotKnowledgeClient]
+    | None = None,
     check_stripe_key_at_startup: bool = True,
     rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
@@ -148,7 +152,7 @@ def create_app(
     settings
         Validated web configuration.
     discord_client_factory, stripe_client_factory, bot_billing_client_factory, \
-    bot_setup_client_factory
+    bot_setup_client_factory, bot_knowledge_client_factory
         Build each network-owning client from the shared httpx client and the
         settings. Each defaults to the real implementation; tests pass fakes, so
         the whole application can be driven with no socket.
@@ -264,6 +268,15 @@ def create_app(
                     secret=settings.bot_internal_api_secret,
                 )
             )
+            bot_knowledge = (
+                bot_knowledge_client_factory(http, settings)
+                if bot_knowledge_client_factory is not None
+                else BotKnowledgeClient(
+                    http,
+                    base_url=settings.bot_internal_api_url,
+                    secret=settings.bot_internal_api_secret,
+                )
+            )
             app.state.context = ServiceContext(
                 settings=settings,
                 discord=discord,
@@ -301,6 +314,22 @@ def create_app(
                     read_policy=BucketPolicy(
                         burst=settings.rate_limit_setup_read_burst,
                         per_minute=settings.rate_limit_setup_read_per_minute,
+                    ),
+                    max_tracked_keys=settings.rate_limit_max_tracked_clients,
+                ),
+                bot_knowledge=bot_knowledge,
+                knowledge_limiter=SetupLimiter(
+                    user_policy=BucketPolicy(
+                        burst=settings.rate_limit_review_user_burst,
+                        per_minute=settings.rate_limit_review_user_per_minute,
+                    ),
+                    guild_policy=BucketPolicy(
+                        burst=settings.rate_limit_review_guild_burst,
+                        per_minute=settings.rate_limit_review_guild_per_minute,
+                    ),
+                    read_policy=BucketPolicy(
+                        burst=settings.rate_limit_knowledge_read_burst,
+                        per_minute=settings.rate_limit_knowledge_read_per_minute,
                     ),
                     max_tracked_keys=settings.rate_limit_max_tracked_clients,
                 ),
@@ -388,6 +417,7 @@ def create_app(
     app.include_router(dashboard_router)
     app.include_router(billing_router)
     app.include_router(setup_router)
+    app.include_router(knowledge_router)
     app.include_router(stripe_webhook_router)
     return app
 

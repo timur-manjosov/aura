@@ -1228,3 +1228,209 @@ async def resolve_active_successors(
             resolved[origin_id] = current
 
     return resolved
+
+
+# The character that escapes LIKE's two wildcards (and itself) in a search
+# text, so a "%" or "_" an admin types is matched literally.
+_LIKE_ESCAPE = "\\"
+
+
+def escape_like(text: str) -> str:
+    """Return `text` as a LIKE pattern that matches it literally as a substring.
+
+    Parameters
+    ----------
+    text
+        What to look for.
+
+    Returns
+    -------
+    str
+        ``%text%`` with ``\\``, ``%`` and ``_`` escaped by `_LIKE_ESCAPE`; use it
+        with ``ESCAPE '\\'``.
+    """
+    escaped = (
+        text.replace(_LIKE_ESCAPE, _LIKE_ESCAPE * 2)
+        .replace("%", f"{_LIKE_ESCAPE}%")
+        .replace("_", f"{_LIKE_ESCAPE}_")
+    )
+    return f"%{escaped}%"
+
+
+async def get_fact_page(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    status: FactStatus | None,
+    contains: str | None,
+    before_id: int | None,
+    limit: int,
+) -> list[Fact]:
+    """Return one page of a guild's facts, newest ID first, by keyset.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        Guild to read; part of every statement.
+    status
+        Only facts with this status, or None for both.
+    contains
+        Only facts whose text contains this, literally (LIKE wildcards in it are
+        escaped; ASCII letters match without regard to case, as SQLite's LIKE
+        does), or None for every fact.
+    before_id
+        Only facts with a smaller ID -- the last ID of the previous page -- or
+        None for the first page.
+    limit
+        At most this many facts.
+
+    Returns
+    -------
+    list[Fact]
+        Up to `limit` facts, highest ID first.
+
+    Raises
+    ------
+    ValueError
+        If `limit` is below one (SQLite reads LIMIT -1 as "no limit").
+
+    Notes
+    -----
+    Keyset pagination by ID rather than an OFFSET: a page costs the same
+    however deep it is, and a fact added or retired between two pages neither
+    repeats nor skips one. For the web dashboard's read-only knowledge view
+    (aura.knowledge_api).
+    """
+    if limit < 1:
+        raise ValueError(f"limit must be at least 1, got {limit}")
+    clauses = ["guild_id = ?"]
+    parameters: list[object] = [guild_id]
+    if status is not None:
+        clauses.append("status = ?")
+        parameters.append(status)
+    if before_id is not None:
+        clauses.append("id < ?")
+        parameters.append(before_id)
+    if contains:
+        clauses.append(f"content LIKE ? ESCAPE '{_LIKE_ESCAPE}'")
+        parameters.append(escape_like(contains))
+    parameters.append(limit)
+    async with (
+        connection_lock(conn),
+        conn.execute(
+            f"SELECT {_FACT_COLUMNS} FROM facts WHERE {' AND '.join(clauses)} "
+            "ORDER BY id DESC LIMIT ?",
+            parameters,
+        ) as cursor,
+    ):
+        rows = await cursor.fetchall()
+    return [_row_to_fact(row) for row in rows]
+
+
+async def get_predecessor_ids(
+    conn: aiosqlite.Connection, *, guild_id: int, fact_ids: Iterable[int]
+) -> dict[int, list[int]]:
+    """Return, for each given fact, the facts of the guild it replaced.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        Guild to read; facts of other guilds are never returned.
+    fact_ids
+        The facts to look up. An empty list is a no-op.
+
+    Returns
+    -------
+    dict[int, list[int]]
+        Keyed by the fact asked about, each value the IDs of the superseded
+        facts whose successor it is, ascending. A fact that replaced nothing is
+        absent.
+
+    Notes
+    -----
+    The reverse of `superseded_by_id`. A list, not one ID, because
+    `supersede_fact_with_existing_successor` lets several facts be retired
+    in favour of one.
+    """
+    unique_ids = list(dict.fromkeys(fact_ids))
+    predecessors: dict[int, list[int]] = {}
+    for start in range(0, len(unique_ids), _ID_QUERY_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _ID_QUERY_CHUNK_SIZE]
+        placeholders = ", ".join("?" for _ in chunk)
+        async with (
+            connection_lock(conn),
+            conn.execute(
+                "SELECT id, superseded_by_id FROM facts "
+                f"WHERE guild_id = ? AND superseded_by_id IN ({placeholders}) ORDER BY id",
+                (guild_id, *chunk),
+            ) as cursor,
+        ):
+            rows = await cursor.fetchall()
+        for predecessor_id, successor_id in rows:
+            predecessors.setdefault(int(successor_id), []).append(int(predecessor_id))
+    return predecessors
+
+
+async def count_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> dict[FactStatus, int]:
+    """Count a guild's facts by status.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        The guild.
+
+    Returns
+    -------
+    dict[FactStatus, int]
+        One entry per status, zero included.
+    """
+    counts = dict.fromkeys(FactStatus, 0)
+    async with (
+        connection_lock(conn),
+        conn.execute(
+            "SELECT status, COUNT(*) FROM facts WHERE guild_id = ? GROUP BY status", (guild_id,)
+        ) as cursor,
+    ):
+        rows = await cursor.fetchall()
+    for status, count in rows:
+        counts[FactStatus(status)] = int(count)
+    return counts
+
+
+async def count_guild_links(conn: aiosqlite.Connection, guild_id: int) -> int:
+    """Count the linked pairs of a guild's facts.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        The guild.
+
+    Returns
+    -------
+    int
+        Pairs whose both ends are facts of this guild, as `get_guild_links`
+        returns them.
+    """
+    async with (
+        connection_lock(conn),
+        conn.execute(
+            """
+            SELECT COUNT(*)
+            FROM fact_links AS link
+            JOIN facts AS first ON first.id = link.fact_a_id
+            JOIN facts AS second ON second.id = link.fact_b_id
+            WHERE first.guild_id = ? AND second.guild_id = ?
+            """,
+            (guild_id, guild_id),
+        ) as cursor,
+    ):
+        row = await cursor.fetchone()
+    return int(row[0]) if row else 0

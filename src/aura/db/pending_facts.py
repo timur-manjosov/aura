@@ -433,7 +433,7 @@ async def record_relationship_judgement(
 
 
 async def get_pending_facts(
-    conn: aiosqlite.Connection, *, guild_id: int, limit: int
+    conn: aiosqlite.Connection, *, guild_id: int, limit: int, after_id: int | None = None
 ) -> list[PendingFact]:
     """Return a guild's unresolved candidates, oldest first.
 
@@ -446,6 +446,10 @@ async def get_pending_facts(
     limit
         Maximum rows. Must not be negative -- SQLite reads LIMIT -1 as "no
         limit".
+    after_id
+        Only candidates with a larger ID -- the last ID of the previous page,
+        for the web dashboard's keyset pagination -- or None (the default) for
+        the oldest.
 
     Returns
     -------
@@ -475,11 +479,11 @@ async def get_pending_facts(
         async with conn.execute(
             f"""
             SELECT {_PENDING_COLUMNS} FROM pending_facts
-            WHERE guild_id = ? AND status = ?
+            WHERE guild_id = ? AND status = ? AND id > ?
             ORDER BY id ASC
             LIMIT ?
             """,
-            (guild_id, PendingFactStatus.PENDING, limit),
+            (guild_id, PendingFactStatus.PENDING, 0 if after_id is None else after_id, limit),
         ) as cursor:
             rows = await cursor.fetchall()
     return [_row_to_pending_fact(row) for row in rows]
@@ -507,6 +511,35 @@ async def count_pending_facts(conn: aiosqlite.Connection, *, guild_id: int) -> i
         ) as cursor:
             row = await cursor.fetchone()
     return int(row[0]) if row else 0
+
+
+async def count_pending_facts_by_status(
+    conn: aiosqlite.Connection, *, guild_id: int
+) -> dict[PendingFactStatus, int]:
+    """Count a guild's candidates by review status.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        Guild to count.
+
+    Returns
+    -------
+    dict[PendingFactStatus, int]
+        One entry per status, zero included.
+    """
+    counts = dict.fromkeys(PendingFactStatus, 0)
+    async with connection_lock(conn):
+        async with conn.execute(
+            "SELECT status, COUNT(*) FROM pending_facts WHERE guild_id = ? GROUP BY status",
+            (guild_id,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    for status, count in rows:
+        counts[PendingFactStatus(status)] = int(count)
+    return counts
 
 
 async def get_pending_fact(

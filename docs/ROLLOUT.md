@@ -149,3 +149,48 @@ Switch it on in this order, each step checked before the next:
 **Rollback:** remove the line (or set it to `false`) and restart the bot. The
 web needs no change; it shows the notice again. Nothing in the database
 depends on the switch.
+
+## Web knowledge and review (Stufe 5): `INTERNAL_KNOWLEDGE_API_ENABLED`, `INTERNAL_REVIEW_API_ENABLED`
+
+Inside a server, the web dashboard can show the server's knowledge, its open
+candidates and a data overview, and confirm or discard candidates -- the same
+decisions as `/aura-pending`. Two bot settings, both `false` by default:
+
+- `INTERNAL_KNOWLEDGE_API_ENABLED` -- the reads (facts, a fact's history and
+  links, the candidate list, the data overview). Off: every area shows a calm
+  "not switched on yet" notice.
+- `INTERNAL_REVIEW_API_ENABLED` -- confirm and discard. Effective only while
+  the read switch is on as well. Off: the inbox can be read, and a decision
+  attempt says deciding is not switched on yet.
+
+Both need `INTERNAL_API_SECRET`. Switch them on in this order, each step
+checked before the next:
+
+1. **Deploy the bot with both switches off.** The new routes exist and answer
+   `knowledge_disabled` / `review_disabled`. `/aura-pending`, `/aura-facts`
+   and every other command behave as before. The log line reads `Internal
+   billing API listening on ... (web dashboard setup ..., knowledge off,
+   review off)`.
+2. **Deploy the web stack.** Each server's setup page now has the row Setup |
+   Knowledge | Review | Data; the three new areas show the notice. A web
+   stack deployed before the bot shows "this version can't show its knowledge
+   on the web yet" instead (the bot answers 404) -- harmless, but deploy the
+   bot first.
+3. **Check on the test server**, switches still off: sign in as an admin, open
+   each of the three areas, confirm the notice.
+4. **Switch the reads on**: append `INTERNAL_KNOWLEDGE_API_ENABLED=true` to
+   the bot's `.env` and restart the bot only, as in "Switching one setting
+   on". The log line now ends `knowledge on, review off)`. Run the read part
+   of the pull request's click checklist: compare the Knowledge list with
+   `/aura-facts list`, open a fact's history, read the Data page, try as a
+   non-admin.
+5. **Switch decisions on**: append `INTERNAL_REVIEW_API_ENABLED=true` and
+   restart the bot only. The log line ends `knowledge on, review on)`. Run the
+   rest of the checklist: confirm one candidate and find it in `/aura-facts
+   list`, discard one, decide the same candidate in two tabs, and confirm a
+   contradiction candidate through its second step.
+
+**Rollback:** remove the review line to stop decisions while keeping the
+reads, or both lines to close everything; restart the bot. The web needs no
+change. Nothing in the database depends on either switch; candidates already
+decided stay decided, as they would after `/aura-pending`.

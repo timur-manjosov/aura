@@ -187,6 +187,17 @@ meet at two points:
    change with the same functions as `/aura-setup` (`aura.setup_flow`) under a
    per-server lock and a revision check, so a change made in Discord in the
    meantime is never overwritten silently.
+4. **The internal knowledge and review routes** (Stufe 5, `aura.knowledge_api`,
+   dark behind `INTERNAL_KNOWLEDGE_API_ENABLED` and
+   `INTERNAL_REVIEW_API_ENABLED`): `POST /internal/v1/guilds/knowledge/facts`,
+   `/fact`, `/data` read a server's facts (keyset pages by ID, at most 50),
+   one fact's bounded history and links, and counts; `/guilds/review/candidates`
+   lists open candidates, and `/confirm` and `/discard` decide one with the
+   same functions as `/aura-pending` (`confirm_fact`, `discard_pending_fact`)
+   under the per-server lock. The permission check is shared with the setup
+   routes (`aura.internal_access`). No member ID and no original message text
+   leaves the bot; reads run on the bot's own connection, at most four at a
+   time.
 
 ## Security boundaries
 

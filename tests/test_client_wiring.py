@@ -22,6 +22,7 @@ import aura.main
 from aura.backfill import ClientBackfillGateway
 from aura.billing import PlanGate
 from aura.config import Settings
+from aura.knowledge_api import KnowledgeApi
 from aura.main import AuraClient, build_intents
 from aura.proactive.gate import ProactiveGateConfig
 from aura.proactive.grace import GraceRegistry
@@ -621,6 +622,12 @@ class TestBillingWiring:
         assert isinstance(setup, SetupApi)
         assert setup.enabled is False
         assert setup.gate is client.plan_gate and setup.conn is client.db
+        knowledge = kwargs.pop("knowledge")
+        # The knowledge and review routes ride on it too, both switches off.
+        assert isinstance(knowledge, KnowledgeApi)
+        assert knowledge.knowledge_enabled is False
+        assert knowledge.review_enabled is False
+        assert knowledge.conn is client.db
         assert kwargs == {"host": "0.0.0.0", "port": 9191}
         assert client.internal_api is server
 

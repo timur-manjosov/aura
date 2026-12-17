@@ -64,6 +64,24 @@ class ErrorCode(StrEnum):
     AURA_NOT_IN_GUILD = "aura_not_in_guild"
     # A write without the request header only this frontend sends.
     MISSING_REQUEST_HEADER = "missing_request_header"
+    # Stage 5: knowledge and review in the dashboard (aura_web.routes.knowledge).
+    # The bot's knowledge routes are switched off (INTERNAL_KNOWLEDGE_API_ENABLED).
+    KNOWLEDGE_DISABLED = "knowledge_disabled"
+    # Deciding candidates is switched off (INTERNAL_REVIEW_API_ENABLED).
+    REVIEW_DISABLED = "review_disabled"
+    # The bot could not be reached, timed out, answered nonsense, was still
+    # starting, or could not finish its own permission check.
+    KNOWLEDGE_UNAVAILABLE = "knowledge_unavailable"
+    # The bot is older than this service and has no knowledge routes yet.
+    KNOWLEDGE_UNSUPPORTED = "knowledge_unsupported"
+    # Another decision for the same server is still being written.
+    KNOWLEDGE_BUSY = "knowledge_busy"
+    # The server has no such fact (or it belongs to another server).
+    FACT_NOT_FOUND = "fact_not_found"
+    # The candidate was already decided, or is not this server's.
+    CANDIDATE_RESOLVED = "candidate_resolved"
+    # A contradiction was to be confirmed without the explicit acknowledgement.
+    CONTRADICTION_UNCONFIRMED = "contradiction_unconfirmed"
 
 
 def error_response(code: ErrorCode, status_code: int) -> JSONResponse:
