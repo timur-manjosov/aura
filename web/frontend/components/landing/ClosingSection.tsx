@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
+import { revealProps } from "@/components/motion/useScrollReveal";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { LinkButton } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
@@ -16,12 +17,14 @@ export function ClosingSection() {
       <div className={styles.closingTexture}>
         <BrandPicture name="backgroundTexture" sizes="100vw" fill className={styles.closingTextureImage} />
       </div>
-      <Container className={styles.closingInner}>
+      <Container>
+        <div className={styles.closingInner} {...revealProps(0)}>
         <h2 id="closing-heading" className={styles.closingTitle}>
           {translate("closing_title")}
         </h2>
         <p className={styles.closingBody}>{translate("closing_body")}</p>
         <LinkButton href={LOGIN_PATH} plain>{translate("closing_cta")}</LinkButton>
+        </div>
       </Container>
     </section>
   );

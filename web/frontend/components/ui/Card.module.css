@@ -1,4 +1,5 @@
 .card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -7,4 +8,32 @@
   background: var(--color-surface-raised);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+}
+
+/* The gold hairline along the top edge, drawn on hover and keyboard focus.
+   Only its opacity and scale move. */
+.card::after {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-6) auto;
+  height: 1px;
+  background: var(--gradient-hairline);
+  opacity: 0;
+  transform: scaleX(0.4);
+  pointer-events: none;
+}
+
+.card:hover::after,
+.card:focus-within::after {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card::after {
+    transition:
+      opacity var(--duration-base) var(--ease-out),
+      transform var(--duration-base) var(--ease-out);
+  }
 }

@@ -40,6 +40,7 @@
   background: var(--color-surface-raised);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
 }
 
 .sectionHeader {
@@ -248,9 +249,3 @@
   }
 }
 
-.guildList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  list-style: none;
-}

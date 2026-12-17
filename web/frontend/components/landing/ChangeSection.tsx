@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
+import { revealProps } from "@/components/motion/useScrollReveal";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { CodeChip } from "@/components/ui/CodeChip";
 import { Section } from "@/components/ui/Section";
@@ -16,11 +17,12 @@ export function ChangeSection() {
   return (
     <Section
       id={SECTION_IDS.change}
+      index={3}
       eyebrow={translate("change_eyebrow")}
       title={translate("change_title")}
       subtitle={translate("change_subtitle")}
     >
-      <div className={styles.split}>
+      <div className={styles.split} {...revealProps(0)}>
         <BrandPicture name="supersession" sizes="(max-width: 56rem) 100vw, 36rem" className={styles.splitImage} />
         <div className={styles.splitText}>
           <h3 className={styles.splitTitle}>{translate("change_supersession_title")}</h3>
@@ -36,17 +38,20 @@ export function ChangeSection() {
           title={translate("change_sources_title")}
           body={translate("change_sources_body")}
           image="sources"
+          order={0}
         />
         <FeatureCard
           title={translate("change_links_title")}
           body={translate("change_links_body")}
           image="linkedFacts"
+          order={1}
           command="/aura-link"
         />
         <FeatureCard
           title={translate("change_backfill_title")}
           body={translate("change_backfill_body")}
           image="backfill"
+          order={2}
           command="/aura-backfill"
         />
       </ul>

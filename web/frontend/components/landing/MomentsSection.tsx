@@ -27,14 +27,16 @@ export function MomentsSection() {
     <Section
       id={SECTION_IDS.features}
       tone="raised"
+      index={2}
       eyebrow={translate("moments_eyebrow")}
       title={translate("moments_title")}
       subtitle={translate("moments_subtitle")}
     >
       <ul className={`${styles.grid} ${styles.gridFour}`}>
-        {MOMENTS.map((moment) => (
+        {MOMENTS.map((moment, order) => (
           <FeatureCard
             key={moment.key}
+            order={order}
             title={translate(`${moment.key}_title`)}
             body={translate(`${moment.key}_body`)}
             image={moment.image}
