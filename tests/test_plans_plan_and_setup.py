@@ -1,0 +1,182 @@
+"""Stufe 6a: what /aura-plan shows on three plans, and what setup may switch on.
+
+/aura-plan's sentences are built from read_plan_usage in every locale, and the
+card renders them. The setup rules are the one place every way of switching
+capture on (/aura-config, /aura-setup, the web) is checked against the plan:
+switching off is never refused, and a server over its limit after a
+downgrade keeps its settings.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import aiosqlite
+import pytest
+
+from aura.billing import PlanGate
+from aura.cards import build_tiered_plan_card
+from aura.commands.plan import tiered_plan_lines
+from aura.config import BillingMode, Settings
+from aura.db.ask_state import try_acquire_ask_call_slot
+from aura.db.connection import utc_iso
+from aura.db.extraction_queue import enqueue_message
+from aura.db.repository import init_schema
+from aura.i18n import SUPPORTED_LOCALES
+from aura.plans.setup_rules import setup_plan_rules
+from aura.plans.usage import read_plan_usage
+from aura.setup_flow import ChangeKind, Feature, PlanRefusal, SetupChange, plan_refusal
+
+FREE = 100000000000000001
+PRO = 200000000000000002
+MODERATOR = 4242
+NOW = datetime(2026, 12, 17, 12, 0, tzinfo=UTC)
+
+
+def _settings(**overrides: Any) -> Settings:
+    values: dict[str, Any] = {
+        "_env_file": None,
+        "discord_token": "t",
+        "billing_mode": BillingMode.ENFORCED,
+        "internal_api_secret": "s" * 40,
+        "plan_tiers_enabled": True,
+        "billing_complimentary_guild_ids": str(PRO),
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def _gate(settings: Settings | None = None, **kwargs: Any) -> PlanGate:
+    return PlanGate.from_settings(settings or _settings(), records=[], clock=lambda: NOW, **kwargs)
+
+
+@pytest.fixture
+async def conn():
+    connection = await aiosqlite.connect(":memory:")
+    await init_schema(connection)
+    yield connection
+    await connection.close()
+
+
+async def _switch_on(conn: aiosqlite.Connection, *channel_ids: int, guild_id: int = FREE) -> None:
+    for channel_id in channel_ids:
+        await conn.execute(
+            "INSERT INTO extraction_channel_config "
+            "(guild_id, channel_id, extraction_enabled, updated_by_id, updated_at) "
+            "VALUES (?, ?, 1, ?, ?)",
+            (guild_id, channel_id, MODERATOR, utc_iso(NOW)),
+        )
+    await conn.commit()
+
+
+class TestPlanLines:
+    async def test_usage_and_resets_are_shown(self, conn: aiosqlite.Connection) -> None:
+        for user_id in range(3):
+            await try_acquire_ask_call_slot(
+                conn, guild_id=FREE, user_id=user_id, guild_cap=99, user_cap=None, now=NOW
+            )
+        usage = await read_plan_usage(conn, _gate(), guild_id=FREE, settings=_settings(), now=NOW)
+        lines = tiered_plan_lines(usage, locale="en-US")
+        assert lines[0] == "This server is on **Free**."
+        month = next(line for line in lines if line.startswith("AI answers this month"))
+        assert "3 of 100" in month
+        reset = int(datetime(2027, 1, 1, tzinfo=UTC).timestamp())
+        assert f"<t:{reset}:" in month
+
+    async def test_channels_over_the_limit_and_waiting_messages_are_named(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        await _switch_on(conn, 10, 20, 30)
+        for message_id in range(4):
+            await enqueue_message(
+                conn,
+                guild_id=FREE,
+                channel_id=10,
+                message_id=message_id + 1,
+                channel_name="general",
+                content="text",
+                message_created_at=NOW,
+                now=NOW,
+            )
+        usage = await read_plan_usage(conn, _gate(), guild_id=FREE, settings=_settings(), now=NOW)
+        assert (usage.capture_enabled, usage.capture_running) == (3, 2)
+        assert usage.candidates_waiting == 4
+        text = "\n".join(tiered_plan_lines(usage, locale="en-US"))
+        assert "2 of the 3" in text
+        assert "4 " in text
+
+    async def test_the_trial_names_its_end(self, conn: aiosqlite.Connection) -> None:
+        gate = _gate(trials={FREE: NOW + timedelta(days=3)})
+        usage = await read_plan_usage(conn, gate, guild_id=FREE, settings=_settings(), now=NOW)
+        text = "\n".join(tiered_plan_lines(usage, locale="en-US"))
+        assert "**Pro**" in text
+        assert f"<t:{int((NOW + timedelta(days=3)).timestamp())}:" in text
+
+    @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+    async def test_every_locale_renders_lines_and_card(
+        self, conn: aiosqlite.Connection, locale: str
+    ) -> None:
+        await _switch_on(conn, 10, 20, 30)
+        usage = await read_plan_usage(conn, _gate(), guild_id=FREE, settings=_settings(), now=NOW)
+        lines = tiered_plan_lines(usage, locale=locale)
+        for line in lines:
+            assert not re.search(r"\{[a-z_]+\}", line), line
+        card = build_tiered_plan_card(
+            usage, locale=locale, lines=lines, dashboard_url="https://example.invalid/dashboard"
+        )
+        assert card.paragraphs or card.bullets
+
+
+def _on(channel_id: int) -> SetupChange:
+    return SetupChange(kind=ChangeKind.EXTRACTION_ON, channel_id=channel_id)
+
+
+def _off(channel_id: int) -> SetupChange:
+    return SetupChange(kind=ChangeKind.EXTRACTION_OFF, channel_id=channel_id)
+
+
+class TestSetupRules:
+    async def test_off_there_are_no_rules(self, conn: aiosqlite.Connection) -> None:
+        gate = _gate(_settings(plan_tiers_enabled=False))
+        assert await setup_plan_rules(conn, gate, guild_id=FREE) is None
+
+    async def test_free_may_switch_capture_on_in_two_channels(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        rules = await setup_plan_rules(conn, _gate(), guild_id=FREE)
+        assert rules is not None
+        assert Feature.PROACTIVE not in rules.allowed_features
+        assert Feature.DIGEST not in rules.allowed_features
+        assert plan_refusal([_on(1), _on(2)], rules) is None
+        assert plan_refusal([_on(1), _on(2), _on(3)], rules) is PlanRefusal.CAPTURE_LIMIT
+
+    async def test_a_proactive_or_digest_switch_on_is_refused_on_free(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        rules = await setup_plan_rules(conn, _gate(), guild_id=FREE)
+        assert rules is not None
+        assert (
+            plan_refusal([SetupChange(kind=ChangeKind.PROACTIVE_ON, channel_id=1)], rules)
+            is PlanRefusal.FEATURE
+        )
+        assert (
+            plan_refusal([SetupChange(kind=ChangeKind.PROACTIVE_OFF, channel_id=1)], rules) is None
+        )
+
+    async def test_over_the_limit_after_a_downgrade_only_adding_is_refused(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        await _switch_on(conn, 10, 20, 30)
+        rules = await setup_plan_rules(conn, _gate(), guild_id=FREE)
+        assert rules is not None
+        assert plan_refusal([_off(30)], rules) is None
+        assert plan_refusal([_on(10)], rules) is None  # already on: adds nothing
+        assert plan_refusal([_on(40)], rules) is PlanRefusal.CAPTURE_LIMIT
+        assert plan_refusal([_off(20), _off(30), _on(40)], rules) is None
+
+    async def test_pro_has_no_channel_limit(self, conn: aiosqlite.Connection) -> None:
+        rules = await setup_plan_rules(conn, _gate(), guild_id=PRO)
+        assert rules is not None
+        assert plan_refusal([_on(i) for i in range(1, 60)], rules) is None

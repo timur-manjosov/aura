@@ -146,14 +146,14 @@ class TestOperatorView:
             _, kwargs = interaction.response.send_message.call_args
             embed = kwargs["embed"]
             ask = next(f for f in embed.fields if f.name == "Ask")
-            assert ask.value == "3 call(s) today · ~$0.0120"
+            assert ask.value == "3 call(s) today · ~$0.0474"
             combined = next(f for f in embed.fields if f.name and "Combined" in f.name)
             assert combined.value is not None
-            assert combined.value.startswith("~$0.0120 of $15.00")
+            assert combined.value.startswith("~$0.0474 of $15.00")
         finally:
             await conn.close()
 
     def test_a_single_ask_does_not_round_to_nothing(self) -> None:
-        # The operator view prints four decimals; one ask is $0.0040, not $0.00.
-        assert f"{1 * 0.004:.4f}" == "0.0040"
+        # The operator view prints four decimals; one ask is $0.0158, not $0.02.
+        assert f"{1 * 0.0158:.4f}" == "0.0158"
         assert Ledger.ASK.value == "ask"

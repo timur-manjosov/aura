@@ -40,7 +40,16 @@ _PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
 #   registration code (no name_localizations wiring exists yet). Command
 #   identifiers are also conventionally kept in English across Discord bots
 #   for cross-server discoverability.
-NEVER_TRANSLATED_KEYS = frozenset({"ping_response", "ping_command_name"})
+NEVER_TRANSLATED_KEYS = frozenset(
+    {
+        "ping_response",
+        "ping_command_name",
+        # Stufe 6a: plan names are product names, spelled the same everywhere.
+        "plan_name_free",
+        "plan_name_pro",
+        "plan_name_pro_plus",
+    }
+)
 
 # (locale, key) pairs where the correct, idiomatic translation is spelled
 # identically to English — a genuine cognate, not a missed translation.

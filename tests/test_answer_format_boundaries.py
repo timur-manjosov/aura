@@ -102,6 +102,8 @@ def test_only_the_answering_triggers_and_the_preview_use_the_new_format() -> Non
         "aura.cards",
         "aura.card_delivery",
         "aura.commands.notices",
+        # Stufe 6a: the plan refusal's card look names its message kind.
+        "aura.commands.plan",
     }
 
 

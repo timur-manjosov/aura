@@ -241,8 +241,8 @@ class TestCrossGuildSummingIsActuallyCrossGuild:
             Ledger.BACKFILL: 1,
             Ledger.ASK: 1,
         }
-        # 0.003 + 0.011 + 0.001 + 0.002 + 0.011 + 0.004 -- see _COST_PER_CALL_USD.
-        assert status.total_estimated_usd == pytest.approx(0.032)
+        # 0.0173 + 0.0078 + 0.0095 + 0.002 + 0.0078 + 0.0158 -- see _COST_PER_CALL_USD.
+        assert status.total_estimated_usd == pytest.approx(0.0602)
 
     async def test_a_different_utc_day_does_not_contribute(
         self, conn: aiosqlite.Connection
@@ -291,7 +291,7 @@ class TestWarnModeNeverRefuses:
 
 class TestHardModeActuallyRefuses:
     async def test_enforce_returns_false_once_over_budget(self, conn: aiosqlite.Connection) -> None:
-        await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)  # $0.003
+        await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)  # $0.0173
 
         assert not await enforce_cross_guild_budget(
             conn, day=DAY, budget_usd=0.002, mode=CrossGuildBudgetMode.HARD
@@ -300,13 +300,13 @@ class TestHardModeActuallyRefuses:
     async def test_exactly_at_budget_is_still_allowed_strictly_over_is_not(
         self, conn: aiosqlite.Connection
     ) -> None:
-        await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)  # $0.003 exactly
+        await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)  # $0.0173 exactly
 
         assert await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.003, mode=CrossGuildBudgetMode.HARD
+            conn, day=DAY, budget_usd=0.0173, mode=CrossGuildBudgetMode.HARD
         )
         assert not await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.0029999, mode=CrossGuildBudgetMode.HARD
+            conn, day=DAY, budget_usd=0.0172999, mode=CrossGuildBudgetMode.HARD
         )
 
     async def test_a_zero_budget_with_nothing_spent_yet_is_still_allowed(
@@ -430,7 +430,7 @@ class TestConcurrentAccessAcrossGuildsAndLedgers:
         closing it would mean holding one lock across all five ledgers' own
         acquire calls, which this module's design deliberately does not do.
         """
-        budget = 0.0025  # under even a single $0.003 proactive escalation
+        budget = 0.0025  # under even a single $0.0173 proactive escalation
 
         async def _race_one_guild(guild_id: int, message_id: int) -> bool:
             allowed = await enforce_cross_guild_budget(

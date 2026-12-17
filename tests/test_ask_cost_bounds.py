@@ -647,10 +647,10 @@ class TestOperatorBudget:
     async def test_paid_answers_count_toward_the_operator_budget(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        # $0.004 per ask: one answer under a $0.004 budget is not over it, the
+        # $0.0158 per ask: one answer under a $0.02 budget is not over it, the
         # second pushes the total over, and the third is refused in HARD mode.
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
-        settings = _settings(cross_guild_budget_mode="hard", cross_guild_daily_budget_usd=0.005)
+        settings = _settings(cross_guild_budget_mode="hard", cross_guild_daily_budget_usd=0.02)
         for user_id in (1, 2):
             synth, _ = await _ask_paid(
                 _interaction(conn, embedding_model, settings=settings, user_id=user_id)
