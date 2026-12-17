@@ -14,19 +14,6 @@ import pytest
 from aura.logging_config import configure_logging
 
 
-@pytest.fixture(autouse=True)
-def restore_root_logger():
-    """configure_logging mutates global logging state; restore it for other test files."""
-    root = logging.getLogger()
-    original_level = root.level
-    original_handlers = list(root.handlers)
-    yield
-    root.handlers.clear()
-    for handler in original_handlers:
-        root.addHandler(handler)
-    root.setLevel(original_level)
-
-
 def test_valid_level_is_applied() -> None:
     configure_logging("DEBUG")
     assert logging.getLogger().level == logging.DEBUG
