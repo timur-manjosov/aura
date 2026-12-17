@@ -693,8 +693,12 @@ class TestInterruptedCheckouts:
         """Characterisation (finding F-17, a note): the double-click guard is a fixed time bucket."""
         boundary = 10 * CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS
 
-        before = checkout_idempotency_key(user_id="5000", guild_id="1000", now=boundary - 0.001)
-        after = checkout_idempotency_key(user_id="5000", guild_id="1000", now=boundary)
+        before = checkout_idempotency_key(
+            user_id="5000", guild_id="1000", price_id="price_x", now=boundary - 0.001
+        )
+        after = checkout_idempotency_key(
+            user_id="5000", guild_id="1000", price_id="price_x", now=boundary
+        )
 
         assert before != after
 

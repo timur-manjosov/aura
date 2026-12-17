@@ -49,6 +49,7 @@ from aura.db.subscriptions import ApplyOutcome as BotApplyOutcome
 from aura.db.subscriptions import count_processed_events, get_sync_state, load_subscription_records
 from aura_web import bot_billing
 from aura_web.billing_sync import SyncConflictError, sync_subscription
+from aura_web.price_plans import PriceCatalog
 from aura_web.stripe_api import SubscriptionSnapshot as WebSnapshot
 from aura_web.stripe_api import parse_subscription
 from fake_stripe import DEFAULT_PRICE_ID, FakeSubscription
@@ -167,7 +168,7 @@ class InProcessStripe:
         for _ in range(self._rng.randint(0, 2)):
             await asyncio.sleep(0)
         payload = self.subscriptions[subscription_id].to_object(expand_invoice=True)
-        return parse_subscription(payload, pro_price_id=DEFAULT_PRICE_ID)
+        return parse_subscription(payload, catalog=PriceCatalog.from_legacy(DEFAULT_PRICE_ID))
 
 
 class InProcessBot:

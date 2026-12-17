@@ -86,7 +86,14 @@ WEBHOOK_REFUND_STATE_KEY: Final[str] = "aura_rate_limit_webhook_refund"
 
 AUTH_PATH_PREFIX: Final[str] = "/api/auth/"
 BILLING_ACTION_PATHS: Final[frozenset[str]] = frozenset(
-    {"/api/billing/checkout", "/api/billing/portal"}
+    {
+        "/api/billing/checkout",
+        "/api/billing/portal",
+        # Stufe 6b: the plan changes, each a Stripe write like the two above.
+        "/api/billing/plan/upgrade",
+        "/api/billing/plan/downgrade",
+        "/api/billing/plan/downgrade/cancel",
+    }
 )
 STRIPE_PATH_PREFIX: Final[str] = "/api/stripe/"
 
@@ -184,8 +191,8 @@ def classify_path(path: str) -> RateLimitBucket:
     Returns
     -------
     RateLimitBucket
-        AUTH for anything under /api/auth/, BILLING for the two billing action
-        paths, WEBHOOK for anything under /api/stripe/, GLOBAL otherwise.
+        AUTH for anything under /api/auth/, BILLING for the billing action
+        paths (BILLING_ACTION_PATHS), WEBHOOK for anything under /api/stripe/, GLOBAL otherwise.
 
     Notes
     -----

@@ -20,8 +20,17 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Final, Literal
 from urllib.parse import urlparse
 
-from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
+from pydantic import (
+    Field,
+    PrivateAttr,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from aura_web.price_plans import PriceCatalog, PriceConfigurationError, build_catalog
 
 ENV_EXAMPLE_HINT = "Copy web/.env.example to web/.env and fill in the required values."
 
@@ -286,9 +295,21 @@ class WebSettings(BaseSettings):
     # The signing secret of the webhook endpoint (whsec_...). Every webhook
     # request is verified against it before its body is read as an event.
     stripe_webhook_secret: SecretStr = Field(default="", validate_default=True)
-    # The recurring Price a Pro subscription is created for. Config-only: the
-    # browser chooses a guild, never what it is charged.
-    stripe_price_id: str = Field(default="", validate_default=True)
+    # The recurring Price a Pro subscription is created for (Phase 4c form).
+    # Config-only: the browser chooses a guild, never what it is charged.
+    # Optional since Stufe 6b: AURA_WEB_STRIPE_PRICES replaces it, and a
+    # deployment with only this set sells Pro monthly exactly as before.
+    stripe_price_id: str = ""
+    # Stufe 6b: every Price ID with its plan and interval --
+    # "pro:month=price_...,pro:year=price_...,pro_plus:month=price_...,
+    # pro_plus:year=price_..." (all four). See aura_web.price_plans.
+    stripe_prices: str = ""
+    # The prepared founder offer: Pro only ("pro:month=price_..." and/or
+    # "pro:year=price_..."), sold to new subscriptions until FOUNDER_UNTIL (an
+    # ISO 8601 instant with an offset). Both empty -- the default -- is no
+    # founder price at all; only one of them set refuses the start.
+    stripe_founder_prices: str = ""
+    founder_until: str = ""
     # Off by default, and refused at startup when a live key is configured
     # without it. See STRIPE_LIVE_KEY_PREFIXES above for why.
     stripe_allow_live_mode: bool = False
@@ -302,6 +323,18 @@ class WebSettings(BaseSettings):
     # one with plan switching and quantity changes disabled (web/README.md).
     stripe_portal_configuration_id: str | None = None
     stripe_api_base: str = "https://api.stripe.com"
+    # How long the prices read from Stripe are reused, and how old they may
+    # get while Stripe cannot be read before nothing can be bought.
+    stripe_price_cache_ttl_seconds: float = Field(default=300.0, ge=10.0, le=3600.0)
+    stripe_price_max_age_seconds: float = Field(default=900.0, ge=10.0, le=24 * 3600.0)
+    # The Checkout Session's lifetime, and with it how long the "another admin
+    # is paying for this server" warning lasts. Stripe allows 30 minutes to 24
+    # hours; the expiry is derived from the 10-minute idempotency window (so a
+    # repeated click sends identical parameters), which can add up to 10
+    # minutes -- hence 1,430 at most.
+    checkout_session_minutes: int = Field(default=30, ge=30, le=1430)
+    # How many servers that warning remembers at most (memory only).
+    checkout_intent_max_entries: int = Field(default=10_000, ge=1, le=1_000_000)
 
     # Where Stripe sends the browser back to. Config-only for the same reason
     # post_login_redirect_url is: a caller-chosen return target is an open
@@ -382,6 +415,22 @@ class WebSettings(BaseSettings):
     rate_limit_review_guild_per_minute: float = Field(
         default=15.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
     )
+    # Changing a plan (upgrade, planning or taking back a downgrade), per
+    # signed-in user and per server: each is a fresh Discord check and up to
+    # three Stripe writes, and a person makes one or two. Low on purpose: a
+    # quick back and forth between plans is exactly what is limited.
+    rate_limit_plan_change_user_burst: int = Field(default=4, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_plan_change_user_per_minute: float = Field(
+        default=1.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
+    rate_limit_plan_change_guild_burst: int = Field(default=6, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_plan_change_guild_per_minute: float = Field(
+        default=2.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE
+    )
+    # Reading one server's plan page, per signed-in user: a bot read, and for
+    # the payer one Stripe read of the subscription and its schedule.
+    rate_limit_plan_read_burst: int = Field(default=20, ge=1, le=MAX_RATE_LIMIT_BURST)
+    rate_limit_plan_read_per_minute: float = Field(default=20.0, gt=0, le=MAX_RATE_LIMIT_PER_MINUTE)
     # How many distinct clients each bucket remembers before forgetting the
     # least recently seen. The limiter's memory is bounded by this, not by
     # traffic: about 270 bytes per remembered client, so roughly 11 MB at the
@@ -392,7 +441,9 @@ class WebSettings(BaseSettings):
 
     log_level: str = "INFO"
 
-    @field_validator("discord_client_id", "stripe_price_id", "bot_internal_api_url")
+    _price_catalog: PriceCatalog | None = PrivateAttr(default=None)
+
+    @field_validator("discord_client_id", "bot_internal_api_url")
     @classmethod
     def _reject_blank_required_values(cls, value: str, info: object) -> str:
         return _require_non_blank(value, getattr(info, "field_name", "value"))
@@ -500,7 +551,37 @@ class WebSettings(BaseSettings):
     @field_validator("stripe_price_id")
     @classmethod
     def _stripe_price_id_shape(cls, value: str) -> str:
-        return _require_stripe_token(value, field_name="STRIPE_PRICE_ID", prefixes=("price_",))
+        if not value.strip():
+            return ""
+        return _require_stripe_token(
+            value.strip(), field_name="STRIPE_PRICE_ID", prefixes=("price_",)
+        )
+
+    @model_validator(mode="after")
+    def _prices_form_one_catalog(self) -> WebSettings:
+        """Build the price catalog once, refusing every contradiction (aura_web.price_plans)."""
+        try:
+            self._price_catalog = build_catalog(
+                prices=self.stripe_prices,
+                founder_prices=self.stripe_founder_prices,
+                founder_until=self.founder_until,
+                legacy_price_id=self.stripe_price_id,
+            )
+        except PriceConfigurationError as exc:
+            raise ValueError(f"{exc} {ENV_EXAMPLE_HINT}") from None
+        return self
+
+    @property
+    def price_catalog(self) -> PriceCatalog:
+        """Return the configured prices: which Price ID is which plan and interval.
+
+        Returns
+        -------
+        PriceCatalog
+            Built and checked at construction, so this never raises.
+        """
+        assert self._price_catalog is not None
+        return self._price_catalog
 
     @field_validator("checkout_success_url")
     @classmethod

@@ -4,11 +4,14 @@ WHO MAY DO WHAT, decided here and nowhere else:
 
   * GET  /api/billing/guilds   -- plans for the guilds on this user's dashboard,
     i.e. exactly the guilds 4b's two-condition filter already selects.
-  * POST /api/billing/checkout -- a subscription for ONE of those guilds. The
+  * POST /api/billing/checkout -- a subscription for ONE of those guilds, on
+    a plan and an interval named from a fixed list (Stufe 6b). The
     guild ID in the body is only a request: it is checked, server-side and
     against Discord's live answer, to be a guild this user manages and Aura is
     in, before anything is sent to Stripe. The ID that reaches Stripe's
-    metadata is the checked one; nothing else from the body goes anywhere.
+    metadata is the checked one. The browser never names a price: the server
+    maps (plan, interval) to the configured Price ID itself
+    (aura_web.price_plans), and refuses anything else.
     Only a guild whose plan a subscription decides can be bought for: with
     billing not enforced, or on a complimentary guild, paying changes nothing.
   * POST /api/billing/portal   -- Stripe's billing portal for a subscription
@@ -36,6 +39,8 @@ import hashlib
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Final
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -46,6 +51,7 @@ from aura_web.discord_api import DiscordAPIError, DiscordAuthError
 from aura_web.errors import ErrorCode, error_response
 from aura_web.guild_selection import ManageableGuild, select_manageable_guilds
 from aura_web.permissions import parse_snowflake
+from aura_web.price_plans import INTERVALS, PAID_PLANS, Interval, PaidPlan
 from aura_web.request_bodies import BodyTooLargeError, parse_json_object, read_bounded_body
 from aura_web.sessions import Session
 from aura_web.stripe_api import StripeAPIError, StripeRejectedError
@@ -62,6 +68,11 @@ MAX_BILLING_REQUEST_BYTES = 4096
 # a retry after a slow response -- reuse ONE Checkout Session through Stripe's
 # idempotency key instead of opening two payable pages for the same guild.
 CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS = 600
+
+# The fields a checkout request may carry. Before Stufe 6b the body was the
+# guild alone; such a body still means what it meant then -- Pro, monthly --
+# so a page loaded before a deploy keeps buying what it showed.
+_CHECKOUT_FIELDS: Final = frozenset({"guild_id", "plan", "interval", "confirm_concurrent"})
 
 
 def _refuse_cross_site(request: Request, context: ServiceContext) -> Response | None:
@@ -81,23 +92,91 @@ def _refuse_cross_site(request: Request, context: ServiceContext) -> Response | 
     return None
 
 
-async def _read_guild_id(request: Request) -> str | Response:
-    """The one field these routes accept, in its one canonical form, or the refusal to send."""
-    try:
-        raw = await read_bounded_body(request, MAX_BILLING_REQUEST_BYTES)
-    except BodyTooLargeError:
-        return error_response(ErrorCode.PAYLOAD_TOO_LARGE, status_code=413)
-    body = parse_json_object(raw)
-    if body is None or set(body) != {"guild_id"} or not isinstance(body["guild_id"], str):
-        return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
-    raw_guild_id = body["guild_id"]
+def _canonical_body_guild_id(raw_guild_id: object) -> str | None:
+    """A body's guild ID in its one canonical form, or None."""
+    if not isinstance(raw_guild_id, str):
+        return None
     parsed = parse_snowflake(raw_guild_id)
     # Canonical form only: " 123", "0123" and "١٢٣" all normalise to 123 in
     # parse_snowflake, and a value that is not literally the ID it normalises
     # to is a caller that is not the frontend.
     if parsed is None or parsed != raw_guild_id or int(parsed) <= 0:
-        return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
+        return None
     return parsed
+
+
+async def _read_body(request: Request) -> dict[str, object] | Response:
+    """The request's JSON object, bounded, or the refusal to send."""
+    try:
+        raw = await read_bounded_body(request, MAX_BILLING_REQUEST_BYTES)
+    except BodyTooLargeError:
+        return error_response(ErrorCode.PAYLOAD_TOO_LARGE, status_code=413)
+    body = parse_json_object(raw)
+    if body is None:
+        return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
+    return body
+
+
+async def read_guild_id(request: Request) -> str | Response:
+    """The one field these routes accept, in its one canonical form, or the refusal to send."""
+    body = await _read_body(request)
+    if isinstance(body, Response):
+        return body
+    guild_id = _canonical_body_guild_id(body.get("guild_id"))
+    if set(body) != {"guild_id"} or guild_id is None:
+        return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
+    return guild_id
+
+
+@dataclass(frozen=True)
+class CheckoutRequest:
+    """What a checkout request may ask for, each part from a fixed list."""
+
+    guild_id: str
+    plan: PaidPlan
+    interval: Interval
+    # The caller saw "another admin started paying N minutes ago" and goes on.
+    confirm_concurrent: bool
+
+
+def parse_checkout_request(body: dict[str, object]) -> CheckoutRequest | None:
+    """Validate a checkout body; None for anything but the fixed shapes.
+
+    Parameters
+    ----------
+    body
+        The request's JSON object.
+
+    Returns
+    -------
+    CheckoutRequest or None
+        ``{"guild_id"}`` alone is Pro monthly (the Phase 4c body). Otherwise
+        `plan` and `interval` come together, each one of the fixed strings
+        (``pro``/``pro_plus``, ``month``/``year``), and `confirm_concurrent`,
+        when present, is a JSON boolean. Any other key, type or value -- a
+        price ID above all -- is None.
+    """
+    if not set(body) <= _CHECKOUT_FIELDS:
+        return None
+    guild_id = _canonical_body_guild_id(body.get("guild_id"))
+    if guild_id is None:
+        return None
+    if ("plan" in body) != ("interval" in body):
+        return None
+    plan = body.get("plan", "pro")
+    interval = body.get("interval", "month")
+    confirm = body.get("confirm_concurrent", False)
+    if plan not in PAID_PLANS or interval not in INTERVALS or not isinstance(confirm, bool):
+        return None
+    # `in` compares by equality, and the tuples hold only str: a str subclass
+    # aside (JSON produces none), the values are exactly the fixed strings.
+    assert isinstance(plan, str) and isinstance(interval, str)
+    return CheckoutRequest(
+        guild_id=guild_id,
+        plan=plan,  # type: ignore[arg-type]
+        interval=interval,  # type: ignore[arg-type]
+        confirm_concurrent=confirm,
+    )
 
 
 @dataclass(frozen=True)
@@ -157,6 +236,10 @@ def browser_plan(plan: GuildPlanView, *, user_id: str) -> dict[str, object]:
     """
     return {
         "tier": plan.tier,
+        # Stufe 6b: which plan ("free", "pro", "pro_plus"), and whether three
+        # plans are in effect (Pro Plus is offered only then).
+        "plan": plan.plan,
+        "tiers_enabled": plan.tiers_enabled,
         "basis": plan.basis,
         "standing": plan.standing,
         "access_until": plan.access_until,
@@ -169,13 +252,16 @@ def browser_plan(plan: GuildPlanView, *, user_id: str) -> dict[str, object]:
     }
 
 
-def checkout_idempotency_key(*, user_id: str, guild_id: str, now: float) -> str:
-    """One Stripe idempotency key per user, guild and time window.
+def checkout_idempotency_key(*, user_id: str, guild_id: str, price_id: str, now: float) -> str:
+    """One Stripe idempotency key per user, guild, price and time window.
 
     Parameters
     ----------
     user_id, guild_id
         Who is paying for which guild.
+    price_id
+        What is being bought: a click for another plan or interval within one
+        window is another purchase, never a replay of the first.
     now
         Current Unix time, bucketed into a window so a double-submit inside it
         reuses one key.
@@ -183,8 +269,8 @@ def checkout_idempotency_key(*, user_id: str, guild_id: str, now: float) -> str:
     Returns
     -------
     str
-        A key stable for one user, guild and window -- so a repeated submission
-        creates one Stripe session rather than two.
+        A key stable for one user, guild, price and window -- so a repeated
+        submission creates one Stripe session rather than two.
 
     Notes
     -----
@@ -193,8 +279,38 @@ def checkout_idempotency_key(*, user_id: str, guild_id: str, now: float) -> str:
     path might ever send.
     """
     window = int(now // CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS)
-    material = f"aura-checkout:v1:{user_id}:{guild_id}:{window}".encode()
+    material = f"aura-checkout:v2:{user_id}:{guild_id}:{price_id}:{window}".encode()
     return hashlib.sha256(material).hexdigest()
+
+
+def checkout_expires_at(*, now: float, session_minutes: int) -> int:
+    """The Checkout Session's expiry: fixed for a whole idempotency window.
+
+    Parameters
+    ----------
+    now
+        Current Unix time.
+    session_minutes
+        The configured session lifetime (30 to 1,430).
+
+    Returns
+    -------
+    int
+        The window's end plus `session_minutes`: between `session_minutes`
+        and `session_minutes` + 10 minutes from now, inside Stripe's 30
+        minutes to 24 hours.
+
+    Notes
+    -----
+    Stripe answers a repeated idempotency key with different parameters by
+    refusing it. An expiry counted from "now" would differ between two clicks
+    of one window and turn a double click into an error; counted from the
+    window it is the same for both.
+    """
+    window_end = (int(now // CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS) + 1) * (
+        CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS
+    )
+    return window_end + session_minutes * 60
 
 
 @router.get("/guilds")
@@ -237,7 +353,7 @@ async def billing_guilds(
 async def create_checkout(
     request: Request, context: ServiceContext = Depends(get_context)
 ) -> Response:
-    """Start a Stripe-hosted Pro checkout for one guild the caller may manage.
+    """Start a Stripe-hosted checkout for one guild the caller may manage, on a chosen plan.
 
     Parameters
     ----------
@@ -253,9 +369,14 @@ async def create_checkout(
         401 without a session, 403 for a guild the caller may not manage, 409
         `nothing_to_buy` when no subscription decides the guild's plan (billing
         not enforced, or the guild complimentary), 409 `already_subscribed`
-        when the guild already has a subscription the bot knows about, 503
-        when the bot's answer cannot be obtained. Every refusal is sent before
-        Stripe is contacted.
+        when the guild already has a subscription the bot knows about, 409
+        `plan_not_offered` for Pro Plus while three plans are off (or a pair
+        this deployment does not sell), 409 `checkout_in_progress` with
+        ``minutes`` when another admin started a checkout for the guild within
+        the session's lifetime and the request did not confirm going on, 503
+        when the bot's answer or the prices cannot be obtained
+        (`prices_unavailable`). Every refusal is sent before a session is
+        created.
 
     Notes
     -----
@@ -269,9 +390,13 @@ async def create_checkout(
     refusal = _refuse_cross_site(request, context)
     if refusal is not None:
         return refusal
-    guild_id = await _read_guild_id(request)
-    if isinstance(guild_id, Response):
-        return guild_id
+    body = await _read_body(request)
+    if isinstance(body, Response):
+        return body
+    wanted = parse_checkout_request(body)
+    if wanted is None:
+        return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
+    guild_id = wanted.guild_id
     caller = await _resolve_caller(request, context)
     if isinstance(caller, Response):
         return caller
@@ -308,13 +433,40 @@ async def create_checkout(
         return error_response(ErrorCode.NOTHING_TO_BUY, status_code=409)
     if plan.in_force_subscription_count > 0:
         return error_response(ErrorCode.ALREADY_SUBSCRIBED, status_code=409)
+    if wanted.plan == "pro_plus" and not plan.tiers_enabled:
+        # Pro Plus is sold only while the bot runs three plans; otherwise it
+        # would be charged for and act as Pro.
+        return error_response(ErrorCode.PLAN_NOT_OFFERED, status_code=409)
+
+    now = time.time()
+    price_id = context.stripe.catalog.price_for_purchase(
+        wanted.plan, wanted.interval, datetime.fromtimestamp(now, tz=UTC)
+    )
+    if price_id is None:
+        return error_response(ErrorCode.PLAN_NOT_OFFERED, status_code=409)
+    # Nothing is sold at a price this service cannot currently vouch for --
+    # the same answer that shows the plan page without amounts.
+    prices = await context.price_book.current()
+    if prices is None or price_id not in prices:
+        return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
+
+    minutes = context.checkout_intents.concurrent_minutes(guild_id, caller.session.user.id)
+    if minutes is not None and not wanted.confirm_concurrent:
+        # A warning, never a block: confirming goes on (Stufe 6b).
+        return JSONResponse(
+            {"error": str(ErrorCode.CHECKOUT_IN_PROGRESS), "minutes": minutes}, status_code=409
+        )
 
     try:
         checkout = await context.stripe.create_checkout_session(
             guild_id=guild_id,
             purchaser_user_id=caller.session.user.id,
+            price_id=price_id,
+            expires_at=checkout_expires_at(
+                now=now, session_minutes=context.settings.checkout_session_minutes
+            ),
             idempotency_key=checkout_idempotency_key(
-                user_id=caller.session.user.id, guild_id=guild_id, now=time.time()
+                user_id=caller.session.user.id, guild_id=guild_id, price_id=price_id, now=now
             ),
         )
     except StripeRejectedError as exc:
@@ -324,11 +476,14 @@ async def create_checkout(
         logger.warning("Could not create a checkout for guild %s: %s", guild_id, exc)
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
 
+    context.checkout_intents.record(guild_id, caller.session.user.id)
     logger.info(
-        "Created checkout session %s for guild %s by user %s",
+        "Created checkout session %s for guild %s by user %s (%s, %s)",
         checkout.session_id,
         guild_id,
         caller.session.user.id,
+        wanted.plan,
+        wanted.interval,
     )
     return JSONResponse({"url": checkout.url})
 
@@ -355,7 +510,7 @@ async def open_billing_portal(
     refusal = _refuse_cross_site(request, context)
     if refusal is not None:
         return refusal
-    guild_id = await _read_guild_id(request)
+    guild_id = await read_guild_id(request)
     if isinstance(guild_id, Response):
         return guild_id
     try:

@@ -1,0 +1,688 @@
+"""A server's plan page, and changing the plan of a subscription that is already paid (Stufe 6b).
+
+ROUTES
+
+  * GET  /api/billing/guilds/{guild_id}/plan -- what the plan page shows: the
+    server's plan and why, this month's AI answers when the bot counts them,
+    what can be bought with its amounts (read from Stripe, never written
+    here), and -- for the person who pays, only -- their subscription's plan,
+    interval and any planned change.
+  * POST /api/billing/plan/upgrade -- Pro to Pro Plus, now. Stripe invoices the
+    prorated difference at once; the change stays pending until that invoice
+    is paid (``payment_behavior=pending_if_incomplete``).
+  * POST /api/billing/plan/downgrade -- Pro Plus to Pro at the end of the
+    period, through a subscription schedule with two phases. Nothing is
+    refunded; nothing is deleted.
+  * POST /api/billing/plan/downgrade/cancel -- take a planned downgrade back
+    (the schedule is released; the subscription stays as it is).
+
+WHO MAY CHANGE A PLAN, checked on every request, in this order, cheapest
+first: a request only this site's page can send (aura_web.cross_site), a body
+that is exactly ``{"guild_id"}``, a live session, the user's own limit, the
+user's servers from Discord at most a few seconds old with Manage Server or
+Administrator in this one and Aura in it, the server's limit, the bot's own
+fresh check of the same (``/guilds/billing/authorize``), and finally: the
+caller is the purchaser of record of the server's one subscription in force,
+which Stripe -- read again, not the bot's copy -- still says is theirs, active,
+paid, not ending, on one item and with no other change planned.
+
+The plan itself never changes here. Stripe's answer to a change is not
+trusted; the change reaches the bot like every other one, through the webhook
+and the reconciliation, as a snapshot the bot stores (the bot is the only
+writer of its database).
+
+The browser names a server, nothing else: the target price is derived from
+the subscription's own plan and interval (a plan change never changes the
+interval, and never moves to a founder price).
+
+Log lines name the server and the outcome, never a user, a customer or
+Stripe's error text.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Final, Literal
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
+
+from aura_web.bot_billing import BotBillingError, GuildPlanView, SubscriptionView
+from aura_web.context import ServiceContext, get_context, resolve_active_session
+from aura_web.cross_site import refuse_cross_site_write
+from aura_web.discord_api import DiscordAPIError
+from aura_web.errors import ErrorCode, error_response
+from aura_web.guild_access import (
+    canonical_guild_id,
+    managed_guild_with_aura,
+    rate_limited_response,
+    resolve_caller,
+)
+from aura_web.price_plans import PaidPlan
+from aura_web.routes.billing import browser_plan, read_guild_id
+from aura_web.stripe_api import (
+    GUILD_METADATA_KEY,
+    PURCHASER_METADATA_KEY,
+    StripeAPIError,
+    StripeRejectedError,
+    SubscriptionSnapshot,
+)
+from aura_web.stripe_schedules import (
+    PlannedChange,
+    ScheduleView,
+    is_resumable_own_schedule,
+    planned_change,
+)
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/billing", tags=["plans"])
+
+# Two clicks within this window reuse one Stripe write through its
+# idempotency key, as for the checkout.
+PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS: Final = 600
+
+_PlanChange = Literal["upgrade", "downgrade", "downgrade_cancel"]
+
+
+@dataclass(frozen=True)
+class _OwnSubscription:
+    """The caller's subscription as Stripe holds it now, and what is planned for it."""
+
+    snapshot: SubscriptionSnapshot
+    schedule: ScheduleView | None
+    pending: PlannedChange | None
+
+
+def plan_change_idempotency_key(
+    *,
+    change: _PlanChange,
+    user_id: str,
+    guild_id: str,
+    subscription_id: str,
+    target: str,
+    now: float,
+) -> str:
+    """One Stripe idempotency key per change, user, server, subscription, target and window.
+
+    Parameters
+    ----------
+    change
+        Which change (each is its own Stripe write).
+    user_id, guild_id, subscription_id
+        Who changes what.
+    target
+        The price moved to, or the schedule released.
+    now
+        Unix time, bucketed so a double click reuses one key.
+
+    Returns
+    -------
+    str
+        A hex digest: Stripe stores no readable pairing of a user and a server.
+    """
+    window = int(now // PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS)
+    material = (
+        f"aura-plan-change:v1:{change}:{user_id}:{guild_id}:{subscription_id}:{target}:{window}"
+    ).encode()
+    return hashlib.sha256(material).hexdigest()
+
+
+def _owned_in_force(plan: GuildPlanView, user_id: str) -> list[SubscriptionView]:
+    return [
+        subscription
+        for subscription in plan.subscriptions
+        if subscription.grants_access and subscription.purchaser_user_id == user_id
+    ]
+
+
+async def _read_own_subscription(
+    context: ServiceContext, subscription: SubscriptionView, *, now: int
+) -> _OwnSubscription:
+    """Read the subscription and its schedule from Stripe. Raises StripeAPIError."""
+    snapshot = await context.stripe.retrieve_subscription(subscription.subscription_id)
+    schedule = None
+    pending = None
+    if snapshot.schedule_id is not None:
+        schedule = await context.stripe.retrieve_schedule(snapshot.schedule_id)
+        if snapshot.plan is not None:
+            pending = planned_change(
+                schedule, catalog=context.stripe.catalog, current_plan=snapshot.plan, now=now
+            )
+    return _OwnSubscription(snapshot=snapshot, schedule=schedule, pending=pending)
+
+
+def _changeable(snapshot: SubscriptionSnapshot, *, guild_id: str, user_id: str, live: bool) -> bool:
+    """Whether Stripe's own copy allows a plan change now (the bot's copy may lag)."""
+    return (
+        snapshot.guild_id == guild_id
+        and snapshot.purchaser_user_id == user_id
+        and snapshot.livemode == live
+        and snapshot.status == "active"
+        and not snapshot.cancel_at_period_end
+        and snapshot.cancel_at is None
+        and not snapshot.collection_paused
+        and snapshot.latest_invoice_status == "paid"
+        and snapshot.plan is not None
+        and snapshot.interval is not None
+        and snapshot.item_id is not None
+        and snapshot.price_id is not None
+    )
+
+
+@router.get("/guilds/{guild_id}/plan")
+async def guild_plan_page(
+    guild_id: str, request: Request, context: ServiceContext = Depends(get_context)
+) -> Response:
+    """What one server's plan page shows, for a caller who manages it.
+
+    Parameters
+    ----------
+    guild_id
+        The server, in its canonical spelling.
+    request
+        The incoming request.
+    context
+        The shared context.
+
+    Returns
+    -------
+    Response
+        ``{plan, usage, offers, own_subscription,
+        own_subscription_unavailable, actions}`` and, only while the founder
+        price is on sale, ``founder_until``; or a JSON error: 400, 401,
+        403 `guild_not_manageable`, 404 `aura_not_in_guild`, 429, 503
+        (`discord_unavailable`, `billing_unavailable`).
+
+    Notes
+    -----
+    ``offers`` is None when the prices cannot be vouched for (Stripe
+    unreadable for longer than the cache's maximum age, or misconfigured):
+    the page then names the plans without amounts and offers nothing to buy.
+    ``founder_until`` and an offer's ``founder: true`` are present only while
+    the founder price is on sale, so a founder offer that is off -- or over --
+    appears nowhere in the answer.
+    ``own_subscription`` is the caller's own subscription only; another
+    admin sees the server's plan, never who pays or what is planned.
+    """
+    canonical = canonical_guild_id(guild_id)
+    if canonical is None or request.query_params:
+        return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
+    caller = await resolve_caller(request, context, max_age_seconds=None)
+    if isinstance(caller, Response):
+        return caller
+    guild = await managed_guild_with_aura(caller, canonical, context)
+    if isinstance(guild, Response):
+        return guild
+    user_id = caller.session.user.id
+    wait = context.plan_limiter.acquire_read(user_id)
+    if wait is not None:
+        logger.info("Refused a plan page read: over the user's limit")
+        return rate_limited_response(wait)
+
+    try:
+        plan = (await context.bot_billing.get_guild_plans([canonical]))[canonical]
+    except BotBillingError as exc:
+        logger.warning("Could not read a server's plan from the bot (%s)", exc)
+        return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
+    try:
+        usage = await context.bot_billing.get_plan_usage(canonical)
+    except BotBillingError as exc:
+        # The count is a courtesy; the page works without it.
+        logger.warning("Could not read a server's usage from the bot (%s)", exc)
+        usage = None
+
+    now = time.time()
+    offers = await context.price_book.offers(tiers_enabled=plan.tiers_enabled, now_utc=now)
+    catalog = context.stripe.catalog
+    founder_open = (
+        offers is not None
+        and catalog.founder_until is not None
+        and catalog.founder_active(datetime.fromtimestamp(now, tz=UTC))
+        and any(offer.founder for offer in offers)
+    )
+
+    owned = _owned_in_force(plan, user_id)
+    own: _OwnSubscription | None = None
+    own_unavailable = False
+    if len(owned) == 1:
+        try:
+            own = await _read_own_subscription(context, owned[0], now=int(now))
+        except StripeAPIError as exc:
+            logger.warning("Could not read a payer's subscription for the plan page (%s)", exc)
+            own_unavailable = True
+
+    can_buy = (
+        plan.decided_by_subscription and plan.in_force_subscription_count == 0 and bool(offers)
+    )
+    can_upgrade = can_downgrade = can_cancel_downgrade = False
+    own_payload: dict[str, object] | None = None
+    if own is not None:
+        snapshot = own.snapshot
+        changeable = _changeable(
+            snapshot,
+            guild_id=canonical,
+            user_id=user_id,
+            live=context.settings.stripe_live_mode,
+        ) and (plan.in_force_subscription_count == 1)
+        no_schedule = own.schedule is None or not own.schedule.live
+        interval = snapshot.interval
+        if changeable and interval is not None and offers is not None:
+            can_upgrade = (
+                snapshot.plan == "pro"
+                and plan.tiers_enabled
+                and no_schedule
+                and catalog.plan_change_price("pro_plus", interval) is not None
+            )
+            can_downgrade = (
+                snapshot.plan == "pro_plus"
+                and own.pending is None
+                and catalog.plan_change_price("pro", interval) is not None
+            )
+        can_cancel_downgrade = own.pending is not None
+        own_payload = {
+            "plan": snapshot.plan,
+            "interval": snapshot.interval,
+            "current_period_end": snapshot.current_period_end,
+            "cancel_at": snapshot.cancel_at,
+            "pending_change": None
+            if own.pending is None
+            else {"plan": own.pending.plan, "at": own.pending.at},
+        }
+
+    browser = browser_plan(plan, user_id=user_id)
+    return JSONResponse(
+        {
+            "plan": browser,
+            "usage": None
+            if usage is None
+            else {
+                "month_used": usage.month_used,
+                "month_limit": usage.month_limit,
+                "resets_at": usage.resets_at,
+            },
+            "offers": None
+            if offers is None
+            else [
+                {
+                    "plan": offer.plan,
+                    "interval": offer.interval,
+                    "amounts": dict(offer.amounts),
+                    # Only on a founder offer: with the founder price off or
+                    # over, the word appears nowhere in the answer.
+                    **({"founder": True} if offer.founder else {}),
+                }
+                for offer in offers
+            ],
+            "own_subscription": own_payload,
+            "own_subscription_unavailable": own_unavailable,
+            **(
+                {"founder_until": int(catalog.founder_until.timestamp())}
+                if founder_open and catalog.founder_until is not None
+                else {}
+            ),
+            "actions": {
+                "buy": can_buy,
+                "upgrade": can_upgrade,
+                "downgrade": can_downgrade,
+                "cancel_downgrade": can_cancel_downgrade,
+                "cancel": bool(browser["is_billing_owner"]),
+            },
+        }
+    )
+
+
+@dataclass(frozen=True)
+class _Authorized:
+    """A plan change everyone agreed to look at: the server, the payer, Stripe's copy."""
+
+    guild_id: str
+    user_id: str
+    plan: GuildPlanView
+    own: _OwnSubscription
+
+
+async def _authorize_change(
+    change: _PlanChange, request: Request, context: ServiceContext
+) -> _Authorized | Response:
+    """Every check a plan change runs before Stripe is written, in order, cheapest first."""
+    refusal = refuse_cross_site_write(request, context.settings.frontend_origin)
+    if refusal is not None:
+        return refusal
+    if request.query_params:
+        return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
+    guild_id = await read_guild_id(request)
+    if isinstance(guild_id, Response):
+        return guild_id
+
+    try:
+        resolved = await resolve_active_session(request, context)
+    except DiscordAPIError:
+        return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
+    if resolved is None:
+        return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
+    wait = context.plan_limiter.acquire_user(resolved[1].user.id)
+    if wait is not None:
+        logger.info("Refused a plan change: over the user's limit")
+        return rate_limited_response(wait)
+
+    caller = await resolve_caller(
+        request,
+        context,
+        max_age_seconds=context.settings.setup_write_permission_max_age_seconds,
+    )
+    if isinstance(caller, Response):
+        return caller
+    guild = await managed_guild_with_aura(caller, guild_id, context)
+    if isinstance(guild, Response):
+        return guild
+    wait = context.plan_limiter.acquire_guild(guild_id)
+    if wait is not None:
+        logger.info("Refused a plan change: over the server's limit")
+        return rate_limited_response(wait)
+    user_id = caller.session.user.id
+
+    try:
+        plan = (await context.bot_billing.get_guild_plans([guild_id]))[guild_id]
+        authorized = await context.bot_billing.authorize_plan_change(
+            guild_id=guild_id, actor_user_id=user_id
+        )
+    except BotBillingError as exc:
+        # Fails closed: a bot that cannot check (or an older one without the
+        # check) never lets a plan change through.
+        logger.warning(
+            "Refused a plan change for guild %s: the bot could not check (%s)", guild_id, exc
+        )
+        return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
+    if not authorized:
+        logger.info(
+            "Refused a plan change for guild %s: the bot's permission check said no", guild_id
+        )
+        return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+
+    owned = _owned_in_force(plan, user_id)
+    if not owned:
+        # One answer for "nobody pays" and "someone else pays".
+        return error_response(ErrorCode.NOT_BILLING_OWNER, status_code=403)
+    if len(owned) != 1 or plan.in_force_subscription_count != 1:
+        # Two subscriptions in force for one server: which one is changed is
+        # not this page's guess. One of them is cancelled first.
+        logger.info(
+            "Refused a plan change for guild %s: more than one subscription in force", guild_id
+        )
+        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
+
+    try:
+        own = await _read_own_subscription(context, owned[0], now=int(time.time()))
+    except StripeAPIError as exc:
+        logger.warning(
+            "Refused a plan change for guild %s: Stripe unreadable (%s)",
+            guild_id,
+            type(exc).__name__,
+        )
+        return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
+    snapshot = own.snapshot
+    if snapshot.guild_id != guild_id or snapshot.purchaser_user_id != user_id:
+        # The bot's copy and Stripe disagree about whose it is: Stripe's word
+        # is newer, and it is not this caller's (or not this server's).
+        logger.warning("Refused a plan change for guild %s: Stripe's metadata disagrees", guild_id)
+        return error_response(ErrorCode.NOT_BILLING_OWNER, status_code=403)
+    if change != "downgrade_cancel" and not _changeable(
+        snapshot, guild_id=guild_id, user_id=user_id, live=context.settings.stripe_live_mode
+    ):
+        logger.info(
+            "Refused a plan change for guild %s: the subscription cannot change now (status %s)",
+            guild_id,
+            snapshot.status,
+        )
+        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
+    return _Authorized(guild_id=guild_id, user_id=user_id, plan=plan, own=own)
+
+
+def _stripe_failure(action: str, guild_id: str, exc: StripeAPIError) -> Response:
+    """The fixed answer for a failed Stripe write; Stripe's own text stays in no answer."""
+    if isinstance(exc, StripeRejectedError):
+        logger.error(
+            "Stripe refused a %s for guild %s (status %d)", action, guild_id, exc.status_code
+        )
+        return error_response(ErrorCode.PAYMENT_PROVIDER_ERROR, status_code=502)
+    logger.warning(
+        "Could not reach Stripe for a %s for guild %s (%s)", action, guild_id, type(exc).__name__
+    )
+    return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
+
+
+@router.post("/plan/upgrade")
+async def upgrade_plan(
+    request: Request, context: ServiceContext = Depends(get_context)
+) -> Response:
+    """Move the caller's Pro subscription to Pro Plus now, charging the prorated difference.
+
+    Parameters
+    ----------
+    request
+        The incoming request: ``{"guild_id": "<id>"}`` as JSON.
+    context
+        The shared context.
+
+    Returns
+    -------
+    Response
+        ``{"status": "upgrade_requested"}`` once Stripe accepted the change
+        (the new plan arrives with the webhook), or a JSON error: the
+        refusals of every plan change (see the module docstring), 409
+        `already_on_plan` for a Pro Plus subscription, 409 `plan_not_offered`
+        while three plans are off, 409 `plan_change_conflict` while a change
+        is planned, 503 `prices_unavailable`, 502/503 for Stripe.
+    """
+    authorized = await _authorize_change("upgrade", request, context)
+    if isinstance(authorized, Response):
+        return authorized
+    snapshot = authorized.own.snapshot
+    if snapshot.plan == "pro_plus":
+        return error_response(ErrorCode.ALREADY_ON_PLAN, status_code=409)
+    if not authorized.plan.tiers_enabled:
+        return error_response(ErrorCode.PLAN_NOT_OFFERED, status_code=409)
+    if authorized.own.schedule is not None and authorized.own.schedule.live:
+        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
+    assert snapshot.interval is not None
+    assert snapshot.item_id is not None
+    target = context.stripe.catalog.plan_change_price("pro_plus", snapshot.interval)
+    if target is None:
+        return error_response(ErrorCode.PLAN_NOT_OFFERED, status_code=409)
+    prices = await context.price_book.current()
+    if prices is None or target not in prices:
+        return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
+    try:
+        await context.stripe.change_subscription_price(
+            subscription_id=snapshot.subscription_id,
+            item_id=snapshot.item_id,
+            price_id=target,
+            idempotency_key=plan_change_idempotency_key(
+                change="upgrade",
+                user_id=authorized.user_id,
+                guild_id=authorized.guild_id,
+                subscription_id=snapshot.subscription_id,
+                target=target,
+                now=time.time(),
+            ),
+        )
+    except StripeAPIError as exc:
+        return _stripe_failure("plan upgrade", authorized.guild_id, exc)
+    logger.info("Plan upgrade requested for guild %s (%s)", authorized.guild_id, snapshot.interval)
+    return JSONResponse({"status": "upgrade_requested"})
+
+
+def _current_phase_start(schedule: ScheduleView, snapshot: SubscriptionSnapshot, now: int) -> int:
+    for phase in schedule.phases:
+        if phase.start_date <= now and (phase.end_date is None or phase.end_date > now):
+            return phase.start_date
+    return snapshot.current_period_start
+
+
+@router.post("/plan/downgrade")
+async def downgrade_plan(
+    request: Request, context: ServiceContext = Depends(get_context)
+) -> Response:
+    """Plan the caller's Pro Plus subscription to become Pro when its period ends.
+
+    Parameters
+    ----------
+    request
+        The incoming request: ``{"guild_id": "<id>"}`` as JSON.
+    context
+        The shared context.
+
+    Returns
+    -------
+    Response
+        ``{"status": "downgrade_planned", "at": <unix>}`` -- also, with no
+        second write, when the same downgrade is already planned -- or a JSON
+        error: the refusals of every plan change, 409 `already_on_plan` for a
+        Pro subscription, 409 `plan_change_conflict` for a schedule Aura did
+        not make, 503 `prices_unavailable`, 502/503 for Stripe.
+
+    Notes
+    -----
+    Allowed while three plans are off, too: paying less is never refused.
+    """
+    authorized = await _authorize_change("downgrade", request, context)
+    if isinstance(authorized, Response):
+        return authorized
+    own = authorized.own
+    snapshot = own.snapshot
+    if snapshot.plan == "pro":
+        return error_response(ErrorCode.ALREADY_ON_PLAN, status_code=409)
+    if own.pending is not None:
+        if own.pending.plan == "pro":
+            return JSONResponse({"status": "downgrade_planned", "at": own.pending.at})
+        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
+    assert snapshot.interval is not None and snapshot.price_id is not None
+    target = context.stripe.catalog.plan_change_price("pro", snapshot.interval)
+    if target is None:
+        return error_response(ErrorCode.PLAN_NOT_OFFERED, status_code=409)
+    prices = await context.price_book.current()
+    if prices is None or target not in prices:
+        return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
+
+    now = int(time.time())
+    schedule = own.schedule
+    if schedule is not None and not is_resumable_own_schedule(
+        schedule, current_price_id=snapshot.price_id, now=now
+    ):
+        # Someone else's schedule (made in the dashboard, say) is never
+        # overwritten from here.
+        logger.info(
+            "Refused a downgrade for guild %s: a schedule Aura did not make", authorized.guild_id
+        )
+        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
+
+    def key(step: str) -> str:
+        return (
+            plan_change_idempotency_key(
+                change="downgrade",
+                user_id=authorized.user_id,
+                guild_id=authorized.guild_id,
+                subscription_id=snapshot.subscription_id,
+                target=target,
+                now=float(now),
+            )
+            + step
+        )
+
+    try:
+        if schedule is None:
+            created = await context.stripe.create_schedule_from_subscription(
+                subscription_id=snapshot.subscription_id,
+                idempotency_key=key("-schedule"),
+            )
+            # Read back, not trusted from the answer: within one window Stripe
+            # replays a creation verbatim -- also one whose schedule a "take
+            # back" has released since (downgrade, take back, downgrade within
+            # minutes). Only a schedule live on this subscription now is used.
+            schedule = await context.stripe.retrieve_schedule(created.schedule_id)
+            if not schedule.live or schedule.subscription_id != snapshot.subscription_id:
+                schedule = await context.stripe.create_schedule_from_subscription(
+                    subscription_id=snapshot.subscription_id,
+                    idempotency_key=key(f"-schedule-{time.time_ns()}"),
+                )
+        updated = await context.stripe.plan_price_change_at_period_end(
+            schedule_id=schedule.schedule_id,
+            current_price_id=snapshot.price_id,
+            current_phase_start=_current_phase_start(schedule, snapshot, now),
+            period_end=snapshot.current_period_end,
+            target_price_id=target,
+            interval=snapshot.interval,
+            metadata={
+                GUILD_METADATA_KEY: authorized.guild_id,
+                PURCHASER_METADATA_KEY: authorized.user_id,
+            },
+            idempotency_key=key(f"-phases-{schedule.schedule_id}"),
+        )
+    except StripeAPIError as exc:
+        return _stripe_failure("plan downgrade", authorized.guild_id, exc)
+    planned = planned_change(
+        updated, catalog=context.stripe.catalog, current_plan="pro_plus", now=now
+    )
+    at = snapshot.current_period_end if planned is None else planned.at
+    logger.info("Plan downgrade planned for guild %s", authorized.guild_id)
+    return JSONResponse({"status": "downgrade_planned", "at": at})
+
+
+@router.post("/plan/downgrade/cancel")
+async def cancel_planned_downgrade(
+    request: Request, context: ServiceContext = Depends(get_context)
+) -> Response:
+    """Take back a planned downgrade: the subscription stays on Pro Plus.
+
+    Parameters
+    ----------
+    request
+        The incoming request: ``{"guild_id": "<id>"}`` as JSON.
+    context
+        The shared context.
+
+    Returns
+    -------
+    Response
+        ``{"status": "downgrade_cancelled"}``, or a JSON error: the refusals
+        of every plan change, 409 `no_planned_change` when nothing is planned,
+        409 `plan_change_conflict` for a schedule Aura did not make, 502/503
+        for Stripe.
+    """
+    authorized = await _authorize_change("downgrade_cancel", request, context)
+    if isinstance(authorized, Response):
+        return authorized
+    own = authorized.own
+    schedule = own.schedule
+    if schedule is None or not schedule.live:
+        return error_response(ErrorCode.NO_PLANNED_CHANGE, status_code=409)
+    current: PaidPlan | None = own.snapshot.plan
+    if own.pending is None or current != "pro_plus" or own.pending.plan != "pro":
+        price_id = own.snapshot.price_id
+        if price_id is not None and is_resumable_own_schedule(
+            schedule, current_price_id=price_id, now=int(time.time())
+        ):
+            pass  # the half state of a failed downgrade: released like a planned one
+        else:
+            return error_response(ErrorCode.NO_PLANNED_CHANGE, status_code=409)
+    try:
+        await context.stripe.release_schedule(
+            schedule_id=schedule.schedule_id,
+            idempotency_key=plan_change_idempotency_key(
+                change="downgrade_cancel",
+                user_id=authorized.user_id,
+                guild_id=authorized.guild_id,
+                subscription_id=own.snapshot.subscription_id,
+                target=schedule.schedule_id,
+                now=time.time(),
+            ),
+        )
+    except StripeAPIError as exc:
+        return _stripe_failure("downgrade cancellation", authorized.guild_id, exc)
+    logger.info("Planned downgrade taken back for guild %s", authorized.guild_id)
+    return JSONResponse({"status": "downgrade_cancelled"})

@@ -51,6 +51,7 @@ def build_app(
     bot_http: httpx.AsyncClient | None = None,
     *,
     check_stripe_key_at_startup: bool = False,
+    verify_stripe_prices_at_startup: bool | None = None,
     rate_limiter: RateLimiter | None = None,
 ):
     """Build the production application against the fake transports that are given.
@@ -74,7 +75,7 @@ def build_app(
             stripe_http,
             api_base=settings.stripe_api_base,
             secret_key=settings.stripe_secret_key,
-            price_id=settings.stripe_price_id,
+            catalog=settings.price_catalog,
             checkout_success_url=settings.checkout_success_url,
             checkout_cancel_url=settings.checkout_cancel_url,
             portal_return_url=settings.billing_portal_return_url,
@@ -113,6 +114,14 @@ def build_app(
         bot_setup_client_factory=bot_setup_factory if bot_http is not None else None,
         bot_knowledge_client_factory=bot_knowledge_factory if bot_http is not None else None,
         check_stripe_key_at_startup=check_stripe_key_at_startup,
+        # Verified whenever there is a Stripe stand-in to read the prices
+        # from (its reads are kept out of the request log the Phase 4c tests
+        # assert); without one there is nothing to verify against.
+        verify_stripe_prices_at_startup=(
+            stripe_http is not None
+            if verify_stripe_prices_at_startup is None
+            else verify_stripe_prices_at_startup
+        ),
         rate_limiter=rate_limiter,
     )
 

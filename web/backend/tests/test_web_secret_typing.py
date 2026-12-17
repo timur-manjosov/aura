@@ -22,6 +22,7 @@ from pydantic import SecretStr
 from aura_web.bot_billing import BotBillingClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordAPIError, DiscordClient
+from aura_web.price_plans import PriceCatalog
 from aura_web.routes.billing import _Caller
 from aura_web.sessions import DiscordTokens, DiscordUser, Session
 from aura_web.stripe_api import StripeClient
@@ -70,7 +71,7 @@ class TestEveryConsumerSendsThePlainValue:
                 http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr("sk_test_plainValueOnTheWire"),
-                price_id="price_x",
+                catalog=PriceCatalog.from_legacy("price_x"),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",

@@ -33,6 +33,7 @@ from pydantic import SecretStr
 
 from aura_web.app import check_stripe_key
 from aura_web.config import WebSettings
+from aura_web.price_plans import PriceCatalog
 from aura_web.stripe_api import (
     CHECKOUT_MANAGED_PAYMENTS_FIELD,
     CheckoutSession,
@@ -45,6 +46,7 @@ from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import FakeDiscordState, create_fake_discord
 from fake_stripe import (
     DAY,
+    DEFAULT_PRICE_ID,
     DRAFT_FINALIZATION_WINDOW,
     MANAGED_PAYMENTS_REFUSAL,
     FakeStripeState,
@@ -64,7 +66,7 @@ def client_for(
         http,
         api_base=STRIPE_BASE,
         secret_key=SecretStr(key if key is not None else state.secret_key),
-        price_id=state.price_id,
+        catalog=PriceCatalog.from_legacy(state.price_id),
         checkout_success_url="https://frontend.test/ok",
         checkout_cancel_url="https://frontend.test/no",
         portal_return_url="https://frontend.test/",
@@ -91,7 +93,11 @@ def log_text(caplog: pytest.LogCaptureFixture) -> str:
 
 async def create_checkout(client: StripeClient) -> CheckoutSession:
     return await client.create_checkout_session(
-        guild_id="1000", purchaser_user_id="5000", idempotency_key="k" * 64
+        guild_id="1000",
+        purchaser_user_id="5000",
+        price_id=DEFAULT_PRICE_ID,
+        expires_at=2_000_000_000,
+        idempotency_key="k" * 64,
     )
 
 
@@ -325,9 +331,10 @@ class TestARefusalNamesTheParameter:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
-        # The configured Price no longer exists at "Stripe": the refusal real
-        # Stripe gives is resource_missing on line_items[0][price].
-        stripe_state.price_id = "price_somethingElse"
+        # The configured Price was archived at "Stripe" after the service
+        # last read it: the refusal real Stripe gives is resource_missing on
+        # line_items[0][price].
+        stripe_state.prices[stripe_state.price_id]["active"] = False
 
         with caplog.at_level(logging.INFO):
             response = await app_client.post(
@@ -542,6 +549,7 @@ async def running_app(
     bot_billing_state: FakeBotBillingState,
     *,
     stripe_transport: httpx.AsyncBaseTransport | None = None,
+    verify_prices: bool = True,
 ) -> AsyncGenerator[tuple[FastAPI, httpx.AsyncClient]]:
     async with (
         httpx.AsyncClient(
@@ -563,6 +571,7 @@ async def running_app(
             stripe_http_client,
             bot_http,
             check_stripe_key_at_startup=True,
+            verify_stripe_prices_at_startup=verify_prices,
         )
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
@@ -613,6 +622,9 @@ class TestTheCheckRunsAtStartupWithoutHoldingItUp:
             stripe_state,
             bot_billing_state,
             stripe_transport=Hanging(),
+            # The key probe is what is tested here; the price check, which is
+            # awaited and bounded by its own deadline, has its own tests.
+            verify_prices=False,
         ) as (app, client):
             # Startup has completed and requests are served while the probe is
             # still waiting on Stripe.
@@ -811,7 +823,8 @@ class TestInvoicesAsStripeBillsThem:
         )
 
         snapshot = parse_subscription(
-            subscription.to_object(expand_invoice=True), pro_price_id=stripe_state.price_id
+            subscription.to_object(expand_invoice=True),
+            catalog=PriceCatalog.from_legacy(stripe_state.price_id),
         )
 
         assert snapshot.latest_invoice_status == "paid"

@@ -34,10 +34,12 @@ from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
 from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
+from aura_web.checkout_intents import CheckoutIntents
 from aura_web.client_address import ClientAddressMiddleware
 from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
 from aura_web.context import ServiceContext
 from aura_web.discord_api import DiscordClient
+from aura_web.price_book import PriceBook
 from aura_web.rate_limit import (
     BucketPolicy,
     RateLimiter,
@@ -49,9 +51,11 @@ from aura_web.routes import (
     billing_router,
     dashboard_router,
     knowledge_router,
+    plans_router,
     setup_router,
     stripe_webhook_router,
 )
+from aura_web.routes.billing import CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS
 from aura_web.sessions import OAuthStateStore, SessionStore
 from aura_web.setup_limits import SetupLimiter
 from aura_web.stripe_api import StripeClient
@@ -143,6 +147,7 @@ def create_app(
     bot_knowledge_client_factory: Callable[[httpx.AsyncClient, WebSettings], BotKnowledgeClient]
     | None = None,
     check_stripe_key_at_startup: bool = True,
+    verify_stripe_prices_at_startup: bool = True,
     rate_limiter: RateLimiter | None = None,
 ) -> FastAPI:
     """Build the application, deferring every network-owning object to startup.
@@ -161,6 +166,11 @@ def create_app(
         right after startup (StripeClient.check_key_permissions). On in
         production; tests that count Stripe requests turn it off, and the tests
         of the probe itself turn it on.
+    verify_stripe_prices_at_startup
+        Whether to read every configured Price once before serving
+        (PriceBook.verify_at_startup) and refuse to start when Stripe says the
+        configuration is wrong. On in production; tests that count Stripe
+        requests or start without Stripe turn it off.
     rate_limiter
         The per-client request limits. Defaults to the ones `settings`
         describes, on the real monotonic clock; tests pass one built with
@@ -243,7 +253,7 @@ def create_app(
                     http,
                     api_base=settings.stripe_api_base,
                     secret_key=settings.stripe_secret_key,
-                    price_id=settings.stripe_price_id,
+                    catalog=settings.price_catalog,
                     checkout_success_url=settings.checkout_success_url,
                     checkout_cancel_url=settings.checkout_cancel_url,
                     portal_return_url=settings.billing_portal_return_url,
@@ -277,6 +287,19 @@ def create_app(
                     secret=settings.bot_internal_api_secret,
                 )
             )
+            price_book = PriceBook(
+                stripe_client,
+                ttl_seconds=settings.stripe_price_cache_ttl_seconds,
+                max_age_seconds=settings.stripe_price_max_age_seconds,
+                startup_deadline_seconds=settings.http_timeout_seconds
+                * UPSTREAM_DEADLINE_TIMEOUT_MULTIPLE,
+            )
+            if verify_stripe_prices_at_startup:
+                # Awaited, unlike the key probe: a price Stripe says is wrong
+                # (missing, archived, another interval, not EUR) refuses the
+                # start, before anyone can be sold the wrong thing. Stripe
+                # being unreachable does not; see PriceBook.
+                await price_book.verify_at_startup()
             app.state.context = ServiceContext(
                 settings=settings,
                 discord=discord,
@@ -333,6 +356,29 @@ def create_app(
                     ),
                     max_tracked_keys=settings.rate_limit_max_tracked_clients,
                 ),
+                price_book=price_book,
+                checkout_intents=CheckoutIntents(
+                    # The session's lifetime plus the idempotency window its
+                    # expiry is counted from (aura_web.routes.billing).
+                    ttl_seconds=settings.checkout_session_minutes * 60
+                    + CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS,
+                    max_entries=settings.checkout_intent_max_entries,
+                ),
+                plan_limiter=SetupLimiter(
+                    user_policy=BucketPolicy(
+                        burst=settings.rate_limit_plan_change_user_burst,
+                        per_minute=settings.rate_limit_plan_change_user_per_minute,
+                    ),
+                    guild_policy=BucketPolicy(
+                        burst=settings.rate_limit_plan_change_guild_burst,
+                        per_minute=settings.rate_limit_plan_change_guild_per_minute,
+                    ),
+                    read_policy=BucketPolicy(
+                        burst=settings.rate_limit_plan_read_burst,
+                        per_minute=settings.rate_limit_plan_read_per_minute,
+                    ),
+                    max_tracked_keys=settings.rate_limit_max_tracked_clients,
+                ),
             )
             logger.info(
                 "Aura web backend ready: redirect_uri=%s, cookie=%s (secure=%s, samesite=%s), "
@@ -345,13 +391,14 @@ def create_app(
                 settings.bot_guilds_cache_ttl_seconds,
                 settings.user_guilds_cache_ttl_seconds,
             )
-            # Never the key itself: its mode and the Price are all an operator
-            # needs to confirm the right configuration is live.
+            # Never the key itself: its mode and the prices are all an
+            # operator needs to confirm the right configuration is live (each
+            # price's plan, interval and amount: PriceBook's own line).
             logger.info(
-                "Stripe billing ready: %s mode, price %s, portal configuration %s, "
+                "Stripe billing configured: %s mode, prices %s, portal configuration %s, "
                 "reconciliation every %.0fs",
                 "LIVE" if settings.stripe_live_mode else "test",
-                settings.stripe_price_id,
+                settings.price_catalog.describe(),
                 settings.stripe_portal_configuration_id or "account default",
                 settings.stripe_reconcile_interval_seconds,
             )
@@ -416,6 +463,7 @@ def create_app(
     app.include_router(auth_router)
     app.include_router(dashboard_router)
     app.include_router(billing_router)
+    app.include_router(plans_router)
     app.include_router(setup_router)
     app.include_router(knowledge_router)
     app.include_router(stripe_webhook_router)
