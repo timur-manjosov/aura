@@ -19,6 +19,7 @@ from fastapi import Request
 
 from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
+from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError, DiscordClient
@@ -49,6 +50,10 @@ class ServiceContext:
     bot_billing: BotBillingClient
     bot_setup: BotSetupClient
     setup_limiter: SetupLimiter
+    bot_knowledge: BotKnowledgeClient
+    # The same token buckets as setup, with their own limits: knowledge reads
+    # per user, review decisions per user and per server.
+    knowledge_limiter: SetupLimiter
 
 
 def get_context(request: Request) -> ServiceContext:

@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from typing import Final
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -50,11 +49,18 @@ from aura_web.bot_setup import (
 )
 from aura_web.context import ServiceContext, get_context, resolve_active_session
 from aura_web.cross_site import refuse_cross_site_write
-from aura_web.discord_api import DiscordAPIError, DiscordAuthError, PartialGuild
+from aura_web.discord_api import DiscordAPIError, PartialGuild
 from aura_web.errors import ErrorCode, error_response
-from aura_web.permissions import has_manage_guild, parse_snowflake
+from aura_web.guild_access import (
+    canonical_guild_id,
+    managed_guild_with_aura,
+    resolve_caller,
+)
+from aura_web.guild_access import (
+    rate_limited_response as _rate_limited,
+)
+from aura_web.permissions import has_manage_guild
 from aura_web.request_bodies import BodyTooLargeError, parse_json_object, read_bounded_body
-from aura_web.sessions import Session
 
 logger = logging.getLogger(__name__)
 
@@ -63,9 +69,6 @@ router = APIRouter(prefix="/api/setup", tags=["setup"])
 # A desired state names at most 500 + 500 channels of about 22 bytes each;
 # 64 KiB holds that with room, and refuses anything meant to cost memory.
 MAX_SETUP_REQUEST_BYTES: Final = 64 * 1024
-
-# Every snowflake this service stores fits a signed 64-bit integer.
-_MAX_SNOWFLAKE: Final = 2**63 - 1
 
 _BOT_ERRORS: Final[Mapping[BotSetupErrorCode, tuple[ErrorCode, int]]] = {
     BotSetupErrorCode.SETUP_DISABLED: (ErrorCode.SETUP_DISABLED, 503),
@@ -89,83 +92,6 @@ def _bot_refusal(error: BotSetupError) -> Response:
     code, status = _BOT_ERRORS[error.code]
     logger.info("A setup request ended with the bot's answer: %s", error.code.value)
     return error_response(code, status_code=status)
-
-
-def _rate_limited(wait_seconds: int) -> Response:
-    response = error_response(ErrorCode.RATE_LIMITED, status_code=429)
-    response.headers["Retry-After"] = str(wait_seconds)
-    return response
-
-
-def canonical_guild_id(raw: str) -> str | None:
-    """Return a server ID from a URL path, only in its one canonical spelling.
-
-    Parameters
-    ----------
-    raw
-        The path segment.
-
-    Returns
-    -------
-    str or None
-        The ID, or None for anything that is not literally a positive decimal
-        snowflake fitting 64 signed bits: leading zeros, spaces, signs and
-        non-ASCII digits all normalise in `parse_snowflake`, and a value that
-        is not already its own normal form is a caller that is not the page.
-    """
-    parsed = parse_snowflake(raw)
-    if parsed is None or parsed != raw or not 0 < int(parsed) <= _MAX_SNOWFLAKE:
-        return None
-    return parsed
-
-
-@dataclass(frozen=True)
-class _Caller:
-    session: Session
-    guilds: list[PartialGuild] = field(repr=False)
-
-
-async def _resolve_caller(
-    request: Request, context: ServiceContext, *, max_age_seconds: float | None
-) -> _Caller | Response:
-    """The signed-in user and their guilds from Discord, at most `max_age_seconds` old."""
-    try:
-        resolved = await resolve_active_session(request, context)
-        if resolved is None:
-            return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
-        _, session = resolved
-        guilds = await context.user_guilds.get(
-            session.tokens.access_token, max_age_seconds=max_age_seconds
-        )
-    except DiscordAuthError:
-        context.sessions.delete(request.cookies.get(context.settings.session_cookie_name))
-        return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
-    except DiscordAPIError:
-        # Fails closed: without Discord's answer nobody may act for any server.
-        logger.warning("Could not read the caller's servers from Discord; refusing the request")
-        return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
-    return _Caller(session, guilds)
-
-
-async def _managed_guild_with_aura(
-    caller: _Caller, guild_id: str, context: ServiceContext
-) -> PartialGuild | Response:
-    """The server, if the caller manages it and Aura is in it; otherwise the refusal."""
-    guild = next(
-        (g for g in caller.guilds if g.id == guild_id and has_manage_guild(g.permissions)), None
-    )
-    if guild is None:
-        # One answer for "does not exist" and "you do not manage it".
-        logger.info("Refused a setup request: not a server the caller manages")
-        return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
-    try:
-        bot_guild_ids = await context.bot_guilds.get()
-    except DiscordAPIError:
-        logger.warning("Could not read Aura's servers from Discord; refusing the request")
-        return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
-    if guild_id not in bot_guild_ids:
-        return error_response(ErrorCode.AURA_NOT_IN_GUILD, status_code=404)
-    return guild
 
 
 def _channels_payload(view: SetupStateView) -> list[dict[str, object]]:
@@ -265,7 +191,7 @@ async def setup_guilds(
     can say so. Fails closed like /api/guilds: without Aura's own membership
     list nothing is reported rather than every server as "not in it".
     """
-    caller = await _resolve_caller(request, context, max_age_seconds=None)
+    caller = await resolve_caller(request, context, max_age_seconds=None)
     if isinstance(caller, Response):
         return caller
     try:
@@ -315,10 +241,10 @@ async def setup_state(
     canonical = canonical_guild_id(guild_id)
     if canonical is None:
         return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
-    caller = await _resolve_caller(request, context, max_age_seconds=None)
+    caller = await resolve_caller(request, context, max_age_seconds=None)
     if isinstance(caller, Response):
         return caller
-    guild = await _managed_guild_with_aura(caller, canonical, context)
+    guild = await managed_guild_with_aura(caller, canonical, context)
     if isinstance(guild, Response):
         return guild
     wait = context.setup_limiter.acquire_read(caller.session.user.id)
@@ -392,14 +318,14 @@ async def apply_setup(
         logger.info("Refused a setup change: over the user's limit")
         return _rate_limited(wait)
 
-    caller = await _resolve_caller(
+    caller = await resolve_caller(
         request,
         context,
         max_age_seconds=context.settings.setup_write_permission_max_age_seconds,
     )
     if isinstance(caller, Response):
         return caller
-    guild = await _managed_guild_with_aura(caller, canonical, context)
+    guild = await managed_guild_with_aura(caller, canonical, context)
     if isinstance(guild, Response):
         return guild
     wait = context.setup_limiter.acquire_guild(canonical)
