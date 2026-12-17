@@ -193,6 +193,7 @@ function PlanSections(props: SectionsProps) {
             })}
           </p>
         )}
+        {own?.upgrade_payment_pending && <Notice tone="info">{translate("plan_upgrade_payment_pending")}</Notice>}
         {page.own_subscription_unavailable && <Notice tone="info">{translate("plan_own_unavailable")}</Notice>}
         {page.usage !== null && (
           <ul className={knowledgeStyles.cards}>

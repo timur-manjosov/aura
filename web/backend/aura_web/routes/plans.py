@@ -116,7 +116,9 @@ def plan_change_idempotency_key(
     user_id, guild_id, subscription_id
         Who changes what.
     target
-        The price moved to, or the schedule released.
+        The price moved to (for an upgrade together with the latest invoice,
+        so a retry after a declined card is a new attempt), or the schedule
+        released.
     now
         Unix time, bucketed so a double click reuses one key.
 
@@ -156,6 +158,13 @@ async def _read_own_subscription(
     return _OwnSubscription(snapshot=snapshot, schedule=schedule, pending=pending)
 
 
+# The period invoice's status that allows a plan change. `latest_invoice_status`
+# speaks only of the period invoices (creation and renewal); once a plan
+# change has billed its own invoice it is None, and the subscription's status
+# ("active", never "past_due") is then what says the periods are paid.
+_SETTLED_PERIOD_INVOICE: Final = frozenset({"paid", None})
+
+
 def _changeable(snapshot: SubscriptionSnapshot, *, guild_id: str, user_id: str, live: bool) -> bool:
     """Whether Stripe's own copy allows a plan change now (the bot's copy may lag)."""
     return (
@@ -166,7 +175,7 @@ def _changeable(snapshot: SubscriptionSnapshot, *, guild_id: str, user_id: str, 
         and not snapshot.cancel_at_period_end
         and snapshot.cancel_at is None
         and not snapshot.collection_paused
-        and snapshot.latest_invoice_status == "paid"
+        and snapshot.latest_invoice_status in _SETTLED_PERIOD_INVOICE
         and snapshot.plan is not None
         and snapshot.interval is not None
         and snapshot.item_id is not None
@@ -292,6 +301,7 @@ async def guild_plan_page(
             "pending_change": None
             if own.pending is None
             else {"plan": own.pending.plan, "at": own.pending.at},
+            "upgrade_payment_pending": snapshot.pending_update_expires_at is not None,
         }
 
     browser = browser_plan(plan, user_id=user_id)
@@ -477,7 +487,9 @@ async def upgrade_plan(
         refusals of every plan change (see the module docstring), 409
         `already_on_plan` for a Pro Plus subscription, 409 `plan_not_offered`
         while three plans are off, 409 `plan_change_conflict` while a change
-        is planned, 503 `prices_unavailable`, 502/503 for Stripe.
+        is planned, 402 `upgrade_payment_failed` when the prorated invoice
+        was not paid (the plan stays where it was; a retry is a new attempt),
+        503 `prices_unavailable`, 502/503 for Stripe.
     """
     authorized = await _authorize_change("upgrade", request, context)
     if isinstance(authorized, Response):
@@ -497,8 +509,12 @@ async def upgrade_plan(
     prices = await context.price_book.current()
     if prices is None or target not in prices:
         return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
+    # A retry after a declined card is a new attempt, not a replay of the
+    # declined one: every attempt bills a new invoice, and the latest one is
+    # part of the key.
+    attempt = f"{target}@{snapshot.latest_invoice_id or '-'}"
     try:
-        await context.stripe.change_subscription_price(
+        applied = await context.stripe.change_subscription_price(
             subscription_id=snapshot.subscription_id,
             item_id=snapshot.item_id,
             price_id=target,
@@ -507,12 +523,15 @@ async def upgrade_plan(
                 user_id=authorized.user_id,
                 guild_id=authorized.guild_id,
                 subscription_id=snapshot.subscription_id,
-                target=target,
+                target=attempt,
                 now=time.time(),
             ),
         )
     except StripeAPIError as exc:
         return _stripe_failure("plan upgrade", authorized.guild_id, exc)
+    if not applied:
+        logger.info("Plan upgrade for guild %s waits for its payment", authorized.guild_id)
+        return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
     logger.info("Plan upgrade requested for guild %s (%s)", authorized.guild_id, snapshot.interval)
     return JSONResponse({"status": "upgrade_requested"})
 

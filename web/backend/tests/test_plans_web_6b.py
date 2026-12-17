@@ -666,9 +666,57 @@ class TestUpgrading:
         subscription = stack.subscribe(PRO_MONTH)
         stack.stripe.decline_upgrade_payment = True
         payer = await stack.browser("5000")
-        await change(payer, UPGRADE)
+        response = await change(payer, UPGRADE)
+        assert response.status_code == 402
+        assert response.json() == {"error": "upgrade_payment_failed"}
         snapshot = await stack.app.state.context.stripe.retrieve_subscription(subscription.id)
         assert snapshot.plan == "pro"
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert page["own_subscription"]["upgrade_payment_pending"] is True
+        assert page["actions"]["upgrade"] is True
+
+    async def test_after_a_declined_card_a_new_attempt_is_made_not_replayed(self, make_stack):
+        stack = await make_stack()
+        subscription = stack.subscribe(PRO_MONTH)
+        stack.stripe.decline_upgrade_payment = True
+        payer = await stack.browser("5000")
+        assert (await change(payer, UPGRADE)).status_code == 402
+        stack.stripe.decline_upgrade_payment = False
+        response = await change(payer, UPGRADE)
+        assert response.status_code == 200
+        assert subscription.price_id == PLUS_MONTH
+        assert subscription.pending_update is None
+
+    async def test_an_expired_pending_upgrade_can_be_tried_again(self, make_stack):
+        stack = await make_stack()
+        subscription = stack.subscribe(PRO_MONTH)
+        stack.stripe.decline_upgrade_payment = True
+        payer = await stack.browser("5000")
+        assert (await change(payer, UPGRADE)).status_code == 402
+        subscription.expire_pending_update()
+        stack.stripe.decline_upgrade_payment = False
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert page["own_subscription"]["upgrade_payment_pending"] is False
+        assert page["actions"]["upgrade"] is True
+        assert (await change(payer, UPGRADE)).status_code == 200
+        assert subscription.price_id == PLUS_MONTH
+
+    async def test_an_upgraded_subscription_can_be_downgraded_before_it_renews(self, make_stack):
+        stack = await make_stack()
+        subscription = stack.subscribe(PRO_MONTH)
+        payer = await stack.browser("5000")
+        assert (await change(payer, UPGRADE)).status_code == 200
+        # The upgrade billed its own invoice; the webhook brings Pro Plus to the bot.
+        stack.bot.plans["1000"] = bot_plan(
+            "pro_plus",
+            purchaser="5000",
+            subscription_id=subscription.id,
+            customer=subscription.customer,
+        )
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert page["actions"]["downgrade"] is True
+        response = await change(payer, DOWNGRADE)
+        assert response.status_code == 200, response.text
 
     async def test_another_admin_cannot_upgrade_someone_elses_subscription(self, make_stack):
         stack = await make_stack()

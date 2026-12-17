@@ -24,6 +24,7 @@ export const PLAN_ERROR_KEYS: Readonly<Record<string, string>> = {
   already_on_plan: "plan_error_already_on_plan",
   plan_change_conflict: "plan_error_change_conflict",
   no_planned_change: "plan_error_no_planned_change",
+  upgrade_payment_failed: "plan_error_upgrade_payment_failed",
   missing_request_header: "error_generic",
   forbidden_origin: "error_generic",
 };

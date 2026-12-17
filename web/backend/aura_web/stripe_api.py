@@ -227,6 +227,14 @@ class SubscriptionSnapshot:
     price_id: str | None = None
     # The subscription schedule attached to it, if any (a planned downgrade).
     schedule_id: str | None = None
+    # When a price change still waiting for its invoice to be paid expires
+    # (Stripe's pending_update, from payment_behavior=pending_if_incomplete);
+    # None when no change is pending. Never sent to the bot: until it is
+    # paid, the subscription is on its old price and grants its old plan.
+    pending_update_expires_at: int | None = None
+    # The latest invoice's ID, whatever it billed. Each plan change bills a
+    # new one, so it tells one attempt at a change from the next.
+    latest_invoice_id: str | None = None
 
     @property
     def on_pro_price(self) -> bool:
@@ -416,6 +424,7 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
 
     latest_invoice = payload.get("latest_invoice")
     latest_invoice_status: str | None = None
+    latest_invoice_id = _object_id(latest_invoice, "in")
     if isinstance(latest_invoice, dict):
         raw_invoice_status = latest_invoice.get("status")
         if raw_invoice_status is not None and raw_invoice_status not in KNOWN_INVOICE_STATUSES:
@@ -478,6 +487,17 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
             f"Stripe subscription {subscription_id} has a malformed schedule"
         )
 
+    raw_pending = payload.get("pending_update")
+    pending_update_expires_at: int | None = None
+    if raw_pending is not None:
+        if not isinstance(raw_pending, dict):
+            raise StripeUnavailableError(
+                f"Stripe subscription {subscription_id} has a malformed pending_update"
+            )
+        pending_update_expires_at = _unix_seconds(
+            raw_pending.get("expires_at"), field_name="pending_update.expires_at"
+        )
+
     return SubscriptionSnapshot(
         subscription_id=subscription_id,
         customer_id=customer_id,
@@ -498,6 +518,8 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
         item_id=None if single is None else single.item_id,
         price_id=None if single is None else single.price_id,
         schedule_id=schedule_id,
+        pending_update_expires_at=pending_update_expires_at,
+        latest_invoice_id=latest_invoice_id,
     )
 
 
@@ -847,7 +869,7 @@ class StripeClient:
 
     async def change_subscription_price(
         self, *, subscription_id: str, item_id: str, price_id: str, idempotency_key: str
-    ) -> None:
+    ) -> bool:
         """Move a one-item subscription to another price now, charging the difference at once.
 
         Parameters
@@ -863,10 +885,12 @@ class StripeClient:
 
         Returns
         -------
-        None
-            Nothing from the answer is trusted: the plan changes in the bot only
-            when the following webhook (or the reconciliation) fetches the
-            subscription and the bot stores that snapshot.
+        bool
+            True when Stripe applied the change at once; False when it is
+            pending, waiting for its invoice to be paid (a declined card). The
+            answer decides only what the browser is told: the plan changes in
+            the bot only when the following webhook (or the reconciliation)
+            fetches the subscription and the bot stores that snapshot.
 
         Raises
         ------
@@ -901,6 +925,7 @@ class StripeClient:
         )
         if not isinstance(payload, dict) or payload.get("object") != "subscription":
             raise StripeUnavailableError("Stripe did not return a subscription")
+        return payload.get("pending_update") is None
 
     async def retrieve_schedule(self, schedule_id: str) -> ScheduleView:
         """Read one subscription schedule.

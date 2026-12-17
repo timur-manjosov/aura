@@ -98,6 +98,9 @@ class ErrorCode(StrEnum):
     PLAN_CHANGE_CONFLICT = "plan_change_conflict"
     # Taking back a planned change when none is planned.
     NO_PLANNED_CHANGE = "no_planned_change"
+    # An upgrade whose prorated invoice was not paid (a declined card): the
+    # change waits, the plan stays where it was.
+    UPGRADE_PAYMENT_FAILED = "upgrade_payment_failed"
 
 
 def error_response(code: ErrorCode, status_code: int) -> JSONResponse:

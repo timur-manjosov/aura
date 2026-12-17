@@ -125,7 +125,17 @@ class TestThePlanPageAnswer:
         assert value["offers"][0]["founder"] is True
         assert value["offers"][1]["founder"] is False
         assert value["own_subscription"]["pending_change"] == {"plan": "pro", "at": 1_900_000_000}
+        # Absent (a backend from before the field): nothing waits for a payment.
+        assert value["own_subscription"]["upgrade_payment_pending"] is False
         assert outcome["calls"][0]["path"] == f"/api/billing/guilds/{GUILD}/plan"  # type: ignore[index]
+
+    def test_an_upgrade_waiting_for_its_payment_is_read(self, client_dir: Path) -> None:
+        body = {
+            **PAGE,
+            "own_subscription": {**PAGE["own_subscription"], "upgrade_payment_pending": True},
+        }
+        outcome = run(client_dir, [answer(200, body)], f"plan.fetchPlanPage('{GUILD}')")
+        assert outcome["result"]["value"]["own_subscription"]["upgrade_payment_pending"] is True  # type: ignore[index]
 
     def test_without_prices_or_founder_window_the_page_still_reads(self, client_dir: Path) -> None:
         body = {key: value for key, value in PAGE.items() if key != "founder_until"}
@@ -153,6 +163,7 @@ class TestThePlanPageAnswer:
             {"usage": {"month_used": -1, "month_limit": 750, "resets_at": 1}},
             {"actions": {"buy": "yes"}},
             {"own_subscription": {"plan": "gold"}},
+            {"own_subscription": {**PAGE["own_subscription"], "upgrade_payment_pending": "yes"}},
             {"own_subscription_unavailable": None},
             {"founder_until": "soon"},
             {"plan": {**GUILD_PLAN, "plan": "free"}},

@@ -38,6 +38,8 @@ export type OwnSubscription = {
   current_period_end: number;
   cancel_at: number | null;
   pending_change: PendingChange | null;
+  /** An upgrade waits for its payment (a declined card); the plan is still the old one. */
+  upgrade_payment_pending: boolean;
 };
 
 export type PlanUsage = { month_used: number; month_limit: number; resets_at: number };
@@ -108,6 +110,11 @@ function parseOwn(value: unknown): OwnSubscription | null | undefined {
     return undefined;
   }
   const { plan, interval, current_period_end, cancel_at, pending_change } = value;
+  // Absent from a backend older than this field: nothing pending.
+  const upgradePaymentPending = value.upgrade_payment_pending ?? false;
+  if (typeof upgradePaymentPending !== "boolean") {
+    return undefined;
+  }
   if (
     !(plan === null || isOneOf(plan, PAID_PLANS)) ||
     !(interval === null || isOneOf(interval, BILLING_INTERVALS)) ||
@@ -123,7 +130,14 @@ function parseOwn(value: unknown): OwnSubscription | null | undefined {
     }
     pending = { plan: pending_change.plan, at: pending_change.at };
   }
-  return { plan, interval, current_period_end, cancel_at, pending_change: pending };
+  return {
+    plan,
+    interval,
+    current_period_end,
+    cancel_at,
+    pending_change: pending,
+    upgrade_payment_pending: upgradePaymentPending,
+  };
 }
 
 /** The plan page, or null when the answer is not one. */

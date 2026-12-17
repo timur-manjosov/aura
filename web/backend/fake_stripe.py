@@ -127,6 +127,15 @@ class FakeSubscription:
     # schedule attached to the subscription, if any.
     item_id: str = field(default_factory=lambda: _stripe_id("si"))
     schedule: str | None = None
+    # A price change whose invoice is not paid yet (pending_if_incomplete):
+    # Stripe's pending_update hash, or None.
+    pending_update: dict[str, Any] | None = None
+
+    def expire_pending_update(self) -> None:
+        """What Stripe does once a pending update expires: void its invoice, drop the update."""
+        if self.pending_update is not None:
+            self.pending_update = None
+            self.latest_invoice_status = "void"
 
     @property
     def effective_cancel_at(self) -> int | None:
@@ -201,6 +210,7 @@ class FakeSubscription:
             "livemode": self.livemode,
             "test_clock": self.test_clock,
             "schedule": self.schedule,
+            "pending_update": self.pending_update,
             "items": {
                 "object": "list",
                 "data": [
@@ -692,11 +702,21 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
         target = state.prices.get(form.get("items[0][price]", ""))
         if target is None or not target["active"]:
             return _stripe_error(400, "invalid_request_error", "resource_missing")
-        if not state.decline_upgrade_payment:
+        # Every price change with always_invoice bills its own invoice; a later
+        # update replaces a pending one and voids its invoice (Stripe's
+        # "Pending updates" page).
+        subscription.latest_invoice_id = _stripe_id("in")
+        subscription.latest_invoice_billing_reason = "subscription_update"
+        if state.decline_upgrade_payment:
+            subscription.latest_invoice_status = "open"
+            subscription.pending_update = {
+                "expires_at": int(time.time()) + 23 * 3600,
+                "subscription_items": [{"id": subscription.item_id, "price": target["id"]}],
+            }
+        else:
             subscription.price_id = target["id"]
-            subscription.latest_invoice_id = _stripe_id("in")
             subscription.latest_invoice_status = "paid"
-            subscription.latest_invoice_billing_reason = "subscription_update"
+            subscription.pending_update = None
         response = subscription.to_object(expand_invoice=False)
         remember(request, form, response)
         return JSONResponse(response)

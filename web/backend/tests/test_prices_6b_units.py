@@ -7,6 +7,7 @@ decided. Every amount is invented.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -25,7 +26,7 @@ from aura_web.price_plans import (
     parse_founder_until,
     parse_price_map,
 )
-from aura_web.stripe_api import StripeClient
+from aura_web.stripe_api import StripeClient, StripeUnavailableError, parse_subscription
 from aura_web.stripe_prices import InvalidPriceError, StripePrice, parse_price, price_problems
 from aura_web.stripe_schedules import (
     InvalidScheduleError,
@@ -555,3 +556,70 @@ class TestTheCheckoutWarningStore:
     def test_nonsense_bounds_are_refused(self, ttl: float, entries: int) -> None:
         with pytest.raises(ValueError, match="positive"):
             CheckoutIntents(ttl_seconds=ttl, max_entries=entries)
+
+
+def subscription_payload(**overrides: Any) -> dict[str, Any]:
+    """A one-item Pro subscription as Stripe serialises it, with invented IDs."""
+    payload: dict[str, Any] = {
+        "id": "sub_unit",
+        "object": "subscription",
+        "customer": "cus_unit",
+        "status": "active",
+        "metadata": {"aura_guild_id": "1000", "aura_discord_user_id": "5000"},
+        "cancel_at_period_end": False,
+        "cancel_at": None,
+        "pause_collection": None,
+        "latest_invoice": {
+            "id": "in_unit",
+            "status": "paid",
+            "billing_reason": "subscription_update",
+        },
+        "livemode": False,
+        "schedule": None,
+        "items": {
+            "object": "list",
+            "data": [
+                {
+                    "id": "si_unit",
+                    "price": {"id": "price_proM"},
+                    "quantity": 1,
+                    "current_period_start": 1_700_000_000,
+                    "current_period_end": 1_702_592_000,
+                }
+            ],
+        },
+    }
+    payload.update(overrides)
+    return payload
+
+
+class TestAPendingPlanChange:
+    def test_no_pending_update_is_none(self) -> None:
+        snapshot = parse_subscription(subscription_payload(), catalog=catalog())
+        assert snapshot.pending_update_expires_at is None
+        assert snapshot.latest_invoice_id == "in_unit"
+
+    def test_a_pending_update_is_read_and_never_sent_to_the_bot(self) -> None:
+        pending = {"expires_at": 1_700_080_000, "subscription_items": []}
+        snapshot = parse_subscription(
+            subscription_payload(pending_update=pending), catalog=catalog()
+        )
+        assert snapshot.pending_update_expires_at == 1_700_080_000
+        payload = snapshot.internal_api_payload()
+        assert "pending_update" not in json.dumps(payload)
+        assert "in_unit" not in json.dumps(payload)
+
+    @pytest.mark.parametrize(
+        "pending",
+        ["soon", [], {"expires_at": "1700080000"}, {"expires_at": -1}, {"expires_at": True}, {}],
+    )
+    def test_a_malformed_pending_update_is_refused(self, pending: object) -> None:
+        with pytest.raises(StripeUnavailableError):
+            parse_subscription(subscription_payload(pending_update=pending), catalog=catalog())
+
+    def test_an_unexpanded_or_foreign_invoice_id_is_no_id(self) -> None:
+        for invoice in ("in_unit", None, "sub_not_an_invoice", {"id": 5}):
+            snapshot = parse_subscription(
+                subscription_payload(latest_invoice=invoice), catalog=catalog()
+            )
+            assert snapshot.latest_invoice_id == ("in_unit" if invoice == "in_unit" else None)

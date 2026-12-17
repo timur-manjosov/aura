@@ -427,5 +427,7 @@
   "plan_error_not_offered": "このプランは今このサーバーでは購入できません。",
   "plan_error_already_on_plan": "サブスクリプションはすでにこのプランです。",
   "plan_error_change_conflict": "サブスクリプションは今プランを変更できません(終了予定、支払いが未完了、またはすでに変更が予定されている場合など)。",
-  "plan_error_no_planned_change": "予定されている変更はありません。"
+  "plan_error_no_planned_change": "予定されている変更はありません。",
+  "plan_error_upgrade_payment_failed": "変更の支払いが拒否されました。プランはそのままです。カスタマーポータルで支払い方法を確認してから、もう一度お試しください。",
+  "plan_upgrade_payment_pending": "Pro Plus への変更は支払い待ちです。支払いが完了するまでプランはそのままです。カスタマーポータルで支払い方法を確認してから、もう一度アップグレードしてください。"
 }

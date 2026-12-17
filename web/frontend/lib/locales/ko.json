@@ -427,5 +427,7 @@
   "plan_error_not_offered": "지금은 이 서버에서 이 플랜을 살 수 없어요.",
   "plan_error_already_on_plan": "구독이 이미 이 플랜이에요.",
   "plan_error_change_conflict": "지금은 구독의 플랜을 바꿀 수 없어요(예: 끝나는 중이거나, 결제가 남아 있거나, 이미 변경이 예정된 경우).",
-  "plan_error_no_planned_change": "예정된 변경이 없어요."
+  "plan_error_no_planned_change": "예정된 변경이 없어요.",
+  "plan_error_upgrade_payment_failed": "변경 결제가 거절됐어요. 플랜은 그대로예요. 고객 포털에서 결제 수단을 확인한 뒤 다시 시도해 주세요.",
+  "plan_upgrade_payment_pending": "Pro Plus로의 변경이 결제를 기다리고 있어요. 결제될 때까지 플랜은 그대로예요. 고객 포털에서 결제 수단을 확인한 뒤 업그레이드를 다시 시도해 주세요."
 }

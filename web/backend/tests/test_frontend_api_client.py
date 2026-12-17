@@ -239,7 +239,9 @@ class TestMalformedAnswers:
         self, client_dir: Path
     ) -> None:
         older = {key: value for key, value in PLAN.items() if key not in {"plan", "tiers_enabled"}}
-        outcome = run_client(client_dir, [ok([{"id": "1", "plan": older}])], "api.fetchBillingGuilds()")
+        outcome = run_client(
+            client_dir, [ok([{"id": "1", "plan": older}])], "api.fetchBillingGuilds()"
+        )
 
         assert outcome["result"] == {"kind": "ok", "value": [{"id": "1", "plan": PLAN}]}
 

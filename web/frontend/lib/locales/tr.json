@@ -427,5 +427,7 @@
   "plan_error_not_offered": "Bu plan şu anda bu sunucu için satın alınamaz.",
   "plan_error_already_on_plan": "Abonelik zaten bu planda.",
   "plan_error_change_conflict": "Abonelik şu anda plan değiştiremez (örneğin sona eriyorsa, açık bir ödeme varsa veya zaten bir değişiklik planlandıysa).",
-  "plan_error_no_planned_change": "Planlanmış bir değişiklik yok."
+  "plan_error_no_planned_change": "Planlanmış bir değişiklik yok.",
+  "plan_error_upgrade_payment_failed": "Değişikliğin ödemesi reddedildi. Planınız olduğu gibi kalıyor. Müşteri portalında ödeme yönteminizi kontrol edin ve tekrar deneyin.",
+  "plan_upgrade_payment_pending": "Pro Plus'a geçiş ödemeyi bekliyor. Ödenene kadar planınız olduğu gibi kalıyor: müşteri portalında ödeme yönteminizi kontrol edin ve yükseltmeyi tekrar deneyin."
 }

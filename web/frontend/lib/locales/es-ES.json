@@ -427,5 +427,7 @@
   "plan_error_not_offered": "Este plan no se puede comprar para este servidor en este momento.",
   "plan_error_already_on_plan": "La suscripción ya está en este plan.",
   "plan_error_change_conflict": "La suscripción no puede cambiar de plan ahora (por ejemplo, porque termina, hay un pago pendiente o ya hay un cambio previsto).",
-  "plan_error_no_planned_change": "No hay ningún cambio previsto."
+  "plan_error_no_planned_change": "No hay ningún cambio previsto.",
+  "plan_error_upgrade_payment_failed": "Se rechazó el pago del cambio. Tu plan sigue igual. Revisa tu método de pago en el portal de cliente y vuelve a intentarlo.",
+  "plan_upgrade_payment_pending": "El cambio a Pro Plus espera su pago. Hasta entonces tu plan sigue igual: revisa tu método de pago en el portal de cliente y vuelve a intentar la mejora."
 }

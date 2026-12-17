@@ -427,5 +427,7 @@
   "plan_error_not_offered": "Dieser Plan kann für diesen Server gerade nicht gekauft werden.",
   "plan_error_already_on_plan": "Das Abo ist bereits auf diesem Plan.",
   "plan_error_change_conflict": "Das Abo kann den Plan gerade nicht wechseln (zum Beispiel, weil es endet, eine Zahlung offen ist oder schon ein Wechsel geplant ist).",
-  "plan_error_no_planned_change": "Es ist kein Wechsel geplant."
+  "plan_error_no_planned_change": "Es ist kein Wechsel geplant.",
+  "plan_error_upgrade_payment_failed": "Die Zahlung für den Wechsel wurde abgelehnt. Dein Plan bleibt, wie er ist. Prüfe deine Zahlungsmethode im Kundenportal und versuche es dann erneut.",
+  "plan_upgrade_payment_pending": "Der Wechsel zu Pro Plus wartet auf die Zahlung. Bis sie eingegangen ist, bleibt dein Plan, wie er ist: Prüfe deine Zahlungsmethode im Kundenportal und versuche das Upgrade dann erneut."
 }
