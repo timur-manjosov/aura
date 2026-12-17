@@ -628,6 +628,9 @@ class TestBillingWiring:
         assert knowledge.knowledge_enabled is False
         assert knowledge.review_enabled is False
         assert knowledge.conn is client.db
+        # Stufe 6b: plan changes ask the bot's own permission check, which
+        # reads the member through this client.
+        assert kwargs.pop("discord") is client
         assert kwargs == {"host": "0.0.0.0", "port": 9191}
         assert client.internal_api is server
 

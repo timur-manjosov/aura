@@ -1012,19 +1012,25 @@ the web backend starts rewrites it for every subscription.
    still connect to the container's own IP on either network. The shared
    secret is what keeps it closed.
 3. **Configure Stripe (test mode)** in `web/.env`: a restricted test key, the
-   Pro Price ID and the webhook signing secret. Create the restricted key
+   Price IDs (since Stufe 6b `AURA_WEB_STRIPE_PRICES`, see "Stripe test setup
+   (Stufe 6b)" below) and the webhook signing secret. Create the restricted key
    **from zero permissions** ("Create restricted key", every resource left at
-   *None*) and grant exactly four:
+   *None*) and grant exactly these:
 
    | Resource | Access | Why |
    |---|---|---|
    | Checkout Sessions | Write | creates the subscription checkout |
-   | Subscriptions | Read | every webhook and every reconciliation re-fetches the subscription |
+   | Subscriptions | Write (Read before Stufe 6b) | every webhook and every reconciliation re-fetches the subscription; since Stufe 6b an upgrade changes its price |
    | Invoices | Read | each of those fetches expands `latest_invoice`; without this Stripe refuses it (403), every webhook answers `503` and no paying guild ever reaches Pro |
    | Customer portal | Write | opens the payer's billing portal |
+   | Prices | Read | Stufe 6b: the configured prices are read and checked at startup and shown on the plan page |
+   | Subscription schedules | Write | Stufe 6b: a downgrade is planned for the period end through a schedule |
 
-   Nothing else — in particular no Customers, Refunds or Webhook endpoints,
-   and no write access to Subscriptions: the web container holds this key.
+   Nothing else — in particular no Customers, Refunds or Webhook endpoints:
+   the web container holds this key. Subscriptions (write) is the one
+   permission Stufe 6b widens; the code only ever changes the price of a
+   subscription whose Stripe metadata names the signed-in payer and the
+   server, after the bot confirmed that payer's permission.
    The backend probes the key once at startup (`GET /v1/invoices?limit=1`) and
    logs one `ERROR` naming the missing permission if Invoices (read) is
    absent; an unreachable Stripe at that moment is only a warning. To check the
@@ -1094,6 +1100,119 @@ Stripe redelivers them, and every redelivery is idempotent. If the web
 interface was down for longer than Stripe's retry window, the reconciliation
 that runs a minute after startup and every six hours re-syncs every
 subscription.
+
+## Stripe test setup (Stufe 6b)
+
+Stufe 6b sells Pro and Pro Plus, each monthly or yearly, and lets the payer
+move between them. Everything here is **test mode**: `BILLING_MODE` stays as
+it is, the live-key lock (`AURA_WEB_STRIPE_ALLOW_LIVE_MODE`) stays, Managed
+Payments stays off. No amount is written in this repository; the amounts live
+in Stripe only, and the public page says prices are announced at launch.
+
+**Deploy order: the bot first, then the web.** The Stufe 6b bot accepts both
+the Phase 4c snapshot and the new one (`plan` only for Pro Plus), adds the
+`plan_tier` column to `guild_subscriptions` at startup (additive,
+idempotent), and answers two new internal routes (`plan-usage`,
+`billing/authorize`). A Stufe 6b web in front of an older bot still sells Pro
+monthly and yearly but never Pro Plus, and refuses every plan change with
+`503` (the bot's permission check is missing). Dry-run the new bot image
+against a copy of the live database backup first, as for every schema change.
+
+1. **Products and prices** (Stripe Dashboard, test mode, Product catalogue).
+   Two products, "Aura Pro" and "Aura Pro Plus", each with two recurring
+   prices: monthly and yearly, **base currency EUR**, licensed (not metered),
+   interval count 1, tax behaviour as decided for launch. Pro Plus must cost
+   more than Pro at each interval; the web refuses to start otherwise.
+2. **USD (optional, but all or none).** On each price add a USD amount under
+   "Add more currencies" (a currency option). Checkout then shows US
+   customers USD on its own: Aura never sets a currency on the session, and
+   Stripe localises the currency only when the session names none. Either
+   every configured price has the USD option or none does; a mix refuses to
+   start. To see it in test mode, check out with a card and billing address in
+   the US (Stripe localises by the customer's location).
+3. **Founder prices (optional).** Two more prices on the **Pro** product
+   (monthly, yearly; never Pro Plus), same currencies. They are sold only
+   while `AURA_WEB_FOUNDER_UNTIL` lies in the future, and a subscription keeps
+   its founder price for its whole life. An upgrade to Pro Plus leaves the
+   founder price behind, and a later downgrade returns to the normal Pro
+   price; the plan page does not yet say so before the upgrade.
+4. **IDs into `web/.env`:**
+
+       AURA_WEB_STRIPE_PRICES=pro:month=price_…,pro:year=price_…,pro_plus:month=price_…,pro_plus:year=price_…
+       # optional:
+       AURA_WEB_STRIPE_FOUNDER_PRICES=pro:month=price_…,pro:year=price_…
+       AURA_WEB_FOUNDER_UNTIL=2027-03-31T23:59:59Z
+
+   `AURA_WEB_STRIPE_PRICE_ID` (Phase 4c) is still read when
+   `AURA_WEB_STRIPE_PRICES` is empty, as Pro monthly alone; setting both
+   refuses to start. Subscriptions on the old price stay Pro as long as that
+   price is one of the configured Pro prices.
+5. **Portal configuration without plan switching.** Settings → Billing →
+   Customer portal: "Customers can switch plans" **off**, quantity changes
+   off, cancellation at period end on. Put its `bpc_…` ID in
+   `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Plan changes go through the
+   dashboard only, where Aura checks who may make them.
+6. **The restricted key** needs, besides the Phase 4c set, Prices (read),
+   Subscriptions (write) and Subscription schedules (write); see step 3 of
+   "Plans and billing (Phase 4c)". `python scripts/verify_stripe_sandbox.py`
+   step A1 probes them.
+7. **Start the web.** The log shows `Stripe billing ready: pro/month price_…
+   (… eur, … usd minor units); …` once every configured price was read and
+   checked. A problem (unknown price, archived, wrong interval or currency,
+   Pro Plus not above Pro) refuses to start with the price named; a Stripe
+   that does not answer within the startup deadline is only a warning, and
+   nothing is sold until the prices have been read.
+
+**Upgrades, downgrades and cancellation.** An upgrade (Pro → Pro Plus, same
+interval) takes effect at once and charges the prorated difference
+immediately (`proration_behavior=always_invoice`,
+`payment_behavior=pending_if_incomplete`): a declined card leaves the plan
+where it was, and the page says the change waits for its payment. A downgrade
+(Pro Plus → Pro) is planned for the period end through a subscription
+schedule (`from_subscription`, then a second phase on the Pro price,
+`end_behavior=release`); taking it back releases the schedule. Cancelling is
+the portal's "cancel at period end". Nothing is deleted by any of them.
+Changing the interval is not offered (cancel and buy again).
+
+**Refunds are manual.** Aura issues no refund. To refund a payment, open the
+invoice in the Stripe Dashboard and refund it there; cancel the subscription
+there too if it should end now. The next webhook brings the result to the
+bot.
+
+### Two payers for one server
+
+The bot raises `OPERATOR ALARM: guild … has N subscriptions granting a paid
+plan` (an `ERROR` line, at most once per server every six hours) when two subscriptions
+grant the same server. This is warned about, not prevented: the dashboard
+asks a second admin to confirm while another checkout for the server is
+open, but two admins can still both pay (a reservation that blocks checkout
+would itself fail in ways that lock out the admin who wants to pay). The
+server keeps the higher plan of the two. To resolve it: find both
+subscriptions in the Stripe Dashboard (search the server ID in metadata
+`aura_guild_id`), agree with the admins which one stays, cancel the other
+**immediately** and refund its last invoice (see "Refunds are manual").
+
+### Click-test matrix (test mode)
+
+Test cards: `4242 4242 4242 4242` (succeeds), `4000 0000 0000 0341`
+(attaches, then every charge is declined), `4000 0025 0000 3155` (asks for
+3-D Secure). Use a **test clock** for anything that needs time to pass:
+create the customer on a clock in the Dashboard (Billing → Test clocks), or
+check out normally and advance the clock of the subscription's customer.
+
+| # | Step | Expected |
+|---|---|---|
+| 1 | Buy Pro monthly (`4242…`) | `/aura-plan` and the plan page show Pro; Stripe shows the monthly Pro price |
+| 2 | Buy Pro Plus yearly on another server, `PLAN_TIERS_ENABLED=true` | Pro Plus, yearly; usage card shows the Pro Plus month limit |
+| 3 | Upgrade the server from 1 | Pro Plus at once; an invoice for the prorated difference is paid |
+| 4 | Downgrade the server from 2, then advance the test clock past the period end | Plan page shows the planned change and its date; after the clock, Pro yearly |
+| 5 | Downgrade, then "Keep Pro Plus" | Schedule released, nothing changes |
+| 6 | Cancel in the portal | "Ends on …"; after the clock, Free; facts stay |
+| 7 | Two admins: admin A opens checkout, admin B opens it within 30 minutes | B sees the warning and may go on; if both pay, the bot logs the operator alarm (see "Two payers for one server") |
+| 8 | Upgrade with `4000 0000 0000 0341` as the default card | Refused with the payment message; plan stays Pro; page says the change waits for its payment; after switching to `4242…` in the portal, a new upgrade succeeds |
+| 9 | Founder window open (`AURA_WEB_FOUNDER_UNTIL` in the future) | Pro offers show the founder line and the founder amount; checkout uses the founder price |
+| 10 | Founder window closed (date in the past, restart) | No founder text anywhere; Pro at the normal price; existing founder subscriptions stay Pro |
+| 11 | `PLAN_TIERS_ENABLED=false` | Pro Plus is not offered and no upgrade button is shown; a downgrade of an existing Pro Plus still works |
 
 ## The web interface on the server
 

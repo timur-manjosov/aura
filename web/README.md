@@ -1,4 +1,4 @@
-# Aura Web Interface (Phases 4b and 4c)
+# Aura Web Interface (Phases 4b and 4c, Stufen 4 to 6b)
 
 Discord OAuth2 login, the list of servers a signed-in user may configure, and
 — since Phase 4c — each server's plan: a Stripe-hosted checkout for Pro, the
@@ -428,7 +428,8 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 - **Two different admins paying for the same server within minutes** can
   create two subscriptions: the "already subscribed" check sees the first one
   only once its webhook has arrived. It is detected, not prevented — the bot
-  logs a warning, and both `/aura-plan` and the dashboard show the count so
+  logs a warning (since Stufe 6b a rate-limited operator alarm, and a second
+  admin is warned before checking out), and both `/aura-plan` and the dashboard show the count so
   the extra payer can cancel. Double clicks and second tabs of the same
   person reuse one Checkout Session (a 10-minute Stripe idempotency key).
 - **A payer who has left the server** can still open their billing portal
@@ -447,6 +448,73 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
   enforcement. A Checkout Session handed out under enforcement and paid only
   after enforcement was switched off still completes: Stripe's hosted page is
   not this service's to withdraw.
+
+## Three plans in Stripe and the web (Stufe 6b)
+
+Stufe 6b sells the plans of Stufe 6a: Pro and Pro Plus, each monthly or
+yearly, in Stripe test mode. Free is what a server has without a
+subscription. DEPLOYMENT.md, "Stripe test setup (Stufe 6b)", has the
+operator's steps and the click-test matrix.
+
+### The browser never names a price
+
+The checkout body is `{"guild_id", "plan", "interval", "confirm_concurrent"}`
+with `plan` in `pro`/`pro_plus` and `interval` in `month`/`year`; the Phase
+4c body `{"guild_id"}` alone still buys Pro monthly. Anything else, a price
+ID included, is refused before Stripe is called. The backend maps plan and
+interval to a configured price (`AURA_WEB_STRIPE_PRICES`, or the founder
+price while `AURA_WEB_FOUNDER_UNTIL` lies ahead), reads the amounts from
+Stripe (`aura_web.price_book`, checked at startup and cached), and shows
+them on the plan page; no amount is stored in this repository. Pro Plus is
+sold only while the bot says three plans are on (`PLAN_TIERS_ENABLED`).
+
+### Who writes what
+
+The plan comes from the server, never from the browser: a webhook or the
+reconciliation re-fetches the subscription, decides its plan from the prices
+every item is on (`SubscriptionSnapshot.plan`; a mix, an unknown price or a
+quantity of 0 is no plan) and sends the snapshot to the bot, which is still
+the only writer of its database (`guild_subscriptions.plan_tier`). A Pro
+snapshot is byte for byte the Phase 4c shape; only Pro Plus carries `plan`.
+
+### Plan changes
+
+`POST /api/billing/plan/upgrade`, `/plan/downgrade` and
+`/plan/downgrade/cancel`, each with the body `{"guild_id"}` only. Each
+request checks, in this order: the cross-site header (`X-Aura-Request`), the
+session, a per-user and a per-server rate limit, a fresh Manage Server or
+Administrator check with Discord, Aura in the server, then the bot's own
+permission check (`/internal/v1/guilds/billing/authorize`), then Stripe's own
+copy: only the payer named in the subscription's metadata may change it, and
+only an active, paid, uncancelled single-item subscription of that server.
+An upgrade is immediate and prorated, charged at once; a declined card
+leaves the plan unchanged (`402 upgrade_payment_failed`). A downgrade is a
+subscription schedule that switches to Pro at the period end. No Stripe
+error text reaches the browser.
+
+**Changing the interval is not part of Stufe 6b.** A payer who wants yearly
+instead of monthly cancels in the portal and buys again after the period
+ends. The legal wording of cancellation (withdrawal button, confirmation
+texts) is Stufe 7.
+
+### A second payer is warned, not blocked
+
+While one admin has a checkout open for a server (an in-memory note for the
+session's lifetime), a second admin gets `409 checkout_in_progress` with the
+minutes since, and may go on with `confirm_concurrent: true`. Blocking was
+rejected: a reservation that outlives an abandoned checkout would lock out
+the admin who actually wants to pay. If both pay, the bot raises a
+rate-limited operator alarm (DEPLOYMENT.md, "Two payers for one server").
+
+### Known limits of Stufe 6b
+
+- The warning store is per process and in memory: a restart forgets open
+  checkouts, and the warning is then simply not shown.
+- An upgrade from a founder Pro subscription leaves the founder price
+  behind; the page does not say so beforehand.
+- With two subscriptions in force for one server, every plan change is
+  refused until one is cancelled.
+- Refunds are manual, in the Stripe Dashboard.
 
 ## Setting a server up from the web (Stufe 4)
 

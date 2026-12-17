@@ -233,6 +233,35 @@ double-payment protection, Discord subscriptions, top-ups,
 fact export, 80 %/100 % notices; native-speaker review of the seven draft
 translations of the new texts.
 
+## Plans in Stripe and the web (Stufe 6b, 2026-12-17)
+
+Stripe (test mode) and the web for the three plans of Stufe 6a. Nothing is
+switched on: `BILLING_MODE` stays `disabled`, live keys stay locked,
+`PLAN_TIERS_ENABLED` stays `false`.
+
+- **Prices:** `AURA_WEB_STRIPE_PRICES` names Pro and Pro Plus, monthly and
+  yearly; optional founder prices for Pro inside `AURA_WEB_FOUNDER_UNTIL`.
+  Checked against Stripe at startup; amounts read from Stripe only.
+- **Web:** a "Plan" page per server (plan, month usage, the offers, buy,
+  upgrade now with proration, downgrade at the period end, take a downgrade
+  back, cancel in the portal). The browser sends plan and interval, never a
+  price. A second admin is warned while another checkout is open.
+- **Bot:** stores each subscription's plan (`plan_tier`), answers the plan
+  page's usage and checks a plan change's permission itself; a double
+  payment raises a rate-limited operator alarm.
+- **Teil 0:** the 8 order-dependent web log test failures on `main` were a
+  bot test leaving the global logging configuration changed; every bot test
+  now restores it.
+- **Checks on this branch:** `pytest -q` 7584 passed, 9 skipped, 0 failed, in
+  302 s; `ruff` clean; `mypy` clean, 178 source files; frontend `typecheck`
+  and `build` clean (the frontend has no lint or test script; its logic is
+  tested from Python with Node).
+
+Not in this stage: interval changes (cancel and buy again), Discord
+subscriptions, tax, legal texts and the withdrawal button (Stufe 7), top-ups,
+coupons, fact export, 80 %/100 % notices; native-speaker review of the seven
+draft translations.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
