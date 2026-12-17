@@ -33,6 +33,9 @@
  */
 const backendOrigin = process.env.AURA_WEB_BACKEND_ORIGIN ?? "http://127.0.0.1:8080";
 
+/** How long a browser may reuse a brand image before asking again (see headers()). */
+const IMAGE_CACHE_CONTROL = "public, max-age=86400, must-revalidate";
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: "standalone",
@@ -69,6 +72,19 @@ const nextConfig = {
    */
   async headers() {
     return [
+      /**
+       * Brand images: cached for a day, then revalidated. Their file names
+       * carry no content hash, so `immutable` or a long max-age would keep a
+       * replaced image stale in browsers for as long; a day is the trade
+       * between repeat visits and a changed file showing up. Without this
+       * rule Next answers `public, max-age=0`, i.e. a revalidation on every
+       * view. Only the Cache-Control header is set here; the security
+       * headers below still apply to these paths.
+       */
+      {
+        source: "/images/:path*",
+        headers: [{ key: "Cache-Control", value: IMAGE_CACHE_CONTROL }],
+      },
       {
         source: "/:path*",
         headers: [
