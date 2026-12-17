@@ -24,7 +24,11 @@ import {
   parseSetupView,
 } from "./apiShapes";
 
-export type ApiError = { kind: "error"; code: string };
+/**
+ * A backend refusal. `minutes` is set only on `checkout_in_progress`: how
+ * long ago another admin started a checkout for the same server.
+ */
+export type ApiError = { kind: "error"; code: string; minutes?: number };
 export type ApiOk<T> = { kind: "ok"; value: T };
 export type ApiResult<T> = ApiOk<T> | ApiError;
 
@@ -41,9 +45,22 @@ export type ManageableGuild = {
   icon: string | null;
 };
 
+/** The three plans (Stufe 6b); "pro" is also what a Pro Plus server's two-valued tier reads. */
+export type PlanName = "free" | "pro" | "pro_plus";
+
+/** A plan that can be bought. */
+export type PaidPlan = "pro" | "pro_plus";
+
+/** How often a subscription bills. */
+export type BillingInterval = "month" | "year";
+
 /** A guild's plan as the backend projects it: the standing, never who paid or with which account. */
 export type GuildPlan = {
   tier: "free" | "pro";
+  /** Which of the three plans; "pro_plus" only while three plans are in effect. */
+  plan: PlanName;
+  /** Whether three plans are in effect: Pro Plus is offered only then. */
+  tiers_enabled: boolean;
   basis: "billing_not_enforced" | "complimentary" | "subscription";
   standing:
     | "no_subscription"
@@ -232,6 +249,11 @@ async function request(
       typeof body === "object" && body !== null && typeof (body as { error?: unknown }).error === "string"
         ? (body as { error: string }).error
         : "error_generic";
+    const minutes = typeof body === "object" && body !== null ? (body as { minutes?: unknown }).minutes : undefined;
+    // Only a small whole number is ever shown: the checkout's lifetime is at most a day.
+    if (code === "checkout_in_progress" && typeof minutes === "number" && Number.isSafeInteger(minutes) && minutes >= 1 && minutes <= 1440) {
+      return { kind: "error", code, minutes };
+    }
     return { kind: "error", code };
   }
   return { kind: "ok", value: body };
@@ -320,9 +342,31 @@ function postForRedirect(path: string, guildId: string): Promise<ApiResult<Redir
   });
 }
 
-/** Ask the backend for a Stripe-hosted checkout for one guild; the guild is re-checked server-side. */
-export function startCheckout(guildId: string): Promise<ApiResult<RedirectTarget>> {
-  return postForRedirect("/api/billing/checkout", guildId);
+/** What a checkout buys: a plan and an interval, never a price -- the backend maps them. */
+export type CheckoutChoice = { plan: PaidPlan; interval: BillingInterval; confirmConcurrent: boolean };
+
+/**
+ * Ask the backend for a Stripe-hosted checkout for one guild; the guild is re-checked server-side.
+ *
+ * Without a choice the body is the guild alone, which the backend reads as
+ * Pro, monthly. A `checkout_in_progress` error carries `minutes`: another
+ * admin started paying for this server; sending again with
+ * `confirmConcurrent` goes on.
+ */
+export function startCheckout(guildId: string, choice?: CheckoutChoice): Promise<ApiResult<RedirectTarget>> {
+  if (choice === undefined) {
+    return postForRedirect("/api/billing/checkout", guildId);
+  }
+  return requestParsed("/api/billing/checkout", parseRedirectTarget, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      guild_id: guildId,
+      plan: choice.plan,
+      interval: choice.interval,
+      confirm_concurrent: choice.confirmConcurrent,
+    }),
+  });
 }
 
 /** Ask the backend for Stripe's billing portal; only the person who paid is let through. */

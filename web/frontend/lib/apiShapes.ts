@@ -37,6 +37,7 @@ import type {
 // Each list below must name exactly its type's members; `satisfies` rejects
 // an extra one and the `Exhaustive` checks a missing one.
 const PLAN_TIERS = ["free", "pro"] as const satisfies readonly GuildPlan["tier"][];
+const PLAN_NAMES = ["free", "pro", "pro_plus"] as const satisfies readonly GuildPlan["plan"][];
 const PLAN_BASES = [
   "billing_not_enforced",
   "complimentary",
@@ -55,9 +56,10 @@ const PLAN_STANDINGS = [
 type Exhaustive<Listed, All> = [Exclude<All, Listed>] extends [never] ? true : never;
 const PLAN_LISTS_ARE_EXHAUSTIVE: [
   Exhaustive<(typeof PLAN_TIERS)[number], GuildPlan["tier"]>,
+  Exhaustive<(typeof PLAN_NAMES)[number], GuildPlan["plan"]>,
   Exhaustive<(typeof PLAN_BASES)[number], GuildPlan["basis"]>,
   Exhaustive<(typeof PLAN_STANDINGS)[number], GuildPlan["standing"]>,
-] = [true, true, true];
+] = [true, true, true, true];
 void PLAN_LISTS_ARE_EXHAUSTIVE;
 
 const SETUP_FEATURES = [
@@ -159,11 +161,11 @@ const BILLING_REDIRECT_HOSTS: ReadonlySet<string> = new Set([
 
 type Fields = { readonly [field: string]: unknown };
 
-function isRecord(value: unknown): value is Fields {
+export function isRecord(value: unknown): value is Fields {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
+export function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
   return typeof value === "string" && (allowed as readonly string[]).includes(value);
 }
 
@@ -176,7 +178,7 @@ export function isSnowflake(value: unknown): value is string {
   return typeof value === "string" && CANONICAL_SNOWFLAKE.test(value);
 }
 
-function isTimestampOrNull(value: unknown): value is number | null {
+export function isTimestampOrNull(value: unknown): value is number | null {
   return (
     value === null ||
     (typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_TIMESTAMP_SECONDS)
@@ -224,7 +226,7 @@ export function parseManageableGuilds(value: unknown): ManageableGuild[] | null 
   return guilds;
 }
 
-function parseGuildPlan(value: unknown): GuildPlan | null {
+export function parseGuildPlan(value: unknown): GuildPlan | null {
   if (
     !isRecord(value) ||
     !isOneOf(value.tier, PLAN_TIERS) ||
@@ -240,8 +242,17 @@ function parseGuildPlan(value: unknown): GuildPlan | null {
   ) {
     return null;
   }
+  // Stufe 6b. A backend that does not say yet is read as before: the tier,
+  // and two plans.
+  const plan = value.plan === undefined ? value.tier : value.plan;
+  const tiersEnabled = value.tiers_enabled === undefined ? false : value.tiers_enabled;
+  if (!isOneOf(plan, PLAN_NAMES) || typeof tiersEnabled !== "boolean" || (plan === "free") !== (value.tier === "free")) {
+    return null;
+  }
   return {
     tier: value.tier,
+    plan,
+    tiers_enabled: tiersEnabled,
     basis: value.basis,
     standing: value.standing,
     access_until: value.access_until,

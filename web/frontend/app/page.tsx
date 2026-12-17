@@ -36,7 +36,6 @@ import {
   guildInitial,
   logout,
   openBillingPortal,
-  startCheckout,
   type CurrentUser,
   type GuildPlan,
   type ManageableGuild,
@@ -45,6 +44,7 @@ import { AccountMenu } from "@/components/dashboard/AccountMenu";
 import { GuildCard, GuildGrid } from "@/components/dashboard/GuildCard";
 import type { GuildLine } from "@/components/dashboard/GuildCard";
 import { GuildGridSkeleton } from "@/components/dashboard/GuildGridSkeleton";
+import { guildSectionHref } from "@/components/knowledge/GuildNav";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LandingPage } from "@/components/landing/LandingPage";
 import { PageShell } from "@/components/site/PageShell";
@@ -237,7 +237,7 @@ export default function HomePage() {
   }, []);
 
   const redirectForBilling = useCallback(
-    async (guildId: string, action: typeof startCheckout) => {
+    async (guildId: string, action: typeof openBillingPortal) => {
       setBusyGuild(guildId);
       setActionError(null);
       const result = await action(guildId);
@@ -389,7 +389,13 @@ export default function HomePage() {
                       badge={
                         plan
                           ? {
-                              label: translate(plan.tier === "pro" ? "plan_badge_pro" : "plan_badge_free"),
+                              label: translate(
+                                plan.plan === "pro_plus"
+                                  ? "plan_badge_pro_plus"
+                                  : plan.tier === "pro"
+                                    ? "plan_badge_pro"
+                                    : "plan_badge_free",
+                              ),
                               tone: plan.tier === "pro" ? "gold" : "neutral",
                             }
                           : null
@@ -403,14 +409,11 @@ export default function HomePage() {
                       secondaryActions={
                         <>
                           {plan?.can_subscribe && (
-                            <Button
-                              variant="secondary"
-                              size="small"
-                              disabled={busyGuild !== null}
-                              onClick={() => void redirectForBilling(guild.id, startCheckout)}
-                            >
-                              {translate(busy ? "redirecting" : "subscribe_button")}
-                            </Button>
+                            // Stufe 6b: buying happens on the server's plan
+                            // page, where plan and interval are chosen.
+                            <LinkButton variant="secondary" size="small" href={guildSectionHref(guild.id, "plan")}>
+                              {translate("choose_plan_button")}
+                            </LinkButton>
                           )}
                           {plan?.is_billing_owner && (
                             <Button

@@ -6,16 +6,17 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 
 import styles from "./knowledge.module.css";
 
-/** The four areas of one server's dashboard. */
-export type GuildSection = "setup" | "knowledge" | "review" | "data";
+/** The five areas of one server's dashboard (the plan since Stufe 6b). */
+export type GuildSection = "setup" | "knowledge" | "review" | "data" | "plan";
 
-export const GUILD_SECTIONS: readonly GuildSection[] = ["setup", "knowledge", "review", "data"];
+export const GUILD_SECTIONS: readonly GuildSection[] = ["setup", "knowledge", "review", "data", "plan"];
 
 const SECTION_LABEL_KEYS: Readonly<Record<GuildSection, string>> = {
   setup: "nav_section_setup",
   knowledge: "nav_section_knowledge",
   review: "nav_section_review",
   data: "nav_section_data",
+  plan: "nav_section_plan",
 };
 
 /** Whether `value` names one of the areas. */
@@ -29,7 +30,7 @@ export function guildSectionHref(guildId: string, section: GuildSection): string
   return section === "setup" ? base : `${base}&section=${section}`;
 }
 
-/** The calm row of links between a server's four areas; the current one is marked for every reader. */
+/** The calm row of links between a server's areas; the current one is marked for every reader. */
 export function GuildNav({ guildId, current }: { guildId: string; current: GuildSection }) {
   const { translate } = useTranslation();
   return (
