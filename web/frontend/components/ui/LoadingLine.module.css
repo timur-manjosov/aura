@@ -1,0 +1,30 @@
+.loading {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text-muted);
+}
+
+.mark {
+  flex: none;
+  width: 0.875rem;
+  height: 0.875rem;
+  border: 1.5px dashed var(--color-gold-500);
+  border-radius: 1px;
+}
+
+/* A slow, shallow breath of the mark only -- never a blink. */
+@media (prefers-reduced-motion: no-preference) {
+  .mark {
+    animation: loading-breath 1.8s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes loading-breath {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}

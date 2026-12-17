@@ -25,7 +25,7 @@ type SetupSectionProps = {
  */
 export function SetupSection({ id, title, body, status, statusLabel, children }: SetupSectionProps) {
   return (
-    <section className={styles.section} aria-labelledby={id}>
+    <section className={`${styles.section} enter`} aria-labelledby={id}>
       <div className={styles.sectionHeader}>
         <h2 id={id}>{title}</h2>
         <StatusMark status={MARK_OF_STATUS[status]} label={statusLabel} showLabel />

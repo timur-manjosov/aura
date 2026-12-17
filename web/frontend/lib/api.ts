@@ -344,9 +344,18 @@ export function guildIconUrl(guild: ManageableGuild): string | null {
     : null;
 }
 
-/** The first letter of a server's name, for the placeholder when it has no icon. */
+/**
+ * The first letter of a server's name, for the placeholder when it has no
+ * icon: one whole grapheme (an accented letter or a joined emoji is never cut
+ * in half), skipping leading marks and punctuation; "?" when there is none.
+ */
 export function guildInitial(name: string): string {
-  // Array.from, not name[0]: an emoji or any astral-plane character is two
-  // UTF-16 code units, and slicing one off renders as a replacement glyph.
-  return Array.from(name)[0]?.toUpperCase() ?? "?";
+  // Not name[0]: an emoji or any astral-plane character is two UTF-16 code
+  // units, and slicing one off renders as a replacement glyph.
+  const parts =
+    typeof Intl !== "undefined" && "Segmenter" in Intl
+      ? Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name), (part) => part.segment)
+      : Array.from(name);
+  const first = parts.find((part) => /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(part));
+  return first === undefined ? "?" : first.toUpperCase();
 }

@@ -102,7 +102,16 @@
   --duration-fast: 120ms;
   --duration-base: 220ms;
   --duration-slow: 480ms;
+  --duration-reveal: 640ms;
   --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Delay between two neighbours fading in; the index is capped where it is
+     set, so a long list never waits seconds for its last item. */
+  --stagger-step: 70ms;
+
+  /* Depth: one very soft shadow for raised cards, never a glow. */
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -24px rgb(0 0 0 / 0.9);
+  /* The hairline that appears along a card's top edge on hover and focus. */
+  --gradient-hairline: linear-gradient(90deg, transparent 0%, #f5c542 30%, #b8860b 70%, transparent 100%);
 }
 
 *,
@@ -187,8 +196,11 @@ img {
   color: var(--color-text);
 }
 
-/* The one place long-running motion could come from; everything animated
-   uses the duration tokens, so this turns all of it off at once. */
+/* Motion is decoration and never carries content. Every animation and
+   transition in the site is declared inside a `no-preference` query or uses
+   the duration tokens; this rule is the backstop that turns all of it off,
+   so a reader who asked for less motion sees each element in its final,
+   static state. web/backend/tests/test_frontend_motion.py holds both halves. */
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -197,10 +209,49 @@ img {
   *,
   *::before,
   *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    animation: none !important;
+    transition: none !important;
   }
+}
+
+/* Scroll reveal (components/motion/useScrollReveal.ts). Only an element the
+   script has marked "hidden" -- one that was below the fold when the page
+   loaded -- starts transparent, so without JavaScript, or for a reader who
+   asked for less motion, every element is simply visible. Played once. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-reveal="hidden"] {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+
+  [data-reveal="shown"] {
+    transition:
+      opacity var(--duration-reveal) var(--ease-out),
+      transform var(--duration-reveal) var(--ease-out);
+    transition-delay: calc(var(--reveal-order, 0) * var(--stagger-step));
+  }
+}
+
+/* Entrance on mount, for content that appears with the page or after a
+   load (the 404 and error pages, the dashboard's cards). Once, short, and
+   staggered by --reveal-order. */
+@media (prefers-reduced-motion: no-preference) {
+  .enter {
+    animation: fade-in-up var(--duration-reveal) var(--ease-out) both;
+    animation-delay: calc(var(--reveal-order, 0) * var(--stagger-step));
+  }
+}
+
+@media print {
+  [data-reveal] {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* Numbers that line up: counts, codes and section numbers. */
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Visible only to assistive technology. */

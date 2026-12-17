@@ -15,11 +15,18 @@
   text-align: center;
   text-decoration: none;
   cursor: pointer;
-  transition:
-    transform var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out),
-    background-color var(--duration-fast) var(--ease-out),
-    filter var(--duration-fast) var(--ease-out);
+}
+
+/* Only the lift moves; colour changes on hover are instant. */
+@media (prefers-reduced-motion: no-preference) {
+  .button {
+    transition: transform var(--duration-fast) var(--ease-out);
+  }
+}
+
+.button:hover,
+.button:focus-visible {
+  transform: translateY(-1px);
 }
 
 .primary {

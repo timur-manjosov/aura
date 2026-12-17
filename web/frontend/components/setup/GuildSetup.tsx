@@ -23,6 +23,7 @@ import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { Badge } from "@/components/ui/Badge";
 import { Button, LinkButton } from "@/components/ui/Button";
+import { LoadingLine } from "@/components/ui/LoadingLine";
 import { Notice } from "@/components/ui/Notice";
 import {
   applySetup,
@@ -241,7 +242,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
       <Link className={styles.backLink} href="/setup">
         {translate("setup_back_to_overview")}
       </Link>
-      <header className={styles.header}>
+      <header className={`${styles.header} enter`}>
         <h1>
           {view === null
             ? translate("setup_overview_heading")
@@ -257,7 +258,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
         <p className={styles.muted}>{translate("setup_page_lead")}</p>
       </header>
 
-      {load.status === "loading" && <p role="status">{translate("loading")}</p>}
+      {load.status === "loading" && <LoadingLine label={translate("loading")} />}
       {load.status === "signed-out" && <SignedOutNotice />}
       {load.status === "error" && (
         <Notice tone={load.code === "setup_disabled" || load.code === "aura_not_in_guild" ? "info" : "danger"} live>

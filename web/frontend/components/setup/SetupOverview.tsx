@@ -14,8 +14,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 
-import { GuildCard } from "@/components/dashboard/GuildCard";
+import { GuildCard, GuildGrid } from "@/components/dashboard/GuildCard";
 import type { GuildLine } from "@/components/dashboard/GuildCard";
+import { GuildGridSkeleton } from "@/components/dashboard/GuildGridSkeleton";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { Button, LinkButton } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -29,6 +30,7 @@ import {
   type CurrentUser,
   type SetupGuild,
 } from "@/lib/api";
+import { cleanDisplayText } from "@/lib/displayText";
 import { featuresOn } from "@/lib/setupChanges";
 import { setupErrorKey } from "@/lib/setupErrors";
 import { inviteUrl } from "@/lib/site";
@@ -124,12 +126,12 @@ export function SetupOverview() {
 
   return (
     <SetupShell user={user} onSignedOut={() => setState({ status: "signed-out" })}>
-      <header className={styles.header}>
+      <header className={`${styles.header} enter`}>
         <h1>{translate("setup_overview_heading")}</h1>
         <p className={styles.muted}>{translate("setup_overview_lead")}</p>
       </header>
 
-      {state.status === "loading" && <p role="status">{translate("loading")}</p>}
+      {state.status === "loading" && <GuildGridSkeleton label={translate("loading")} />}
       {state.status === "signed-out" && <SignedOutNotice />}
       {state.status === "error" && (
         <Notice tone="danger" live>
@@ -154,12 +156,11 @@ export function SetupOverview() {
           <h2 id="setup-guilds-heading" className="visually-hidden">
             {translate("guilds_heading")}
           </h2>
-          <ul className={styles.guildList}>
-            {state.guilds.map((guild) => {
+          <GuildGrid>
+            {state.guilds.map((guild, order) => {
               const status = statuses[guild.id];
               const lines: GuildLine[] = [];
               if (!guild.aura_present) {
-                lines.push({ text: translate("setup_aura_absent"), tone: "plain" });
                 if (invite === null) {
                   lines.push({ text: translate("setup_aura_absent_hint"), tone: "plain" });
                 }
@@ -172,13 +173,20 @@ export function SetupOverview() {
                 });
               }
               const tier = status !== undefined && status !== "unknown" ? status.tier : null;
+              const shownName = cleanDisplayText(guild.name, translate("guild_name_fallback"));
               return (
                 <GuildCard
                   key={guild.id}
+                  order={order}
                   name={guild.name}
+                  fallbackName={translate("guild_name_fallback")}
                   iconUrl={guildIconUrl(guild)}
-                  iconAlt={translate("guild_icon_alt", { name: guild.name })}
-                  initial={guildInitial(guild.name)}
+                  iconAlt={translate("guild_icon_alt", { name: shownName })}
+                  initial={guildInitial(shownName)}
+                  presence={{
+                    present: guild.aura_present,
+                    label: translate(guild.aura_present ? "guild_status_present" : "guild_status_absent"),
+                  }}
                   badge={
                     tier === null
                       ? null
@@ -188,7 +196,7 @@ export function SetupOverview() {
                         }
                   }
                   lines={lines}
-                  actions={
+                  primaryAction={
                     guild.aura_present ? (
                       <LinkButton size="small" href={`/setup?guild=${guild.id}`}>
                         {translate("setup_open_button")}
@@ -202,7 +210,7 @@ export function SetupOverview() {
                 />
               );
             })}
-          </ul>
+          </GuildGrid>
           </section>
         ))}
     </SetupShell>

@@ -4,6 +4,7 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { PageShell } from "@/components/site/PageShell";
 import { LinkButton } from "@/components/ui/Button";
+import { enterStyle } from "@/components/motion/useScrollReveal";
 import { Container } from "@/components/ui/Container";
 
 import styles from "./NotFoundView.module.css";
@@ -14,11 +15,27 @@ export function NotFoundView() {
   return (
     <PageShell>
       <Container className={styles.inner}>
-        <BrandPicture name="notFound" sizes="(max-width: 48rem) 100vw, 40rem" className={styles.image} />
-        <p className={styles.code}>{translate("not_found_code")}</p>
-        <h1 className={styles.title}>{translate("not_found_title")}</h1>
-        <p className={styles.body}>{translate("not_found_body")}</p>
-        <LinkButton href="/">{translate("not_found_cta")}</LinkButton>
+        <div className={`${styles.visual} enter`}>
+          <BrandPicture
+            name="notFound"
+            sizes="(max-width: 48rem) 100vw, 40rem"
+            className={styles.image}
+            preload
+          />
+        </div>
+        <p className={`${styles.code} tabular enter`} style={enterStyle(1)}>
+          <span className={styles.codeMark} aria-hidden="true" />
+          {translate("not_found_code")}
+        </p>
+        <h1 className={`${styles.title} enter`} style={enterStyle(2)}>
+          {translate("not_found_title")}
+        </h1>
+        <p className={`${styles.body} enter`} style={enterStyle(3)}>
+          {translate("not_found_body")}
+        </p>
+        <div className="enter" style={enterStyle(4)}>
+          <LinkButton href="/">{translate("not_found_cta")}</LinkButton>
+        </div>
       </Container>
     </PageShell>
   );

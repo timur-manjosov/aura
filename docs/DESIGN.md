@@ -23,7 +23,8 @@ and heading accents, and is never used as a flat fill for text blocks.
 | Type | `--font-sans` (Geist Sans), `--font-mono` (Geist Mono); `--text-xs` … `--text-4xl` (the larger steps fluid with `clamp`); `--leading-*`, `--tracking-*` |
 | Space | `--space-1` … `--space-24` on a 4 px grid |
 | Shape | `--radius-sm/md/lg/full`, `--container-max` 72rem, `--container-narrow` 48rem, `--container-padding` |
-| Interaction | `--tap-target` 44px, `--focus-ring`, `--duration-fast/base/slow`, `--ease-out` |
+| Interaction | `--tap-target` 44px, `--focus-ring`, `--duration-fast/base/slow/reveal`, `--ease-out`, `--stagger-step` |
+| Depth | `--shadow-card` (one soft shadow, never a glow), `--gradient-hairline` (the hover line) |
 
 ### Contrast (WCAG 2.1 AA, computed)
 
@@ -71,9 +72,10 @@ the mark alone never carries meaning.
 | Component | Path | Purpose |
 |---|---|---|
 | `Container` | `components/ui` | Centred content with the page padding; `narrow` for running text |
-| `Section` | `components/ui` | A landing section: eyebrow, `h2`, subtitle; `aria-labelledby` names the region |
+| `Section` | `components/ui` | A landing section: numbered eyebrow (`index`), `h2`, subtitle; `aria-labelledby` names the region |
 | `Button`, `LinkButton` | `components/ui` | Primary (gold) and secondary (outlined); as `<button>` or link; `plain` for backend routes such as the login |
-| `Card` | `components/ui` | Raised surface with a fine gold border |
+| `Card` | `components/ui` | Raised surface with a fine gold border; a gold hairline on hover and focus; `revealOrder` joins a scroll reveal |
+| `LoadingLine` | `components/ui` | A dashed square and "Loading…", announced politely |
 | `Badge` | `components/ui` | Small label; `gold` for Pro |
 | `StatusMark` | `components/ui` | Current / outdated / open |
 | `CodeChip` | `components/ui` | A slash command in mono, never translated |
@@ -82,7 +84,10 @@ the mark alone never carries meaning.
 | `PageShell`, `SiteHeader`, `SiteFooter` | `components/site` | Skip link, banner, main, contentinfo |
 | `BrandPicture` | `components/site` | An image from the registry with its size and translated alt text |
 | Landing sections | `components/landing` | One component per section |
-| `AccountMenu`, `GuildCard` | `components/dashboard` | The dashboard's presentational parts |
+| `AccountMenu`, `GuildCard`, `GuildGrid`, `GuildGridSkeleton` | `components/dashboard` | The server cards of the dashboard and of `/setup`, their grid and their loading state |
+| `KnowledgeChain` | `components/landing` | The hero's animated knowledge-chain scene |
+| `CipherStrip` | `components/brand` | The footer's static ornament of fact shapes |
+| `useScrollReveal`, `revealProps`, `enterStyle` | `components/motion` | Scroll reveal and staggered entrances |
 
 ## Images
 
@@ -96,22 +101,100 @@ Only the hero image is preloaded.
 
 | Image | Where |
 |---|---|
-| `hero/hero-flat` | Hero background (its free left side carries the heading) |
+| `hero/hero-3d` | Hero background on wide screens (from 56rem), right of the heading |
+| `hero/hero-flat` | Hero image on narrow screens, under the text |
 | `sections/background-texture` | Behind the hero and the closing section, low opacity, decorative |
 | `sections/city-night` | Band after the problem section |
 | `sections/divider-cipher` | Decorative band before the privacy section |
 | `features/ask`, `proactive`, `onboarding`, `digest` | The four moments |
 | `features/supersession`, `sources`, `linked-facts`, `backfill` | The change section |
 | `features/review`, `trust/privacy`, `trust/languages` | The control and privacy section |
+| `trust/self-hosting` | The licence block that closes the privacy section |
 | `pricing/tiers` | Pricing |
 | `states/empty-no-facts` | `EmptyState`, e.g. no manageable servers |
 | `states/not-found-404` | The 404 page |
 | `social/og-link-preview-1200x630.png` | Open Graph and Twitter card |
 | `brand/aura-logo-1024.png` | Source of `app/icon.png` and `app/apple-icon.png` only |
 
-Not used: `hero/hero-3d.webp` (only one hero variant is shown) and
-`trust/self-hosting.webp` (the repository has no licence yet, so the site
-says nothing about self-hosting).
+Every image in `public/images` is used. The two hero images share one
+`<picture>` (art direction), so a browser loads exactly one; it loads eagerly
+with high priority as the page's largest element, and every other image is
+lazy. The 404 image is preloaded on its own page. Brand images are served
+with a one-day `Cache-Control` and revalidation (`next.config.mjs`).
+
+## Motion
+
+Motion is decoration. It explains or acknowledges, it never carries content,
+and it never slows anything down.
+
+Rules, each held by `web/backend/tests/test_frontend_motion.py`:
+
+- Only `opacity` and `transform` are animated or transitioned. Colour, border
+  and filter changes on hover are instant.
+- Every animation and transition is declared inside
+  `@media (prefers-reduced-motion: no-preference)`. With `reduce`, a global
+  rule in `globals.css` additionally sets `animation: none` and
+  `transition: none` on everything and turns off smooth scrolling; each
+  element then shows its final, static state.
+- A CSS module renames its keyframes, so every animation names keyframes
+  defined in its own file; the shared `fade-in-up` is used only through the
+  global `.enter` class. (The hero's entrance had silently referenced a
+  renamed name and never played; fixed in Stufe 4b.)
+- Decorative SVGs are `aria-hidden`. Nothing blinks or flickers; the loading
+  placeholders breathe slowly between 55 % and 100 % opacity.
+- Boxes are reserved (`aspect-ratio`, image sizes), so nothing shifts when
+  motion or images arrive.
+
+What moves:
+
+| Where | What | How long |
+|---|---|---|
+| Hero | The knowledge-chain scene (below) | 10 s loop, paused off screen |
+| Landing sections | Header, cards and blocks fade in and rise 12 px, once, staggered by 70 ms (capped at 6 steps) | 640 ms |
+| Cards | A gold hairline draws along the top edge on hover and keyboard focus | 220 ms |
+| Buttons | Rise by 1 px on hover and focus | 120 ms |
+| 404, error, `/setup`, dashboard | Content enters once, staggered (`.enter`) | 640 ms |
+| Loading | Placeholder cards and the dashed square breathe | 1.8 s, alternating |
+
+**Scroll reveal** (`useScrollReveal`): an element opts in with
+`data-reveal=""`. After mount, only elements still below the fold are marked
+`hidden` and revealed the first time they intersect the viewport, so nothing
+visible blinks out. Without JavaScript, without IntersectionObserver or with
+reduced motion, nothing is ever hidden.
+
+### The knowledge-chain scene
+
+`components/landing/KnowledgeChain.tsx` draws the knowledge model in the shape
+language: three current facts (solid squares) joined by thin lines lead into
+the ring. A new fact appears above the middle one; the middle one becomes
+superseded (its fill fades, the dashed outline stays, its solid link fades to
+a dashed trace), the link to its successor draws upward, and the chain
+continues through the new fact. The scene rests, fades back and repeats.
+
+- One cycle is 10 seconds (a test caps it at 12): 12 % rest, the new fact
+  arrives, the replacement, the new link, then a long rest on the end state.
+- The base styles are the end state; the animation runs from the start state
+  towards it. With reduced motion the finished picture is what shows.
+- An IntersectionObserver sets `data-playing="false"` while the scene is off
+  screen, which pauses every animation in it.
+- The caption under the scene says in words what it shows; the SVG itself is
+  hidden from assistive technology.
+
+Limits: it is small on purpose (about 30 rem wide, six animated elements) and
+does not respond to input. Browsers paint SVG animations on the main thread;
+at this size that is cheap, but a larger or busier scene should be measured
+first.
+
+### The cipher note
+
+Monospace is used for small labels: section numbers (`01`–`05`), status
+labels, counts (with tabular figures), commands. The footer's `CipherStrip` is
+the one cipher-like ornament: a fixed row of the three fact shapes. It is built
+from brand shapes, never from digits or hex, so it cannot be read as a hash,
+key or fingerprint, and it claims nothing about cryptography. The only
+security statements on the site are those `docs/FEATURES.md` backs:
+encryption at rest with SQLCipher (optional, the operator's), deletion, logs
+without content.
 
 ## Accessibility
 
@@ -119,7 +202,11 @@ says nothing about self-hosting).
   and contentinfo, and a skip link that moves focus to `main`.
 - A visible gold focus ring on every focusable element.
 - Every control is at least 44 × 44 px.
-- `prefers-reduced-motion` turns off every transition and animation.
+- `prefers-reduced-motion` turns off every transition and animation (see
+  "Motion").
+- Server and user names are cleaned of control and format characters
+  (`lib/displayText.ts`) and isolated in `<bdi>`, so right-to-left names
+  cannot reorder the text around them. No Discord ID is ever shown.
 - The layout works from 360 px to 1920 px; the header's navigation moves to
   its own horizontally scrolling row on narrow screens.
 

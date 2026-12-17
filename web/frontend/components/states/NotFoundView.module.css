@@ -7,17 +7,34 @@
   text-align: center;
 }
 
-.image {
+.visual {
   width: 100%;
   max-width: 40rem;
+}
+
+.image {
+  display: block;
+  width: 100%;
   height: auto;
 }
 
+/* The code between two short hairlines: the page's one gold accent. */
 .code {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
   font-family: var(--font-mono);
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-wide);
   color: var(--color-gold-300);
+}
+
+.code::after,
+.codeMark {
+  content: "";
+  width: var(--space-6);
+  height: 1px;
+  background: var(--gradient-gold);
 }
 
 .title {
@@ -27,4 +44,22 @@
 .body {
   max-width: 30rem;
   color: var(--color-text-muted);
+}
+
+/* The error page's dashed square: something did not hold. */
+.mark {
+  display: inline-flex;
+  margin-block: var(--space-4);
+}
+
+/* Scaled on the child: the parent's own transform belongs to its entrance. */
+.mark > span {
+  transform: scale(2.5);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-3);
 }

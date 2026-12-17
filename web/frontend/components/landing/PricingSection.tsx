@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
+import { revealProps } from "@/components/motion/useScrollReveal";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
@@ -31,11 +32,12 @@ export function PricingSection() {
   return (
     <Section
       id={SECTION_IDS.pricing}
+      index={5}
       eyebrow={translate("pricing_eyebrow")}
       title={translate("pricing_title")}
       subtitle={translate("pricing_subtitle")}
     >
-      <div className={styles.split}>
+      <div className={styles.split} {...revealProps(0)}>
         <BrandPicture name="pricingTiers" sizes="(max-width: 56rem) 100vw, 36rem" className={styles.splitImage} />
         <ul className={styles.gridTwo}>
           {PLANS.map((plan) => (

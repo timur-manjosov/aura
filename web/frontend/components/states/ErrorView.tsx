@@ -5,6 +5,8 @@ import type { ReactNode } from "react";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { PageShell } from "@/components/site/PageShell";
 import { Button, LinkButton } from "@/components/ui/Button";
+import { enterStyle } from "@/components/motion/useScrollReveal";
+import { StatusMark } from "@/components/ui/StatusMark";
 import { Container } from "@/components/ui/Container";
 
 import styles from "./NotFoundView.module.css";
@@ -32,12 +34,21 @@ export function ErrorView({ onRetry, withShell }: ErrorViewProps) {
   const { translate } = useTranslation();
   const content: ReactNode = (
     <Container className={styles.inner}>
-      <h1 className={styles.title}>{translate("error_page_title")}</h1>
-      <p className={styles.body}>{translate("error_page_body")}</p>
-      <Button onClick={onRetry}>{translate("retry_button")}</Button>
-      <LinkButton href="/" variant="secondary">
-        {translate("not_found_cta")}
-      </LinkButton>
+      <p className={`${styles.mark} enter`} aria-hidden="true">
+        <StatusMark status="outdated" label={null} />
+      </p>
+      <h1 className={`${styles.title} enter`} style={enterStyle(1)}>
+        {translate("error_page_title")}
+      </h1>
+      <p className={`${styles.body} enter`} style={enterStyle(2)}>
+        {translate("error_page_body")}
+      </p>
+      <div className={`${styles.actions} enter`} style={enterStyle(3)}>
+        <Button onClick={onRetry}>{translate("retry_button")}</Button>
+        <LinkButton href="/" variant="secondary">
+          {translate("not_found_cta")}
+        </LinkButton>
+      </div>
     </Container>
   );
   if (!withShell) {

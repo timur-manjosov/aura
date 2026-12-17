@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
+import { revealProps } from "@/components/motion/useScrollReveal";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { Section } from "@/components/ui/Section";
 import { StatusMark } from "@/components/ui/StatusMark";
@@ -23,15 +24,18 @@ export function ProblemSection() {
     <>
       <Section
         id="problem"
+        index={1}
         eyebrow={translate("problem_eyebrow")}
         title={translate("problem_title")}
         subtitle={translate("problem_body")}
       >
-        <h3 className={styles.subheading}>{translate("solution_title")}</h3>
-        <p className={styles.subbody}>{translate("solution_body")}</p>
+        <div {...revealProps(0)}>
+          <h3 className={styles.subheading}>{translate("solution_title")}</h3>
+          <p className={styles.subbody}>{translate("solution_body")}</p>
+        </div>
         <ul className={styles.modelList}>
-          {MODEL_PARTS.map((part) => (
-            <li key={part.key} className={styles.modelItem}>
+          {MODEL_PARTS.map((part, order) => (
+            <li key={part.key} className={styles.modelItem} {...revealProps(order)}>
               <h4 className={styles.modelTitle}>
                 <StatusMark status={part.mark} label={null} />
                 {translate(`${part.key}_title`)}

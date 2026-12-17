@@ -134,6 +134,25 @@ must be set at **build** time for a production build. The Dockerfile takes it
 as a build `ARG` and `web/docker-compose.yml` passes the internal service
 address. `next dev` reads it at start-up as you would expect.
 
+## What the frontend image contains
+
+Next's `standalone` output is a minimal server, `server.js`, plus only the
+`node_modules` it needs. It deliberately leaves out `public/` and
+`.next/static`, expecting a CDN to serve them; this deployment has none, so
+the Dockerfile copies both next to `server.js`, which then serves them. Until
+Stufe 4b only `.next/static` was copied, and every image under `/images`
+answered 404 in production while working in `next dev`.
+
+`public/` holds the brand images and nothing else; a test
+(`web/backend/tests/test_frontend_assets.py`) fails if a non-image or hidden
+file appears there, if the runtime stage copies anything beyond those three
+folders, or if a referenced image is missing. The build context excludes
+`.env` files (`.dockerignore`), because Next would copy one into the bundle.
+
+Images are answered with `Cache-Control: public, max-age=86400,
+must-revalidate`: their names carry no content hash, so a long or `immutable`
+lifetime would keep a replaced image stale.
+
 ## Security decisions in one place
 
 | Decision | Where | Why |

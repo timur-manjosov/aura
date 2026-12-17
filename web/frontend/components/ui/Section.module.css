@@ -13,12 +13,32 @@
 }
 
 .eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
   margin-bottom: var(--space-3);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
   color: var(--color-gold-300);
+}
+
+/* "01": the section's number, followed by a short gold hairline -- the
+   section's one gold accent besides the eyebrow text. */
+.index {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-text-subtle);
+}
+
+.index::after {
+  content: "";
+  width: var(--space-6);
+  height: 1px;
+  background: var(--gradient-gold);
 }
 
 .title {

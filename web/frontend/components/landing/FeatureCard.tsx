@@ -17,12 +17,14 @@ type FeatureCardProps = {
   command?: string;
   /** Extra content under the text, e.g. a status example. */
   children?: ReactNode;
+  /** The card's place in its grid, for the staggered fade-in on scroll. */
+  order?: number;
 };
 
 /** One feature: an illustration, a heading, a command and a short explanation. */
-export function FeatureCard({ title, body, image, command, children }: FeatureCardProps) {
+export function FeatureCard({ title, body, image, command, children, order = 0 }: FeatureCardProps) {
   return (
-    <Card as="li" className={styles.featureCard}>
+    <Card as="li" className={styles.featureCard} revealOrder={order}>
       {image && (
         <BrandPicture name={image} sizes="(max-width: 40rem) 100vw, 24rem" className={styles.featureImage} />
       )}

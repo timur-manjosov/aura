@@ -31,9 +31,13 @@ ENV NODE_ENV=production \
 RUN addgroup --system --gid 1001 nextjs \
     && adduser --system --uid 1001 --ingroup nextjs nextjs
 
-# The standalone bundle already contains the minimal node_modules Next needs;
-# static assets are copied separately because the standalone output
-# deliberately excludes them.
+# The standalone bundle already contains the minimal node_modules Next needs.
+# It deliberately excludes both `public/` and `.next/static` (Next expects a
+# CDN to serve them), so both are copied next to server.js, which serves them
+# from there: without `public/` every image under /images answers 404.
+# `public/` holds only the site's brand images and nothing else; the
+# regression test in web/backend/tests/test_frontend_assets.py keeps it so.
+COPY --from=builder --chown=nextjs:nextjs /app/public ./public
 COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
 

@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { revealProps } from "@/components/motion/useScrollReveal";
+
 import { Container } from "./Container";
 import styles from "./Section.module.css";
 
@@ -8,18 +10,25 @@ type SectionProps = {
   id: string;
   title: string;
   subtitle?: string;
-  /** A short mono label above the title, e.g. the section's number or topic. */
+  /** A short mono label above the title: the section's topic. */
   eyebrow?: string;
+  /** The section's number on the page, shown as "01" before the eyebrow. */
+  index?: number;
   children: ReactNode;
   tone?: "plain" | "raised";
 };
 
+/** Width of a section number: "01" through "99". */
+const SECTION_NUMBER_DIGITS = 2;
+
 /**
- * One landing-page section: an `h2` with an optional eyebrow and subtitle,
- * then its content. `aria-labelledby` names the region after its heading, so
- * a screen reader's landmark list reads the same titles a sighted user sees.
+ * One landing-page section: an `h2` with an optional numbered eyebrow and a
+ * subtitle, then its content. `aria-labelledby` names the region after its
+ * heading, so a screen reader's landmark list reads the same titles a sighted
+ * user sees. The number is decoration, hidden from assistive technology. The
+ * header and the content fade in on scroll (useScrollReveal).
  */
-export function Section({ id, title, subtitle, eyebrow, children, tone = "plain" }: SectionProps) {
+export function Section({ id, title, subtitle, eyebrow, index, children, tone = "plain" }: SectionProps) {
   const headingId = `${id}-heading`;
   return (
     <section
@@ -28,8 +37,17 @@ export function Section({ id, title, subtitle, eyebrow, children, tone = "plain"
       className={`${styles.section} ${tone === "raised" ? styles.raised : ""}`.trim()}
     >
       <Container>
-        <header className={styles.header}>
-          {eyebrow && <p className={styles.eyebrow}>{eyebrow}</p>}
+        <header className={styles.header} {...revealProps(0)}>
+          {(eyebrow || index !== undefined) && (
+            <p className={styles.eyebrow}>
+              {index !== undefined && (
+                <span className={`${styles.index} tabular`} aria-hidden="true">
+                  {String(index).padStart(SECTION_NUMBER_DIGITS, "0")}
+                </span>
+              )}
+              {eyebrow}
+            </p>
+          )}
           <h2 id={headingId} className={styles.title}>
             {title}
           </h2>
