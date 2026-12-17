@@ -17,14 +17,11 @@
 
 .header h1 {
   font-size: var(--text-3xl);
+  overflow-wrap: anywhere;
 }
 
 .lead {
   max-width: var(--container-narrow);
-  color: var(--color-text-muted);
-}
-
-.loading {
   color: var(--color-text-muted);
 }
 
@@ -38,11 +35,66 @@
   font-size: var(--text-xl);
 }
 
-.guildList {
+.guildsHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.count {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+/* "Dashboard", in mono above the greeting, after a short gold hairline:
+   the view's one gold accent. */
+.kicker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-gold-300);
+}
+
+.kickerMark {
+  flex: none;
+  width: var(--space-6);
+  height: 1px;
+  background: var(--gradient-gold);
+}
+
+.filter {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  list-style: none;
+  gap: var(--space-2);
+  max-width: 24rem;
+}
+
+.filter label {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.filter input {
+  min-height: var(--tap-target);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.filter input:focus-visible {
+  border-color: var(--color-gold-300);
 }
 
 /* A failed first load, shown above the landing page. */

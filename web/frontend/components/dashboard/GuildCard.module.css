@@ -1,50 +1,124 @@
-.guild {
+/* A calm grid: as many columns as fit at 17rem, one on a phone. */
+.grid {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
   gap: var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  list-style: none;
+}
+
+.guild {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-5);
   background: var(--color-surface-raised);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  /* Hundreds of servers: cards far off screen are not laid out or painted
+     until they come near, and keep an estimated size so the scrollbar does
+     not jump. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 12rem;
+}
+
+/* The gold hairline on hover and keyboard focus, as on the landing cards. */
+.guild::after {
+  content: "";
+  position: absolute;
+  inset: 0 var(--space-5) auto;
+  height: 1px;
+  background: var(--gradient-hairline);
+  opacity: 0;
+  transform: scaleX(0.4);
+  pointer-events: none;
+}
+
+.guild:hover::after,
+.guild:focus-within::after {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .guild::after {
+    transition:
+      opacity var(--duration-base) var(--ease-out),
+      transform var(--duration-base) var(--ease-out);
+  }
+}
+
+.top {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
 }
 
 .icon,
 .initial {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-full);
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-md);
+}
+
+.icon {
+  background: var(--color-surface);
+  object-fit: cover;
+  /* A broken image (a stale icon hash) keeps its box and shows no glyph. */
+  color: transparent;
+  font-size: 0;
 }
 
 .initial {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--color-line-strong);
+  overflow: hidden;
+  border: 1px dashed var(--color-line-strong);
   color: var(--color-gold-300);
   font-family: var(--font-mono);
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 
-.body {
+.heading {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
 }
 
+/* Server names come from Discord: one unbroken string, or 100 characters.
+   Two lines at most; the full name is in the title attribute. */
 .name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--text-lg);
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
+}
+
+.name bdi {
+  unicode-bidi: isolate;
+}
+
+.meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-lg);
+  gap: var(--space-2) var(--space-3);
 }
 
-/* Server names come from Discord and can be one unbroken string. */
-.nameText {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 .line {
@@ -63,25 +137,20 @@
   color: var(--color-danger);
 }
 
+/* The main action first and full width; anything else below it. */
 .actions {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
   gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-line-neutral);
 }
 
-@media (max-width: 40rem) {
-  .guild {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
-  }
+.actions > :first-child {
+  flex: 1 0 100%;
+}
 
-  .actions {
-    grid-column: 1 / -1;
-    justify-content: stretch;
-  }
-
-  .actions > * {
-    flex: 1 1 auto;
-  }
+.actions > * {
+  flex: 1 1 auto;
 }

@@ -26,7 +26,7 @@
  * servers must not depend on billing being reachable.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 
 import {
   fetchBillingGuilds,
@@ -42,8 +42,9 @@ import {
   type ManageableGuild,
 } from "@/lib/api";
 import { AccountMenu } from "@/components/dashboard/AccountMenu";
-import { GuildCard } from "@/components/dashboard/GuildCard";
+import { GuildCard, GuildGrid } from "@/components/dashboard/GuildCard";
 import type { GuildLine } from "@/components/dashboard/GuildCard";
+import { GuildGridSkeleton } from "@/components/dashboard/GuildGridSkeleton";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LandingPage } from "@/components/landing/LandingPage";
 import { PageShell } from "@/components/site/PageShell";
@@ -53,6 +54,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Notice } from "@/components/ui/Notice";
 
 import styles from "./page.module.css";
+import { cleanDisplayText, matchesFilter } from "@/lib/displayText";
 import { DEFAULT_LOCALE } from "@/lib/locales";
 import type { Translate } from "@/lib/locales";
 
@@ -94,6 +96,9 @@ const CHECKOUT_NOTICES: Record<string, string> = {
 
 const MILLISECONDS_PER_SECOND = 1000;
 
+/** From this many servers on, the list gets a filter field. Below it, a filter is clutter. */
+const GUILD_FILTER_MIN_COUNT = 9;
+
 /** How a plan's dates are shown, in every locale. */
 const PLAN_DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
@@ -105,6 +110,17 @@ function formatDate(seconds: number, locale: string): string {
   } catch {
     return new Intl.DateTimeFormat(DEFAULT_LOCALE, PLAN_DATE_FORMAT).format(moment);
   }
+}
+
+/** The longest filter text accepted; no server name is longer than 100 characters. */
+const MAX_FILTER_LENGTH = 100;
+
+/** Discord's longest display name; a longer one is cut rather than shown in a heading. */
+const MAX_GREETING_NAME_LENGTH = 32;
+
+/** The signed-in user's name as shown: display name, else username, cleaned; "" when neither is usable. */
+function displayName(user: CurrentUser): string {
+  return cleanDisplayText(user.global_name ?? user.username, "", MAX_GREETING_NAME_LENGTH);
 }
 
 /** The page state after a failed load: not being signed in is the ordinary first visit, not a failure. */
@@ -175,6 +191,8 @@ export default function HomePage() {
   // the session is checked, and a failed check shows its error and retry on
   // top of the landing page rather than in place of it.
   const [expectSession, setExpectSession] = useState(false);
+  const [filter, setFilter] = useState("");
+  const filterId = useId();
 
   // Read the checkout return parameter after mount, never during render: the
   // server does not have it, and reading it during render would make the
@@ -234,6 +252,11 @@ export default function HomePage() {
     [],
   );
 
+  const shownGuilds = useMemo(
+    () => (state.status === "signed-in" ? state.guilds.filter((guild) => matchesFilter(guild.name, filter)) : []),
+    [state, filter],
+  );
+
   const anyFreeGuild =
     state.status === "signed-in" &&
     state.plans !== null &&
@@ -261,7 +284,7 @@ export default function HomePage() {
   const headerAction =
     state.status === "signed-in" ? (
       <AccountMenu
-        name={state.user.global_name ?? state.user.username}
+        name={displayName(state.user)}
         onSignOut={() => void signOut()}
       />
     ) : undefined;
@@ -269,8 +292,16 @@ export default function HomePage() {
   return (
     <PageShell headerAction={headerAction}>
       <Container className={styles.dashboard}>
-        <header className={styles.header}>
-          <h1>{translate("dashboard_heading")}</h1>
+        <header className={`${styles.header} enter`}>
+          <p className={styles.kicker}>
+            <span className={styles.kickerMark} aria-hidden="true" />
+            {translate("dashboard_heading")}
+          </p>
+          <h1>
+            {state.status === "signed-in" && displayName(state.user) !== ""
+              ? translate("dashboard_greeting", { name: displayName(state.user) })
+              : translate("dashboard_heading")}
+          </h1>
           <p className={styles.lead}>{translate("phase_notice")}</p>
         </header>
 
@@ -280,29 +311,50 @@ export default function HomePage() {
           </Notice>
         )}
 
-        {state.status === "loading" && (
-          <p className={styles.loading} role="status">
-            {translate("loading")}
-          </p>
-        )}
+        {state.status === "loading" && <GuildGridSkeleton label={translate("loading")} />}
 
         {loadError}
 
 
         {state.status === "signed-in" && (
           <section className={styles.guilds} aria-labelledby="guilds-heading">
-            <h2 id="guilds-heading">{translate("guilds_heading")}</h2>
+            <div className={styles.guildsHeader}>
+              <h2 id="guilds-heading">{translate("guilds_heading")}</h2>
+              {state.guilds.length > 0 && (
+                <p className={`${styles.count} tabular`}>
+                  {translate("guilds_count", { count: state.guilds.length })}
+                </p>
+              )}
+            </div>
             {state.plans === null && <Notice tone="warning">{translate("billing_unavailable")}</Notice>}
             {anyFreeGuild && <p className={styles.lead}>{translate("pro_features_note")}</p>}
+            {state.guilds.length >= GUILD_FILTER_MIN_COUNT && (
+              <div className={styles.filter}>
+                <label htmlFor={filterId}>{translate("guilds_filter_label")}</label>
+                <input
+                  id={filterId}
+                  type="search"
+                  value={filter}
+                  maxLength={MAX_FILTER_LENGTH}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setFilter(event.target.value)}
+                />
+              </div>
+            )}
             {state.guilds.length === 0 ? (
               <EmptyState
                 title={translate("guilds_empty_title")}
                 body={translate("guilds_empty_body")}
                 imageAlt={translate("image_alt_empty")}
               />
+            ) : shownGuilds.length === 0 ? (
+              <p className={styles.lead} role="status">
+                {translate("guilds_filter_empty")}
+              </p>
             ) : (
-              <ul className={styles.guildList}>
-                {state.guilds.map((guild) => {
+              <GuildGrid>
+                {shownGuilds.map((guild, order) => {
                   const plan = state.plans?.[guild.id] ?? null;
                   const description = plan ? planDescription(plan, translate, locale) : null;
                   const busy = busyGuild === guild.id;
@@ -322,13 +374,18 @@ export default function HomePage() {
                   if (actionError?.guildId === guild.id) {
                     lines.push({ text: translate(actionError.key), tone: "danger" });
                   }
+                  const shownName = cleanDisplayText(guild.name, translate("guild_name_fallback"));
                   return (
                     <GuildCard
                       key={guild.id}
+                      order={order}
                       name={guild.name}
+                      fallbackName={translate("guild_name_fallback")}
                       iconUrl={guildIconUrl(guild)}
-                      iconAlt={translate("guild_icon_alt", { name: guild.name })}
-                      initial={guildInitial(guild.name)}
+                      iconAlt={translate("guild_icon_alt", { name: shownName })}
+                      initial={guildInitial(shownName)}
+                      // The backend lists only servers Aura is a member of.
+                      presence={{ present: true, label: translate("guild_status_present") }}
                       badge={
                         plan
                           ? {
@@ -338,13 +395,16 @@ export default function HomePage() {
                           : null
                       }
                       lines={lines}
-                      actions={
+                      primaryAction={
+                        <LinkButton size="small" href={`/setup?guild=${guild.id}`}>
+                          {translate("setup_nav_link")}
+                        </LinkButton>
+                      }
+                      secondaryActions={
                         <>
-                          <LinkButton variant="secondary" size="small" href={`/setup?guild=${guild.id}`}>
-                            {translate("setup_nav_link")}
-                          </LinkButton>
                           {plan?.can_subscribe && (
                             <Button
+                              variant="secondary"
                               size="small"
                               disabled={busyGuild !== null}
                               onClick={() => void redirectForBilling(guild.id, startCheckout)}
@@ -367,7 +427,7 @@ export default function HomePage() {
                     />
                   );
                 })}
-              </ul>
+              </GuildGrid>
             )}
           </section>
         )}

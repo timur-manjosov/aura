@@ -1,0 +1,62 @@
+.wrapper {
+  display: contents;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-4);
+  list-style: none;
+}
+
+.card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+  min-height: 9rem;
+  padding: var(--space-5);
+  border: 1px solid var(--color-line-neutral);
+  border-radius: var(--radius-lg);
+}
+
+.icon {
+  width: 48px;
+  height: 48px;
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-md);
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.bar {
+  display: block;
+  height: 0.625rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-line-neutral);
+}
+
+.short {
+  width: 55%;
+}
+
+/* A slow, shallow breath -- never a blink. Off with reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .card {
+    animation: skeleton-breath 1.8s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes skeleton-breath {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
