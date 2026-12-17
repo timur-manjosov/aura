@@ -249,3 +249,31 @@ class TestLabelsFitInEveryLanguage:
             "footer_repository_note",
         ):
             assert "AGPL-3.0-only" in catalogue[key], key
+
+
+class TestFormFieldsHaveAVisibleEdge:
+    def test_no_field_border_uses_a_decorative_line_token(self) -> None:
+        """The gold line tokens reach about 2:1; a field's edge needs 3:1 (WCAG 1.4.11)."""
+        offenders = []
+        for path in (FRONTEND / "app").rglob("*.css"):
+            offenders += field_border_offenders(path)
+        for path in (FRONTEND / "components").rglob("*.css"):
+            offenders += field_border_offenders(path)
+        assert offenders == []
+
+
+def field_border_offenders(path: Path) -> list[str]:
+    css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    offenders = []
+    for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        if not re.search(r"\binput\b|\.select\b|textarea", selector):
+            continue
+        for declaration in body.split(";"):
+            name, _, value = declaration.partition(":")
+            if (
+                name.strip().startswith("border")
+                and "--color-line" in value
+                and ":focus" not in selector
+            ):
+                offenders.append(f"{path.name}: {selector.strip()}")
+    return offenders

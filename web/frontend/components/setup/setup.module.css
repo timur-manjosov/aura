@@ -90,7 +90,8 @@
   padding: var(--space-2) var(--space-3);
   background: var(--color-surface);
   color: var(--color-text);
-  border: 1px solid var(--color-line-strong);
+  /* 3:1 for a field's edge (WCAG 1.4.11); the gold line tokens reach ~2:1. */
+  border: 1px solid var(--color-text-subtle);
   border-radius: var(--radius-md);
   font: inherit;
 }
