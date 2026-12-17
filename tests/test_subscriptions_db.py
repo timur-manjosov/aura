@@ -22,6 +22,7 @@ import pytest
 from aura.billing.entitlement import (
     GracePolicy,
     InvoiceStatus,
+    PlanTier,
     SubscriptionStatus,
     access_window,
 )
@@ -507,6 +508,9 @@ class TestTheSchemaMigration:
         assert set(records) == {"sub_LegacyActive", "sub_LegacyPastDue"}
         assert all(record.on_pro_price for record in records.values())
         assert all(record.past_due_since is None for record in records.values())
+        # Stufe 6b: no plan recorded, so each reads as the Pro it always was.
+        assert all(record.plan_tier is None for record in records.values())
+        assert all(record.paid_tier is PlanTier.PRO for record in records.values())
         # The pre-fix rule for a stored past_due row, unchanged by the migration.
         policy = GracePolicy(
             renewal_grace=timedelta(hours=72), payment_failure_grace=timedelta(days=7)
@@ -545,7 +549,7 @@ class TestTheSchemaMigration:
             await verify_subscriptions_schema(connection)
 
             names = [row[1] for row in await column_info(connection)]
-            assert names[-2:] == ["on_pro_price", "past_due_since"]
+            assert names[-3:] == ["on_pro_price", "past_due_since", "plan_tier"]
         finally:
             await connection.close()
 

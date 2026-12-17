@@ -11,7 +11,9 @@ the two halves separately.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from collections import OrderedDict
+from datetime import datetime, timedelta
+from typing import Final
 
 import aiosqlite
 
@@ -24,6 +26,78 @@ from aura.db.subscriptions import (
 )
 
 logger = logging.getLogger(__name__)
+
+# At most one double-payment alarm line per guild per this interval. The
+# reconciliation re-applies every subscription every six hours and each
+# renewal applies again, so without a bound one doubled guild would repeat
+# the alarm until somebody acted -- and an alarm that repeats is one that
+# stops being read.
+DOUBLE_PAYMENT_ALARM_INTERVAL: Final = timedelta(hours=6)
+
+# How many guilds the alarm remembers; the least recently alarmed is
+# forgotten first, which at worst repeats one alarm early.
+DOUBLE_PAYMENT_ALARM_MAX_GUILDS: Final = 10_000
+
+
+class DoublePaymentAlarm:
+    """A rate-limited operator alarm for a guild paying for more than one subscription.
+
+    One ERROR line per guild per `DOUBLE_PAYMENT_ALARM_INTERVAL`, in memory
+    only: a restart forgets it and may alarm once more, the safe direction.
+    The line names the guild and the subscription IDs, never a member.
+    """
+
+    def __init__(
+        self,
+        *,
+        interval: timedelta = DOUBLE_PAYMENT_ALARM_INTERVAL,
+        max_guilds: int = DOUBLE_PAYMENT_ALARM_MAX_GUILDS,
+    ) -> None:
+        self._interval = interval
+        self._max_guilds = max_guilds
+        self._last: OrderedDict[int, datetime] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._last)
+
+    def note(self, guild_id: int, granting: frozenset[str], *, now: datetime) -> bool:
+        """Raise the alarm for a doubled guild unless it was raised within the interval.
+
+        Parameters
+        ----------
+        guild_id
+            The guild paying more than once.
+        granting
+            The subscriptions granting it access right now (at least two).
+        now
+            Timezone-aware current time.
+
+        Returns
+        -------
+        bool
+            Whether the alarm line was logged this time.
+        """
+        last = self._last.get(guild_id)
+        if last is not None and now - last < self._interval:
+            return False
+        self._last[guild_id] = now
+        self._last.move_to_end(guild_id)
+        while len(self._last) > self._max_guilds:
+            self._last.popitem(last=False)
+        logger.error(
+            "OPERATOR ALARM: guild %s has %d subscriptions granting a paid plan (%s): it is "
+            "paying more than once. Each payer can cancel their own subscription in the billing "
+            "portal; a refund is the operator's step in Stripe (DEPLOYMENT.md, \"Two payers for "
+            "one server\"). /aura-plan and the dashboard show the count to the guild's admins.",
+            guild_id,
+            len(granting),
+            ", ".join(sorted(granting)),
+        )
+        return True
+
+
+# One per process, like aura.llm_failures.KEY_ALARM.
+DOUBLE_PAYMENT_ALARM: Final = DoublePaymentAlarm()
 
 
 async def apply_snapshot(
@@ -79,12 +153,13 @@ async def apply_snapshot(
         gate.record_applied(result.record)
         logger.info(
             "Applied Stripe subscription %s for guild %s from %s: status=%s, "
-            "cancel_at_period_end=%s, version %d",
+            "cancel_at_period_end=%s, plan=%s, version %d",
             snapshot.subscription_id,
             snapshot.guild_id,
             source,
             snapshot.status.value,
             snapshot.cancel_at_period_end,
+            "none" if result.record.paid_tier is None else result.record.paid_tier.value,
             result.version,
         )
         if result.previous_guild_id is not None:
@@ -97,14 +172,7 @@ async def apply_snapshot(
             )
         granting = gate.plan_for(snapshot.guild_id).standing.granting_subscription_ids
         if len(granting) > 1:
-            logger.warning(
-                "Guild %s now has %d subscriptions granting Pro (%s): the guild is paying more "
-                "than once. The payer of the extra subscription can cancel it from the billing "
-                "portal; /aura-plan shows the count to the guild's admins.",
-                snapshot.guild_id,
-                len(granting),
-                ", ".join(sorted(granting)),
-            )
+            DOUBLE_PAYMENT_ALARM.note(snapshot.guild_id, granting, now=now)
     elif result.outcome is ApplyOutcome.DUPLICATE_EVENT:
         logger.info(
             "Ignored %s for subscription %s: already applied", source, snapshot.subscription_id

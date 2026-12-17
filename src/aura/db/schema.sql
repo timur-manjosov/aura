@@ -898,6 +898,14 @@ CREATE TABLE IF NOT EXISTS guild_subscriptions (
     -- not from the current period's start, which Stripe moves forward every
     -- cycle even while nothing is paid.
     past_due_since INTEGER,
+    -- Stufe 6b: which paid plan the subscription's prices are, as the web
+    -- backend (the only side that knows the prices) decided it. NULL on a row
+    -- written before the column existed, or by a web backend older than
+    -- Stufe 6b: such a row with on_pro_price = 1 is a Pro subscription, which
+    -- is what every one of them was (aura.billing.entitlement.paid_tier).
+    -- Added after the Stufe 6a deploy, so an older database gains it through
+    -- aura.db.subscriptions.verify_subscriptions_schema, with this definition.
+    plan_tier TEXT CHECK (plan_tier IS NULL OR plan_tier IN ('pro', 'pro_plus')),
     CHECK (current_period_end >= current_period_start)
 );
 

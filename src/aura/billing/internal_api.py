@@ -18,6 +18,7 @@ WHAT IT EXPOSES, and nothing more:
                                                  what version is stored?
   POST /internal/v1/subscriptions/apply       -- store a snapshot, compare-and-swap
   POST /internal/v1/guilds/plans              -- plans for up to 200 guilds
+  POST /internal/v1/guilds/plan-usage         -- one guild's monthly answers (Stufe 6b)
 
 and, registered here but implemented in aura.setup_api (dark until
 INTERNAL_SETUP_API_ENABLED is set), the web dashboard's two setup routes:
@@ -63,7 +64,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import aiosqlite
 from aiohttp import web
@@ -84,6 +85,7 @@ from aura.billing.apply import apply_snapshot
 from aura.billing.entitlement import (
     GuildPlan,
     InvoiceStatus,
+    PlanTier,
     SubscriptionRecord,
     SubscriptionStatus,
     contract_basis,
@@ -91,6 +93,7 @@ from aura.billing.entitlement import (
 )
 from aura.billing.plan_gate import PlanGate
 from aura.config import require_strong_internal_api_secret
+from aura.db.ask_state import count_month_answers
 from aura.db.connection import utc_now
 from aura.db.subscriptions import ApplyOutcome, SubscriptionSnapshot, get_sync_state
 from aura.internal_json import (
@@ -100,6 +103,7 @@ from aura.internal_json import (
     snowflake_to_int,
 )
 from aura.knowledge_api import KnowledgeApi, register_knowledge_routes
+from aura.plans.calendar import month_window
 from aura.setup_api import SetupApi, register_setup_routes
 
 logger = logging.getLogger(__name__)
@@ -174,7 +178,13 @@ class SnapshotPayload(_RequestModel):
     livemode: StrictBool
     # Required, never defaulted: a peer that does not say whether the
     # subscription is on the Pro price is refused rather than assumed to be.
+    # Since Stufe 6b it means "on the prices of ONE paid plan", whichever.
     on_pro_price: StrictBool
+    # Stufe 6b, optional and additive: which paid plan. A web backend older
+    # than Stufe 6b never sends it, and its `on_pro_price` true is Pro; a
+    # Stufe 6b web backend sends it only for Pro Plus, so its Pro snapshots
+    # stay byte for byte what an older bot accepts (extra="forbid" there).
+    plan: Literal["pro", "pro_plus"] | None = None
 
     @field_validator("guild_id", "purchaser_user_id")
     @classmethod
@@ -187,6 +197,14 @@ class SnapshotPayload(_RequestModel):
     def _period_is_ordered(self) -> SnapshotPayload:
         if self.current_period_end < self.current_period_start:
             raise ValueError("current_period_end must not precede current_period_start")
+        return self
+
+    @model_validator(mode="after")
+    def _plan_agrees_with_price_flag(self) -> SnapshotPayload:
+        # A plan on a subscription that is on no plan's prices is a peer that
+        # contradicts itself; refused rather than resolved either way.
+        if self.plan is not None and not self.on_pro_price:
+            raise ValueError("a plan was named for a subscription on no plan's prices")
         return self
 
     def to_snapshot(self) -> SubscriptionSnapshot:
@@ -215,6 +233,7 @@ class SnapshotPayload(_RequestModel):
             current_period_end=_datetime_from_unix(self.current_period_end),
             livemode=self.livemode,
             on_pro_price=self.on_pro_price,
+            plan_tier=None if self.plan is None else PlanTier(self.plan),
         )
 
 
@@ -238,6 +257,18 @@ class ApplyRequest(_RequestModel):
         if (self.event_id is None) != (self.event_type is None):
             raise ValueError("event_id and event_type must be given together or not at all")
         return self
+
+
+class PlanUsageRequest(_RequestModel):
+    """Body of POST /guilds/plan-usage (Stufe 6b)."""
+
+    guild_id: _Snowflake
+
+    @field_validator("guild_id")
+    @classmethod
+    def _fits_the_database(cls, value: str) -> str:
+        snowflake_to_int(value)
+        return value
 
 
 class PlansRequest(_RequestModel):
@@ -265,7 +296,9 @@ def _unix_or_none(moment: datetime | None) -> int | None:
     return None if moment is None else int(moment.timestamp())
 
 
-def plan_payload(plan: GuildPlan, records: tuple[SubscriptionRecord, ...]) -> dict[str, Any]:
+def plan_payload(
+    plan: GuildPlan, records: tuple[SubscriptionRecord, ...], *, tiers_enabled: bool = False
+) -> dict[str, Any]:
     """Serialise one guild's plan for the web backend.
 
     Parameters
@@ -274,11 +307,17 @@ def plan_payload(plan: GuildPlan, records: tuple[SubscriptionRecord, ...]) -> di
         The decided plan and its standing.
     records
         Every subscription known for the guild.
+    tiers_enabled
+        Whether three plans are in effect (PLAN_TIERS_ENABLED with billing
+        enforced), so the web knows whether Pro Plus may be offered.
 
     Returns
     -------
     dict[str, Any]
-        A JSON-ready mapping. The subscriptions list carries the customer ID and
+        A JSON-ready mapping. `tier` stays "free" or "pro" for existing
+        consumers (Pro Plus reads as "pro"); Stufe 6b added `plan` -- "free",
+        "pro" or "pro_plus" --, `tiers_enabled`, and each subscription's
+        `plan` (the paid plan its prices are, or null). The subscriptions list carries the customer ID and
         the purchaser, which the web backend needs to open Stripe's billing
         portal for the right person and MUST NOT forward to a browser -- that
         projection is the web backend's job (`aura_web.routes.billing`), stated
@@ -287,6 +326,8 @@ def plan_payload(plan: GuildPlan, records: tuple[SubscriptionRecord, ...]) -> di
     standing = plan.standing
     return {
         "tier": contract_tier(plan.tier),
+        "plan": plan.tier.value,
+        "tiers_enabled": tiers_enabled,
         "basis": contract_basis(plan.basis),
         "standing": standing.standing.value,
         "access_until": _unix_or_none(standing.access_until),
@@ -301,6 +342,7 @@ def plan_payload(plan: GuildPlan, records: tuple[SubscriptionRecord, ...]) -> di
                 ),
                 "status": record.status.value,
                 "grants_access": record.subscription_id in standing.granting_subscription_ids,
+                "plan": None if (paid := record.paid_tier) is None else paid.value,
             }
             for record in records
         ],
@@ -381,11 +423,50 @@ async def _handle_plans(request: web.Request) -> web.Response:
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
     gate = request.app[_DEPENDENCIES].gate
+    tiers_enabled = gate.tiers_enabled and gate.enforced
     plans = {
-        guild_id: plan_payload(gate.plan_for(int(guild_id)), gate.records_for(int(guild_id)))
+        guild_id: plan_payload(
+            gate.plan_for(int(guild_id)),
+            gate.records_for(int(guild_id)),
+            tiers_enabled=tiers_enabled,
+        )
         for guild_id in body.guild_ids
     }
     return web.json_response({"plans": plans})
+
+
+async def _handle_plan_usage(request: web.Request) -> web.Response:
+    """Answer one guild's monthly AI answers: used, its plan's limit, and when it resets.
+
+    `{"usage": null}` while three plans are not in effect (PLAN_TIERS_ENABLED
+    off, or billing not enforced): there is no monthly limit to show then.
+    Counts only -- no member, no content.
+    """
+    parsed = await _read_json_object(request)
+    if isinstance(parsed, web.Response):
+        return parsed
+    try:
+        body = PlanUsageRequest.model_validate(parsed)
+    except ValidationError:
+        return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
+    dependencies = request.app[_DEPENDENCIES]
+    gate = dependencies.gate
+    if not (gate.tiers_enabled and gate.enforced):
+        return web.json_response({"usage": None})
+    guild_id = int(body.guild_id)
+    window = month_window(dependencies.clock())
+    used = await count_month_answers(
+        dependencies.conn, guild_id=guild_id, first_day=window.first_day, last_day=window.last_day
+    )
+    return web.json_response(
+        {
+            "usage": {
+                "month_used": used,
+                "month_limit": gate.safe_limits_for(guild_id).monthly_answers,
+                "resets_at": int(window.resets_at.timestamp()),
+            }
+        }
+    )
 
 
 def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web.StreamResponse]]:
@@ -514,6 +595,7 @@ def create_internal_api_app(
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/sync-state", _handle_sync_state)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/apply", _handle_apply)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/plans", _handle_plans)
+    app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/plan-usage", _handle_plan_usage)
     register_setup_routes(app, setup)
     register_knowledge_routes(app, knowledge)
     return app

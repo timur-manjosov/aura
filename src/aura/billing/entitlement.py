@@ -92,6 +92,23 @@ _IN_FORCE_STATUSES = frozenset({SubscriptionStatus.ACTIVE, SubscriptionStatus.TR
 _WRITTEN_OFF_INVOICE_STATUSES = frozenset({InvoiceStatus.VOID, InvoiceStatus.UNCOLLECTIBLE})
 
 
+class PlanTier(StrEnum):
+    """The plans.
+
+    Notes
+    -----
+    Two until Stufe 6a. PRO_PLUS is the third, and it differs from PRO only in
+    larger limits (aura.plans.limits) -- never in features or in the model
+    that answers -- so every Pro-only question (`GuildPlan.is_pro`) answers it
+    exactly as it answers PRO. It is only ever decided while
+    PLAN_TIERS_ENABLED is on; with the switch off there are still exactly two.
+    """
+
+    FREE = "free"
+    PRO = "pro"
+    PRO_PLUS = "pro_plus"
+
+
 def _require_aware(moment: datetime, name: str) -> datetime:
     if moment.tzinfo is None:
         raise ValueError(f"{name} must be a timezone-aware datetime, got {moment!r}")
@@ -128,6 +145,11 @@ class SubscriptionRecord(BaseModel):
         recorded it (see `next_unpaid_since`). None when no unpaid period is
         recorded -- including for a row written before this column existed,
         which `unpaid_since` then reads as its own period start.
+    plan_tier
+        The paid plan the subscription's prices are (Stufe 6b), as the web
+        backend decided it; None when it did not say -- a web backend older
+        than Stufe 6b, a row written before the column existed, or a Pro
+        subscription. Read through `paid_tier`, never directly.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -148,6 +170,30 @@ class SubscriptionRecord(BaseModel):
     version: int
     confirmed_at: datetime
     past_due_since: datetime | None = None
+    plan_tier: PlanTier | None = None
+
+    @field_validator("plan_tier")
+    @classmethod
+    def _a_paid_tier(cls, value: PlanTier | None) -> PlanTier | None:
+        if value is PlanTier.FREE:
+            raise ValueError("a subscription is never on the Free plan")
+        return value
+
+    @property
+    def paid_tier(self) -> PlanTier | None:
+        """Return the plan this subscription pays for, whether or not it is paid up.
+
+        Returns
+        -------
+        PlanTier or None
+            None when it is on no Aura plan's prices (`on_pro_price` false);
+            otherwise `plan_tier`, and PRO when that is unset -- a row from
+            before Stufe 6b, or from a web backend that predates it, was
+            always a Pro subscription.
+        """
+        if not self.on_pro_price:
+            return None
+        return self.plan_tier if self.plan_tier is not None else PlanTier.PRO
 
     @field_validator(
         "cancel_at", "current_period_start", "current_period_end", "confirmed_at", "past_due_since"
@@ -506,23 +552,6 @@ def resolve_standing(
     )
 
 
-class PlanTier(StrEnum):
-    """The plans.
-
-    Notes
-    -----
-    Two until Stufe 6a. PRO_PLUS is the third, and it differs from PRO only in
-    larger limits (aura.plans.limits) -- never in features or in the model
-    that answers -- so every Pro-only question (`GuildPlan.is_pro`) answers it
-    exactly as it answers PRO. It is only ever decided while
-    PLAN_TIERS_ENABLED is on; with the switch off there are still exactly two.
-    """
-
-    FREE = "free"
-    PRO = "pro"
-    PRO_PLUS = "pro_plus"
-
-
 class PlanBasis(StrEnum):
     """Why a guild has the tier it has.
 
@@ -627,7 +656,8 @@ def decide_plan(
     one that predates a switch to unenforced billing, or one a complimentary
     guild is paying anyway.
     """
-    standing = resolve_standing(records, now=now, policy=policy)
+    records_list = list(records)
+    standing = resolve_standing(records_list, now=now, policy=policy)
     if not enforced:
         return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.BILLING_NOT_ENFORCED, standing)
     if tiers is not None and tiers.complimentary_plus:
@@ -635,12 +665,54 @@ def decide_plan(
     if complimentary:
         return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.COMPLIMENTARY, standing)
     if standing.grants_access:
-        # Stufe 6a: a subscription buys Pro; which price buys Pro Plus is 6b's.
-        return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.SUBSCRIPTION, standing)
+        tier = PlanTier.PRO
+        if tiers is not None:
+            tier = highest_granting_tier(records_list, standing)
+        return GuildPlan(guild_id, tier, PlanBasis.SUBSCRIPTION, standing)
     if tiers is not None and tiers.trial_ends_at is not None and now < tiers.trial_ends_at:
         # Half-open like every access window here: Pro while now < end.
         return GuildPlan(guild_id, PlanTier.PRO, PlanBasis.TRIAL, standing)
     return GuildPlan(guild_id, PlanTier.FREE, PlanBasis.SUBSCRIPTION, standing)
+
+
+_TIER_RANK: Final = {PlanTier.FREE: 0, PlanTier.PRO: 1, PlanTier.PRO_PLUS: 2}
+
+
+def highest_granting_tier(
+    records: Iterable[SubscriptionRecord], standing: SubscriptionStanding
+) -> PlanTier:
+    """Return the highest plan among the subscriptions granting access right now.
+
+    Parameters
+    ----------
+    records
+        Every subscription known for the guild.
+    standing
+        Their standing at the instant of the decision.
+
+    Returns
+    -------
+    PlanTier
+        PRO_PLUS when any granting subscription pays for Pro Plus, else PRO.
+        Only called when `standing.grants_access`.
+
+    Notes
+    -----
+    The highest plan wins, not the one shown to the admin. Two granting
+    subscriptions exist only when two people paid for one server (the
+    double-payment case, warned about but not prevented): each of them paid
+    for at least what they get, and giving the server the lower plan would
+    leave one of them paying for limits nobody receives. Which one is the
+    extra subscription to cancel is the operator's and the payers' question
+    (DEPLOYMENT.md), not one the plan decision can answer.
+    """
+    granting = standing.granting_subscription_ids
+    tiers = [
+        tier
+        for record in records
+        if record.subscription_id in granting and (tier := record.paid_tier) is not None
+    ]
+    return max(tiers, key=_TIER_RANK.__getitem__, default=PlanTier.PRO)
 
 
 def contract_tier(tier: PlanTier) -> str:
