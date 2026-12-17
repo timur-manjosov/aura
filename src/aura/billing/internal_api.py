@@ -19,6 +19,8 @@ WHAT IT EXPOSES, and nothing more:
   POST /internal/v1/subscriptions/apply       -- store a snapshot, compare-and-swap
   POST /internal/v1/guilds/plans              -- plans for up to 200 guilds
   POST /internal/v1/guilds/plan-usage         -- one guild's monthly answers (Stufe 6b)
+  POST /internal/v1/guilds/billing/authorize  -- may this user change this guild's plan
+                                                 (Stufe 6b; a fresh member lookup)
 
 and, registered here but implemented in aura.setup_api (dark until
 INTERNAL_SETUP_API_ENABLED is set), the web dashboard's two setup routes:
@@ -96,6 +98,12 @@ from aura.config import require_strong_internal_api_secret
 from aura.db.ask_state import count_month_answers
 from aura.db.connection import utc_now
 from aura.db.subscriptions import ApplyOutcome, SubscriptionSnapshot, get_sync_state
+from aura.internal_access import (
+    MEMBER_LOOKUP_TIMEOUT_SECONDS,
+    AccessRefusal,
+    InternalDiscord,
+    authorize_manager,
+)
 from aura.internal_json import (
     MAX_SQLITE_INTEGER,
     SNOWFLAKE_PATTERN,
@@ -271,6 +279,19 @@ class PlanUsageRequest(_RequestModel):
         return value
 
 
+class BillingAuthorizeRequest(_RequestModel):
+    """Body of POST /guilds/billing/authorize (Stufe 6b)."""
+
+    guild_id: _Snowflake
+    actor_user_id: _Snowflake
+
+    @field_validator("guild_id", "actor_user_id")
+    @classmethod
+    def _fits_the_database(cls, value: str) -> str:
+        snowflake_to_int(value)
+        return value
+
+
 class PlansRequest(_RequestModel):
     """Body of POST /guilds/plans."""
 
@@ -354,6 +375,7 @@ class _Dependencies:
     conn: aiosqlite.Connection
     gate: PlanGate
     clock: Callable[[], datetime]
+    discord: InternalDiscord | None = None
 
 
 _DEPENDENCIES = web.AppKey("billing_dependencies", _Dependencies)
@@ -469,6 +491,44 @@ async def _handle_plan_usage(request: web.Request) -> web.Response:
     )
 
 
+async def _handle_billing_authorize(request: web.Request) -> web.Response:
+    """Check, freshly, that a user may change a guild's plan: Aura is there, they manage it.
+
+    The web backend asks this before every plan change it sends to Stripe
+    (Stufe 6b), after its own check -- the same two checks as the setup and
+    knowledge routes, through the same `authorize_manager`. 200
+    `{"authorized": true}`, or 403 with the refusal's code; 503
+    `bot_not_ready` while the bot has no Discord client to ask.
+    """
+    parsed = await _read_json_object(request)
+    if isinstance(parsed, web.Response):
+        return parsed
+    try:
+        body = BillingAuthorizeRequest.model_validate(parsed)
+    except ValidationError:
+        return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
+    client = request.app[_DEPENDENCIES].discord
+    if client is None:
+        return web.json_response({"error": AccessRefusal.BOT_NOT_READY.value}, status=503)
+    outcome = await authorize_manager(
+        client,
+        guild_id=int(body.guild_id),
+        actor_user_id=int(body.actor_user_id),
+        timeout_seconds=MEMBER_LOOKUP_TIMEOUT_SECONDS,
+    )
+    if isinstance(outcome, AccessRefusal):
+        logger.info("A plan change was refused by the bot's own check: %s", outcome.value)
+        transient = {
+            AccessRefusal.BOT_NOT_READY,
+            AccessRefusal.GUILD_UNAVAILABLE,
+            AccessRefusal.PERMISSION_CHECK_FAILED,
+        }
+        return web.json_response(
+            {"error": outcome.value}, status=503 if outcome in transient else 403
+        )
+    return web.json_response({"authorized": True})
+
+
 def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web.StreamResponse]]:
     # The one place the secret is unwrapped: into the bytes every request is
     # compared against. A weak one never gets this far (create_internal_api_app).
@@ -540,6 +600,7 @@ def create_internal_api_app(
     clock: Callable[[], datetime] = utc_now,
     setup: SetupApi | None = None,
     knowledge: KnowledgeApi | None = None,
+    discord: InternalDiscord | None = None,
 ) -> web.Application:
     """Build the aiohttp application, without starting a listener.
 
@@ -559,6 +620,9 @@ def create_internal_api_app(
     knowledge
         The web dashboard's knowledge and review service (aura.knowledge_api).
         None, the default, registers its routes answering `knowledge_disabled`.
+    discord
+        The bot's Discord client, for the plan-change permission check. None,
+        the default, answers that route with `bot_not_ready`.
 
     Returns
     -------
@@ -591,11 +655,14 @@ def create_internal_api_app(
         middlewares=[_authentication_middleware(secret)],
         client_max_size=MAX_REQUEST_BYTES,
     )
-    app[_DEPENDENCIES] = _Dependencies(conn=conn, gate=gate, clock=clock)
+    app[_DEPENDENCIES] = _Dependencies(conn=conn, gate=gate, clock=clock, discord=discord)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/sync-state", _handle_sync_state)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/apply", _handle_apply)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/plans", _handle_plans)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/plan-usage", _handle_plan_usage)
+    app.router.add_post(
+        f"{INTERNAL_API_PREFIX}/guilds/billing/authorize", _handle_billing_authorize
+    )
     register_setup_routes(app, setup)
     register_knowledge_routes(app, knowledge)
     return app
@@ -645,6 +712,7 @@ async def start_internal_api(
     clock: Callable[[], datetime] = utc_now,
     setup: SetupApi | None = None,
     knowledge: KnowledgeApi | None = None,
+    discord: InternalDiscord | None = None,
 ) -> InternalApiServer:
     """Start listening on the configured address.
 
@@ -666,6 +734,8 @@ async def start_internal_api(
     knowledge
         The web dashboard's knowledge and review service, or None (its routes
         then answer `knowledge_disabled`).
+    discord
+        The bot's Discord client, for the plan-change permission check.
 
     Returns
     -------
@@ -683,7 +753,7 @@ async def start_internal_api(
         than run looking healthy while every guild silently stays on Free.
     """
     app = create_internal_api_app(
-        conn, gate, secret=secret, clock=clock, setup=setup, knowledge=knowledge
+        conn, gate, secret=secret, clock=clock, setup=setup, knowledge=knowledge, discord=discord
     )
     # aiohttp's access log is off: every request here is service-to-service,
     # and the apply path already logs each state change with its reason.

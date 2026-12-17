@@ -14,8 +14,10 @@ import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import aiosqlite
+import discord
 import pytest
 import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
@@ -127,8 +129,10 @@ async def api():
     await init_schema(conn)
     holder: dict[str, Any] = {}
 
-    async def start(gate: PlanGate) -> TestClient:
-        app = create_internal_api_app(conn, gate, secret=SecretStr(SECRET), clock=lambda: NOW)
+    async def start(gate: PlanGate, discord_client: Any = None) -> TestClient:
+        app = create_internal_api_app(
+            conn, gate, secret=SecretStr(SECRET), clock=lambda: NOW, discord=discord_client
+        )
         client = TestClient(TestServer(app))
         await client.start_server()
         holder["client"] = client
@@ -365,6 +369,142 @@ class TestPlanUsage:
         start, _ = api
         client = await start(tiered_gate())
         response = await client.post("/internal/v1/guilds/plan-usage", json={"guild_id": GUILD})
+        assert response.status == 401
+
+
+MANAGER_ID = 700
+MEMBER_ID = 701
+BOT_ID = 702
+
+
+class _FakeDiscord:
+    def __init__(self, guild: Any, *, ready: bool = True) -> None:
+        self._guild = guild
+        self._ready = ready
+
+    def is_ready(self) -> bool:
+        return self._ready
+
+    def get_guild(self, guild_id: int, /) -> Any:
+        return self._guild if self._guild is not None and guild_id == GUILD_INT else None
+
+
+def _guild_with(roster: dict[int, Any], *, unavailable: bool = False) -> MagicMock:
+    guild = MagicMock(spec=discord.Guild)
+    guild.id = GUILD_INT
+    guild.unavailable = unavailable
+
+    async def fetch_member(user_id: int) -> Any:
+        found = roster.get(user_id)
+        if found is None:
+            raise discord.NotFound(MagicMock(status=404, reason="Not Found"), "Unknown Member")
+        if isinstance(found, BaseException):
+            raise found
+        member = MagicMock(spec=discord.Member)
+        member.id = user_id
+        member.bot = user_id == BOT_ID
+        member.guild_permissions = found
+        return member
+
+    guild.fetch_member = AsyncMock(side_effect=fetch_member)
+    return guild
+
+
+_ROSTER: dict[int, Any] = {
+    MANAGER_ID: discord.Permissions(manage_guild=True),
+    MEMBER_ID: discord.Permissions(send_messages=True),
+    BOT_ID: discord.Permissions(administrator=True),
+}
+
+
+class TestTheBillingAuthorization:
+    """The bot's own fresh check before any plan change the web sends to Stripe."""
+
+    async def ask(self, client: TestClient, user_id: int, **extra: Any) -> Any:
+        return await client.post(
+            "/internal/v1/guilds/billing/authorize",
+            json={"guild_id": GUILD, "actor_user_id": str(user_id), **extra},
+            headers=AUTH,
+        )
+
+    async def test_a_manager_is_authorized(self, api) -> None:
+        start, _ = api
+        client = await start(tiered_gate(), _FakeDiscord(_guild_with(_ROSTER)))
+        response = await self.ask(client, MANAGER_ID)
+        assert response.status == 200
+        assert await response.json() == {"authorized": True}
+
+    async def test_an_administrator_is_authorized(self, api) -> None:
+        start, _ = api
+        roster = {MANAGER_ID: discord.Permissions(administrator=True)}
+        client = await start(tiered_gate(), _FakeDiscord(_guild_with(roster)))
+        assert (await self.ask(client, MANAGER_ID)).status == 200
+
+    @pytest.mark.parametrize("user_id", [MEMBER_ID, 999, BOT_ID])
+    async def test_a_member_without_the_right_a_stranger_and_a_bot_are_refused(
+        self, api, user_id: int
+    ) -> None:
+        start, _ = api
+        client = await start(tiered_gate(), _FakeDiscord(_guild_with(_ROSTER)))
+        response = await self.ask(client, user_id)
+        assert response.status == 403
+        assert set(await response.json()) == {"error"}
+
+    async def test_a_guild_aura_is_not_in_is_refused(self, api) -> None:
+        start, _ = api
+        client = await start(tiered_gate(), _FakeDiscord(None))
+        response = await self.ask(client, MANAGER_ID)
+        assert response.status == 403
+
+    async def test_a_lookup_that_fails_is_never_a_pass(self, api) -> None:
+        start, _ = api
+        roster = {MANAGER_ID: discord.HTTPException(MagicMock(status=500, reason="x"), "boom")}
+        client = await start(tiered_gate(), _FakeDiscord(_guild_with(roster)))
+        response = await self.ask(client, MANAGER_ID)
+        assert response.status == 503
+
+    @pytest.mark.parametrize(
+        ("discord_client", "status"),
+        [(None, 503), ("not_ready", 503), ("unavailable", 503)],
+    )
+    async def test_a_bot_that_cannot_check_answers_503(self, api, discord_client, status) -> None:
+        start, _ = api
+        if discord_client == "not_ready":
+            discord_client = _FakeDiscord(_guild_with(_ROSTER), ready=False)
+        elif discord_client == "unavailable":
+            discord_client = _FakeDiscord(_guild_with(_ROSTER, unavailable=True))
+        client = await start(tiered_gate(), discord_client)
+        response = await self.ask(client, MANAGER_ID)
+        assert response.status == status
+        assert (await response.json()).get("authorized") is None
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {},
+            {"guild_id": GUILD},
+            {"guild_id": GUILD, "actor_user_id": 700},
+            {"guild_id": GUILD, "actor_user_id": "0700"},
+            {"guild_id": GUILD, "actor_user_id": "٧٠٠"},
+            {"guild_id": GUILD, "actor_user_id": "700", "plan": "pro_plus"},
+            {"guild_id": GUILD, "actor_user_id": str(2**64)},
+        ],
+    )
+    async def test_a_malformed_request_is_refused(self, api, body) -> None:
+        start, _ = api
+        client = await start(tiered_gate(), _FakeDiscord(_guild_with(_ROSTER)))
+        response = await client.post(
+            "/internal/v1/guilds/billing/authorize", json=body, headers=AUTH
+        )
+        assert response.status == 400
+
+    async def test_the_route_needs_the_secret(self, api) -> None:
+        start, _ = api
+        client = await start(tiered_gate(), _FakeDiscord(_guild_with(_ROSTER)))
+        response = await client.post(
+            "/internal/v1/guilds/billing/authorize",
+            json={"guild_id": GUILD, "actor_user_id": str(MANAGER_ID)},
+        )
         assert response.status == 401
 
 
