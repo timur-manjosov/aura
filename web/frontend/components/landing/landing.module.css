@@ -76,6 +76,29 @@
   color: var(--color-text-muted);
 }
 
+/* The licence block closes the privacy section, after its cards. */
+.openSource {
+  margin-top: var(--space-16);
+  margin-bottom: 0;
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--color-line);
+}
+
+.textLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-target);
+  color: var(--color-gold-300);
+  font-weight: 500;
+}
+
+.finePrint {
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--color-line-strong);
+  font-size: var(--text-sm);
+  color: var(--color-text-subtle);
+}
+
 @media (max-width: 56rem) {
   .split {
     grid-template-columns: minmax(0, 1fr);

@@ -31,18 +31,16 @@
 }
 
 /* Between the stacked layout and a full-width screen the image is cropped
-   from the left and its logo can reach under the text; this shade keeps the
-   text on near-black whatever the crop. */
+   from the left and its logo can reach under the text; the first shade keeps
+   the text on near-black whatever the crop. The second fades out the 3D
+   render's slightly grey floor (manifest note) into the page background. */
 .visual::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(
-    90deg,
-    rgb(10 10 10 / 0.92) 0%,
-    rgb(10 10 10 / 0.75) 40%,
-    rgb(10 10 10 / 0) 70%
-  );
+  background:
+    linear-gradient(90deg, rgb(10 10 10 / 0.92) 0%, rgb(10 10 10 / 0.75) 40%, rgb(10 10 10 / 0) 70%),
+    linear-gradient(0deg, var(--color-bg) 0%, rgb(10 10 10 / 0) 28%);
 }
 
 .content {
@@ -50,20 +48,31 @@
   max-width: var(--container-max);
   margin-inline: auto;
   padding: var(--space-16) var(--container-padding);
-  animation: fade-in-up var(--duration-slow) var(--ease-out) both;
 }
+
 
 .content > * {
   max-width: 34rem;
 }
 
 .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   margin-bottom: var(--space-4);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
   color: var(--color-gold-300);
+}
+
+/* A short gold hairline before the eyebrow: the section's one gold line. */
+.eyebrowMark {
+  flex: none;
+  width: var(--space-6);
+  height: 1px;
+  background: var(--gradient-gold);
 }
 
 .title {

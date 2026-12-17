@@ -1,0 +1,232 @@
+/*
+ * The hero's knowledge-chain scene (KnowledgeChain.tsx).
+ *
+ * The base styles below are the scene's END state: the middle fact
+ * superseded, its successor present and linked. Every animation lives in the
+ * `no-preference` query at the end and only ever changes `opacity` and
+ * `transform`; with reduced motion, the end state is what shows.
+ */
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: var(--space-8) 0 0;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--color-line);
+}
+
+.scene {
+  width: 100%;
+  max-width: 30rem;
+  /* The viewBox's ratio: the box is reserved before the SVG paints. */
+  aspect-ratio: 560 / 140;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.caption {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-snug);
+  letter-spacing: 0.02em;
+  color: var(--color-text-subtle);
+}
+
+.link {
+  stroke: rgb(245 197 66 / 0.55);
+  stroke-width: 1.5;
+}
+
+.linkTrace {
+  stroke: rgb(245 197 66 / 0.35);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 4;
+}
+
+.oldLink {
+  opacity: 0;
+}
+
+.superseded {
+  fill: none;
+  stroke: var(--color-gold-500);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 3;
+}
+
+.replacedFill {
+  opacity: 0;
+}
+
+.fact,
+.successorLink,
+.newLink,
+.ring {
+  transform-box: fill-box;
+}
+
+.newFact {
+  transform-origin: center;
+}
+
+.successorLink {
+  transform-origin: 50% 100%;
+}
+
+.ring {
+  opacity: 0.9;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .oldLink,
+  .replacedFill,
+  .newFact,
+  .successorLink,
+  .newLink,
+  .ring {
+    animation-duration: 10s;
+    animation-timing-function: var(--ease-out);
+    animation-iteration-count: infinite;
+    animation-fill-mode: both;
+  }
+
+  .oldLink {
+    animation-name: old-link;
+  }
+
+  .replacedFill {
+    animation-name: replaced-fill;
+  }
+
+  .newFact {
+    animation-name: new-fact;
+  }
+
+  .successorLink {
+    animation-name: successor-link;
+  }
+
+  .newLink {
+    animation-name: new-link;
+  }
+
+  .ring {
+    animation-name: ring-breath;
+    animation-timing-function: ease-in-out;
+  }
+
+  /* Off screen: hold the frame instead of painting it for nobody. */
+  .scene[data-playing="false"] * {
+    animation-play-state: paused;
+  }
+}
+
+/* 0-12 %: rest, three current facts. 12-22 %: a new fact arrives.
+   26-40 %: the old fact is superseded, the successor link draws.
+   40-52 %: the chain runs through the new fact. 52-86 %: rest on the end
+   state. 86-96 %: fade back to the start. */
+
+@keyframes new-fact {
+  0%,
+  12% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  22%,
+  86% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  96%,
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes replaced-fill {
+  0%,
+  26% {
+    opacity: 1;
+  }
+  40%,
+  86% {
+    opacity: 0;
+  }
+  96%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes old-link {
+  0%,
+  26% {
+    opacity: 1;
+  }
+  40%,
+  86% {
+    opacity: 0;
+  }
+  96%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes successor-link {
+  0%,
+  24% {
+    opacity: 1;
+    transform: scaleY(0);
+  }
+  38%,
+  86% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  95% {
+    opacity: 0;
+    transform: scaleY(1);
+  }
+  96%,
+  100% {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+}
+
+@keyframes new-link {
+  0%,
+  40% {
+    opacity: 0;
+  }
+  52%,
+  86% {
+    opacity: 1;
+  }
+  96%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes ring-breath {
+  0%,
+  14% {
+    opacity: 0.75;
+  }
+  24% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.75;
+  }
+}

@@ -24,6 +24,9 @@ function image(path: string, width: number, height: number, altKey: string | nul
 
 export const IMAGES = {
   hero: image("hero/hero-flat.webp", 1920, 1080, "image_alt_hero"),
+  // The wide-screen hero (Hero.tsx): the same ring, rendered in brushed gold.
+  // Shares the hero's alt text, which describes what both images show.
+  hero3d: image("hero/hero-3d.webp", 1920, 1080, "image_alt_hero"),
   backgroundTexture: image("sections/background-texture.webp", 1920, 1080, null),
   dividerCipher: image("sections/divider-cipher.webp", 1920, 525, null),
   cityNight: image("sections/city-night.webp", 1920, 584, "image_alt_city_night"),
@@ -38,6 +41,7 @@ export const IMAGES = {
   backfill: image("features/backfill.webp", 1600, 1200, "image_alt_backfill"),
   privacy: image("trust/privacy.webp", 1600, 1200, "image_alt_privacy"),
   languages: image("trust/languages.webp", 1600, 1200, "image_alt_languages"),
+  selfHosting: image("trust/self-hosting.webp", 1600, 1200, "image_alt_self_hosting"),
   pricingTiers: image("pricing/tiers.webp", 1920, 1080, "image_alt_pricing"),
   emptyNoFacts: image("states/empty-no-facts.webp", 1600, 1200, "image_alt_empty"),
   notFound: image("states/not-found-404.webp", 1920, 1080, "image_alt_not_found"),

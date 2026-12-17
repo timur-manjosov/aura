@@ -42,3 +42,17 @@
   color: var(--color-gold-300);
   font-weight: 500;
 }
+
+/* The ornament closes the footer on its own line. */
+.cipherRow {
+  flex: 1 0 100%;
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-line-neutral);
+}
+
+.cipher {
+  display: block;
+  width: 100%;
+  max-width: 28rem;
+  height: 0.625rem;
+}
