@@ -177,6 +177,31 @@ review of the seven draft translations of the new texts.
 Open: native-speaker review of the new texts in seven languages; the hero
 scene and the dashboard were checked in headless Chromium only.
 
+## Knowledge, review and data in the web (Stufe 5, 2026-12-17)
+
+Inside one server the dashboard has four areas: Setup, Knowledge, Review,
+Data.
+
+- **Knowledge** (read only): facts with status, sentence, kind, dates and an
+  "Open in Discord" link; filter current / replaced / all, a search, pages of
+  25; per fact its replacement history and linked facts.
+- **Review**: one open candidate at a time beside the most similar fact and
+  the model's reason; confirm or discard with the same functions as
+  `/aura-pending`. A contradiction is framed in red and needs a second step,
+  and the bot refuses it otherwise (stricter than the command).
+- **Data** (overview only): counts, what a fact is made of, the Discord
+  commands for deleting and exporting, what happens when Aura leaves, the
+  retention periods. Nothing is deleted or exported from the web.
+- **The bot does the work** (`aura.knowledge_api`): its own permission check
+  per request, bounded queries, no member IDs or original texts in answers,
+  logs without IDs.
+- **Dark:** `INTERNAL_KNOWLEDGE_API_ENABLED=false` and
+  `INTERNAL_REVIEW_API_ENABLED=false` by default; ROLLOUT.md has the order.
+
+Not in this stage: editing, superseding or linking facts on the web, deletion
+or export on the web (until the legal texts exist), native-speaker review of
+the seven draft translations of the new texts.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
@@ -231,6 +256,8 @@ setup pages, which show "not switched on yet" while the bot switch is off).
 | `DATA_PURGE_MODE` | `report` | Deleting in the purge job |
 | `PRIVACY_INFO_ENABLED`, `DATA_DELETION_ENABLED`, `DATA_EXPORT_ENABLED`, `AI_LABEL_ENABLED` | `false` | Privacy summary, deletion, export, AI label |
 | `INTERNAL_SETUP_API_ENABLED` | `false` | Setting a server up from the web |
+| `INTERNAL_KNOWLEDGE_API_ENABLED` | `false` | Reading a server's knowledge, candidates and data overview on the web |
+| `INTERNAL_REVIEW_API_ENABLED` | `false` | Confirming and discarding candidates on the web |
 
 **Planned or open** (from CLAUDE.md, "Open Items", and DEPLOYMENT.md): the
 legal texts before Gate 3 of the data obligations; Stripe Tax before live

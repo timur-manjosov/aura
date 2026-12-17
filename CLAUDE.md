@@ -62,13 +62,25 @@ Phase 4c adds one thing to the bot's side: a small internal billing API
 snapshots. The bot stays the only writer of its database; see `web/README.md`,
 "Where subscription state lives, and why".
 
-Stufe 4 adds the second and last kind of write the web may ask for: a server's
+Stufe 4 adds the second kind of write the web may ask for: a server's
 setup (the same four settings as `/aura-setup`), through two more routes of
 the same internal API (`aura.setup_api`, dark behind
 `INTERNAL_SETUP_API_ENABLED`). The bot computes, checks and applies the change
 with the wizard's own functions (`aura.setup_flow`) and checks the acting
 user's permission itself; the web never writes a setting any other way. See
 `web/README.md`, "Setting a server up from the web".
+
+Stufe 5 adds reading a server's knowledge (facts, a fact's history and links,
+open candidates, counts) and the third and last kind of write: confirming or
+discarding a candidate, the same decision as `/aura-pending`. Six more routes
+of the same internal API serve it (`aura.knowledge_api`, dark behind
+`INTERNAL_KNOWLEDGE_API_ENABLED` for reads and `INTERNAL_REVIEW_API_ENABLED`
+for decisions). The bot decides with `confirm_fact` / `discard_pending_fact`,
+checks the acting user's permission itself (`aura.internal_access`, shared
+with the setup routes), and sends no member ID and no original message text.
+The web never supersedes, links, edits or deletes a fact, and never deletes or
+exports data. See `web/README.md`, "A server's knowledge, review inbox and
+data".
 
 Its tests live in `web/backend/tests` and run in the repository's single
 `pytest` invocation alongside the bot's.
@@ -545,6 +557,16 @@ Therefore, for every implementation, without exception:
   web backend saw the login. Bounded by: four settings only, the same
   per-channel checks and Pro rule as the wizard, a log line per change, and
   the switch (`INTERNAL_SETUP_API_ENABLED`) to close it.
+  **Since Stufe 5 it can also read a server's knowledge and decide its
+  candidates** the same way: by naming a real admin's Discord ID, a holder of
+  the secret can read that server's facts, candidates and counts and confirm
+  or discard its candidates as that admin. Bounded by: the bot's fresh
+  permission check on every request, fixed limits on every query (pages of 50,
+  bounded history and links, search of 100 characters), no member IDs and no
+  original message texts in any answer, confirm and discard as the only
+  writes (no supersede, link, edit or delete), a log line per decision, and
+  the two switches (`INTERNAL_KNOWLEDGE_API_ENABLED`,
+  `INTERNAL_REVIEW_API_ENABLED`) to close it.
 
 - **The billing portal and plan switching — RESOLVED in the Phase 4c audit
   fixes.** The entitlement rules used to ignore which Price a subscription was

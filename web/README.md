@@ -5,7 +5,9 @@ Discord OAuth2 login, the list of servers a signed-in user may configure, and
 Stripe billing portal for the person who paid, and the webhook that keeps the
 bot's view of every subscription current. Since Stufe 4, admins can also set
 a server up here: the same four settings as `/aura-setup` (see "Setting a
-server up from the web"). No fact editing yet.
+server up from the web"). Since Stufe 5 they can read the server's knowledge,
+confirm or discard extraction candidates, and see what Aura keeps (see "A
+server's knowledge, review inbox and data"). Facts are not edited here.
 
 ```
 web/
@@ -516,3 +518,97 @@ translated sentence in all nine locales.
 - The overview reads the status of at most 12 servers, two at a time.
 - There is no invite link until `BOT_INVITE_URL` in `frontend/lib/site.ts` is
   set; only an https link on discord.com is used.
+
+## A server's knowledge, review inbox and data (Stufe 5)
+
+Inside one server, a navigation leads to four areas: Setup, Knowledge, Review
+and Data (`/setup?guild=<id>&section=knowledge|review|data`).
+
+- **Knowledge** (read only): the server's facts, newest first, filtered by
+  current / replaced / all, searchable (a literal substring, at most 100
+  characters), 25 at a time. Each fact shows its status mark, sentence,
+  number, kind, dates and an "Open in Discord" link to its source message.
+  Opening a fact reads its replacement history (bounded each way) and its
+  linked facts.
+- **Review**: the number of open candidates and one candidate at a time,
+  compared side by side with the most similar fact and the model's stated
+  reason, if extraction judged one. Confirm and discard are the same
+  decisions as `/aura-pending`: confirming creates a new fact
+  (`aura.facts_service.confirm_fact`) and changes no existing one; discarding
+  creates nothing. A candidate judged to contradict an existing fact needs a
+  second explicit step on the page, and the bot refuses its confirmation
+  without `acknowledge_contradiction: true` -- stricter than the Discord
+  command, which shows a hint but confirms on one click.
+- **Data** (overview only): counts of facts, links and candidates, how many
+  channels Aura learns and answers in, what a fact is made of, the Discord
+  commands for deleting and exporting (each marked available only when its
+  bot switch is on), what happens when Aura leaves the server, and the
+  retention periods -- all read from the bot's configuration. The web deletes
+  and exports nothing.
+
+### Who writes what
+
+Nothing changes in the rule above: the bot is the only writer. Six more routes
+of its internal API (`aura.knowledge_api`) serve the areas:
+`POST /internal/v1/guilds/knowledge/{facts,fact,data}` (reads) and
+`/internal/v1/guilds/review/{candidates,confirm,discard}`. Each names the
+acting user, and the bot checks that user's membership and Manage Server /
+Administrator permission itself, freshly, with the same function as the setup
+routes (`aura.internal_access.authorize_manager`). The bot answers with no
+member ID, no original message text and nothing of another server: a fact or
+candidate of another server is "not found" / "already decided", the same as
+one that does not exist.
+
+### Two switches, both off
+
+- `INTERNAL_KNOWLEDGE_API_ENABLED` (bot, default `false`): the read routes,
+  including the candidate list. Off: `knowledge_disabled`, and every area
+  shows a calm "not switched on yet" notice.
+- `INTERNAL_REVIEW_API_ENABLED` (bot, default `false`): confirm and discard.
+  Effective only together with the read switch. Off: `review_disabled`; the
+  inbox can be read but not decided.
+
+docs/ROLLOUT.md, "Web knowledge and review (Stufe 5)", has the order.
+
+### Requests
+
+- **Reads** (`GET /api/knowledge/guilds/{id}/facts|facts/{fact_id}|candidates|data`):
+  session, the per-user read limit (`AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`),
+  then Discord's answer that the user manages the server and Aura is in it
+  (the short-lived cache is allowed). Only the query keys `status`, `q` and
+  `cursor` are accepted, each at most once; a cursor is a positive integer
+  below 2^53.
+- **Decisions** (`POST .../candidates/{pid}/confirm|discard`): the same
+  same-site checks as setup changes (JSON, `X-Aura-Request: setup`, exact
+  `Origin`, `Sec-Fetch-Site`), a body of at most 1 KiB (`{}` for a discard,
+  `{"acknowledge_contradiction": <bool>}` for a confirmation, nothing else),
+  the per-user limit (`AURA_WEB_RATE_LIMIT_REVIEW_USER_*`) before Discord is
+  asked, a permission answer at most
+  `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` old, then the per-server
+  limit (`AURA_WEB_RATE_LIMIT_REVIEW_GUILD_*`) once the caller is known to
+  manage the server. The bot decides under its per-server lock; a candidate
+  decided by someone else first is `candidate_resolved`, and nothing is
+  written twice.
+- **Answers** are validated field by field (`aura_web.bot_knowledge`): texts
+  lose control and direction characters and are cut to their bounds, a source
+  link survives only as `https://discord.com/channels/<this server>/<id>/<id>`
+  and is otherwise dropped, lists and counts are bounded, and every response
+  carries `Cache-Control: no-store`.
+
+### Errors the pages show
+
+`knowledge_disabled`, `review_disabled`, `knowledge_unsupported` (a bot
+without the routes), `knowledge_unavailable` (unreachable, timed out, not
+ready, a failed permission check or a malformed answer), `knowledge_busy`,
+`fact_not_found`, `candidate_resolved`, `contradiction_unconfirmed`,
+`guild_not_manageable`, `aura_not_in_guild`, `rate_limited` -- each a
+translated sentence in all nine locales.
+
+### Known limits
+
+- The candidate list is a read (read switch), so with only the read switch on
+  an admin sees the inbox and learns that deciding is off when trying.
+- Search is a substring match over the stored sentence, not `/aura-ask`'s
+  word matching.
+- A fact's history is cut after 20 steps each way, its links after 50.
+

@@ -190,6 +190,8 @@ Each switch is independent; `classic` sends the old message byte for byte.
 | `INTERNAL_API_HOST` | string | `127.0.0.1` | — | commented out (`127.0.0.1`) | Listen address of the internal billing API (`docker-compose.yml` sets `0.0.0.0`). |
 | `INTERNAL_API_PORT` | int | `8081` | ≥ 1, ≤ 65535 | commented out (`8081`) | Listen port of the internal billing API. |
 | `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read and change a server's setup through the internal API. Off = the setup routes answer `setup_disabled`. See ROLLOUT.md. |
+| `INTERNAL_KNOWLEDGE_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read a server's facts, its open candidates and its data overview through the internal API. Off = those routes answer `knowledge_disabled`. See ROLLOUT.md. |
+| `INTERNAL_REVIEW_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard confirm or discard candidates, the same decisions as `/aura-pending`. Effective only together with `INTERNAL_KNOWLEDGE_API_ENABLED`. Off = `review_disabled`. See ROLLOUT.md. |
 | `BILLING_RENEWAL_GRACE_HOURS` | float | `72.0` | ≥ 0.0, ≤ 720.0 | `72` | How long Pro survives past the paid-through date while a renewal is unconfirmed. |
 | `BILLING_PAYMENT_GRACE_DAYS` | float | `7.0` | ≥ 0.0, ≤ 60.0 | `7` | How long Pro survives a failed renewal payment. |
 | `BILLING_COMPLIMENTARY_GUILD_IDS` | string | empty | — | empty | Comma-separated guild IDs on Pro without a subscription. |
@@ -301,7 +303,13 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 | `AURA_WEB_RATE_LIMIT_SETUP_GUILD_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
 | `AURA_WEB_RATE_LIMIT_SETUP_READ_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Setup reads one signed-in user may make in a burst (each is a member lookup by the bot). |
 | `AURA_WEB_RATE_LIMIT_SETUP_READ_PER_MINUTE` | float | `30.0` | > 0, ≤ 60000.0 | commented out (`30`) | Its refill rate. |
-| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Oldest permission answer a setup change may rely on; older is fetched again from Discord, and a failed fetch refuses the change. |
+| `AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Knowledge, review-list and data reads one signed-in user may make in a burst (each is a member lookup by the bot). |
+| `AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_PER_MINUTE` | float | `30.0` | > 0, ≤ 60000.0 | commented out (`30`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_REVIEW_USER_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Candidate decisions one signed-in user may make in a burst. |
+| `AURA_WEB_RATE_LIMIT_REVIEW_USER_PER_MINUTE` | float | `10.0` | > 0, ≤ 60000.0 | commented out (`10`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_REVIEW_GUILD_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Candidate decisions one server may receive in a burst, whoever makes them. |
+| `AURA_WEB_RATE_LIMIT_REVIEW_GUILD_PER_MINUTE` | float | `15.0` | > 0, ≤ 60000.0 | commented out (`15`) | Its refill rate. |
+| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Oldest permission answer a setup change or a candidate decision may rely on; older is fetched again from Discord, and a failed fetch refuses the change. |
 
 ### Logging
 
