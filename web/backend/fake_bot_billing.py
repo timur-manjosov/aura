@@ -53,6 +53,14 @@ class FakeBotBillingState:
     # Awaited inside every apply, before the compare-and-swap -- lets a test
     # commit a competing write at exactly the moment a real race would.
     before_apply: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    # Stufe 6b. A guild's usage answer ({"month_used", "month_limit",
+    # "resets_at"}); a guild not named has none (three plans off).
+    usage: dict[str, dict[str, int]] = field(default_factory=dict)
+    # Users the bot's own permission check refuses for a plan change, per
+    # guild; everyone else passes (the web's own checks run first).
+    authorize_refusals: set[tuple[str, str]] = field(default_factory=set)
+    # The routes a bot older than Stufe 6b does not have: they answer 404.
+    without_stufe_6b_routes: bool = False
 
     def plan_for(self, guild_id: str) -> dict[str, Any]:
         """The plan a test configured for a guild, or Free."""
@@ -124,5 +132,29 @@ def create_fake_bot_billing(state: FakeBotBillingState) -> FastAPI:
         return JSONResponse(
             {"plans": {guild_id: state.plan_for(guild_id) for guild_id in body["guild_ids"]}}
         )
+
+    @app.post("/internal/v1/guilds/plan-usage")
+    async def plan_usage(request: Request) -> JSONResponse:
+        state.request_log.append("plan-usage")
+        refusal = refuse(request)
+        if refusal is not None:
+            return refusal
+        if state.without_stufe_6b_routes:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        body = await request.json()
+        return JSONResponse({"usage": state.usage.get(body["guild_id"])})
+
+    @app.post("/internal/v1/guilds/billing/authorize")
+    async def authorize(request: Request) -> JSONResponse:
+        state.request_log.append("billing-authorize")
+        refusal = refuse(request)
+        if refusal is not None:
+            return refusal
+        if state.without_stufe_6b_routes:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        body = await request.json()
+        if (body["guild_id"], body["actor_user_id"]) in state.authorize_refusals:
+            return JSONResponse({"error": "missing_permission"}, status_code=403)
+        return JSONResponse({"authorized": True})
 
     return app

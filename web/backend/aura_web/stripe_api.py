@@ -35,6 +35,9 @@ import httpx
 from pydantic import SecretStr
 
 from aura_web.permissions import parse_snowflake
+from aura_web.price_plans import Interval, PaidPlan, PriceCatalog
+from aura_web.stripe_prices import StripePrice, parse_price
+from aura_web.stripe_schedules import InvalidScheduleError, ScheduleView, parse_schedule
 
 logger = logging.getLogger(__name__)
 
@@ -209,11 +212,41 @@ class SubscriptionSnapshot:
     current_period_start: int
     current_period_end: int
     livemode: bool
-    # Every item on the configured Pro price at a quantity of at least one.
-    # False is still pushed to the bot -- as a subscription that grants nothing
-    # -- so a subscription the bot already holds stops granting the moment it
-    # is moved off the Pro price, rather than freezing at its last Pro copy.
-    on_pro_price: bool
+    # The paid plan every item is on (Stufe 6b): each item on a configured
+    # price of this one plan at a quantity of at least one. None -- an unknown
+    # price, two plans mixed, a quantity of 0 -- is still pushed to the bot, as
+    # a subscription that grants nothing, so a subscription the bot already
+    # holds stops granting the moment it is moved off the plan's prices rather
+    # than freezing at its last paid copy.
+    plan: PaidPlan | None = None
+    # The billing interval of the plan's prices; None exactly when `plan` is.
+    interval: Interval | None = None
+    # The single item and its price, for a plan change; None when the
+    # subscription has more than one item (a plan change then refuses).
+    item_id: str | None = None
+    price_id: str | None = None
+    # The subscription schedule attached to it, if any (a planned downgrade).
+    schedule_id: str | None = None
+    # When a price change still waiting for its invoice to be paid expires
+    # (Stripe's pending_update, from payment_behavior=pending_if_incomplete);
+    # None when no change is pending. Never sent to the bot: until it is
+    # paid, the subscription is on its old price and grants its old plan.
+    pending_update_expires_at: int | None = None
+    # The latest invoice's ID, whatever it billed. Each plan change bills a
+    # new one, so it tells one attempt at a change from the next.
+    latest_invoice_id: str | None = None
+
+    @property
+    def on_pro_price(self) -> bool:
+        """Report whether the subscription is on one paid plan's prices (the Phase 4c wire name).
+
+        Returns
+        -------
+        bool
+            True exactly when `plan` is set. The bot's field keeps its Phase 4c
+            name; since Stufe 6b it means "on the prices of one paid plan".
+        """
+        return self.plan is not None
 
     def internal_api_payload(self) -> dict[str, Any]:
         """The snapshot in the bot internal API's wire shape. Requires a guild.
@@ -231,7 +264,7 @@ class SubscriptionSnapshot:
         """
         if self.guild_id is None:
             raise ValueError("a snapshot without an Aura guild is never sent to the bot")
-        return {
+        payload: dict[str, Any] = {
             "subscription_id": self.subscription_id,
             "customer_id": self.customer_id,
             "guild_id": self.guild_id,
@@ -246,6 +279,15 @@ class SubscriptionSnapshot:
             "livemode": self.livemode,
             "on_pro_price": self.on_pro_price,
         }
+        # Only for Pro Plus (Stufe 6b): a Pro snapshot stays byte for byte the
+        # Phase 4c shape, which a bot older than Stufe 6b accepts, while that
+        # bot -- whose internal API refuses unknown fields -- refuses a Pro Plus
+        # one, which only a Stufe 6b bot can store correctly. The web offers
+        # Pro Plus only when the bot says three plans are on, which an older
+        # bot never says.
+        if self.plan == "pro_plus":
+            payload["plan"] = self.plan
+        return payload
 
 
 def _discord_id_from_metadata(
@@ -271,13 +313,23 @@ def _discord_id_from_metadata(
     return parsed
 
 
-def _item_is_on_pro_price(item: dict[str, Any], *, pro_price_id: str, subscription_id: str) -> bool:
-    """Whether one subscription item is the Pro price at a quantity of at least one.
+@dataclass(frozen=True)
+class _ItemPlan:
+    """What one subscription item is on: its plan and interval, or None for no paid plan."""
 
-    A well-formed item on another price, or at quantity 0 or none (a metered
-    price has no quantity), is simply not Pro. A price or quantity of the wrong
-    TYPE is a shape this code does not understand, and is refused like every
-    other malformed field.
+    item_id: str | None
+    price_id: str
+    plan: PaidPlan | None
+    interval: Interval | None
+
+
+def _item_plan(item: dict[str, Any], *, catalog: PriceCatalog, subscription_id: str) -> _ItemPlan:
+    """Return which paid plan one subscription item is on, if any.
+
+    A well-formed item on a price this deployment does not sell, or at
+    quantity 0 or none (a metered price has no quantity), is simply on no
+    plan. A price or quantity of the wrong TYPE is a shape this code does not
+    understand, and is refused like every other malformed field.
     """
     price_id = _object_id(item.get("price"), "price")
     if price_id is None:
@@ -290,25 +342,29 @@ def _item_is_on_pro_price(item: dict[str, Any], *, pro_price_id: str, subscripti
         raise StripeUnavailableError(
             f"Stripe subscription {subscription_id} has an item with a malformed quantity"
         )
-    return price_id == pro_price_id and quantity is not None and quantity >= 1
+    item_id = _object_id(item.get("id"), "si")
+    slot = catalog.slot_of(price_id)
+    if slot is None or quantity is None or quantity < 1:
+        return _ItemPlan(item_id, price_id, None, None)
+    return _ItemPlan(item_id, price_id, slot.plan, slot.interval)
 
 
-def parse_subscription(payload: object, *, pro_price_id: str) -> SubscriptionSnapshot:
+def parse_subscription(payload: object, *, catalog: PriceCatalog) -> SubscriptionSnapshot:
     """Validate a Subscription object (API version 2026-08-26.dahlia) into a snapshot.
 
     Parameters
     ----------
     payload
         A Stripe Subscription object (API version 2026-08-26.dahlia).
-    pro_price_id
-        The configured Pro price. Decides `on_pro_price`.
+    catalog
+        The configured prices. Decides `plan`.
 
     Returns
     -------
     SubscriptionSnapshot
-        The fields Aura stores, with every ID and timestamp validated.
-        `on_pro_price` is True only when EVERY item is on `pro_price_id` at a
-        quantity of at least one.
+        The fields Aura stores, with every ID and timestamp validated. `plan`
+        is set only when EVERY item is on a configured price of that ONE plan
+        at a quantity of at least one; a founder price counts as Pro.
 
     Raises
     ------
@@ -325,9 +381,10 @@ def parse_subscription(payload: object, *, pro_price_id: str) -> SubscriptionSna
     price check follows the same split: a well-formed item on another price is
     an answer (not Pro), a malformed one is a refusal.
 
-    Every item, not just one, has to be Pro: a subscription whose Aura metadata
-    sits beside an item for something else is not a Pro subscription, and the
-    entitlement rules have no notion of partially paying for one.
+    Every item, not just one, has to be on the plan: a subscription whose Aura
+    metadata sits beside an item for something else, or that mixes Pro and Pro
+    Plus prices, is on no plan, and the entitlement rules have no notion of
+    partially paying for one.
     """
     if not isinstance(payload, dict) or payload.get("object") != "subscription":
         raise StripeUnavailableError("Stripe did not return a subscription object")
@@ -367,6 +424,7 @@ def parse_subscription(payload: object, *, pro_price_id: str) -> SubscriptionSna
 
     latest_invoice = payload.get("latest_invoice")
     latest_invoice_status: str | None = None
+    latest_invoice_id = _object_id(latest_invoice, "in")
     if isinstance(latest_invoice, dict):
         raw_invoice_status = latest_invoice.get("status")
         if raw_invoice_status is not None and raw_invoice_status not in KNOWN_INVOICE_STATUSES:
@@ -386,18 +444,15 @@ def parse_subscription(payload: object, *, pro_price_id: str) -> SubscriptionSna
         raise StripeUnavailableError(f"Stripe subscription {subscription_id} has no items")
     starts: list[int] = []
     ends: list[int] = []
-    on_pro_price = True
+    item_plans: list[_ItemPlan] = []
     for item in item_data:
         if not isinstance(item, dict):
             raise StripeUnavailableError(
                 f"Stripe subscription {subscription_id} has a malformed item"
             )
-        # Evaluated for every item, even after one has failed, so a malformed
-        # item is refused whatever position it is in.
-        item_on_pro_price = _item_is_on_pro_price(
-            item, pro_price_id=pro_price_id, subscription_id=subscription_id
-        )
-        on_pro_price = on_pro_price and item_on_pro_price
+        # Evaluated for every item, even after one is on no plan, so a
+        # malformed item is refused whatever position it is in.
+        item_plans.append(_item_plan(item, catalog=catalog, subscription_id=subscription_id))
         starts.append(
             _unix_seconds(item.get("current_period_start"), field_name="current_period_start")
         )
@@ -416,6 +471,33 @@ def parse_subscription(payload: object, *, pro_price_id: str) -> SubscriptionSna
     metadata = payload.get("metadata")
     metadata = metadata if isinstance(metadata, dict) else {}
 
+    plans = {(entry.plan, entry.interval) for entry in item_plans}
+    plan: PaidPlan | None = None
+    interval: Interval | None = None
+    if len(plans) == 1:
+        plan, interval = next(iter(plans))
+        if plan is None:
+            interval = None
+    single = item_plans[0] if len(item_plans) == 1 else None
+
+    raw_schedule = payload.get("schedule")
+    schedule_id = _object_id(raw_schedule, "sub_sched")
+    if raw_schedule is not None and schedule_id is None:
+        raise StripeUnavailableError(
+            f"Stripe subscription {subscription_id} has a malformed schedule"
+        )
+
+    raw_pending = payload.get("pending_update")
+    pending_update_expires_at: int | None = None
+    if raw_pending is not None:
+        if not isinstance(raw_pending, dict):
+            raise StripeUnavailableError(
+                f"Stripe subscription {subscription_id} has a malformed pending_update"
+            )
+        pending_update_expires_at = _unix_seconds(
+            raw_pending.get("expires_at"), field_name="pending_update.expires_at"
+        )
+
     return SubscriptionSnapshot(
         subscription_id=subscription_id,
         customer_id=customer_id,
@@ -431,7 +513,13 @@ def parse_subscription(payload: object, *, pro_price_id: str) -> SubscriptionSna
         current_period_start=period_start,
         current_period_end=period_end,
         livemode=livemode,
-        on_pro_price=on_pro_price,
+        plan=plan,
+        interval=interval,
+        item_id=None if single is None else single.item_id,
+        price_id=None if single is None else single.price_id,
+        schedule_id=schedule_id,
+        pending_update_expires_at=pending_update_expires_at,
+        latest_invoice_id=latest_invoice_id,
     )
 
 
@@ -488,7 +576,7 @@ class StripeClient:
         *,
         api_base: str,
         secret_key: SecretStr,
-        price_id: str,
+        catalog: PriceCatalog,
         checkout_success_url: str,
         checkout_cancel_url: str,
         portal_return_url: str,
@@ -497,14 +585,31 @@ class StripeClient:
         self._http = http
         self._api_base = api_base.rstrip("/")
         self._secret_key = secret_key
-        self._price_id = price_id
+        self._catalog = catalog
         self._checkout_success_url = checkout_success_url
         self._checkout_cancel_url = checkout_cancel_url
         self._portal_return_url = portal_return_url
         self._portal_configuration_id = portal_configuration_id
 
+    @property
+    def catalog(self) -> PriceCatalog:
+        """Return the configured prices this client decides plans with.
+
+        Returns
+        -------
+        PriceCatalog
+            The catalog given at construction.
+        """
+        return self._catalog
+
     async def create_checkout_session(
-        self, *, guild_id: str, purchaser_user_id: str, idempotency_key: str
+        self,
+        *,
+        guild_id: str,
+        purchaser_user_id: str,
+        price_id: str,
+        expires_at: int,
+        idempotency_key: str,
     ) -> CheckoutSession:
         """Create a Stripe-hosted subscription checkout bound to one guild, server-side.
 
@@ -515,6 +620,13 @@ class StripeClient:
             metadata server-side so a browser cannot choose it.
         purchaser_user_id
             Who is paying, recorded for the billing portal.
+        price_id
+            The price to subscribe to. Must be one of the catalog's own; the
+            caller derives it from a plan and an interval (PriceCatalog).
+        expires_at
+            Unix time the session expires at (Stripe: 30 minutes to 24 hours
+            ahead). Derived from the idempotency window by the caller, so two
+            requests inside one window send identical parameters.
         idempotency_key
             Stripe's own replay guard, so a double-submitted checkout creates one
             session rather than two.
@@ -533,9 +645,9 @@ class StripeClient:
         Notes
         -----
         Everything that decides what is bought and for whom is set here, from
-        values the caller already validated: the price comes from configuration,
-        the guild and the purchaser from the session and the authorization
-        check. Nothing in the request body reaches this call except the guild
+        values the caller already validated: the price comes from configuration
+        (refused here unless it is in the catalog), the guild and the purchaser
+        from the session and the authorization check. Nothing in the request body reaches this call except the guild
         ID that check approved.
 
         The guild is written in two places on purpose. The session's own
@@ -552,9 +664,11 @@ class StripeClient:
         payment events -- defence for a state card-only Checkout should never
         produce, not a path it relies on.
         """
+        if self._catalog.slot_of(price_id) is None:
+            raise ValueError("not a price this deployment sells")
         data = {
             "mode": "subscription",
-            "line_items[0][price]": self._price_id,
+            "line_items[0][price]": price_id,
             "line_items[0][quantity]": "1",
             "success_url": self._checkout_success_url,
             "cancel_url": self._checkout_cancel_url,
@@ -564,6 +678,7 @@ class StripeClient:
             f"subscription_data[metadata][{GUILD_METADATA_KEY}]": guild_id,
             f"subscription_data[metadata][{PURCHASER_METADATA_KEY}]": purchaser_user_id,
             "integration_identifier": CHECKOUT_INTEGRATION_IDENTIFIER,
+            "expires_at": str(expires_at),
         }
         for index, method_type in enumerate(CHECKOUT_PAYMENT_METHOD_TYPES):
             data[f"payment_method_types[{index}]"] = method_type
@@ -576,6 +691,10 @@ class StripeClient:
         # it. Adopting Managed Payments is a tax and business decision that is
         # still open; it would replace both parameters, not just this one.
         data[CHECKOUT_MANAGED_PAYMENTS_FIELD] = "false"
+        # No `currency` (Stufe 6b): Stripe documents that a session given one
+        # is always in it, while a session without one presents the
+        # customer's local currency whenever every price carries it as a
+        # currency option -- the USD amount for a customer in the US.
         payload = await self._request(
             "POST",
             "/v1/checkout/sessions",
@@ -613,7 +732,7 @@ class StripeClient:
             params=[("expand[]", "latest_invoice")],
             context="subscription retrieval",
         )
-        snapshot = parse_subscription(payload, pro_price_id=self._price_id)
+        snapshot = parse_subscription(payload, catalog=self._catalog)
         if snapshot.subscription_id != subscription_id:
             raise StripeUnavailableError(
                 "Stripe returned a different subscription than was asked for"
@@ -713,6 +832,273 @@ class StripeClient:
         return _https_url_on(
             payload.get("url"), BILLING_PORTAL_HOSTS, context="billing portal session"
         )
+
+    async def retrieve_price(self, price_id: str) -> StripePrice:
+        """Read one configured Price, with its currency options, read-only.
+
+        Parameters
+        ----------
+        price_id
+            A Price ID from the catalog.
+
+        Returns
+        -------
+        StripePrice
+            The validated price.
+
+        Raises
+        ------
+        StripeRejectedError
+            When Stripe refuses -- 404 for a price it does not have, 403 for a
+            key without Prices (read).
+        StripeAPIError
+            For a transport failure.
+        InvalidPriceError
+            For a price Aura will not sell with (aura_web.stripe_prices.parse_price):
+            an answer, not an outage, so the caller can tell the two apart.
+        """
+        if self._catalog.slot_of(price_id) is None:
+            raise ValueError("not a configured price")
+        payload = await self._request(
+            "GET",
+            f"/v1/prices/{price_id}",
+            params=[("expand[]", "currency_options")],
+            context="price retrieval",
+        )
+        return parse_price(payload, expected_id=price_id)
+
+    async def change_subscription_price(
+        self, *, subscription_id: str, item_id: str, price_id: str, idempotency_key: str
+    ) -> bool:
+        """Move a one-item subscription to another price now, charging the difference at once.
+
+        Parameters
+        ----------
+        subscription_id
+            The subscription to change.
+        item_id
+            Its single item.
+        price_id
+            The catalog price to move to (an upgrade's target).
+        idempotency_key
+            Stripe's replay guard: a repeated request changes nothing twice.
+
+        Returns
+        -------
+        bool
+            True when Stripe applied the change at once; False when it is
+            pending, waiting for its invoice to be paid (a declined card). The
+            answer decides only what the browser is told: the plan changes in
+            the bot only when the following webhook (or the reconciliation)
+            fetches the subscription and the bot stores that snapshot.
+
+        Raises
+        ------
+        StripeAPIError
+            For a transport failure, an error status, or an answer that is not
+            a subscription.
+
+        Notes
+        -----
+        ``proration_behavior=always_invoice`` invoices the prorated difference
+        immediately, and ``payment_behavior=pending_if_incomplete`` keeps the
+        change pending until that invoice is paid: a declined card leaves the
+        subscription on its old price, so no plan is ever granted before it is
+        paid for.
+        """
+        if not is_stripe_id(subscription_id, "sub") or not is_stripe_id(item_id, "si"):
+            raise ValueError("not a subscription or item ID")
+        if self._catalog.slot_of(price_id) is None:
+            raise ValueError("not a configured price")
+        payload = await self._request(
+            "POST",
+            f"/v1/subscriptions/{subscription_id}",
+            data={
+                "items[0][id]": item_id,
+                "items[0][price]": price_id,
+                "items[0][quantity]": "1",
+                "proration_behavior": "always_invoice",
+                "payment_behavior": "pending_if_incomplete",
+            },
+            idempotency_key=idempotency_key,
+            context="subscription price change",
+        )
+        if not isinstance(payload, dict) or payload.get("object") != "subscription":
+            raise StripeUnavailableError("Stripe did not return a subscription")
+        return payload.get("pending_update") is None
+
+    async def retrieve_schedule(self, schedule_id: str) -> ScheduleView:
+        """Read one subscription schedule.
+
+        Parameters
+        ----------
+        schedule_id
+            The schedule attached to a subscription.
+
+        Returns
+        -------
+        ScheduleView
+            Its status and phases.
+
+        Raises
+        ------
+        StripeAPIError
+            For a transport failure, an error status, or a malformed answer.
+        """
+        if not is_stripe_id(schedule_id, "sub_sched"):
+            raise ValueError("not a subscription schedule ID")
+        payload = await self._request(
+            "GET", f"/v1/subscription_schedules/{schedule_id}", context="schedule retrieval"
+        )
+        return self._schedule(payload, expected_id=schedule_id)
+
+    async def create_schedule_from_subscription(
+        self, *, subscription_id: str, idempotency_key: str
+    ) -> ScheduleView:
+        """Attach a schedule to a subscription, mirroring it as its one current phase.
+
+        Parameters
+        ----------
+        subscription_id
+            The subscription.
+        idempotency_key
+            Stripe's replay guard, so two clicks attach one schedule.
+
+        Returns
+        -------
+        ScheduleView
+            The new schedule.
+
+        Raises
+        ------
+        StripeAPIError
+            For a transport failure, an error status (Stripe refuses a second
+            schedule on one subscription), or a malformed answer.
+        """
+        if not is_stripe_id(subscription_id, "sub"):
+            raise ValueError("not a subscription ID")
+        payload = await self._request(
+            "POST",
+            "/v1/subscription_schedules",
+            data={"from_subscription": subscription_id},
+            idempotency_key=idempotency_key,
+            context="schedule creation",
+        )
+        return self._schedule(payload, expected_id=None)
+
+    async def plan_price_change_at_period_end(
+        self,
+        *,
+        schedule_id: str,
+        current_price_id: str,
+        current_phase_start: int,
+        period_end: int,
+        target_price_id: str,
+        interval: Interval,
+        metadata: dict[str, str],
+        idempotency_key: str,
+    ) -> ScheduleView:
+        """Set a schedule's phases: the current price until the period ends, then the target.
+
+        Parameters
+        ----------
+        schedule_id
+            The subscription's schedule (`create_schedule_from_subscription`).
+        current_price_id, current_phase_start, period_end
+            The current phase, kept exactly as it is until `period_end`.
+        target_price_id
+            The catalog price from `period_end` on (a downgrade's target).
+        interval
+            The target's billing interval: the second phase lasts one of them,
+            after which the schedule releases the subscription, which then
+            simply renews on the target price.
+        metadata
+            Aura's guild and purchaser metadata, set on both phases so no
+            phase transition can unset what every event is resolved through.
+        idempotency_key
+            Stripe's replay guard.
+
+        Returns
+        -------
+        ScheduleView
+            The updated schedule.
+
+        Raises
+        ------
+        StripeAPIError
+            For a transport failure, an error status, or a malformed answer.
+
+        Notes
+        -----
+        ``proration_behavior=none``: nothing is refunded or charged for the
+        change itself. The customer keeps what they paid for until the period
+        ends, then pays the lower price from the next period on.
+        """
+        if self._catalog.slot_of(target_price_id) is None or (
+            self._catalog.slot_of(current_price_id) is None
+        ):
+            raise ValueError("not a configured price")
+        data = {
+            "end_behavior": "release",
+            "proration_behavior": "none",
+            "phases[0][items][0][price]": current_price_id,
+            "phases[0][items][0][quantity]": "1",
+            "phases[0][start_date]": str(current_phase_start),
+            "phases[0][end_date]": str(period_end),
+            "phases[1][items][0][price]": target_price_id,
+            "phases[1][items][0][quantity]": "1",
+            "phases[1][duration][interval]": interval,
+            "phases[1][duration][interval_count]": "1",
+            "phases[1][proration_behavior]": "none",
+        }
+        for index in (0, 1):
+            for key, value in metadata.items():
+                data[f"phases[{index}][metadata][{key}]"] = value
+        payload = await self._request(
+            "POST",
+            f"/v1/subscription_schedules/{schedule_id}",
+            data=data,
+            idempotency_key=idempotency_key,
+            context="schedule update",
+        )
+        return self._schedule(payload, expected_id=schedule_id)
+
+    async def release_schedule(self, *, schedule_id: str, idempotency_key: str) -> None:
+        """Detach a schedule from its subscription, which stays exactly as it is now.
+
+        Parameters
+        ----------
+        schedule_id
+            The schedule to release (a planned downgrade being taken back).
+        idempotency_key
+            Stripe's replay guard.
+
+        Returns
+        -------
+        None
+
+        Raises
+        ------
+        StripeAPIError
+            For a transport failure, an error status, or a malformed answer.
+        """
+        if not is_stripe_id(schedule_id, "sub_sched"):
+            raise ValueError("not a subscription schedule ID")
+        payload = await self._request(
+            "POST",
+            f"/v1/subscription_schedules/{schedule_id}/release",
+            data={},
+            idempotency_key=idempotency_key,
+            context="schedule release",
+        )
+        self._schedule(payload, expected_id=schedule_id)
+
+    @staticmethod
+    def _schedule(payload: object, *, expected_id: str | None) -> ScheduleView:
+        try:
+            return parse_schedule(payload, expected_id=expected_id)
+        except InvalidScheduleError as exc:
+            raise StripeUnavailableError(f"Stripe's schedule is unusable ({exc})") from exc
 
     async def check_key_permissions(self) -> KeyCheckResult:
         """Probe whether the configured key can read invoices, and log what was found.

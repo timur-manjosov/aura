@@ -313,6 +313,31 @@ use, nothing older) and every deletion path reaches them; questions and
 proactive messages are cut to `PLAN_MESSAGE_PROMPT_CHARS` without ever
 splitting a character.
 
+## Plans in Stripe and the web (Stufe 6b)
+
+The web sells Pro and Pro Plus, monthly or yearly, in Stripe test mode, and
+lets the payer upgrade (immediate, prorated) or downgrade (at the period end,
+through a subscription schedule). Four rules hold it together:
+
+- **The browser never names a price.** It sends a plan and an interval from a
+  fixed list; the web backend maps them to a configured price
+  (`AURA_WEB_STRIPE_PRICES`, founder prices only inside their window) and
+  refuses everything else before Stripe is called. Amounts are read from
+  Stripe, never written in the repository.
+- **The plan comes from the server.** A subscription's plan is decided from
+  the prices Stripe says its items are on (`SubscriptionSnapshot.plan`); a
+  mix, an unknown price or a quantity of 0 is no plan and grants nothing.
+- **The bot stays the only writer.** The web sends snapshots through the
+  internal API (`plan` only for Pro Plus, so a Pro snapshot keeps the Phase 4c
+  shape), and every plan change is checked twice: a fresh Manage Server check
+  in the web, then the bot's own (`/internal/v1/guilds/billing/authorize`);
+  only the payer named in Stripe's metadata may change a subscription.
+- **A second payer is warned, not blocked.** A checkout reservation that
+  outlived an abandoned checkout would lock out the admin who wants to pay,
+  which was judged worse than an occasional double payment; a double payment
+  raises a rate-limited operator alarm instead (DEPLOYMENT.md, "Two payers
+  for one server").
+
 ## Core Principles
 
 ### Performance
@@ -588,7 +613,9 @@ Therefore, for every implementation, without exception:
   in `/aura-plan` and on the dashboard), not prevented; closing it fully would
   need a per-guild checkout reservation whose own failure mode — a stuck
   reservation blocking the admin who actually wants to pay — was judged worse.
-  Revisit if it ever happens for real.
+  Since Stufe 6b a second admin is warned while another checkout is open (and
+  may go on), and a double payment raises a rate-limited operator alarm
+  instead of a plain warning. Revisit if it ever happens for real.
 
 - **Whoever holds `INTERNAL_API_SECRET` decides plans (Phase 4c).** The bot's
   internal billing API trusts the web backend's snapshots; it cannot re-verify

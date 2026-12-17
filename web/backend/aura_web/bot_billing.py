@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 INTERNAL_API_PREFIX = "/internal/v1"
 
 _KNOWN_TIERS = frozenset({"free", "pro"})
+# Stufe 6b: the plan beside the two-valued tier, and a subscription's plan.
+_KNOWN_PLANS = frozenset({"free", "pro", "pro_plus"})
+_KNOWN_PAID_PLANS = frozenset({"pro", "pro_plus"})
 _KNOWN_BASES = frozenset({"billing_not_enforced", "complimentary", "subscription"})
 _KNOWN_STANDINGS = frozenset(
     {
@@ -80,6 +83,19 @@ class SubscriptionView:
     purchaser_user_id: str | None
     status: str
     grants_access: bool
+    # Stufe 6b: the paid plan its prices are, or None (on no plan's prices).
+    # A bot older than Stufe 6b does not say: such a subscription reads as Pro
+    # while it grants access, which is all an older bot can sell.
+    plan: str | None = None
+
+
+@dataclass(frozen=True)
+class PlanUsage:
+    """A guild's AI answers this month, as the bot counts them (Stufe 6b)."""
+
+    month_used: int
+    month_limit: int
+    resets_at: int
 
 
 @dataclass(frozen=True)
@@ -93,6 +109,11 @@ class GuildPlanView:
     paid_through: int | None
     in_force_subscription_count: int
     subscriptions: tuple[SubscriptionView, ...]
+    # Stufe 6b: "free", "pro" or "pro_plus" (an older bot: the tier), and
+    # whether three plans are in effect -- Pro Plus is offered only then, and
+    # an older bot never says so.
+    plan: str = "free"
+    tiers_enabled: bool = False
 
     @property
     def decided_by_subscription(self) -> bool:
@@ -156,10 +177,26 @@ def _parse_plan(raw: object) -> GuildPlanView:
             or not isinstance(grants, bool)
         ):
             raise BotBillingError("a subscription in the bot's answer is malformed")
+        if "plan" in entry:
+            subscription_plan = entry["plan"]
+            if subscription_plan is not None and subscription_plan not in _KNOWN_PAID_PLANS:
+                raise BotBillingError("a subscription in the bot's answer has an unknown plan")
+        else:
+            subscription_plan = "pro" if grants else None
         subscriptions.append(
-            SubscriptionView(subscription_id, customer_id, purchaser, status, grants)
+            SubscriptionView(
+                subscription_id, customer_id, purchaser, status, grants, subscription_plan
+            )
         )
+    plan = raw.get("plan", tier)
+    tiers_enabled = raw.get("tiers_enabled", False)
+    if plan not in _KNOWN_PLANS or not isinstance(tiers_enabled, bool):
+        raise BotBillingError("a plan in the bot's answer has an unknown plan")
+    if (plan == "free") != (tier == "free"):
+        raise BotBillingError("a plan in the bot's answer contradicts its tier")
     return GuildPlanView(
+        plan=plan,
+        tiers_enabled=tiers_enabled,
         tier=tier,
         basis=basis,
         standing=standing,
@@ -291,6 +328,78 @@ class BotBillingClient:
                 "the bot's plan answer does not cover exactly the guilds asked about"
             )
         return {guild_id: _parse_plan(raw_plans[guild_id]) for guild_id in guild_ids}
+
+    async def get_plan_usage(self, guild_id: str) -> PlanUsage | None:
+        """One guild's AI answers this month, or None when the bot has none to report.
+
+        Parameters
+        ----------
+        guild_id
+            The guild, canonical.
+
+        Returns
+        -------
+        PlanUsage or None
+            None while three plans are not in effect, and for a bot older than
+            Stufe 6b (which answers 404): usage is shown only when the bot
+            delivers it.
+
+        Raises
+        ------
+        BotBillingError
+            For a transport failure, a refused secret, or a malformed answer.
+        """
+        body = await self._post(
+            "/guilds/plan-usage", {"guild_id": guild_id}, accepted_statuses=(200, 404)
+        )
+        if "usage" not in body:
+            return None  # the 404 of an older bot: {"error": "not_found"}
+        raw = body["usage"]
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise BotBillingError("the bot's usage answer is malformed")
+        used, limit, resets = (
+            _strict_int(raw.get("month_used")),
+            _strict_int(raw.get("month_limit")),
+            _strict_int(raw.get("resets_at")),
+        )
+        if used is None or limit is None or resets is None or min(used, limit, resets) < 0:
+            raise BotBillingError("the bot's usage answer is malformed")
+        return PlanUsage(month_used=used, month_limit=limit, resets_at=resets)
+
+    async def authorize_plan_change(self, *, guild_id: str, actor_user_id: str) -> bool:
+        """Ask the bot to check, freshly, that this user may change this guild's plan.
+
+        Parameters
+        ----------
+        guild_id
+            The guild, canonical.
+        actor_user_id
+            The signed-in user.
+
+        Returns
+        -------
+        bool
+            True only for the bot's explicit yes. A refusal (403) is False.
+
+        Raises
+        ------
+        BotBillingError
+            When the bot cannot decide now -- unreachable, not ready, an older
+            bot without the route (404), a malformed answer. The caller
+            refuses: a check that cannot finish is never a pass.
+        """
+        body = await self._post(
+            "/guilds/billing/authorize",
+            {"guild_id": guild_id, "actor_user_id": actor_user_id},
+            accepted_statuses=(200, 403),
+        )
+        if body.get("authorized") is True and set(body) == {"authorized"}:
+            return True
+        if isinstance(body.get("error"), str):
+            return False
+        raise BotBillingError("the bot's authorization answer is malformed")
 
     async def _post(
         self, path: str, payload: dict[str, Any], *, accepted_statuses: tuple[int, ...]

@@ -14,6 +14,7 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
+from aura_web.price_plans import PriceCatalog
 from aura_web.stripe_api import (
     StripeClient,
     StripeRejectedError,
@@ -22,7 +23,7 @@ from aura_web.stripe_api import (
     parse_checkout_session,
     parse_subscription,
 )
-from fake_stripe import FakeStripeState, FakeSubscription, create_fake_stripe
+from fake_stripe import DEFAULT_PRICE_ID, FakeStripeState, FakeSubscription, create_fake_stripe
 
 NOW = 1_757_764_800
 PRO_PRICE = FakeStripeState().price_id
@@ -43,7 +44,7 @@ def subscription_object(**overrides: object) -> dict:
 
 
 def parse(payload: object) -> SubscriptionSnapshot:
-    return parse_subscription(payload, pro_price_id=PRO_PRICE)
+    return parse_subscription(payload, catalog=PriceCatalog.from_legacy(PRO_PRICE))
 
 
 class TestParseSubscription:
@@ -219,7 +220,7 @@ async def stripe_client(stripe_state: FakeStripeState) -> AsyncIterator[StripeCl
             http,
             api_base="https://stripe.test",
             secret_key=SecretStr(stripe_state.secret_key),
-            price_id=stripe_state.price_id,
+            catalog=PriceCatalog.from_legacy(stripe_state.price_id),
             checkout_success_url="https://frontend.test/ok",
             checkout_cancel_url="https://frontend.test/no",
             portal_return_url="https://frontend.test/",
@@ -235,7 +236,7 @@ class TestClientFailureClassification:
                 http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr("sk_test_revoked"),
-                price_id="price_x",
+                catalog=PriceCatalog.from_legacy("price_x"),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",
@@ -273,7 +274,7 @@ class TestClientFailureClassification:
                 http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr(stripe_state.secret_key),
-                price_id="price_x",
+                catalog=PriceCatalog.from_legacy("price_x"),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",
@@ -298,7 +299,7 @@ class TestClientFailureClassification:
                 http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr(stripe_state.secret_key),
-                price_id="price_x",
+                catalog=PriceCatalog.from_legacy("price_x"),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",
@@ -315,7 +316,7 @@ class TestClientFailureClassification:
                 http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr(stripe_state.secret_key),
-                price_id="price_x",
+                catalog=PriceCatalog.from_legacy("price_x"),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",
@@ -471,8 +472,16 @@ class TestOnlyTheProPriceCounts:
     def test_the_price_is_the_one_the_parser_is_given(self) -> None:
         payload = with_items(pro_item())
 
-        assert parse_subscription(payload, pro_price_id="price_somethingElse").on_pro_price is False
-        assert parse_subscription(payload, pro_price_id=PRO_PRICE).on_pro_price is True
+        assert (
+            parse_subscription(
+                payload, catalog=PriceCatalog.from_legacy("price_somethingElse")
+            ).on_pro_price
+            is False
+        )
+        assert (
+            parse_subscription(payload, catalog=PriceCatalog.from_legacy(PRO_PRICE)).on_pro_price
+            is True
+        )
 
     async def test_the_client_checks_against_its_configured_price(
         self, stripe_state: FakeStripeState
@@ -487,7 +496,7 @@ class TestOnlyTheProPriceCounts:
                 http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr(stripe_state.secret_key),
-                price_id=stripe_state.price_id,
+                catalog=PriceCatalog.from_legacy(stripe_state.price_id),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",
@@ -505,7 +514,11 @@ class TestCheckoutOffersCardsOnly:
         self, stripe_client: StripeClient, stripe_state: FakeStripeState
     ) -> None:
         await stripe_client.create_checkout_session(
-            guild_id="1000", purchaser_user_id="5000", idempotency_key="k" * 64
+            guild_id="1000",
+            purchaser_user_id="5000",
+            price_id=DEFAULT_PRICE_ID,
+            expires_at=2_000_000_000,
+            idempotency_key="k" * 64,
         )
 
         (form,) = stripe_state.received_forms
@@ -528,7 +541,7 @@ class TestThePortalConfiguration:
                 http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr(stripe_state.secret_key),
-                price_id=stripe_state.price_id,
+                catalog=PriceCatalog.from_legacy(stripe_state.price_id),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/back",

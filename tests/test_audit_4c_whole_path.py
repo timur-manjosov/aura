@@ -45,6 +45,7 @@ from aura_web.app import create_app
 from aura_web.bot_billing import BotBillingClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordClient
+from aura_web.price_plans import PriceCatalog
 from aura_web.stripe_api import StripeClient
 from fake_discord import (
     PERMISSION_MANAGE_GUILD,
@@ -163,7 +164,7 @@ async def stack(bot: RealBot) -> AsyncIterator[Stack]:
                 stripe_http,
                 api_base=s.stripe_api_base,
                 secret_key=s.stripe_secret_key,
-                price_id=s.stripe_price_id,
+                catalog=PriceCatalog.from_legacy(s.stripe_price_id),
                 checkout_success_url=s.checkout_success_url,
                 checkout_cancel_url=s.checkout_cancel_url,
                 portal_return_url=s.billing_portal_return_url,
@@ -429,7 +430,7 @@ class TestRaceIt:
                     stripe_http,
                     api_base="https://stripe.test",
                     secret_key=SecretStr(stack.stripe.secret_key),
-                    price_id=stack.stripe.price_id,
+                    catalog=PriceCatalog.from_legacy(stack.stripe.price_id),
                     checkout_success_url=f"{FRONTEND}/",
                     checkout_cancel_url=f"{FRONTEND}/",
                     portal_return_url=f"{FRONTEND}/",

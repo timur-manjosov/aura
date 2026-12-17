@@ -44,6 +44,7 @@ from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from aura.billing.entitlement import (
     InvoiceStatus,
+    PlanTier,
     SubscriptionRecord,
     SubscriptionStatus,
     next_unpaid_since,
@@ -57,7 +58,7 @@ _RECORD_COLUMNS = (
     "subscription_id, guild_id, customer_id, purchaser_user_id, status, "
     "cancel_at_period_end, cancel_at, collection_paused, latest_invoice_status, "
     "current_period_start, current_period_end, livemode, version, confirmed_at, "
-    "on_pro_price, past_due_since"
+    "on_pro_price, past_due_since, plan_tier"
 )
 
 # The two columns Phase 4c's audit fixes added to guild_subscriptions, with the
@@ -72,6 +73,9 @@ _RECORD_COLUMNS = (
 _ADDITIVE_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
     ("on_pro_price", "INTEGER NOT NULL DEFAULT 1 CHECK (on_pro_price IN (0, 1))"),
     ("past_due_since", "INTEGER"),
+    # Stufe 6b. NULL for every pre-existing row, which paid_tier reads as Pro
+    # while on_pro_price is 1 -- exactly what each of those rows meant.
+    ("plan_tier", "TEXT CHECK (plan_tier IS NULL OR plan_tier IN ('pro', 'pro_plus'))"),
 )
 
 
@@ -103,6 +107,16 @@ class SubscriptionSnapshot(BaseModel):
     # Every item on the configured Pro price at a quantity of at least one --
     # decided by the web backend, the only side that knows the price.
     on_pro_price: bool
+    # Stufe 6b: the paid plan the prices are, or None when the web backend did
+    # not say (older than Stufe 6b, or a subscription on Pro). Never FREE.
+    plan_tier: PlanTier | None = None
+
+    @field_validator("plan_tier")
+    @classmethod
+    def _a_paid_tier(cls, value: PlanTier | None) -> PlanTier | None:
+        if value is PlanTier.FREE:
+            raise ValueError("a subscription is never on the Free plan")
+        return value
 
     @field_validator("guild_id", "purchaser_user_id")
     @classmethod
@@ -173,6 +187,7 @@ def _record_from_row(row: aiosqlite.Row | tuple[object, ...]) -> SubscriptionRec
         confirmed_at,
         on_pro_price,
         past_due_since,
+        plan_tier,
     ) = row
     return SubscriptionRecord(
         subscription_id=str(subscription_id),
@@ -193,6 +208,7 @@ def _record_from_row(row: aiosqlite.Row | tuple[object, ...]) -> SubscriptionRec
         version=int(version),  # type: ignore[arg-type]
         confirmed_at=datetime.fromisoformat(str(confirmed_at)),
         past_due_since=None if past_due_since is None else _from_unix(int(past_due_since)),  # type: ignore[arg-type]
+        plan_tier=None if plan_tier is None else PlanTier(str(plan_tier)),
     )
 
 
@@ -353,14 +369,15 @@ async def apply_subscription_snapshot(
                 confirmed_at,
                 int(snapshot.on_pro_price),
                 None if past_due_since is None else _to_unix(past_due_since),
+                None if snapshot.plan_tier is None else snapshot.plan_tier.value,
             )
             if existing is None:
                 await conn.execute(
                     "INSERT INTO guild_subscriptions (guild_id, customer_id, purchaser_user_id, "
                     "status, cancel_at_period_end, cancel_at, collection_paused, "
                     "latest_invoice_status, current_period_start, current_period_end, livemode, "
-                    "version, confirmed_at, on_pro_price, past_due_since, subscription_id, "
-                    "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "version, confirmed_at, on_pro_price, past_due_since, plan_tier, subscription_id, "
+                    "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (*values, snapshot.subscription_id, confirmed_at),
                 )
             else:
@@ -369,7 +386,7 @@ async def apply_subscription_snapshot(
                     "purchaser_user_id = ?, status = ?, cancel_at_period_end = ?, cancel_at = ?, "
                     "collection_paused = ?, latest_invoice_status = ?, current_period_start = ?, "
                     "current_period_end = ?, livemode = ?, version = ?, confirmed_at = ?, "
-                    "on_pro_price = ?, past_due_since = ? "
+                    "on_pro_price = ?, past_due_since = ?, plan_tier = ? "
                     "WHERE subscription_id = ? AND version = ?",
                     (*values, snapshot.subscription_id, current_version),
                 )
@@ -413,6 +430,7 @@ async def apply_subscription_snapshot(
         version=new_version,
         confirmed_at=datetime.fromisoformat(confirmed_at),
         past_due_since=past_due_since,
+        plan_tier=snapshot.plan_tier,
     )
     return ApplyResult(
         ApplyOutcome.APPLIED,
@@ -473,7 +491,7 @@ async def count_processed_events(conn: aiosqlite.Connection) -> int:
 
 
 async def verify_subscriptions_schema(conn: aiosqlite.Connection) -> None:
-    """Add the audit-fix columns to a guild_subscriptions table created before them.
+    """Add the columns added since Phase 4c to a guild_subscriptions table created before them.
 
     Parameters
     ----------
@@ -495,11 +513,12 @@ async def verify_subscriptions_schema(conn: aiosqlite.Connection) -> None:
     Purely additive and therefore migrated in place: no existing column
     changes, `past_due_since` is NULL for every pre-existing row -- which
     aura.billing.entitlement.unpaid_since reads exactly as the pre-fix rule did
-    -- and `on_pro_price` is 1, which is what every pre-existing row already
-    meant (see _ADDITIVE_COLUMNS).
+    --, `on_pro_price` is 1, which is what every pre-existing row already
+    meant, and `plan_tier` (Stufe 6b) is NULL, which with `on_pro_price` 1
+    reads as Pro (see _ADDITIVE_COLUMNS).
 
     Idempotent: a table already at the current shape adds nothing, and a
-    partially migrated one (a crash between the two ALTERs) is completed in one
+    partially migrated one (a crash between two ALTERs) is completed in one
     pass. A database with no such table at all passes untouched.
     """
     async with connection_lock(conn):

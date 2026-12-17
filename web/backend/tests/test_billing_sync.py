@@ -23,6 +23,7 @@ from aura_web.billing_sync import (
     sync_subscription,
 )
 from aura_web.bot_billing import BotBillingClient, BotBillingError
+from aura_web.price_plans import PriceCatalog
 from aura_web.stripe_api import StripeClient, StripeUnavailableError
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_stripe import FakeStripeState, create_fake_stripe
@@ -53,7 +54,7 @@ async def clients(
                 stripe_http,
                 api_base="https://stripe.test",
                 secret_key=SecretStr(stripe_state.secret_key),
-                price_id=stripe_state.price_id,
+                catalog=PriceCatalog.from_legacy(stripe_state.price_id),
                 checkout_success_url="https://f/",
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",
@@ -168,7 +169,7 @@ class TestSync:
                     stripe_http,
                     api_base="https://s",
                     secret_key=SecretStr(stripe_state.secret_key),
-                    price_id="price_x",
+                    catalog=PriceCatalog.from_legacy("price_x"),
                     checkout_success_url="https://f/",
                     checkout_cancel_url="https://f/",
                     portal_return_url="https://f/",

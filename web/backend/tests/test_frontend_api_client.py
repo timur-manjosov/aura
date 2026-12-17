@@ -87,6 +87,8 @@ def ok(body: object) -> dict[str, object]:
 USER = {"id": "123456789012345678", "username": "admin", "global_name": None, "avatar": None}
 PLAN = {
     "tier": "free",
+    "plan": "free",
+    "tiers_enabled": False,
     "basis": "subscription",
     "standing": "no_subscription",
     "access_until": None,
@@ -228,6 +230,31 @@ class TestMalformedAnswers:
     def test_a_malformed_plan_is_an_error_not_a_value(
         self, client_dir: Path, change: dict[str, object]
     ) -> None:
+        body = [{"id": "1", "plan": {**PLAN, **change}}]
+        outcome = run_client(client_dir, [ok(body)], "api.fetchBillingGuilds()")
+
+        assert outcome["result"] == {"kind": "error", "code": "error_generic"}
+
+    def test_a_plan_from_a_backend_before_stufe_6b_reads_as_its_tier_and_two_plans(
+        self, client_dir: Path
+    ) -> None:
+        older = {key: value for key, value in PLAN.items() if key not in {"plan", "tiers_enabled"}}
+        outcome = run_client(
+            client_dir, [ok([{"id": "1", "plan": older}])], "api.fetchBillingGuilds()"
+        )
+
+        assert outcome["result"] == {"kind": "ok", "value": [{"id": "1", "plan": PLAN}]}
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"plan": "enterprise"},
+            {"plan": "pro"},  # contradicts the tier "free"
+            {"plan": None},
+            {"tiers_enabled": "yes"},
+        ],
+    )
+    def test_a_plan_that_contradicts_itself_is_no_answer(self, client_dir: Path, change) -> None:
         body = [{"id": "1", "plan": {**PLAN, **change}}]
         outcome = run_client(client_dir, [ok(body)], "api.fetchBillingGuilds()")
 

@@ -150,8 +150,8 @@ async def sync_subscription(
             return SyncOutcome.NOT_AURA
         if not snapshot.on_pro_price:
             logger.warning(
-                "Stripe subscription %s for guild %s is not on the Pro price at a quantity of at "
-                "least one; pushing it to the bot as granting nothing",
+                "Stripe subscription %s for guild %s is not on one paid plan's configured prices "
+                "at a quantity of at least one; pushing it to the bot as granting nothing",
                 subscription_id,
                 snapshot.guild_id,
             )

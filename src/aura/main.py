@@ -232,6 +232,7 @@ class AuraClient(discord.Client):
                     review_enabled=self.settings.internal_review_api_enabled,
                     policy=data_policy_from_settings(self.settings),
                 ),
+                discord=self,
             )
             logger.info(
                 "Internal billing API listening on %s:%d (web dashboard setup %s, "

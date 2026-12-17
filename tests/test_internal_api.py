@@ -416,6 +416,7 @@ class TestPlans:
                 "purchaser_user_id": "5000",
                 "status": "active",
                 "grants_access": True,
+                "plan": "pro",
             }
         ]
         assert body["plans"]["200000000000000002"]["tier"] == "free"

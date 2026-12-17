@@ -82,6 +82,25 @@ class ErrorCode(StrEnum):
     CANDIDATE_RESOLVED = "candidate_resolved"
     # A contradiction was to be confirmed without the explicit acknowledgement.
     CONTRADICTION_UNCONFIRMED = "contradiction_unconfirmed"
+    # Stufe 6b. The prices cannot be read from Stripe right now (or are
+    # misconfigured): nothing is sold until they can.
+    PRICES_UNAVAILABLE = "prices_unavailable"
+    # The plan or interval asked for is not for sale to this server now (Pro
+    # Plus while three plans are off, a founder price outside its window).
+    PLAN_NOT_OFFERED = "plan_not_offered"
+    # The subscription is already on the plan asked for.
+    ALREADY_ON_PLAN = "already_on_plan"
+    # Another admin started a checkout for this server minutes ago; the
+    # answer carries "minutes" and a second request with confirmation goes on.
+    CHECKOUT_IN_PROGRESS = "checkout_in_progress"
+    # The subscription cannot change plan now: it is ending, not active, has
+    # more than one item, or another change is already planned.
+    PLAN_CHANGE_CONFLICT = "plan_change_conflict"
+    # Taking back a planned change when none is planned.
+    NO_PLANNED_CHANGE = "no_planned_change"
+    # An upgrade whose prorated invoice was not paid (a declined card): the
+    # change waits, the plan stays where it was.
+    UPGRADE_PAYMENT_FAILED = "upgrade_payment_failed"
 
 
 def error_response(code: ErrorCode, status_code: int) -> JSONResponse:

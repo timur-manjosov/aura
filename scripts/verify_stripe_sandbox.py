@@ -1168,7 +1168,11 @@ def step_permissions(run: Run) -> None:
         ("POST", "/v1/billing_portal/sessions", True),
         ("GET", "/v1/subscriptions", True),
         ("GET", "/v1/invoices", True),
-        ("POST", "/v1/subscriptions", False),
+        # Stufe 6b: reading the prices, changing a plan (Subscriptions: Write)
+        # and planning a downgrade (Subscription schedules: Write).
+        ("GET", "/v1/prices", True),
+        ("POST", "/v1/subscriptions", True),
+        ("POST", "/v1/subscription_schedules", True),
         ("GET", "/v1/customers", False),
         ("GET", "/v1/refunds", False),
         ("POST", "/v1/webhook_endpoints", False),

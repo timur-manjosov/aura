@@ -168,3 +168,19 @@ def fresh_key_alarm() -> Iterator[None]:
     KEY_ALARM.reset()
     yield
     KEY_ALARM.reset()
+
+
+@pytest.fixture(autouse=True)
+def isolate_global_logging() -> Iterator[None]:
+    """Restore the process-wide logging configuration after every bot test.
+
+    See tests/logging_state.py: a test that configures logging must not
+    change what a later test -- the web backend's included -- captures.
+    """
+    from tests.logging_state import restore_logging_state, snapshot_logging_state
+
+    state = snapshot_logging_state()
+    try:
+        yield
+    finally:
+        restore_logging_state(state)

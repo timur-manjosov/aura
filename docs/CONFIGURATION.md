@@ -292,7 +292,14 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 |---|---|---|---|---|---|
 | `AURA_WEB_STRIPE_SECRET_KEY` | secret string | empty | — | empty | Stripe API key (a restricted test key). A live key refuses to start unless live mode is allowed. |
 | `AURA_WEB_STRIPE_WEBHOOK_SECRET` | secret string | empty | — | empty | Webhook signing secret; every webhook is verified against it before its body is read. |
-| `AURA_WEB_STRIPE_PRICE_ID` | string | empty | — | empty | The Pro price. A subscription is Pro only while every item is on it at quantity ≥ 1. |
+| `AURA_WEB_STRIPE_PRICES` | string | empty | `plan:interval=price_…`, comma-separated, exactly the four slots `pro:month`, `pro:year`, `pro_plus:month`, `pro_plus:year` | empty | Stufe 6b: the price of every plan and interval. A subscription has a plan only while every item is on that plan's prices at quantity ≥ 1. Checked against Stripe at startup (interval, EUR base, USD option all or none, Pro Plus above Pro). |
+| `AURA_WEB_STRIPE_PRICE_ID` | string | empty | — | commented out | Phase 4c's single Pro price; read as Pro monthly only while `AURA_WEB_STRIPE_PRICES` is empty. Both set refuses to start. |
+| `AURA_WEB_STRIPE_FOUNDER_PRICES` | string | empty | `pro:month=…,pro:year=…` only | commented out | Stufe 6b: founder prices for Pro. Off without `AURA_WEB_FOUNDER_UNTIL`; both or neither. |
+| `AURA_WEB_FOUNDER_UNTIL` | ISO 8601 instant with offset | empty | — | commented out | End of the founder window (exclusive). Founder prices are sold only before it; existing founder subscriptions keep their price. |
+| `AURA_WEB_STRIPE_PRICE_CACHE_TTL_SECONDS` | float | `300.0` | ≥ 10, ≤ 3600 | commented out (`300`) | How long the prices read from Stripe are reused before a refresh. |
+| `AURA_WEB_STRIPE_PRICE_MAX_AGE_SECONDS` | float | `900.0` | ≥ 10, ≤ 86400 | commented out (`900`) | Oldest price copy still shown while Stripe cannot be read; older, nothing is sold. |
+| `AURA_WEB_CHECKOUT_SESSION_MINUTES` | int | `30` | ≥ 30, ≤ 1430 | commented out (`30`) | How long a Checkout Session stays open; also how long a second admin is warned about it. |
+| `AURA_WEB_CHECKOUT_INTENT_MAX_ENTRIES` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Open checkouts remembered for the second-payer warning before the oldest is forgotten. |
 | `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID` | string (optional) | unset | — | commented out | Customer-portal configuration every portal session opens with. Unset = the account default. |
 | `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` | bool | `false` | — | commented out (`false`) | **Dark switch.** Allows a live Stripe key. |
 | `AURA_WEB_STRIPE_API_BASE` | string | `https://api.stripe.com` | — | commented out (`https://api.stripe.com`) | Stripe API base URL. |
@@ -334,6 +341,12 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 | `AURA_WEB_RATE_LIMIT_REVIEW_USER_PER_MINUTE` | float | `10.0` | > 0, ≤ 60000.0 | commented out (`10`) | Its refill rate. |
 | `AURA_WEB_RATE_LIMIT_REVIEW_GUILD_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Candidate decisions one server may receive in a burst, whoever makes them. |
 | `AURA_WEB_RATE_LIMIT_REVIEW_GUILD_PER_MINUTE` | float | `15.0` | > 0, ≤ 60000.0 | commented out (`15`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_USER_BURST` | int | `4` | ≥ 1, ≤ 10000 | commented out (`4`) | Stufe 6b: plan changes (upgrade, downgrade, take back) one signed-in user may make in a burst. |
+| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_USER_PER_MINUTE` | float | `1.0` | > 0, ≤ 60000.0 | commented out (`1.0`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_BURST` | int | `6` | ≥ 1, ≤ 10000 | commented out (`6`) | Plan changes one server may receive in a burst, whoever makes them. |
+| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2.0`) | Its refill rate. |
+| `AURA_WEB_RATE_LIMIT_PLAN_READ_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Plan-page reads one signed-in user may make in a burst. |
+| `AURA_WEB_RATE_LIMIT_PLAN_READ_PER_MINUTE` | float | `20.0` | > 0, ≤ 60000.0 | commented out (`20`) | Its refill rate. |
 | `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Oldest permission answer a setup change or a candidate decision may rely on; older is fetched again from Discord, and a failed fetch refuses the change. |
 
 ### Logging

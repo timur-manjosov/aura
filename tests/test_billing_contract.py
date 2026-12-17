@@ -36,12 +36,14 @@ from pydantic import SecretStr
 
 from aura.billing import GracePolicy, PlanGate
 from aura.billing.internal_api import InternalApiServer, start_internal_api
+from aura.config import BillingMode, Settings
 from aura.db.repository import init_schema
 from aura.db.subscriptions import count_processed_events, load_subscription_records
 from aura_web.app import create_app
 from aura_web.bot_billing import ApplyOutcome, BotBillingClient, BotBillingError
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordClient
+from aura_web.price_plans import PriceCatalog, build_catalog
 from aura_web.stripe_api import StripeClient, parse_subscription
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import (
@@ -92,7 +94,8 @@ def stripe_snapshot(stripe_state: FakeStripeState, **overrides):
         guild_id="1000", purchaser_user_id="5000", now=int(time.time()), **overrides
     )
     return parse_subscription(
-        subscription.to_object(expand_invoice=True), pro_price_id=stripe_state.price_id
+        subscription.to_object(expand_invoice=True),
+        catalog=PriceCatalog.from_legacy(stripe_state.price_id),
     )
 
 
@@ -294,7 +297,7 @@ async def stack(real_bot: RealBot) -> AsyncIterator[Stack]:
                 stripe_http,
                 api_base=s.stripe_api_base,
                 secret_key=s.stripe_secret_key,
-                price_id=s.stripe_price_id,
+                catalog=PriceCatalog.from_legacy(s.stripe_price_id),
                 checkout_success_url=s.checkout_success_url,
                 checkout_cancel_url=s.checkout_cancel_url,
                 portal_return_url=s.billing_portal_return_url,
@@ -577,3 +580,89 @@ class TestTheNewStandingIsPartOfTheContract:
         from aura_web.bot_billing import _KNOWN_STANDINGS
 
         assert {standing.value for standing in Standing} == _KNOWN_STANDINGS
+
+
+# --- Stufe 6b: the three plans across the process boundary ----------------------
+
+
+def _tiered_settings() -> Settings:
+    return Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        discord_token="t",
+        llm_api_key="fake-key",
+        synthesis_model="openrouter/fake/model",
+        billing_mode=BillingMode.ENFORCED,
+        internal_api_secret=SECRET,
+        plan_tiers_enabled=True,
+    )
+
+
+@pytest_asyncio.fixture
+async def tiered_bot() -> AsyncIterator[RealBot]:
+    conn = await aiosqlite.connect(":memory:")
+    await init_schema(conn)
+    gate = PlanGate.from_settings(_tiered_settings(), records=[])
+    bot = RealBot(
+        conn,
+        gate,
+        await start_internal_api(conn, gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0),
+    )
+    try:
+        yield bot
+    finally:
+        await bot.server.stop()
+        await conn.close()
+
+
+TIERED_PRICES = (
+    "pro:month=price_cProM,pro:year=price_cProY,pro_plus:month=price_cPlusM,"
+    "pro_plus:year=price_cPlusY"
+)
+
+
+class TestThePlansAreOneContract:
+    async def test_a_pro_plus_snapshot_from_the_web_parser_is_pro_plus_in_the_real_bot(
+        self, tiered_bot
+    ) -> None:
+        state = FakeStripeState()
+        subscription = state.add_subscription(
+            guild_id="1000", purchaser_user_id="5000", now=int(time.time()), price_id="price_cPlusY"
+        )
+        catalog = build_catalog(
+            prices=TIERED_PRICES, founder_prices="", founder_until="", legacy_price_id=""
+        )
+        snapshot = parse_subscription(subscription.to_object(expand_invoice=True), catalog=catalog)
+        async with httpx.AsyncClient() as http:
+            client = BotBillingClient(http, base_url=tiered_bot.base_url, secret=SecretStr(SECRET))
+            result = await client.apply_snapshot(
+                event_id=None, event_type=None, expected_version=0, snapshot=snapshot
+            )
+            assert result.outcome is ApplyOutcome.APPLIED
+            plans = await client.get_guild_plans(["1000"])
+            usage = await client.get_plan_usage("1000")
+
+        assert plans["1000"].tier == "pro"
+        assert plans["1000"].subscriptions[0].plan == "pro_plus"
+        assert plans["1000"].tiers_enabled is True
+        assert usage is not None and usage.month_used == 0 and usage.month_limit > 0
+
+    async def test_a_bot_with_three_plans_off_reads_pro_and_offers_no_usage(self, real_bot) -> None:
+        snapshot = stripe_snapshot(FakeStripeState())
+        async with httpx.AsyncClient() as http:
+            client = BotBillingClient(http, base_url=real_bot.base_url, secret=SecretStr(SECRET))
+            await client.apply_snapshot(
+                event_id=None, event_type=None, expected_version=0, snapshot=snapshot
+            )
+            plans = await client.get_guild_plans(["1000"])
+            usage = await client.get_plan_usage("1000")
+        assert plans["1000"].plan == "pro"
+        assert plans["1000"].tiers_enabled is False
+        assert usage is None
+
+    async def test_the_permission_check_without_a_discord_client_is_never_a_pass(
+        self, real_bot
+    ) -> None:
+        async with httpx.AsyncClient() as http:
+            client = BotBillingClient(http, base_url=real_bot.base_url, secret=SecretStr(SECRET))
+            with pytest.raises(BotBillingError):
+                await client.authorize_plan_change(guild_id="1000", actor_user_id="5000")
