@@ -15,7 +15,7 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { SignedOutNotice } from "@/components/setup/SetupShell";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { LoadingLine } from "@/components/ui/LoadingLine";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { MAX_SEARCH_LENGTH, fetchFactPage } from "@/lib/knowledgeApi";
 import type { FactFilter, KnowledgeFact } from "@/lib/knowledgeShapes";
 import { FILTER_KEYS } from "@/lib/knowledgeText";
@@ -24,10 +24,14 @@ import { FactDetail } from "./FactDetail";
 import { FactMark, FactText, SourceLink } from "./FactText";
 import { KnowledgeError } from "./KnowledgeError";
 import { KnowledgeFrame } from "./KnowledgeFrame";
+import { KnowledgeSummary } from "./KnowledgeSummary";
 import { useSignedInRead } from "./useSignedInRead";
 import styles from "./knowledge.module.css";
 
 const FILTERS: readonly FactFilter[] = ["active", "superseded", "all"];
+
+/** How many placeholder rows the list shows while its first page loads. */
+const LOADING_ROWS = 5;
 
 /** Facts read with "Load more", kept apart from the first page so a new filter drops them at once. */
 type More = { facts: KnowledgeFact[]; next: number | null; generation: number };
@@ -108,6 +112,7 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
         <SignedOutNotice />
       ) : (
         <>
+          <KnowledgeSummary guildId={guildId} />
           {/* The filter and the search only once the server has answered:
               a switched-off or refused page offers nothing to filter. */}
           {guildName !== null && (
@@ -149,7 +154,7 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
           </div>
           )}
 
-          {state.status === "loading" && <LoadingLine label={translate("loading")} />}
+          {state.status === "loading" && <Skeleton label={translate("loading")} rows={LOADING_ROWS} />}
           {state.status === "error" && <KnowledgeError code={state.code} onRetry={() => void reload()} />}
           {page !== null && facts.length === 0 && !searching && (
             <EmptyState
@@ -166,7 +171,14 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
           )}
           {facts.length > 0 && (
             <>
-              <h2 className="visually-hidden">{translate("knowledge_list_heading")}</h2>
+              <div className={styles.listHead}>
+                <h2 className={styles.listTitle}>{translate("knowledge_list_heading")}</h2>
+                <p className={`${styles.listCount} tabular`} aria-live="polite">
+                  {translate(nextCursor === null ? "knowledge_shown_count" : "knowledge_shown_count_more", {
+                    count: facts.length,
+                  })}
+                </p>
+              </div>
               <ul className={styles.factList}>
                 {facts.map((fact) => {
                   const detailId = `${idPrefix}-detail-${fact.id}`;
@@ -177,11 +189,11 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
                         <FactMark fact={fact} />
                         <div className={styles.factBody}>
                           <FactText fact={fact} showSource={false} clamped={!open} />
-                          <div className={styles.actions}>
+                          <div className={styles.factActions}>
                             {fact.source_url !== null && <SourceLink url={fact.source_url} />}
                             <Button
                               size="small"
-                              variant="secondary"
+                              variant="ghost"
                               aria-expanded={open}
                               aria-controls={open ? detailId : undefined}
                               onClick={() => setOpenId(open ? null : fact.id)}
@@ -200,8 +212,8 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
                 <KnowledgeError code={moreState.code} onRetry={() => void loadMore()} live />
               )}
               {nextCursor !== null && (
-                <div className={styles.actions}>
-                  <Button variant="secondary" disabled={moreState === "loading"} onClick={() => void loadMore()}>
+                <div className={styles.moreRow}>
+                  <Button variant="secondary" busy={moreState === "loading"} disabled={moreState === "loading"} onClick={() => void loadMore()}>
                     {translate(moreState === "loading" ? "loading" : "knowledge_load_more")}
                   </Button>
                 </div>

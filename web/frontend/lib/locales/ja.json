@@ -502,5 +502,12 @@
   "signin_step_servers": "Aura は管理できるサーバーだけを表示します。",
   "signin_step_password": "Discord のパスワードは Discord でのみ入力し、ここでは入力しません。",
   "signin_expired_note": "さっきまでログインしていましたか？セッションは一定時間後とサイトの再起動時に終了します。再ログインするとサーバー一覧に戻ります。",
-  "error_page_code": "エラー"
+  "error_page_code": "エラー",
+  "knowledge_summary_label": "このサーバーの記録の内容",
+  "knowledge_shown_count": "{count} 件表示",
+  "knowledge_shown_count_more": "{count} 件表示 · 続きは下に",
+  "setup_now_heading": "現在の設定",
+  "setup_now_channels": "チャンネル：{count}",
+  "setup_now_digest": "{channel} · {rhythm}",
+  "setup_review_jump": "変更を確認"
 }

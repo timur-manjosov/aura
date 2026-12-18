@@ -502,5 +502,12 @@
   "signin_step_servers": "Aura pokazuje tylko serwery, którymi możesz zarządzać.",
   "signin_step_password": "Hasło do Discorda wpisujesz tylko w Discordzie, nigdy tutaj.",
   "signin_expired_note": "Przed chwilą byłeś zalogowany? Sesje wygasają po pewnym czasie i przy ponownym uruchomieniu strony. Po ponownym zalogowaniu wrócisz do swoich serwerów.",
-  "error_page_code": "Błąd"
+  "error_page_code": "Błąd",
+  "knowledge_summary_label": "Co zawiera zapis tego serwera",
+  "knowledge_shown_count": "Pokazano: {count}",
+  "knowledge_shown_count_more": "Pokazano: {count} · więcej poniżej",
+  "setup_now_heading": "Co obowiązuje teraz",
+  "setup_now_channels": "Kanały: {count}",
+  "setup_now_digest": "{channel} · {rhythm}",
+  "setup_review_jump": "Sprawdź zmiany"
 }

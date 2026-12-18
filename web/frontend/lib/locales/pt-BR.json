@@ -502,5 +502,12 @@
   "signin_step_servers": "A Aura mostra apenas os servidores que você pode gerenciar.",
   "signin_step_password": "Sua senha do Discord é digitada só no Discord, nunca aqui.",
   "signin_expired_note": "Você estava conectado há pouco? As sessões terminam depois de um tempo e quando o site reinicia. Ao entrar de novo, você volta aos seus servidores.",
-  "error_page_code": "Erro"
+  "error_page_code": "Erro",
+  "knowledge_summary_label": "O que o registro deste servidor contém",
+  "knowledge_shown_count": "{count} exibidos",
+  "knowledge_shown_count_more": "{count} exibidos · mais abaixo",
+  "setup_now_heading": "O que vale agora",
+  "setup_now_channels": "Canais: {count}",
+  "setup_now_digest": "{channel} · {rhythm}",
+  "setup_review_jump": "Revisar mudanças"
 }

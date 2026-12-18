@@ -502,5 +502,12 @@
   "signin_step_servers": "Aura yalnızca yönetebileceğiniz sunucuları gösterir.",
   "signin_step_password": "Discord şifrenizi yalnızca Discord'da girersiniz, asla burada değil.",
   "signin_expired_note": "Az önce giriş yapmış mıydınız? Oturumlar bir süre sonra ve site yeniden başlatıldığında sona erer. Tekrar giriş yaptığınızda sunucularınıza dönersiniz.",
-  "error_page_code": "Hata"
+  "error_page_code": "Hata",
+  "knowledge_summary_label": "Bu sunucunun kaydında neler var",
+  "knowledge_shown_count": "{count} gösteriliyor",
+  "knowledge_shown_count_more": "{count} gösteriliyor · devamı aşağıda",
+  "setup_now_heading": "Şu anda geçerli olan",
+  "setup_now_channels": "Kanallar: {count}",
+  "setup_now_digest": "{channel} · {rhythm}",
+  "setup_review_jump": "Değişiklikleri incele"
 }

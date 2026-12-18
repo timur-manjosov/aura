@@ -502,5 +502,12 @@
   "signin_step_servers": "Aura는 관리할 수 있는 서버만 보여 줍니다.",
   "signin_step_password": "Discord 비밀번호는 Discord에서만 입력하며, 여기서는 입력하지 않습니다.",
   "signin_expired_note": "방금까지 로그인되어 있었나요? 세션은 일정 시간이 지나거나 사이트가 다시 시작되면 끝납니다. 다시 로그인하면 서버 목록으로 돌아갑니다.",
-  "error_page_code": "오류"
+  "error_page_code": "오류",
+  "knowledge_summary_label": "이 서버 기록의 내용",
+  "knowledge_shown_count": "{count}개 표시",
+  "knowledge_shown_count_more": "{count}개 표시 · 아래에 더 있음",
+  "setup_now_heading": "지금 적용 중인 설정",
+  "setup_now_channels": "채널: {count}",
+  "setup_now_digest": "{channel} · {rhythm}",
+  "setup_review_jump": "변경 사항 확인"
 }

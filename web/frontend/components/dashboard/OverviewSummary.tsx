@@ -5,8 +5,12 @@ export type SummaryFigure = {
   key: string;
   label: string;
   value: number;
-  /** ring: servers; solid: a paid plan; outline: Free; warning: something to check. */
-  mark: "ring" | "solid" | "outline" | "warning";
+  /**
+   * ring: servers; solid: a paid plan or a fact that holds; outline: Free;
+   * dashed: a replaced fact or an open candidate; link: links; warning:
+   * something to check.
+   */
+  mark: "ring" | "solid" | "outline" | "dashed" | "link" | "warning";
 };
 
 /**

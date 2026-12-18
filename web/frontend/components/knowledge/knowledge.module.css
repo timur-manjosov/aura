@@ -103,9 +103,9 @@
   flex-direction: column;
   gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-5);
-  background: var(--color-surface-raised);
-  border: 1px solid var(--color-line);
+  padding: var(--space-6);
+  background: var(--surface-light), var(--color-surface-raised);
+  border: 1px solid var(--color-line-hair);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
 }
@@ -121,13 +121,30 @@
   gap: var(--space-3);
 }
 
+/* "Fact #12 · Rule · Recorded ...": mono, quiet, separated by dots. */
 .meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-3);
-  color: var(--color-text-muted);
+  gap: var(--space-1) var(--space-2);
+  color: var(--color-text-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.02em;
+}
+
+/* A source link under a fact in the history or the links: one quiet action. */
+.sourceRow {
+  display: flex;
+  margin-inline-start: calc(-1 * var(--space-3));
   font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.meta > span + span::before {
+  content: "·";
+  margin-inline-end: var(--space-2);
+  color: var(--color-line-strong);
 }
 
 .text {
@@ -152,40 +169,60 @@
 
 /* --- the fact list ------------------------------------------------------ */
 
+/* The filter as a segmented control, the search beside it on a wide screen. */
 .toolbar {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-lg);
 }
 
 .filters {
-  display: flex;
+  display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--color-bg);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-full);
 }
 
 .filterButton {
-  min-height: var(--tap-target);
+  min-height: 40px;
   padding: var(--space-2) var(--space-4);
   background: transparent;
   color: var(--color-text-muted);
-  border: 1px solid var(--color-text-subtle);
+  border: 1px solid transparent;
   border-radius: var(--radius-full);
   font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
   cursor: pointer;
 }
 
+.filterButton:hover {
+  color: var(--color-text);
+}
+
+/* The chosen filter: raised, outlined, its text at full strength -- never colour alone. */
 .filterButton[aria-pressed="true"] {
   color: var(--color-text);
+  background: var(--surface-light), var(--color-surface-high);
   border-color: var(--color-gold-500);
-  box-shadow: inset 0 0 0 1px var(--color-gold-500);
 }
 
 .search {
   display: flex;
+  flex: 1 1 22rem;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-2);
+  max-width: 34rem;
 }
 
 .searchField {
@@ -196,12 +233,17 @@
   min-width: 0;
 }
 
+.searchField label {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
 .searchField input {
   min-height: var(--tap-target);
   min-width: 0;
   width: 100%;
   padding: var(--space-2) var(--space-3);
-  background: var(--color-surface);
+  background: var(--color-bg);
   color: var(--color-text);
   /* 3:1 for a field's edge (WCAG 1.4.11); the gold line tokens reach ~2:1. */
   border: 1px solid var(--color-text-subtle);
@@ -209,33 +251,79 @@
   font: inherit;
 }
 
+/* "Facts" and how many are shown, above the ledger. */
+.listHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.listTitle {
+  font-size: var(--text-xl);
+}
+
+.listCount {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+/*
+ * The ledger: one framed list, a hairline between entries, the mark of each
+ * fact on a thin rail at the start, so a column of solid and dashed squares
+ * reads as the record's state at a glance.
+ */
 .factList {
   display: flex;
   flex-direction: column;
   margin: 0;
   padding: 0;
+  overflow: hidden;
   list-style: none;
-  border-top: 1px solid var(--color-line);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-lg);
 }
 
 .fact {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-4) 0;
-  border-bottom: 1px solid var(--color-line);
+  padding: var(--space-5);
+  border-top: 1px solid var(--color-line-hair);
+}
+
+.fact:first-child {
+  border-top: 0;
+}
+
+.fact:hover {
+  background: rgb(255 255 255 / 0.015);
+}
+
+.fact.superseded {
+  background: repeating-linear-gradient(
+    135deg,
+    transparent 0 10px,
+    rgb(255 255 255 / 0.012) 10px 11px
+  );
 }
 
 .factHead {
   display: flex;
-  gap: var(--space-3);
+  gap: var(--space-4);
   align-items: flex-start;
   min-width: 0;
 }
 
 .factHead > :first-child {
-  margin-top: 0.4em;
+  margin-top: 0.45em;
 }
 
 .factBody {
@@ -246,16 +334,47 @@
   min-width: 0;
 }
 
+/* The ledger's sentences a step larger than the history's and the inbox's. */
+.factHead > .factBody > .text {
+  font-size: var(--text-lg);
+  line-height: var(--leading-snug);
+}
+
+.factActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-inline-start: calc(-1 * var(--space-3));
+}
+
+.moreRow {
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-2);
+}
+
+/* Inside a fact: its history and links, set off by a gold hairline. */
 .detail {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-3) 0 var(--space-3) var(--space-3);
-  border-left: 1px solid var(--color-line);
+  gap: var(--space-5);
+  padding: var(--space-4);
+  background: var(--color-bg);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-md);
 }
 
 .detail h3 {
-  font-size: var(--text-base);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-gold-300);
 }
 
 /* The replacement history: a chain on one vertical thin line, every step
@@ -278,17 +397,20 @@
   gap: var(--space-3);
   align-items: flex-start;
   min-width: 0;
-  padding: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
 }
 
 .timelineItem.superseded {
+  background: transparent;
   border-style: dashed;
 }
 
 .timelineItem.here {
   border-color: var(--color-gold-500);
+  box-shadow: 0 0 0 3px rgb(245 197 66 / 0.08);
 }
 
 .timelineItem > :first-child {
@@ -343,7 +465,7 @@
 .linkedList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -359,9 +481,9 @@
 .linkedItem::before {
   content: "";
   flex: none;
-  width: var(--space-4);
+  width: var(--space-5);
   margin-top: 0.75em;
-  border-top: 1px solid var(--color-line-strong);
+  border-top: 1px solid var(--color-gold-700);
 }
 
 .linkedItem > :first-child {
@@ -378,8 +500,9 @@
   color: var(--color-text-muted);
 }
 
+/* A candidate is not a fact yet: its frame is dashed, like its mark. */
 .candidate {
-  border-style: dashed;
+  border: 1px dashed var(--color-line-strong);
 }
 
 /* Focused by script after a decision; the ring shows only for the keyboard. */
@@ -478,13 +601,14 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-bg);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
 }
 
 .compareSide.newSide {
-  border-style: dashed;
+  border: 1px dashed var(--color-gold-500);
 }
 
 .compareSide h3,
@@ -515,8 +639,8 @@
 
 @media (min-width: 40rem) {
   .detail {
-    margin-left: var(--space-6);
-    padding: var(--space-4);
+    margin-inline-start: calc(var(--space-4) + 0.75rem);
+    padding: var(--space-5);
   }
 
   .timeline {
@@ -530,35 +654,43 @@
 
 /* --- the data overview ----------------------------------------------------- */
 
+/* The counts as one ruled grid, like the overview's summary. */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
-  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
+  gap: 1px;
   margin: 0;
   padding: 0;
+  overflow: hidden;
   list-style: none;
+  background: var(--color-line-hair);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-md);
 }
 
 .card {
   display: flex;
   flex-direction: column-reverse;
   justify-content: flex-end;
-  gap: var(--space-1);
+  gap: var(--space-2);
   min-width: 0;
   padding: var(--space-4);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  background: var(--color-bg);
 }
 
 .cardValue {
-  font-family: var(--font-mono);
   font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: 1;
   color: var(--color-text);
 }
 
 .cardLabel {
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
   overflow-wrap: anywhere;
 }
 

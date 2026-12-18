@@ -29,7 +29,7 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { SignedOutNotice } from "@/components/setup/SetupShell";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { LoadingLine } from "@/components/ui/LoadingLine";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Notice } from "@/components/ui/Notice";
 import { StatusMark } from "@/components/ui/StatusMark";
 import type { ApiResult } from "@/lib/api";
@@ -224,7 +224,7 @@ export function ReviewView({ guildId }: { guildId: string }) {
       onSignedOut={() => setState({ status: "signed-out" })}
     >
       {state.status === "signed-out" && <SignedOutNotice />}
-      {state.status === "loading" && <LoadingLine label={translate("loading")} />}
+      {state.status === "loading" && <Skeleton label={translate("loading")} rows={1} shape="panel" />}
       {state.status === "error" && <KnowledgeError code={state.code} onRetry={() => void readAgain()} />}
       {page !== null && (
         <>
@@ -304,7 +304,7 @@ export function ReviewView({ guildId }: { guildId: string }) {
                     <span>{translate(CATEGORY_KEYS[candidate.category])}</span>
                     <span>{translate("review_proposed_on", { date: formatDate(candidate.created_at, locale) })}</span>
                   </p>
-                  <div className={styles.meta}>
+                  <div className={styles.sourceRow}>
                     <SourceLink url={candidate.source_url} />
                   </div>
                 </div>
@@ -342,7 +342,7 @@ export function ReviewView({ guildId }: { guildId: string }) {
                     <div className={styles.confirmStep} role="group" aria-labelledby={`${idPrefix}-confirm-step`}>
                       <p id={`${idPrefix}-confirm-step`}>{translate("review_contradiction_confirm_text", { id: candidate.similar_fact?.id ?? "" })}</p>
                       <div className={styles.actions}>
-                        <Button disabled={deciding} onClick={() => void decide("confirm")}>
+                        <Button busy={deciding} disabled={deciding} onClick={() => void decide("confirm")}>
                           {translate(deciding ? "review_deciding" : "review_contradiction_confirm_button")}
                         </Button>
                         <Button variant="secondary" disabled={deciding} onClick={() => setConfirmStep(false)}>
@@ -352,7 +352,7 @@ export function ReviewView({ guildId }: { guildId: string }) {
                     </div>
                   ) : (
                     <div className={styles.actions}>
-                      <Button disabled={deciding} onClick={askConfirm}>
+                      <Button busy={deciding} disabled={deciding} onClick={askConfirm}>
                         {translate(deciding ? "review_deciding" : "review_confirm_button")}
                       </Button>
                       <Button variant="secondary" disabled={deciding} onClick={() => void decide("discard")}>

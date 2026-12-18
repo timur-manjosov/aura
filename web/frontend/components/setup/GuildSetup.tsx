@@ -23,7 +23,7 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { KnowledgeFrame } from "@/components/knowledge/KnowledgeFrame";
 import { Badge } from "@/components/ui/Badge";
 import { Button, LinkButton } from "@/components/ui/Button";
-import { LoadingLine } from "@/components/ui/LoadingLine";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Notice } from "@/components/ui/Notice";
 import {
   applySetup,
@@ -50,6 +50,7 @@ import { inviteUrl } from "@/lib/site";
 
 import { ChannelChecklist } from "./ChannelChecklist";
 import { ChannelSelect } from "./ChannelSelect";
+import { SetupNow } from "./SetupNow";
 import { SetupSection, type SectionStatus } from "./SetupSection";
 import { SignedOutNotice } from "./SetupShell";
 import styles from "./setup.module.css";
@@ -256,7 +257,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
       onSignedOut={() => setLoad({ status: "signed-out" })}
     >
 
-      {load.status === "loading" && <LoadingLine label={translate("loading")} />}
+      {load.status === "loading" && <Skeleton label={translate("loading")} rows={4} shape="panel" />}
       {load.status === "signed-out" && <SignedOutNotice />}
       {load.status === "error" && (
         <Notice tone={load.code === "setup_disabled" || load.code === "aura_not_in_guild" ? "info" : "danger"} live>
@@ -274,7 +275,9 @@ export function GuildSetup({ guildId }: { guildId: string }) {
       )}
 
       {view !== null && draft !== null && (
-        <>
+        <div className={styles.setupLayout}>
+          <div className={styles.setupMain}>
+          <SetupNow state={view.state} channelsById={channelsById} translate={translate} />
           <SetupSection
             id={`${idPrefix}-extraction`}
             title={translate("setup_section_extraction_title")}
@@ -393,9 +396,13 @@ export function GuildSetup({ guildId }: { guildId: string }) {
               translate={translate}
             />
           </SetupSection>
+          </div>
 
+          <div className={styles.setupAside}>
           <section className={styles.review} aria-labelledby={`${idPrefix}-review`}>
-            <h2 id={`${idPrefix}-review`}>{translate("setup_review_heading")}</h2>
+            <h2 id={`${idPrefix}-review`} tabIndex={-1} className={styles.reviewHeading}>
+              {translate("setup_review_heading")}
+            </h2>
             {message !== null && (
               <Notice tone={message.tone} live>
                 {translate(message.key)}
@@ -436,7 +443,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
               </>
             )}
             <div className={styles.actions}>
-              <Button disabled={applying || changes.length === 0} onClick={() => void apply()}>
+              <Button busy={applying} disabled={applying || changes.length === 0} onClick={() => void apply()}>
                 {translate(applying ? "setup_applying" : "setup_apply_button")}
               </Button>
               <Button
@@ -484,7 +491,31 @@ export function GuildSetup({ guildId }: { guildId: string }) {
               )}
             </section>
           )}
-        </>
+          </div>
+
+          {changes.length > 0 && (
+            // Below the two-column width the review sits after all four
+            // settings; this bar keeps the unsaved count in view and leads
+            // there. Hidden from the wide layout, where the review is beside
+            // the settings.
+            <div className={styles.setupBar}>
+              <span className={styles.setupBarCount}>
+                <span className={styles.setupBarMark} aria-hidden="true" />
+                {translate("setup_unsaved", { count: changes.length })}
+              </span>
+              <Button
+                size="small"
+                onClick={() => {
+                  const heading = document.getElementById(`${idPrefix}-review`);
+                  heading?.scrollIntoView({ block: "start" });
+                  heading?.focus({ preventScroll: true });
+                }}
+              >
+                {translate("setup_review_jump")}
+              </Button>
+            </div>
+          )}
+        </div>
       )}
     </KnowledgeFrame>
   );

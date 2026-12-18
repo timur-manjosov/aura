@@ -502,5 +502,12 @@
   "signin_step_servers": "Aura n'affiche que les serveurs que vous pouvez gérer.",
   "signin_step_password": "Votre mot de passe Discord se saisit uniquement chez Discord, jamais ici.",
   "signin_expired_note": "Vous étiez connecté il y a un instant ? Les sessions expirent au bout d'un moment et au redémarrage du site. Une nouvelle connexion vous ramène à vos serveurs.",
-  "error_page_code": "Erreur"
+  "error_page_code": "Erreur",
+  "knowledge_summary_label": "Ce que contient le registre de ce serveur",
+  "knowledge_shown_count": "{count} affichés",
+  "knowledge_shown_count_more": "{count} affichés · d'autres plus bas",
+  "setup_now_heading": "Ce qui s'applique maintenant",
+  "setup_now_channels": "Salons : {count}",
+  "setup_now_digest": "{channel} · {rhythm}",
+  "setup_review_jump": "Vérifier les changements"
 }
