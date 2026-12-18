@@ -75,7 +75,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aura.config import Settings
 from aura.db.models import Fact
-from aura.llm_failures import record_call_failure
+from aura.llm_failures import describe_call_failure, note_unusable_reply, record_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
@@ -986,11 +986,12 @@ async def synthesize_contract_answer(
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError and ContractViolationError are ValueErrors.
         logger.error("Answer contract reply was unusable: %s", _failure_reason(exc))
+        note_unusable_reply()
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).
-        record_call_failure(
+        kind = record_call_failure(
             exc, purpose=PROACTIVE_USAGE_PURPOSE if proactive else USAGE_PURPOSE, model=model
         )
-        logger.exception("Answer contract call failed")
+        logger.error("Answer contract call failed (%s)", describe_call_failure(exc, kind))
         return None

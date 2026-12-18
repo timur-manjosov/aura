@@ -47,7 +47,7 @@ from pydantic import BaseModel, ValidationError
 
 from aura.config import load_settings
 from aura.db.models import Fact
-from aura.llm_failures import record_call_failure
+from aura.llm_failures import describe_call_failure, note_unusable_reply, record_call_failure
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
 
@@ -475,9 +475,10 @@ async def synthesize_answer(
 
     except (json.JSONDecodeError, ValidationError, ValueError) as exc:
         logger.error("Synthesis response was malformed: %s", content_free_reason(exc))
+        note_unusable_reply()
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).
-        record_call_failure(exc, purpose="synthesis", model=model)
-        logger.exception("Synthesis call failed")
+        kind = record_call_failure(exc, purpose="synthesis", model=model)
+        logger.error("Synthesis call failed (%s)", describe_call_failure(exc, kind))
         return None

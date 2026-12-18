@@ -305,7 +305,7 @@ class TestApiFailures:
             result = await synthesize_answer([_make_fact(1, "fact")], "q", "en-US", model=MODEL)
         assert result is None
 
-    async def test_the_real_failure_reason_is_what_gets_logged(
+    async def test_the_failure_is_logged_by_kind_and_class_never_by_provider_text(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         error = litellm.exceptions.AuthenticationError(
@@ -316,20 +316,18 @@ class TestApiFailures:
                 result = await synthesize_answer([_make_fact(1, "fact")], "q", "en-US", model=MODEL)
 
         assert result is None
-        # The real cause is logged (via exc_info, not baked into the
-        # message string) even though the user only ever sees a generic
-        # localized error -- confirmed by inspecting the captured
-        # exception object itself, not just the log line's text.
-        logged_exceptions = [
-            record.exc_info[1]
-            for record in caplog.records
-            if record.levelno == logging.ERROR and record.exc_info
-        ]
+        # The cause an operator needs (refused key, class, status) is logged;
+        # the provider's text -- which can quote the request -- is not, neither
+        # in the message nor through a logged traceback.
+        lines = [record for record in caplog.records if record.levelno == logging.ERROR]
         assert any(
-            isinstance(exc, litellm.exceptions.AuthenticationError)
-            and "very specific auth failure reason" in str(exc)
-            for exc in logged_exceptions
+            "key_invalid" in line.getMessage()
+            and "AuthenticationError" in line.getMessage()
+            and "HTTP 401" in line.getMessage()
+            for line in lines
         )
+        assert all("very specific auth failure reason" not in line.getMessage() for line in lines)
+        assert all(line.exc_info is None for line in lines)
 
 
 @pytest.mark.usefixtures("configured_settings")

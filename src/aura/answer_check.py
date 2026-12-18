@@ -52,7 +52,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from aura.config import ModelComponent, Settings
 from aura.db.models import Fact
 from aura.grounding import GroundingOutcome
-from aura.llm_failures import record_call_failure
+from aura.llm_failures import (
+    describe_call_failure,
+    note_call_timeout,
+    note_unusable_reply,
+    record_call_failure,
+)
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.synthesis import _parse_json_response
@@ -380,17 +385,20 @@ async def verify_answer_v2(
         supported, flagged = apply_evidence_rule(raw, statements)
     except ValidationError as exc:
         logger.error("v2 answer check reply was malformed: %d schema error(s)", exc.error_count())
+        note_unusable_reply()
         return GroundingOutcome.CHECK_FAILED
     except ValueError as exc:
         logger.error("v2 answer check reply was unusable: %s", str(exc)[:300])
+        note_unusable_reply()
         return GroundingOutcome.CHECK_FAILED
     except TimeoutError:
+        note_call_timeout()
         logger.error("v2 answer check timed out after %.1fs", timeout_seconds)
         return GroundingOutcome.CHECK_FAILED
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).
-        record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)
-        logger.exception("v2 answer check call failed")
+        kind = record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)
+        logger.error("v2 answer check call failed (%s)", describe_call_failure(exc, kind))
         return GroundingOutcome.CHECK_FAILED
 
     if not supported:

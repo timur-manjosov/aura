@@ -114,7 +114,7 @@ from pydantic import BaseModel, ValidationError
 
 from aura.config import load_settings
 from aura.db.pending_facts import SupersessionRelationship
-from aura.llm_failures import record_call_failure
+from aura.llm_failures import describe_call_failure, record_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
@@ -559,6 +559,6 @@ async def judge_relationship(
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).
-        record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)
-        logger.exception("Supersession judgement call failed")
+        kind = record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)
+        logger.error("Supersession judgement call failed (%s)", describe_call_failure(exc, kind))
         return None

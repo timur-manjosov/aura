@@ -65,7 +65,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from aura.config import ModelComponent, Settings
 from aura.db.extraction_queue import QueuedMessage
 from aura.extraction.distiller import DistilledFact
-from aura.llm_failures import is_retryable, record_call_failure
+from aura.llm_failures import describe_call_failure, is_retryable, record_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.synthesis import _parse_json_response
@@ -386,7 +386,7 @@ async def verify_distilled_facts(
         return None
     except Exception as exc:
         kind = record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)
-        logger.exception("Extraction verification call failed (%s)", kind.value)
+        logger.error("Extraction verification call failed (%s)", describe_call_failure(exc, kind))
         # P5c: only a failure outside the batch is worth another attempt.
         return VERIFICATION_UNAVAILABLE if is_retryable(kind) else None
 
