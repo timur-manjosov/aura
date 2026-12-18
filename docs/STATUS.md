@@ -108,6 +108,19 @@ without reduced motion. Not tested: how real Discord clients (desktop,
 mobile, light theme) render the new cards and symbols, real screen readers,
 and browsers other than Chromium.
 
+The Stufe 6e web redesign was attacked locally against the stand-ins for
+Discord, Stripe and the bot, in headless Chromium with every other host
+blocked: hostile server names and facts (markup, `javascript:`, bidirectional
+and zero-width characters, 120-character names), 0, 1, 6 and 220 servers and
+139 facts, a broken server icon, the bot answering 500 or switched off,
+billing down, slow answers cut off by navigation and the back button, double
+clicks on a decision (one request), a session expiring mid-decision, path and
+query tricks, all nine languages at 320 px, the keyboard order with reduced
+motion, idle CPU and network with a four-times slower CPU, and the frontend
+image built and started against the stand-ins. Not tested: real screen
+readers, browsers other than Chromium, real Discord icons and the production
+Caddy in front of the new pages.
+
 Web setup (Stufe 4) was attacked locally against stand-ins for Discord and the
 bot and against the real bot routes on a temporary database (permissions on
 every request, revoked rights, forged and oversized bodies, cross-site
