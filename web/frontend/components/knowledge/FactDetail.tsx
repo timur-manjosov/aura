@@ -6,7 +6,8 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LoadingLine } from "@/components/ui/LoadingLine";
 import type { ApiResult } from "@/lib/api";
 import { fetchFactDetail } from "@/lib/knowledgeApi";
-import type { FactDetail as Detail } from "@/lib/knowledgeShapes";
+import type { FactDetail as Detail, KnowledgeFact } from "@/lib/knowledgeShapes";
+import { formatDate } from "@/lib/knowledgeText";
 
 import { FactMark, FactText } from "./FactText";
 import { KnowledgeError } from "./KnowledgeError";
@@ -18,11 +19,13 @@ type DetailState = { status: "loading" } | { status: "error"; code: string } | {
  * One fact's history and links, read when it is opened.
  *
  * The history runs oldest first: what the fact replaced, the fact, what
- * replaced it. A replaced fact has a dashed frame, the opened one a gold
- * frame; linked facts hang off a thin line.
+ * replaced it. It is drawn as a chain on one thin line: every step says
+ * which version it is and which fact it replaced on which day, a replaced
+ * fact has a dashed frame, the opened one a gold frame; linked facts hang
+ * off a thin line.
  */
 export function FactDetail({ guildId, factId, id }: { guildId: string; factId: number; id: string }) {
-  const { translate } = useTranslation();
+  const { locale, translate } = useTranslation();
   const [state, setState] = useState<DetailState>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
 
@@ -60,7 +63,7 @@ export function FactDetail({ guildId, factId, id }: { guildId: string; factId: n
               <p className={`${styles.muted} ${styles.small}`}>{translate("knowledge_history_none")}</p>
             ) : (
               <ol className={styles.timeline}>
-                {state.detail.history.map((item) => (
+                {state.detail.history.map((item, index, history) => (
                   <li
                     key={item.id}
                     className={[
@@ -72,9 +75,13 @@ export function FactDetail({ guildId, factId, id }: { guildId: string; factId: n
                   >
                     <FactMark fact={item} />
                     <div className={styles.factBody}>
-                      {item.id === factId && (
-                        <span className={`${styles.muted} ${styles.small}`}>{translate("knowledge_history_this")}</span>
-                      )}
+                      <p className={styles.step}>
+                        <span>
+                          {translate("knowledge_history_step", { position: index + 1, total: history.length })}
+                        </span>
+                        {item.id === factId && <span className={styles.stepHere}>{translate("knowledge_history_this")}</span>}
+                      </p>
+                      <ReplacedLine previous={history[index - 1]} locale={locale} />
                       <FactText fact={item} />
                     </div>
                   </li>
@@ -102,5 +109,28 @@ export function FactDetail({ guildId, factId, id }: { guildId: string; factId: n
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * "Replaced #12 on 3 Oct 2026" above a step of the chain, from the step
+ * before it; nothing for the first step. The day is the one the previous
+ * fact was marked replaced, and is left out when that is not recorded.
+ */
+function ReplacedLine({ previous, locale }: { previous: KnowledgeFact | undefined; locale: string }) {
+  const { translate } = useTranslation();
+  if (previous === undefined) {
+    return null;
+  }
+  const date = previous.superseded_at === null ? "" : formatDate(previous.superseded_at, locale);
+  return (
+    <p className={styles.replaced}>
+      <span className={styles.replacedArrow} aria-hidden="true" />
+      <span>
+        {date === ""
+          ? translate("knowledge_history_replaced_undated", { id: previous.id })
+          : translate("knowledge_history_replaced", { id: previous.id, date })}
+      </span>
+    </p>
   );
 }
