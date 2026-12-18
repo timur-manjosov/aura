@@ -372,5 +372,20 @@ everything off; the static end state is designed, not left over.
 - No light theme, no new colour, no illustration style, no text in images.
 - No pointer-following light, no parallax driven by script, no autoplaying
   loop outside a landing scene.
-- No change to what is sent or allowed: every page asks the same backend
-  routes as before.
+- No change to what is sent or allowed: every page asks only backend routes
+  that existed before. The one new request is the knowledge area reading the
+  server's data overview (`GET .../data`, the same route the data area uses)
+  for its summary; when that fails, the summary is left out.
+
+### The pages
+
+| Page | What is new |
+|---|---|
+| Landing | A story in seven acts (problem, how it works, moments, what changes, control, plans, way in); the record card in the hero; the scene "a message becomes a fact"; the supersession chain on a stage; three plans (Free, Pro, Pro Plus) without amounts |
+| Sign-in and errors | A sign-in panel that says what Aura reads (identity and server list, never a password) and what an expired session means; 404 and the error page with the ring, a mono code and two ways on |
+| Overviews (`/`, `/setup`) | A summary row computed from the list already loaded (servers, with Pro features, on Free, billing to check); area links on each card; a filter from 9 servers and pages of 24, so 200+ servers stay usable |
+| Server areas | One frame (way back, glyph, heading, sticky glass tabs); setup with "What applies now" beside the form and a sticky bar to the review step on phones; knowledge as a ledger with segmented filters and counts; skeletons for loading; busy buttons for every decision; the plan's monthly usage as a meter |
+
+All examples (hero record, scene, `/aura-ask` card) carry a visible
+"Example, invented" label; the scenes themselves are `aria-hidden` and
+described by a caption.

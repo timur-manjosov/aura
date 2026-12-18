@@ -50,6 +50,20 @@ Keine Bilddatei wurde erzeugt, geändert oder umbenannt.
 
 Kein neues Bild und keine neue Bilddatei. Die neuen Web-Elemente (Beispielkarte auf der Startseite, Verlaufskette, Fortschrittslinie im Prüfeingang) sind reines CSS in der Formensprache: offener Ring, gefülltes und gestricheltes Quadrat, dünne Linien. Die Zuordnung oben bleibt unverändert.
 
+## Stufe 6e (2026-12-18)
+
+Kein neues Bild und keine neue Bilddatei; jedes Bild bleibt eingebaut. Geändert hat sich nur, wo und wie einige stehen:
+
+| Datei | Wo jetzt | Begründung |
+|---|---|---|
+| `hero/hero-3d.webp`, `hero/hero-flat.webp` | Hero, mit elliptischer Maske statt rechteckigem Ausschnitt | Die Bildkante war als Rechteck sichtbar; die Maske lässt den Ring in den Seitenhintergrund übergehen. |
+| `features/supersession.webp` | Gedämpfter Hintergrund der "Bühne" im Abschnitt "Was sich ändert", unter der animierten Kette | Bild und Kette zeigen dieselbe Ablösung; das Bild gibt der Kette Tiefe, ohne Text zu tragen. |
+| `sections/city-night.webp` | Band unter dem Problem-Abschnitt | Unverändert in der Rolle, neu nach dem Scroll-Bild des Problems platziert. |
+| `pricing/tiers.webp` | Neben der Fußnote unter den drei Tarifen | Drei Tarife, drei Formen; keine Zahl und kein Preis im Bild. |
+| `sections/background-texture.webp` | Hero und neuer Schlussabschnitt | Ruhige Textur hinter dem Ring des Schlussaufrufs. |
+
+Die neue Szene "Aus Nachricht wird Fakt" (DistillScene), die Ringe der Server-Übersicht und die Zählzeichen der Übersichten sind reines CSS in der Formensprache.
+
 ## Nicht enthalten (ersetzt)
 
 - Nr. 9 erster Versuch: Quadrat wirkte, als flöge es hinaus; ersetzt

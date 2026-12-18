@@ -318,6 +318,29 @@ capability, no schema change, no prompt change, every live default unchanged.
   chain, the review inbox by keyboard with progress. No new package
   (docs/WEB-DEPENDENCIES.md); the Content Security Policy is unchanged.
 
+## Web redesign (Stufe 6e, 2026-12-18)
+
+The whole web redrawn in one handwriting (docs/DESIGN.md, "Stufe 6e, Web"):
+landing page, sign-in and error pages, both server overviews and every area of
+a server. Frontend only: no bot file, no backend route, no request body and no
+permission changed; no new package (docs/WEB-DEPENDENCIES.md); the Content
+Security Policy is unchanged; the site stays `noindex`.
+
+- **Landing**: a story from problem to way in, a scene that turns a message
+  into a fact, the supersession chain on a stage, three plans without amounts.
+- **Sign-in and errors**: a sign-in panel with the scopes and the expired
+  session explained; 404 and the error page redrawn.
+- **Overviews**: a summary row from the loaded list, area links per server, a
+  filter and pages of 24 for long lists (checked with 0, 1, 6 and 220
+  servers).
+- **Server areas**: one frame and sticky area tabs, "What applies now" in
+  setup, the knowledge ledger with counts, skeletons, busy buttons, the
+  monthly usage as a meter.
+- **Removed text**: `phase_notice` ("... Managing facts from here comes
+  later."), no longer true since Stufe 5 put knowledge and review in the web.
+- **Translations**: every new text in all nine languages; English and German
+  written with care, the other seven are drafts for native speakers.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase

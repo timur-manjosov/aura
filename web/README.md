@@ -694,4 +694,18 @@ translated sentence in all nine locales.
 - **Landing page example**: an `/aura-ask` example on an invented server,
   built from translation keys only; it fetches nothing.
 
+### Stufe 6e: a new look, nothing new sent
 
+The redesign (docs/DESIGN.md, "Stufe 6e, Web") changes no backend route, no
+request body and no permission. What the pages do with data they already had:
+
+- **Overview summary**: the counts above the server list (servers, with Pro
+  features, on Free, billing to check) are computed in the browser from the
+  dashboard list already fetched; nothing extra is asked.
+- **Long lists**: from 9 servers a filter appears and the list shows 24 at a
+  time with "Show more"; both work on the loaded list only.
+- **Knowledge summary**: the knowledge area reads the data overview the data
+  area already uses, once per visit, under the same switch and permission
+  check; when it fails, the summary is simply not shown.
+- **Sign-in panel**: states the scopes the login asks for (`identify`,
+  `guilds`) as they are in `aura_web.discord_api.REQUIRED_SCOPES`.
