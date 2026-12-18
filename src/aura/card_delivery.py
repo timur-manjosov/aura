@@ -23,6 +23,7 @@ import discord
 
 from aura.answer_card import (
     AnswerCard,
+    card_actions_view,
     card_to_embed,
     card_to_layout_view,
     components_v2_available,
@@ -73,7 +74,11 @@ async def send_card_to_channel(
             logger.warning(
                 "Discord refused a %s card as a container; sending it as an embed", card.kind.value
             )
-    await channel.send(embed=card_to_embed(card), allowed_mentions=mentions)
+    actions = card_actions_view(card)
+    if actions is None:
+        await channel.send(embed=card_to_embed(card), allowed_mentions=mentions)
+        return
+    await channel.send(embed=card_to_embed(card), allowed_mentions=mentions, view=actions)
 
 
 async def reply_with_card(
@@ -122,10 +127,19 @@ async def reply_with_card(
             logger.warning(
                 "Discord refused a %s card as a container; sending it as an embed", card.kind.value
             )
-    await send(embed=card_to_embed(card))
+    actions = card_actions_view(card)
+    if actions is None:
+        await send(embed=card_to_embed(card))
+        return
+    await send(embed=card_to_embed(card), view=actions)
 
 
-async def edit_with_card(interaction: discord.Interaction[Any], card: AnswerCard) -> None:
+async def edit_with_card(
+    interaction: discord.Interaction[Any],
+    card: AnswerCard,
+    *,
+    view: discord.ui.View | None = None,
+) -> None:
     """Replace the message a component belongs to with `card`, drawn as an embed.
 
     Parameters
@@ -134,9 +148,11 @@ async def edit_with_card(interaction: discord.Interaction[Any], card: AnswerCard
         A button press on the message to replace.
     card
         The card.
+    view
+        Components to leave on the message; None removes them all, as before.
 
     Returns
     -------
     None
     """
-    await interaction.response.edit_message(content=None, embed=card_to_embed(card), view=None)
+    await interaction.response.edit_message(content=None, embed=card_to_embed(card), view=view)

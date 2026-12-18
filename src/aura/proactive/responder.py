@@ -93,7 +93,9 @@ from aura.answer_contract import (
     RelationKind,
     synthesize_contract_answer,
 )
-from aura.config import AnswerFormat, CardStyle, ModelComponent, Settings
+from aura.card_delivery import send_card_to_channel
+from aura.cards import build_legacy_answer_card
+from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.models import Fact
 from aura.db.proactive_channel_config import is_channel_enabled
 from aura.db.proactive_signals import SynthesisOutcome
@@ -765,6 +767,33 @@ async def respond_with_synthesis(
     # It must be synthesis_facts rather than relevant_facts, though -- a source
     # link for a fact the model cited through a link has to survive into the
     # embed, and filtering against the narrower list would silently drop it.
+    if settings.proactive_look is MessageLook.CARD:
+        # Stufe 6d: the same answer text as a card (see PROACTIVE_LOOK).
+        cited = [fact for fact in synthesis_facts if fact.id in result.used_fact_ids]
+        card = with_answer_labels(
+            build_legacy_answer_card(
+                result.answer,
+                cited,
+                question=None,
+                locale=locale,
+                channel_names=fact_channel_names(
+                    getattr(channel, "guild", None), {fact.channel_id for fact in cited}
+                ),
+                proactive=True,
+            ),
+            locale=locale,
+            ai_label=settings.ai_label_enabled,
+            privacy_line=settings.privacy_info_enabled,
+        )
+        try:
+            await send_card_to_channel(channel, card, style=settings.answer_card_style)
+        except Exception:
+            logger.exception(
+                "Proactive post failed in channel %s", getattr(channel, "id", "<unknown>")
+            )
+            return _ended(SynthesisOutcome.SEND_FAILED, answers_question=result.answers_question)
+        return _ended(SynthesisOutcome.POSTED, answers_question=result.answers_question)
+
     embed = label_legacy_embed(
         _build_proactive_embed(result, synthesis_facts, locale),
         locale=locale,

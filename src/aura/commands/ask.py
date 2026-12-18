@@ -35,7 +35,7 @@ import asyncio
 import logging
 import sys
 from datetime import UTC, datetime, time, timedelta
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import aiosqlite
 import discord
@@ -46,6 +46,7 @@ from aura.answer_card import (
     build_answer_card,
     build_fact_list_card,
     build_notice_card,
+    card_actions_view,
     card_to_embed,
     card_to_layout_view,
     card_to_plain_text,
@@ -57,7 +58,8 @@ from aura.answer_check import build_statements, verify_answer_v2
 from aura.answer_contract import synthesize_contract_answer
 from aura.billing import PlanGate
 from aura.billing.plan_gate import tiers_on
-from aura.config import AnswerFormat, CardStyle, ModelComponent, Settings
+from aura.cards import build_legacy_answer_card
+from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
 from aura.db.connection import utc_day, utc_now
 from aura.db.cross_guild_budget import enforce_cross_guild_budget
@@ -503,6 +505,10 @@ async def _send_card(
             "sending the card as an embed"
         )
         style = CardStyle.EMBED
+    # Stufe 6d: a card with source buttons carries them as a view; a card
+    # without (every v2 card) is sent exactly as before.
+    actions = card_actions_view(card)
+    extra: dict[str, Any] = {} if actions is None else {"view": actions}
     try:
         if style is CardStyle.CONTAINER:
             await interaction.followup.send(
@@ -510,7 +516,10 @@ async def _send_card(
             )
         else:
             await interaction.followup.send(
-                embed=card_to_embed(card), ephemeral=ephemeral, allowed_mentions=no_mentions
+                embed=card_to_embed(card),
+                ephemeral=ephemeral,
+                allowed_mentions=no_mentions,
+                **extra,
             )
     except discord.HTTPException as exc:
         if exc.status != 400:
@@ -519,7 +528,7 @@ async def _send_card(
             "/aura-ask: Discord refused a %s card (HTTP 400); sending it as plain text", style.value
         )
         await interaction.followup.send(
-            card_to_plain_text(card), ephemeral=ephemeral, allowed_mentions=no_mentions
+            card_to_plain_text(card), ephemeral=ephemeral, allowed_mentions=no_mentions, **extra
         )
 
 
@@ -529,7 +538,7 @@ async def _send_deadline_notice(
     settings: Settings,
     locale: str,
     question: str,
-    answer_v2: bool,
+    as_card: bool,
 ) -> None:
     """Tell the asker, privately, that the answer took too long.
 
@@ -543,8 +552,9 @@ async def _send_deadline_notice(
         The asker's locale.
     question
         The question, shown on the v2 card.
-    answer_v2
-        Whether the v2 format is on (a card) or not (plain text).
+    as_card
+        Whether the reply is a card (the v2 format, or ANSWER_LOOK=card) or
+        plain text.
 
     Returns
     -------
@@ -565,7 +575,7 @@ async def _send_deadline_notice(
         settings.ask_request_timeout_seconds,
     )
     await _remove_public_deferral(interaction)
-    if answer_v2:
+    if as_card:
         await _send_card(
             interaction,
             build_notice_card(MessageKind.ERROR, t("ask_timeout", locale), question=question),
@@ -633,7 +643,7 @@ async def _answer_in_v2(
         )
     except TimeoutError:
         await _send_deadline_notice(
-            interaction, settings=settings, locale=locale, question=question, answer_v2=True
+            interaction, settings=settings, locale=locale, question=question, as_card=True
         )
         return
     if answer is None:
@@ -768,9 +778,13 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # card branches.
     answer_v2 = settings.answer_format is AnswerFormat.V2
     answer_component = ModelComponent.ANSWER_V2 if answer_v2 else ModelComponent.SYNTHESIS
+    # Stufe 6d: ANSWER_LOOK=card draws the legacy replies as cards too -- the
+    # same text, arranged as the v2 format arranges its own. Classic, the
+    # default, leaves every legacy branch below exactly as it was.
+    cards_on = answer_v2 or settings.answer_look is MessageLook.CARD
 
     if not settings.is_llm_configured(answer_component):
-        if answer_v2:
+        if cards_on:
             await _send_card(
                 interaction,
                 build_notice_card(
@@ -825,7 +839,7 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         # listed verbatim, as possibly related -- shown, never interpreted,
         # so nothing in the reply can be invented; still no slot, no cost,
         # and as visible as the plain reply it replaces.
-        if answer_v2:
+        if cards_on:
             await _send_card(
                 interaction,
                 (
@@ -882,7 +896,7 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         now=now,
     )
     if outcome is not AskCallOutcome.GRANTED:
-        if answer_v2:
+        if cards_on:
             await _remove_public_deferral(interaction)
             await _send_card(
                 interaction,
@@ -939,11 +953,18 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         )
     except TimeoutError:
         await _send_deadline_notice(
-            interaction, settings=settings, locale=locale, question=question, answer_v2=False
+            interaction, settings=settings, locale=locale, question=question, as_card=cards_on
         )
         return
 
     if result is None:
+        if cards_on:
+            await _send_card(
+                interaction,
+                build_notice_card(MessageKind.ERROR, t("ask_error", locale), question=question),
+                style=settings.answer_card_style,
+            )
+            return
         await interaction.followup.send(t("ask_error", locale))
         return
 
@@ -971,11 +992,44 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         settings=settings,
         timeout_seconds=ASK_GROUNDING_TIMEOUT_SECONDS,
     )
+    if grounding is not GroundingOutcome.GROUNDED and cards_on:
+        key = (
+            "ask_grounding_rejected"
+            if grounding is GroundingOutcome.UNGROUNDED
+            else "ask_grounding_unverified"
+        )
+        await _send_card(
+            interaction,
+            build_notice_card(MessageKind.ERROR, t(key, locale), question=question),
+            style=settings.answer_card_style,
+        )
+        return
     if grounding is GroundingOutcome.UNGROUNDED:
         await interaction.followup.send(t("ask_grounding_rejected", locale))
         return
     if grounding is GroundingOutcome.CHECK_FAILED:
         await interaction.followup.send(t("ask_grounding_unverified", locale))
+        return
+
+    if cards_on:
+        await _send_card(
+            interaction,
+            with_answer_labels(
+                build_legacy_answer_card(
+                    result.answer,
+                    cited_facts,
+                    question=question,
+                    locale=locale,
+                    channel_names=fact_channel_names(
+                        interaction.guild, {fact.channel_id for fact in cited_facts}
+                    ),
+                ),
+                locale=locale,
+                ai_label=settings.ai_label_enabled,
+                privacy_line=settings.privacy_info_enabled,
+            ),
+            style=settings.answer_card_style,
+        )
         return
 
     embed = discord.Embed(description=_truncate(result.answer, EMBED_DESCRIPTION_LIMIT))
