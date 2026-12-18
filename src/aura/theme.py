@@ -84,36 +84,42 @@ class MessageKind(StrEnum):
     CONFIRM = "confirm"
 
 
-# One accent per kind, each tuned to the same luminance band (WCAG relative
-# luminance 0.22-0.24) so it keeps at least 3:1 contrast -- the WCAG 2.x bar
-# for a non-text graphical element -- against Discord's light theme, its embed
-# background, and every dark variant at once. Hue alone separates them only for
-# readers who see hue; the symbols below are the cue that does not depend on it.
+# One accent per kind (Stufe 6d: the brand's palette). Aura's own voice -- an
+# answer, a proactive answer, the digest, onboarding, the plan, a confirmation --
+# is a bronze-gold drawn from the brand gradient (#F5C542 > #B8860B > #8A6414);
+# the replies no model wrote are neutral greys, an error a muted red. Each is
+# tuned to the same luminance band (WCAG relative luminance 0.23) so it keeps at
+# least 3:1 contrast -- the WCAG 2.x bar for a non-text graphical element --
+# against Discord's light theme, its embed background and every dark variant at
+# once (the brand's own #B8860B falls just short of that on white). The strip is
+# a line, never a fill, and hue alone never separates two kinds: the symbols
+# below do.
 ACCENT_COLORS: Final[dict[MessageKind, int]] = {
-    MessageKind.ANSWER: 0x239586,  # teal
-    MessageKind.RELATED: 0x74849A,  # slate
-    MessageKind.LIMIT: 0xB37914,  # amber
-    MessageKind.PROACTIVE: 0x6C77EF,  # light blurple, the colour proactive relief already used
-    MessageKind.ERROR: 0xD85A5A,  # red
-    MessageKind.DIGEST: 0x2F8ACA,  # sky blue
-    MessageKind.ONBOARDING: 0xC46494,  # rose
-    MessageKind.PLAN: 0xAB6CCB,  # violet
-    MessageKind.CONFIRM: 0x3D9444,  # green
+    MessageKind.ANSWER: 0xA0802B,  # gold
+    MessageKind.RELATED: 0x858585,  # neutral grey
+    MessageKind.LIMIT: 0x938270,  # warm grey
+    MessageKind.PROACTIVE: 0xA18033,  # gold, a shade warmer
+    MessageKind.ERROR: 0xC56B63,  # muted red
+    MessageKind.DIGEST: 0x988154,  # sand gold
+    MessageKind.ONBOARDING: 0xA27F3F,  # amber gold
+    MessageKind.PLAN: 0xAB7D0A,  # deep gold
+    MessageKind.CONFIRM: 0x8D8659,  # olive gold
 }
 
-# The leading symbol of each kind. Short, widely supported emoji only, one per
-# kind and no others in the chrome: a vocabulary of nine is learnable, a page of
-# decoration is noise.
+# The leading symbol of each kind (Stufe 6d). Monochrome text symbols only --
+# none has Unicode's Emoji property, so no Discord client turns one into a
+# colour emoji (aura.glyphs keeps the approved list and the check). One per kind
+# and no others in the chrome: a vocabulary of nine is learnable.
 KIND_SYMBOLS: Final[dict[MessageKind, str]] = {
-    MessageKind.ANSWER: "❓",
-    MessageKind.RELATED: "🔎",
-    MessageKind.LIMIT: "⏳",
-    MessageKind.PROACTIVE: "💡",
-    MessageKind.ERROR: "⚠️",
-    MessageKind.DIGEST: "🗞️",
-    MessageKind.ONBOARDING: "👋",
-    MessageKind.PLAN: "⭐",
-    MessageKind.CONFIRM: "✅",
+    MessageKind.ANSWER: "\u25ef",  # ◯ the ring: Aura answers
+    MessageKind.RELATED: "\u25a1",  # □ open: possibly related, nothing certain
+    MessageKind.LIMIT: "\u25d4",  # ◔ a clock face: a limit until a time
+    MessageKind.PROACTIVE: "\u25ce",  # ◎ the ring, noticing
+    MessageKind.ERROR: "\u2715",  # ✕ refused or failed
+    MessageKind.DIGEST: "\u2261",  # ≡ a short page of lines
+    MessageKind.ONBOARDING: "\u2192",  # → the way in
+    MessageKind.PLAN: "\u25c6",  # ◆ the plan
+    MessageKind.CONFIRM: "\u2713",  # ✓ done
 }
 
 # The Discord backgrounds an accent must stay visible on: the light theme and

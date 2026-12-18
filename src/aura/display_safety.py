@@ -1,0 +1,248 @@
+"""The one place member-written text is made safe to show in a Discord message (Stufe 6d).
+
+Facts, channel names and server names come from server chats. Wherever the
+Stufe 6d looks show such text, it passes through exactly one of the three
+functions here, chosen by where it lands:
+
+* `safe_inline` -- a markdown slot (an embed description or field value, a
+  Components V2 text display, a message's content), one line;
+* `safe_prose` -- a markdown slot holding several lines of model-written prose
+  (the legacy answer text), where emphasis may stay;
+* `safe_plain` -- a slot Discord shows as plain text (an embed's author line,
+  title or footer, a button label, a select option, a placeholder), one line.
+
+Invariants this module maintains
+--------------------------------
+* No output contains a control character or a Unicode format character (the
+  bidirectional overrides and isolates, zero-width spaces, byte-order marks),
+  apart from the zero-width joiner and non-joiner some scripts and emoji
+  sequences need, and the zero-width spaces this module itself inserts as
+  break opportunities.
+* In a markdown slot nothing member-written becomes markup: no masked link, no
+  user, role or channel mention, no timestamp token, no heading, list, quote,
+  spoiler or code block, no mass mention, and no automatically linked URL or
+  invite -- a scheme's "://" and the dot of a known invite host are escaped,
+  so the address reads as text and cannot be clicked.
+* Every output is non-empty (an ellipsis stands in for text that collapses to
+  nothing) and at most its limit in characters before escaping; a cut never
+  lands inside an escape sequence, because escaping happens after it.
+* A run of more than `LONG_RUN_CHARS` characters without a space gets a
+  zero-width break opportunity every `LONG_RUN_CHARS` characters, so a long
+  word or a pasted hash cannot push a card wider than a phone screen.
+
+Pure; imports only `aura.rendering`. Source links are never built from text:
+`aura.rendering.source_link` builds them from IDs, and nothing here ever
+produces a link.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Final
+
+from aura.rendering import collapse_display_text, escape_display_markdown, shorten
+
+# A run of non-space characters longer than this gets a break opportunity. Long
+# enough that no word of any supported language is touched (German compounds in
+# real chats stay under it), short enough that a phone never scrolls sideways.
+LONG_RUN_CHARS: Final = 32
+
+# The invisible break opportunity inserted into long runs.
+_BREAK: Final = "\u200b"
+
+# What stands in for text that collapses to nothing.
+_EMPTY_PLACEHOLDER: Final = "…"
+
+# A URL scheme Discord links automatically ("https://", "http://", and any
+# other "word://" a client might link). The colon is escaped.
+_SCHEME: Final = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]{0,31}):(?=//)")
+
+# Invite and link hosts Discord turns into a link or an invite card even
+# without a scheme. The dot before the top-level domain is escaped.
+_BARE_LINK_HOSTS: Final = re.compile(r"(?i)\b(discord|discordapp|dsc)\.(gg|com|io|me)\b|\b(www)\.")
+
+# The emphasis characters model prose may keep; everything else markdown gives
+# a meaning to is escaped.
+_PROSE_EMPHASIS: Final = frozenset("*_")
+
+# How many lines of prose are kept at most; the rest is joined into the last.
+PROSE_MAX_LINES: Final = 12
+
+_KEPT_FORMAT: Final = frozenset({"\u200c", "\u200d"})
+
+
+def strip_invisible(text: str) -> str:
+    """Return `text` without control and format characters, newlines included.
+
+    Parameters
+    ----------
+    text
+        Any text.
+
+    Returns
+    -------
+    str
+        The text with every character of category Cc (controls, newlines and
+        tabs turned into spaces) and Cf (format characters, except the
+        zero-width joiner and non-joiner) removed.
+    """
+    kept: list[str] = []
+    for character in text:
+        category = unicodedata.category(character)
+        if category == "Cc":
+            kept.append(" ")
+        elif category == "Cf" and character not in _KEPT_FORMAT:
+            continue
+        else:
+            kept.append(character)
+    return "".join(kept)
+
+
+def break_long_runs(text: str, run: int = LONG_RUN_CHARS) -> str:
+    """Insert a zero-width break opportunity into every run longer than `run`.
+
+    Parameters
+    ----------
+    text
+        One line, already collapsed.
+    run
+        The longest run left untouched, at least 1.
+
+    Returns
+    -------
+    str
+        The text with U+200B after every `run` consecutive non-space characters.
+    """
+    pieces: list[str] = []
+    streak = 0
+    for character in text:
+        if character.isspace():
+            streak = 0
+        elif streak >= run:
+            pieces.append(_BREAK)
+            streak = 0
+        if not character.isspace():
+            streak += 1
+        pieces.append(character)
+    return "".join(pieces)
+
+
+def defuse_links(markdown: str) -> str:
+    """Escape what makes Discord link an address automatically.
+
+    Parameters
+    ----------
+    markdown
+        Text already escaped for a markdown slot.
+
+    Returns
+    -------
+    str
+        The text with the colon of every "scheme://" and the dot of every bare
+        invite or "www." host backslash-escaped. Discord shows the escaped
+        character as itself, so the address stays readable and is not a link.
+    """
+    defused = _SCHEME.sub(r"\1\\:", markdown)
+    return _BARE_LINK_HOSTS.sub(_escape_host_dot, defused)
+
+
+def _escape_host_dot(match: re.Match[str]) -> str:
+    """Return a matched invite or "www." host with its first dot escaped."""
+    host = match.group(0)
+    dot = host.index(".")
+    return host[:dot] + "\\" + host[dot:]
+
+
+def _one_line(text: str, limit: int) -> str:
+    """Collapse `text` to one visible line and cut it to `limit`, or the placeholder."""
+    collapsed = collapse_display_text(strip_invisible(text))
+    if not collapsed:
+        return _EMPTY_PLACEHOLDER
+    return shorten(collapsed, limit)
+
+
+def safe_inline(text: str, limit: int, *, at_line_start: bool = True) -> str:
+    """Return member-written text as one safe line for a markdown slot.
+
+    Parameters
+    ----------
+    text
+        A fact's sentence, a channel or server name: untrusted.
+    limit
+        The most characters shown, before escaping; at least 2.
+    at_line_start
+        Whether the text may begin a line, where a heading, list or quote
+        marker would take effect.
+
+    Returns
+    -------
+    str
+        One non-empty line: collapsed, cut, escaped, links defused, long runs
+        broken. Displays exactly the (cut) text as written.
+    """
+    line = break_long_runs(_one_line(text, limit))
+    return defuse_links(escape_display_markdown(line, at_line_start=at_line_start))
+
+
+def safe_plain(text: str, limit: int) -> str:
+    """Return untrusted text as one line for a slot Discord shows as plain text.
+
+    Parameters
+    ----------
+    text
+        Untrusted text.
+    limit
+        The most characters, at least 2.
+
+    Returns
+    -------
+    str
+        One non-empty line, collapsed and cut. Not escaped: a plain slot shows
+        a backslash literally and never renders markup or links.
+    """
+    return _one_line(text, limit)
+
+
+def _escape_prose_line(line: str) -> str:
+    """Escape one prose line for a markdown slot, keeping emphasis."""
+    escaped = escape_display_markdown(line, at_line_start=True)
+    # escape_display_markdown escapes the emphasis characters too; prose keeps
+    # them. Undoing an escape can only ever re-enable emphasis, never a link,
+    # mention or block, whose characters stay escaped.
+    for character in _PROSE_EMPHASIS:
+        escaped = escaped.replace("\\" + character, character)
+    return escaped
+
+
+def safe_prose(text: str, limit: int) -> str:
+    """Return model-written prose as safe markdown, line breaks and emphasis kept.
+
+    Parameters
+    ----------
+    text
+        A legacy answer: free text a model wrote from member-written facts.
+    limit
+        The most characters shown, before escaping, at least 2.
+
+    Returns
+    -------
+    str
+        At most `PROSE_MAX_LINES` non-empty lines, each collapsed and escaped
+        like `safe_inline` except that `*` and `_` keep their emphasis meaning;
+        links defused, mass mentions defused, long runs broken. Non-empty.
+
+    Notes
+    -----
+    Bold and italics are kept because the legacy prompt's answers use them and
+    they cannot hide or redirect anything. Everything that could -- a masked
+    link, a mention, a spoiler, a code block, a heading -- is escaped.
+    """
+    cut = shorten(text.replace("\r\n", "\n").replace("\r", "\n"), limit)
+    lines = [collapse_display_text(strip_invisible(line)) for line in cut.split("\n")]
+    lines = [line for line in lines if line]
+    if not lines:
+        return _EMPTY_PLACEHOLDER
+    if len(lines) > PROSE_MAX_LINES:
+        lines = [*lines[: PROSE_MAX_LINES - 1], " ".join(lines[PROSE_MAX_LINES - 1 :])]
+    return "\n".join(defuse_links(_escape_prose_line(break_long_runs(line))) for line in lines)
