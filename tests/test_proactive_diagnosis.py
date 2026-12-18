@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from aura.db.encryption import connect_database, export_encrypted
-from aura.db.proactive_diagnosis import diagnose, format_text, run
+from aura.db.proactive_diagnosis import GuildDiagnosis, _hints, diagnose, format_text, run
 from aura.db.repository import init_schema
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
@@ -233,3 +233,25 @@ class TestTheCommandLine:
         before = database.read_bytes()
         assert run([str(database)], now=NOW) == 0
         assert database.read_bytes() == before
+
+
+class TestHintBoundaries:
+    def test_the_cap_hint_starts_at_exactly_a_quarter_of_the_decisions(self) -> None:
+        at_share = GuildDiagnosis(
+            guild_id=1, enabled_channels=1, verdicts={"daily_cap_reached": 1, "eligible": 3}
+        )
+        below = GuildDiagnosis(
+            guild_id=1, enabled_channels=1, verdicts={"daily_cap_reached": 1, "eligible": 4}
+        )
+        assert any("daily cap" in hint for hint in _hints(at_share))
+        assert not any("daily cap" in hint for hint in _hints(below))
+
+    def test_the_decline_hint_starts_at_exactly_half_the_paid_attempts(self) -> None:
+        at_share = GuildDiagnosis(
+            guild_id=1, enabled_channels=1, outcomes={"declined": 1, "posted": 1}
+        )
+        below = GuildDiagnosis(
+            guild_id=1, enabled_channels=1, outcomes={"not_a_request": 1, "posted": 2}
+        )
+        assert any("declined" in hint for hint in _hints(at_share))
+        assert not any("declined" in hint for hint in _hints(below))

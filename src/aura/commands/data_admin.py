@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Final
 import discord
 from discord import app_commands
 
+from aura.cooldown_stamps import forget_expired
 from aura.db.connection import utc_now
 from aura.db.repository import get_fact_by_id, get_guild_facts, get_guild_links
 from aura.i18n import t
@@ -376,6 +377,7 @@ async def export_command(interaction: discord.Interaction[AuraClient]) -> None:
             t("export_too_soon", locale, minutes=minutes), ephemeral=True
         )
         return
+    forget_expired(_last_export, now=now_monotonic, window=cooldown)
     _last_export[guild_id] = now_monotonic
     await interaction.response.defer(ephemeral=True, thinking=True)
     db = interaction.client.db
