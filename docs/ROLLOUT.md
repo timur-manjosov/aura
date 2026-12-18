@@ -3,7 +3,7 @@
 Aura ships several features **dark**: the code is deployed, but a setting keeps
 it off, and with every setting at its default the bot sends byte for byte what
 it sent before the feature existed. This guide is for the operator who decides
-to switch them on. It covers six settings:
+to switch them on. It covers eight settings:
 
 | Setting | Default | Valid values | What it changes |
 |---|---|---|---|
@@ -13,6 +13,8 @@ to switch them on. It covers six settings:
 | `NOTICE_LOOK` | `classic` | `classic`, `card` | command confirmations, the fact confirmations and the Pro-only refusal are drawn as cards |
 | `ANSWER_FORMAT` | `legacy` | `legacy`, `v2` | `/aura-ask` answers in the structured, point-by-point checked v2 format |
 | `PROACTIVE_ANSWER_FORMAT` | `legacy` | `legacy`, `v2` | proactive relief answers in the v2 format |
+| `ANSWER_LOOK` | `classic` | `classic`, `card` | a legacy `/aura-ask` reply is drawn as an answer card with source buttons (Stufe 6d) |
+| `PROACTIVE_LOOK` | `classic` | `classic`, `card` | a legacy proactive answer is drawn as an answer card with source buttons (Stufe 6d) |
 
 The values are case-sensitive enums in `src/aura/config.py` (`MessageLook`,
 `AnswerFormat`). Any other value stops the bot at startup with a validation
@@ -36,6 +38,12 @@ problem always has exactly one cause.
    call (the digest and onboarding import no model-calling module at all), so
    the only thing that can go wrong is the look itself. The order runs from the
    messages only moderators see to the ones the whole server sees.
+   Then the two answer looks of Stufe 6d, `ANSWER_LOOK` before
+   `PROACTIVE_LOOK`. They change only how a legacy answer is arranged -- the
+   same text, the sources as "`1` #channel · date" lines and up to three
+   buttons that open the source messages -- never what it says, and they make
+   no model call of their own. `/aura-ask` goes first because only the asker's
+   channel sees it; a proactive answer appears unasked.
 2. **Then `ANSWER_FORMAT=v2`** for `/aura-ask`. It needs a checker model:
    `ANSWER_V2_CHECK_MODEL` (or, unset, `GROUNDING_CHECK_MODEL`). Without one the
    bot refuses to start rather than send unchecked answers. **The checker must
@@ -63,6 +71,14 @@ shows thirteen samples from invented facts, whatever the switches say:
   proactive answer);
 * six card looks (digest, onboarding, `/aura-plan` on Free and on Pro, the
   Pro-only refusal, a confirmation).
+
+With its option `samples:6d` it shows the Stufe 6d samples instead: four
+answer looks (a legacy `/aura-ask` answer with its source buttons, a legacy
+proactive answer, the possibly-related reply, an error), then five screens that
+are not cards and have no switch (`/aura-help` for an admin and for a member,
+the first setup screen, the setup summary, a setup result with a skipped
+channel). Channels in the setup samples are invented IDs and show as Discord's
+placeholder for an unknown channel.
 
 Its option `style` shows `both` (the default), `embed` or `container`, so both
 values of `ANSWER_CARD_STYLE` can be judged before choosing one.

@@ -55,7 +55,7 @@ flowchart LR
 | Ledgers | `aura.db.*_state`, `aura.db.cross_guild_budget` | One durable daily cap per paid call type (proactive, extraction, supersession, variants, backfill, `/aura-ask`) and the cross-guild budget over all six. |
 | Retrieval | `aura.embeddings`, `aura.retrieval`, `aura.links_service` | Similarity search (all triggers) and hybrid word matching (`/aura-ask` only). |
 | Answering | `aura.synthesis`, `aura.grounding` (legacy); `aura.answer_contract`, `aura.answer_check`, `aura.answer_card` (v2) | The model call that writes an answer and the second model that checks it. |
-| Rendering | `aura.rendering`, `aura.theme`, `aura.cards`, `aura.card_delivery` | Every fact line, embed and card. |
+| Rendering | `aura.rendering`, `aura.theme`, `aura.cards`, `aura.card_delivery`, `aura.display_safety`, `aura.glyphs` | Every fact line, embed and card. Since Stufe 6d every member-written text in a new look passes `aura.display_safety` exactly once (no markup, mention or clickable address survives), and every symbol Aura draws is on `aura.glyphs`' list of characters no client turns into a colour emoji. |
 | i18n | `aura.i18n`, `src/aura/i18n/locales/*.json` | `t(key, locale, **kwargs)` with `en-US` as fallback; nine locales. |
 | Billing (bot side) | `aura.billing` | Entitlement rules, the plan gate and the internal API. |
 | Data obligations | `aura.privacy`, `aura.db.deletion`, `aura.db.encryption` | Deletion rules, the ledger, the purge job, export, encryption at rest. |

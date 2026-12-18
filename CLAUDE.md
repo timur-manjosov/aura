@@ -228,6 +228,13 @@ looks** (`aura.cards`, `aura.card_delivery`), each behind its own switch
 data only: **digest and onboarding make no LLM call and import no model-calling
 module** (asserted by `tests/test_answer_format_boundaries.py`).
 
+**Stufe 6d** gave the legacy answers the same card (`ANSWER_LOOK`,
+`PROACTIVE_LOOK`, default `classic`): the same answer text, arranged -- sources
+as "`1` #channel · date" lines and up to three link buttons to the source
+messages. Every card look draws only symbols from `aura.glyphs` (no colour
+emoji) and passes every member-written text through `aura.display_safety`
+exactly once. The design rules are in `docs/DESIGN.md`, "Stufe 6d".
+
 ## Data Obligations (P7a): Deletion Is the One Exception
 
 P7a implemented what Discord's Developer Terms and the privacy groundwork
@@ -276,8 +283,9 @@ never log below INFO. A structural test sweeps every logger call.
 **Members are told.** `/aura-privacy` (summary, policy link, contact, the
 member's own delete button), "Privacy: /aura-privacy" under answers, a line in
 the welcome message, a one-time notice in a channel when capture is switched
-on there, and "🤖 AI-generated" on both answer types -- each behind a switch,
-the cards byte for byte unchanged while it is off.
+on there, and "🤖 AI-generated" on both answer types (the card looks show it
+as plain "AI-generated", Stufe 6d) -- each behind a switch, the cards byte for
+byte unchanged while it is off.
 
 ## Plans and Quotas (Stufe 6a)
 
