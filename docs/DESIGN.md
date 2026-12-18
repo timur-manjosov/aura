@@ -216,3 +216,72 @@ Every visible text, alt texts included, is a key in the nine catalogues in
 `lib/locales/`. The locale is resolved in the browser from
 `navigator.language` (`components/i18n/LocaleProvider.tsx`), which also sets
 the document's `lang`. Server-rendered HTML and metadata are en-US.
+
+## Stufe 6d
+
+One handwriting for the web and for Discord: **calm, exact, quietly alive.**
+Aura's promise is that it knows what is true *now* and what used to be. So
+the design spends its attention on exactly that -- a statement, where it comes
+from, whether it still holds -- and on what the reader can do next. Nothing
+else gets a colour, a motion or a symbol.
+
+### Guiding ideas
+
+1. **The statement first, the proof one glance below, the next step one tap
+   away.** Every surface is ordered the same way: what this is, the one thing
+   to know, where it comes from, what to do now.
+2. **Shape before colour, words before shape.** The brand's shapes (open ring
+   = Aura, solid square = current, outlined square = superseded or open, thin
+   line = link) mark state everywhere; a word always says the same thing, so
+   colour and shape are never the only carrier of a meaning.
+3. **No dead ends.** An empty state names the step that fills it; an error
+   names the cause and the fix ("Aura needs *Send Messages* in #news. Give it
+   that permission in the channel settings, then try again.").
+4. **Motion explains a change of state, once.** A fact becoming superseded,
+   a decision being saved, a page arriving. It never loops for attention
+   outside the hero scene, and `prefers-reduced-motion` shows the end state.
+
+### Values (web)
+
+| Token | Value | Why |
+|---|---|---|
+| Space | 4 px grid (`--space-1` ... `--space-24`) | unchanged; rhythm comes from fewer, larger steps |
+| Type | Geist Sans / Mono; display 40-64 px fluid, body 16-17 px, labels 12-13 px mono uppercase | one display size per page, mono only for labels, counts and commands |
+| Radius | 6 / 10 / 16 px | small for chips, medium for controls, large for cards |
+| Depth | one soft shadow, gold hairlines; no glow | depth by line and tone, never by light |
+| Motion | 120 ms (feedback), 220 ms (state), 640 ms (entrance); `cubic-bezier(0.22, 1, 0.36, 1)` | fast to answer, slow only to arrive |
+| What moves | `opacity` and `transform` only | compositor-only, no layout shift |
+
+### The grammar of a Discord message
+
+Every message Aura sends in the Stufe 6d looks is built from the same five
+parts, always in this order; a part that has nothing to say is left out.
+
+| Part | Where (embed / container) | Holds |
+|---|---|---|
+| Context line | author line / subtext | the kind's symbol and what this is about (the question, "Digest", "Welcome to ...") |
+| Statement | description / text | the lead in plain words; details as bullets |
+| Quiet notes | italics / subtext | what is not recorded, a conflict, a limit |
+| Proof | sources field / subtext after a divider | `` `1` #channel · date ``, each a link built from IDs |
+| Footer and actions | footer / subtext, then a row of buttons | one calm line (what Aura is, privacy); link buttons to the sources |
+
+Symbols are monochrome text characters only, never colour emoji (the list and
+its check: `aura.glyphs`): `◯` answer, `◎` proactive answer, `□` possibly
+related, `◔` limit, `✕` refused, `≡` digest, `→` welcome, `◆` plan, `✓` done;
+`■` / `□` mark a current / superseded fact. The embed strip is a bronze-gold
+for Aura's own voice, grey for replies no model wrote, a muted red for an
+error -- each at least 3:1 against every Discord theme.
+
+Every member-written piece of text passes through `aura.display_safety`
+exactly once before it is shown: no markup, no mention, no clickable link can
+come out of a fact, a channel name or a server name.
+
+### What this stage deliberately does not do
+
+- No light theme, no new colour, no new illustration style, no text in images.
+- No celebration (no confetti, no "Great job!"), no counters that are not real
+  data, no animation that loops for attention.
+- No new capability: buttons and menus only open what a command already does,
+  and every click is checked again exactly as the command checks it.
+- No change to what Aura says: prompts, contract, checks and thresholds are
+  untouched; the new looks only change how the same words are arranged.
