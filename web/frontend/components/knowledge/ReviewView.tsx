@@ -12,9 +12,18 @@
  * Nothing is kept in the browser: the queue lives in React state, and a
  * decision is sent exactly once. When another moderator decided the same
  * candidate first, the page says so and reads the list again.
+ *
+ * Keyboard: while focus is inside the candidate, C confirms (a contradiction
+ * still goes to its second step), D discards, S skips and Escape leaves the
+ * second step -- the same actions as the buttons, never a different path. A
+ * held key does not repeat, and a key with a modifier or inside a text field
+ * is left to the browser. After a decision focus moves to the next
+ * candidate's heading, so a reader can go on without the mouse. Skipping
+ * only moves a candidate to the back of this page's queue; it sends nothing.
  */
 
-import { useCallback, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { SignedOutNotice } from "@/components/setup/SetupShell";
@@ -28,6 +37,7 @@ import { confirmCandidate, discardCandidate, fetchCandidatePage } from "@/lib/kn
 import { knowledgeErrorKey } from "@/lib/knowledgeErrors";
 import type { Candidate, Decision } from "@/lib/knowledgeShapes";
 import { CATEGORY_KEYS, RELATIONSHIP_HINT_KEYS, RELATIONSHIP_KEYS, formatCount, formatDate } from "@/lib/knowledgeText";
+import { reviewOrder, skipCandidate } from "@/lib/reviewQueue";
 
 import { FactMark, FactText, SourceLink } from "./FactText";
 import { KnowledgeError } from "./KnowledgeError";
@@ -36,6 +46,18 @@ import { useSignedInRead } from "./useSignedInRead";
 import styles from "./knowledge.module.css";
 
 type Message = { key: string; tone: "info" | "success" | "warning" | "danger"; params?: Record<string, string | number> };
+
+/** The keys of the candidate's actions, matched case-insensitively. */
+const REVIEW_KEYS = { confirm: "c", discard: "d", skip: "s" } as const;
+
+/** Whether a key press belongs to the page's shortcuts rather than to the browser or a text field. */
+function isShortcut(event: KeyboardEvent<HTMLElement>): boolean {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.nativeEvent.isComposing) {
+    return false;
+  }
+  const target = event.target as HTMLElement;
+  return !(target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName));
+}
 
 export function ReviewView({ guildId }: { guildId: string }) {
   const { locale, translate } = useTranslation();
@@ -50,23 +72,48 @@ export function ReviewView({ guildId }: { guildId: string }) {
   const [resolvedElsewhere, setResolvedElsewhere] = useState(false);
   const [reviewOff, setReviewOff] = useState(false);
   const [guildName, setGuildName] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState<readonly number[]>([]);
+  const [decidedHere, setDecidedHere] = useState(0);
   // A second click in the same tick sees `deciding` still false; this does not.
   const inFlight = useRef(false);
+  // Set by a decision or a skip: the next candidate's heading then takes focus,
+  // because the panel the focused button was in is replaced.
+  const focusNext = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const page = state.status === "ready" ? state.value : null;
   if (page !== null && page.guild.name !== guildName) {
     setGuildName(page.guild.name);
   }
-  const queue = page === null ? [] : page.candidates.filter((candidate) => !decided.has(candidate.id));
+  const queue = page === null ? [] : reviewOrder(page.candidates.filter((candidate) => !decided.has(candidate.id)), skipped);
   const candidate: Candidate | null = queue[0] ?? null;
   const count = pendingCount ?? page?.pending_count ?? 0;
+  const candidateId = candidate?.id ?? null;
+
+  useEffect(() => {
+    if (focusNext.current && candidateId !== null) {
+      focusNext.current = false;
+      headingRef.current?.focus();
+    }
+  }, [candidateId]);
 
   const readAgain = async () => {
     setDecided(new Set());
+    setSkipped([]);
     setPendingCount(null);
     setConfirmStep(false);
     setResolvedElsewhere(false);
     await reload();
+  };
+
+  const skip = () => {
+    if (candidate === null || inFlight.current || queue.length < 2) {
+      return;
+    }
+    setConfirmStep(false);
+    setMessage(null);
+    focusNext.current = true;
+    setSkipped((previous) => skipCandidate(previous, candidate.id));
   };
 
   const decide = async (action: "confirm" | "discard") => {
@@ -91,6 +138,8 @@ export function ReviewView({ guildId }: { guildId: string }) {
     if (result.kind === "ok") {
       const nextDecided = new Set(decided).add(candidate.id);
       setDecided(nextDecided);
+      setDecidedHere((value) => value + 1);
+      focusNext.current = true;
       setPendingCount(result.value.pending_count);
       setMessage(
         action === "confirm" && result.value.fact_id !== null
@@ -100,6 +149,7 @@ export function ReviewView({ guildId }: { guildId: string }) {
       const remaining = queue.filter((item) => !nextDecided.has(item.id)).length;
       if (remaining === 0 && result.value.pending_count > 0) {
         setDecided(new Set());
+        setSkipped([]);
         setPendingCount(null);
         await reload();
       }
@@ -125,6 +175,43 @@ export function ReviewView({ guildId }: { guildId: string }) {
   };
 
   const contradiction = candidate?.relationship?.kind === "contradiction";
+  const canAct = !reviewOff && !resolvedElsewhere;
+
+  const askConfirm = () => {
+    if (contradiction) {
+      setMessage(null);
+      setConfirmStep(true);
+    } else {
+      void decide("confirm");
+    }
+  };
+
+  const onCandidateKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (!canAct || deciding || !isShortcut(event)) {
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (key === "escape" && confirmStep) {
+      event.preventDefault();
+      setConfirmStep(false);
+      return;
+    }
+    if (key === REVIEW_KEYS.confirm) {
+      event.preventDefault();
+      // In the second step of a contradiction, C is the explicit confirmation.
+      if (contradiction && confirmStep) {
+        void decide("confirm");
+      } else {
+        askConfirm();
+      }
+    } else if (key === REVIEW_KEYS.discard) {
+      event.preventDefault();
+      void decide("discard");
+    } else if (key === REVIEW_KEYS.skip) {
+      event.preventDefault();
+      skip();
+    }
+  };
 
   return (
     <KnowledgeFrame
@@ -140,9 +227,21 @@ export function ReviewView({ guildId }: { guildId: string }) {
       {state.status === "error" && <KnowledgeError code={state.code} onRetry={() => void readAgain()} />}
       {page !== null && (
         <>
-          <p className={styles.count} role="status">
-            {translate("review_open_count", { count: formatCount(count, locale) })}
-          </p>
+          <div className={styles.progress}>
+            <p className={styles.count} role="status">
+              {decidedHere === 0
+                ? translate("review_open_count", { count: formatCount(count, locale) })
+                : translate("review_progress", { done: formatCount(decidedHere, locale), open: formatCount(count, locale) })}
+            </p>
+            {decidedHere > 0 && (
+              <div className={styles.progressTrack} aria-hidden="true">
+                <div
+                  className={styles.progressFill}
+                  style={{ transform: `scaleX(${decidedHere / Math.max(decidedHere + count, 1)})` }}
+                />
+              </div>
+            )}
+          </div>
           {message !== null && (
             <Notice tone={message.tone} live>
               {translate(message.key, message.params)}
@@ -182,8 +281,11 @@ export function ReviewView({ guildId }: { guildId: string }) {
               key={candidate.id}
               className={`${styles.panel} ${styles.candidate} ${styles.candidateEnter} ${contradiction ? styles.contradiction : ""}`}
               aria-labelledby={`${idPrefix}-candidate`}
+              onKeyDown={onCandidateKey}
             >
-              <h2 id={`${idPrefix}-candidate`}>{translate("review_candidate_heading", { id: candidate.id })}</h2>
+              <h2 id={`${idPrefix}-candidate`} ref={headingRef} tabIndex={-1} className={styles.candidateHeading}>
+                {translate("review_candidate_heading", { id: candidate.id })}
+              </h2>
               {contradiction && (
                 <p className={styles.conflictLabel}>
                   <span className={styles.conflictMark} aria-hidden="true" />
@@ -232,7 +334,7 @@ export function ReviewView({ guildId }: { guildId: string }) {
                 <p className={styles.muted}>{translate("review_nothing_similar")}</p>
               )}
 
-              {!reviewOff && !resolvedElsewhere && (
+              {canAct && (
                 <>
                   <p className={`${styles.muted} ${styles.small}`}>{translate("review_final_note")}</p>
                   {contradiction && confirmStep ? (
@@ -249,24 +351,33 @@ export function ReviewView({ guildId }: { guildId: string }) {
                     </div>
                   ) : (
                     <div className={styles.actions}>
-                      <Button
-                        disabled={deciding}
-                        onClick={() => {
-                          if (contradiction) {
-                            setMessage(null);
-                            setConfirmStep(true);
-                          } else {
-                            void decide("confirm");
-                          }
-                        }}
-                      >
+                      <Button disabled={deciding} onClick={askConfirm}>
                         {translate(deciding ? "review_deciding" : "review_confirm_button")}
                       </Button>
                       <Button variant="secondary" disabled={deciding} onClick={() => void decide("discard")}>
                         {translate("review_discard_button")}
                       </Button>
+                      {queue.length > 1 && (
+                        <Button variant="secondary" disabled={deciding} onClick={skip}>
+                          {translate("review_skip_button")}
+                        </Button>
+                      )}
                     </div>
                   )}
+                  <p className={styles.keys}>
+                    <span>{translate("review_keys_label")}</span>
+                    <span>
+                      <kbd>{REVIEW_KEYS.confirm.toUpperCase()}</kbd> {translate("review_confirm_button")}
+                    </span>
+                    <span>
+                      <kbd>{REVIEW_KEYS.discard.toUpperCase()}</kbd> {translate("review_discard_button")}
+                    </span>
+                    {queue.length > 1 && (
+                      <span>
+                        <kbd>{REVIEW_KEYS.skip.toUpperCase()}</kbd> {translate("review_skip_button")}
+                      </span>
+                    )}
+                  </p>
                 </>
               )}
             </section>
