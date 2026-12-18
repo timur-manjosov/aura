@@ -17,11 +17,10 @@
  * review shows both what someone else changed and what the admin wants.
  */
 
-import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
-import { GuildNav } from "@/components/knowledge/GuildNav";
+import { KnowledgeFrame } from "@/components/knowledge/KnowledgeFrame";
 import { Badge } from "@/components/ui/Badge";
 import { Button, LinkButton } from "@/components/ui/Button";
 import { LoadingLine } from "@/components/ui/LoadingLine";
@@ -52,7 +51,7 @@ import { inviteUrl } from "@/lib/site";
 import { ChannelChecklist } from "./ChannelChecklist";
 import { ChannelSelect } from "./ChannelSelect";
 import { SetupSection, type SectionStatus } from "./SetupSection";
-import { SetupShell, SignedOutNotice } from "./SetupShell";
+import { SignedOutNotice } from "./SetupShell";
 import styles from "./setup.module.css";
 
 /**
@@ -239,26 +238,23 @@ export function GuildSetup({ guildId }: { guildId: string }) {
         : [...view.digest_intervals, draft?.digestInterval ?? view.state.digest_interval_seconds];
 
   return (
-    <SetupShell user={user} onSignedOut={() => setLoad({ status: "signed-out" })}>
-      <Link className={styles.backLink} href="/setup">
-        {translate("setup_back_to_overview")}
-      </Link>
-      <header className={`${styles.header} enter`}>
-        <h1>
-          {view === null
-            ? translate("setup_overview_heading")
-            : translate("setup_page_heading", { name: view.guild.name })}
-        </h1>
-        {view !== null && (
-          <p>
-            <Badge tone={view.plan.tier === "pro" ? "gold" : "neutral"}>
-              {translate(view.plan.tier === "pro" ? "plan_badge_pro" : "plan_badge_free")}
-            </Badge>
-          </p>
-        )}
-        <p className={styles.muted}>{translate("setup_page_lead")}</p>
-      </header>
-      <GuildNav guildId={guildId} current="setup" />
+    <KnowledgeFrame
+      guildId={guildId}
+      section="setup"
+      heading={
+        view === null ? translate("setup_overview_heading") : translate("setup_page_heading", { name: view.guild.name })
+      }
+      lead={translate("setup_page_lead")}
+      badge={
+        view === null ? undefined : (
+          <Badge tone={view.plan.tier === "pro" ? "gold" : "neutral"}>
+            {translate(view.plan.tier === "pro" ? "plan_badge_pro" : "plan_badge_free")}
+          </Badge>
+        )
+      }
+      user={user}
+      onSignedOut={() => setLoad({ status: "signed-out" })}
+    >
 
       {load.status === "loading" && <LoadingLine label={translate("loading")} />}
       {load.status === "signed-out" && <SignedOutNotice />}
@@ -490,6 +486,6 @@ export function GuildSetup({ guildId }: { guildId: string }) {
           )}
         </>
       )}
-    </SetupShell>
+    </KnowledgeFrame>
   );
 }

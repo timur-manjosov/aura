@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "Zastąpił #{id}",
   "review_skip_button": "Pomiń na razie",
   "review_keys_label": "Klawiatura, gdy propozycja ma fokus:",
-  "review_progress": "{done} rozstrzygnięte podczas tej wizyty, {open} nadal otwarte"
+  "review_progress": "{done} rozstrzygnięte podczas tej wizyty, {open} nadal otwarte",
+  "nav_app_servers": "Serwery",
+  "nav_app_setup": "Konfiguracja",
+  "footer_link_change": "Jak zmieniają się fakty",
+  "footer_advisory_note": "Aura tylko odpowiada. Nigdy nie usuwa wiadomości, nie wyrzuca, nie banuje i nie zmienia ról.",
+  "footer_product_heading": "Produkt",
+  "footer_project_heading": "Open source",
+  "nav_breadcrumb_label": "Ścieżka nawigacji"
 }

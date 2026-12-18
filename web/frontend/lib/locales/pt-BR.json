@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "Substituiu #{id}",
   "review_skip_button": "Pular por agora",
   "review_keys_label": "Teclado, com a sugestão em foco:",
-  "review_progress": "{done} decididas nesta visita, {open} ainda abertas"
+  "review_progress": "{done} decididas nesta visita, {open} ainda abertas",
+  "nav_app_servers": "Servidores",
+  "nav_app_setup": "Configuração",
+  "footer_link_change": "Como os fatos mudam",
+  "footer_advisory_note": "A Aura só responde. Nunca apaga mensagens, expulsa, bane nem muda cargos.",
+  "footer_product_heading": "Produto",
+  "footer_project_heading": "Código aberto",
+  "nav_breadcrumb_label": "Trilha de navegação"
 }

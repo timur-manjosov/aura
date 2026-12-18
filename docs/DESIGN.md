@@ -309,3 +309,68 @@ come out of a fact, a channel name or a server name.
   and every click is checked again exactly as the command checks it.
 - No change to what Aura says: prompts, contract, checks and thresholds are
   untouched; the new looks only change how the same words are arranged.
+
+## Stufe 6e, Web
+
+The whole web, redrawn in one handwriting: **a quiet vault with one warm
+light.** Near-black depth, glass where something floats over the page, gold
+only where the eye should land, and motion that shows a fact changing state.
+It is the same brand (ring, squares, thin lines, the gold gradient, mono
+labels); only the depth, the light and the rhythm are new.
+
+### Guiding ideas
+
+1. **Depth by layer, not by border.** Page, panel, card and control are four
+   tones (`--color-bg`, `--color-surface`, `--color-surface-raised`,
+   `--color-surface-high`), each with a faint top light (`--surface-light`)
+   and a neutral hairline (`--color-line-hair`). Gold edges are kept for the
+   one surface of a group that should be seen first (`Card tone="highlight"`).
+2. **One light, never a glow.** The page has one fixed, static ambient light
+   at the top and a cipher grid that fades out (`body::before/::after`).
+   Nothing pulses and nothing is lit from behind in colour.
+3. **The product explains itself in motion.** The landing page shows the
+   record working: messages become a fact, a fact is replaced and stays in the
+   history, facts link. Each scene plays only on screen, pauses off screen,
+   and its base styles are the end state.
+4. **Every action answers.** A button that is busy shows Aura's turning ring
+   and `aria-busy`; a notice that answers something settles in once and is
+   announced; loading draws the shape of what is coming (`Skeleton`).
+5. **The signed-in pages are an app.** The header switches to the app's links
+   (`PageShell mode="app"`); every area of a server shares one frame: the way
+   back, the area's glyph and name, the heading, and a sticky glass row of the
+   five areas.
+
+### Values
+
+| Token | Value | Why |
+|---|---|---|
+| Display | `--text-display` 42-84 px fluid, `--tracking-display` -0.035em, `--gradient-display` warm white into gold | one display size, on the landing page only |
+| Radius | 6 / 10 / 16 / 22 px (`sm` / `md` / `lg` / `xl`) | chips, controls, cards, panels |
+| Depth | `--shadow-card`, `--shadow-float`; `--surface-light` | low, soft shadows; light from above |
+| Edge | `--gradient-edge` (a gradient border) | the highlighted card of a group |
+| Motion | 120 / 220 / 480 / 720 ms; `--ease-out` `cubic-bezier(0.22, 1, 0.36, 1)`, `--ease-in-out` | fast to answer, slow only to arrive |
+
+### Motion language
+
+| What moves | When | How long | Why |
+|---|---|---|---|
+| Sections and cards rise 12 px and fade in | first time on screen | 720 ms, staggered 70 ms, capped | orientation: the page arrives in reading order |
+| The header's glass | after the first scrolled pixel | 220 ms opacity | separates the header only when content is under it |
+| The current area's tab | on arrival | 480 ms scale 0.96 to 1 | says where you are |
+| Notices | when they answer something | 480 ms, 4 px | feedback, once |
+| Busy buttons, loading marks | while waiting | ring turns 0.9 s, mark breathes 1.8 s | the wait is visible, never a blink |
+| Landing scenes | only while visible | cycles of at most 12 s | explain supersession and linking |
+
+Only `opacity` and `transform` move. Every rule sits in a
+`prefers-reduced-motion: no-preference` query and the global backstop turns
+everything off; the static end state is designed, not left over.
+
+### What this stage deliberately does not do
+
+- No new package, no animation or component library, no icon font: CSS and a
+  few small hooks do it (see `docs/WEB-DEPENDENCIES.md`).
+- No light theme, no new colour, no illustration style, no text in images.
+- No pointer-following light, no parallax driven by script, no autoplaying
+  loop outside a landing scene.
+- No change to what is sent or allowed: every page asks the same backend
+  routes as before.

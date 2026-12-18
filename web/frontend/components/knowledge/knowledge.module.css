@@ -9,36 +9,82 @@
 /* --- the section navigation ------------------------------------------- */
 
 .nav {
-  border-bottom: 1px solid var(--color-line);
+  position: sticky;
+  top: 4.25rem;
+  z-index: 5;
+  margin-inline: calc(-1 * var(--space-1));
 }
 
 .navList {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0 var(--space-1);
+  gap: var(--space-1);
+  width: max-content;
+  max-width: 100%;
   margin: 0;
-  padding: 0;
+  padding: var(--space-1);
+  overflow-x: auto;
   list-style: none;
+  scrollbar-width: none;
+  background: var(--color-surface-glass);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-full);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
 .navLink {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  min-height: var(--tap-target);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2);
+  min-height: 40px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-full);
   color: var(--color-text-muted);
-  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
   text-decoration: none;
-  border-bottom: 2px solid transparent;
 }
 
 .navLink:hover {
   color: var(--color-text);
+  background: rgb(255 255 255 / 0.04);
 }
 
 .navLink[aria-current="page"] {
   color: var(--color-text);
-  border-bottom-color: var(--color-gold-500);
+  background: var(--surface-light), var(--color-surface-high);
+  box-shadow:
+    inset 0 0 0 1px var(--color-line-strong),
+    0 6px 16px -10px rgb(0 0 0 / 0.9);
+}
+
+.navLink[aria-current="page"] > span {
+  color: var(--color-gold-300);
+}
+
+@media (max-width: 52rem) {
+  .nav {
+    top: 6.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .navLink[aria-current="page"] {
+    animation: nav-settle var(--duration-slow) var(--ease-out) both;
+  }
+
+  @keyframes nav-settle {
+    from {
+      opacity: 0.4;
+      transform: scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
 }
 
 /* --- shared ------------------------------------------------------------- */

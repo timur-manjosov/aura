@@ -13,14 +13,22 @@ type NoticeProps = {
   live?: boolean;
 };
 
-/** A short message in a bordered box, coloured by what kind of news it is. */
+/**
+ * A short message in a bordered box, marked by what kind of news it is.
+ *
+ * The tone is carried three ways, so colour is never the only one: the
+ * words themselves, the colour of the edge, and the shape of the mark (a
+ * ring for information, a solid square for success, an outlined square for
+ * a warning, a square on its corner for an error).
+ */
 export function Notice({ children, tone = "info", live = false }: NoticeProps) {
   return (
     <div
       className={`${styles.notice} ${styles[tone]}`}
       role={live ? (tone === "danger" ? "alert" : "status") : undefined}
     >
-      {children}
+      <span className={styles.mark} aria-hidden="true" />
+      <div className={styles.body}>{children}</div>
     </div>
   );
 }

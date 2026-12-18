@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "#{id}을(를) 대체",
   "review_skip_button": "나중에",
   "review_keys_label": "후보에 포커스가 있을 때 키보드:",
-  "review_progress": "이번에 {done}개 결정, {open}개 남음"
+  "review_progress": "이번에 {done}개 결정, {open}개 남음",
+  "nav_app_servers": "서버",
+  "nav_app_setup": "설정",
+  "footer_link_change": "팩트가 바뀌는 방식",
+  "footer_advisory_note": "Aura는 답하기만 해요. 메시지 삭제, 추방, 차단, 역할 변경은 하지 않아요.",
+  "footer_product_heading": "제품",
+  "footer_project_heading": "오픈 소스",
+  "nav_breadcrumb_label": "이동 경로"
 }

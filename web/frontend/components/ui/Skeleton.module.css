@@ -1,0 +1,95 @@
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.label {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.rows,
+.panels {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.panels {
+  gap: var(--space-4);
+}
+
+.row,
+.panel {
+  position: relative;
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  padding: var(--space-4) var(--space-5);
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.015);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-md);
+}
+
+.panel {
+  min-height: 9rem;
+  border-radius: var(--radius-lg);
+}
+
+.mark {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-top: 0.3rem;
+  border: 1.5px dashed var(--color-gold-700);
+  border-radius: 2px;
+}
+
+.lines {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.line {
+  display: block;
+  height: 0.7rem;
+  width: 82%;
+  border-radius: var(--radius-full);
+  background: rgb(255 255 255 / 0.06);
+}
+
+.short {
+  width: 38%;
+  background: rgb(255 255 255 / 0.04);
+}
+
+/* The passing light: a soft band that slides across, only transform moves. */
+.row::after,
+.panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(245 197 66 / 0.05), transparent);
+  transform: translateX(-100%);
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .row::after,
+  .panel::after {
+    animation: skeleton-pass 1.8s var(--ease-in-out) infinite;
+  }
+}
+
+@keyframes skeleton-pass {
+  to {
+    transform: translateX(100%);
+  }
+}

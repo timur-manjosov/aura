@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "Löste #{id} ab",
   "review_skip_button": "Später",
   "review_keys_label": "Tastatur, solange der Vorschlag fokussiert ist:",
-  "review_progress": "{done} in diesem Besuch entschieden, {open} noch offen"
+  "review_progress": "{done} in diesem Besuch entschieden, {open} noch offen",
+  "nav_app_servers": "Server",
+  "nav_app_setup": "Einrichtung",
+  "footer_link_change": "Wie Fakten sich ändern",
+  "footer_advisory_note": "Aura antwortet nur. Aura löscht keine Nachrichten, kickt und bannt niemanden und ändert keine Rollen.",
+  "footer_product_heading": "Produkt",
+  "footer_project_heading": "Open Source",
+  "nav_breadcrumb_label": "Pfad"
 }

@@ -4,6 +4,8 @@ import Link from "next/link";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 
+import setupStyles from "@/components/setup/setup.module.css";
+
 import styles from "./knowledge.module.css";
 
 /** The five areas of one server's dashboard (the plan since Stufe 6b). */
@@ -11,7 +13,7 @@ export type GuildSection = "setup" | "knowledge" | "review" | "data" | "plan";
 
 export const GUILD_SECTIONS: readonly GuildSection[] = ["setup", "knowledge", "review", "data", "plan"];
 
-const SECTION_LABEL_KEYS: Readonly<Record<GuildSection, string>> = {
+export const SECTION_LABEL_KEYS: Readonly<Record<GuildSection, string>> = {
   setup: "nav_section_setup",
   knowledge: "nav_section_knowledge",
   review: "nav_section_review",
@@ -30,7 +32,11 @@ export function guildSectionHref(guildId: string, section: GuildSection): string
   return section === "setup" ? base : `${base}&section=${section}`;
 }
 
-/** The calm row of links between a server's areas; the current one is marked for every reader. */
+/**
+ * The calm row of links between a server's areas; the current one is marked
+ * for every reader (aria-current, a raised surface and its glyph in gold).
+ * On a narrow screen the row scrolls sideways rather than wrapping.
+ */
 export function GuildNav({ guildId, current }: { guildId: string; current: GuildSection }) {
   const { translate } = useTranslation();
   return (
@@ -43,6 +49,7 @@ export function GuildNav({ guildId, current }: { guildId: string; current: Guild
               href={guildSectionHref(guildId, section)}
               aria-current={section === current ? "page" : undefined}
             >
+              <span className={`${setupStyles.kickerGlyph} ${setupStyles[`glyph_${section}`]}`} aria-hidden="true" />
               {translate(SECTION_LABEL_KEYS[section])}
             </Link>
           </li>

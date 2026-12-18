@@ -1,51 +1,101 @@
 .footer {
+  position: relative;
   margin-top: auto;
-  padding-block: var(--space-12);
-  border-top: 1px solid var(--color-line);
-  background: var(--color-surface);
+  padding-block: var(--space-16) var(--space-10);
+  background: linear-gradient(180deg, rgb(17 17 17 / 0.6), var(--color-surface));
+  border-top: 1px solid var(--color-line-hair);
+}
+
+/* A gold hairline that fades out at both ends: the page's last line. */
+.footer::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 50%;
+  width: min(36rem, 80%);
+  height: 1px;
+  background: var(--gradient-hairline);
+  opacity: 0.6;
+  transform: translateX(-50%);
 }
 
 .inner {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-8);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-10);
 }
 
-.brand {
+@media (min-width: 44rem) {
+  .inner {
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.2fr);
+  }
+}
+
+.brand,
+.column {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-lg);
   font-weight: 600;
 }
 
-.tagline,
+.tagline {
+  color: var(--color-text-muted);
+}
+
 .note {
+  max-width: 26rem;
   color: var(--color-text-subtle);
   font-size: var(--text-sm);
 }
 
-.source {
+.heading {
+  margin-bottom: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  list-style: none;
 }
 
 .link {
   display: inline-flex;
   align-items: center;
   min-height: var(--tap-target);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.link:hover {
+  color: var(--color-text);
+}
+
+.source {
   color: var(--color-gold-300);
   font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--color-line-strong);
 }
 
 /* The ornament closes the footer on its own line. */
 .cipherRow {
-  flex: 1 0 100%;
+  grid-column: 1 / -1;
   padding-top: var(--space-6);
   border-top: 1px solid var(--color-line-neutral);
 }

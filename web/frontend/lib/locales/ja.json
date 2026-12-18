@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "#{id} を置き換え",
   "review_skip_button": "後で",
   "review_keys_label": "候補にフォーカスがあるときのキー操作：",
-  "review_progress": "今回 {done} 件を決定、残り {open} 件"
+  "review_progress": "今回 {done} 件を決定、残り {open} 件",
+  "nav_app_servers": "サーバー",
+  "nav_app_setup": "設定",
+  "footer_link_change": "ファクトの変わり方",
+  "footer_advisory_note": "Aura は答えるだけです。メッセージの削除、キック、BAN、ロールの変更は一切行いません。",
+  "footer_product_heading": "プロダクト",
+  "footer_project_heading": "オープンソース",
+  "nav_breadcrumb_label": "パンくずリスト"
 }

@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "A remplacé #{id}",
   "review_skip_button": "Passer pour l’instant",
   "review_keys_label": "Clavier, quand la proposition a le focus :",
-  "review_progress": "{done} tranchées pendant cette visite, {open} encore ouvertes"
+  "review_progress": "{done} tranchées pendant cette visite, {open} encore ouvertes",
+  "nav_app_servers": "Serveurs",
+  "nav_app_setup": "Configuration",
+  "footer_link_change": "Comment les faits changent",
+  "footer_advisory_note": "Aura ne fait que répondre. Elle ne supprime aucun message, n'expulse ni ne bannit personne et ne change aucun rôle.",
+  "footer_product_heading": "Produit",
+  "footer_project_heading": "Open source",
+  "nav_breadcrumb_label": "Fil d'Ariane"
 }

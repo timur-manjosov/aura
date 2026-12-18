@@ -18,10 +18,14 @@
 :root {
   color-scheme: dark;
 
-  /* Surfaces, darkest first. */
+  /* Surfaces, darkest first. Stufe 6e adds two steps between the page and a
+     raised card, so a panel, a card on it and a control in the card each
+     read as their own layer without a heavier border. */
   --color-bg: #0a0a0a;
   --color-surface: #111111;
   --color-surface-raised: #161616;
+  --color-surface-high: #1c1c1c;
+  --color-surface-glass: rgb(18 18 18 / 0.72);
 
   /* Text. */
   --color-text: #ededed;
@@ -30,17 +34,22 @@
   --color-text-on-gold: #0a0a0a;
 
   /* Gold, light to dark. */
+  --color-gold-100: #f8e3a3;
   --color-gold-300: #f5c542;
   --color-gold-500: #b8860b;
   --color-gold-700: #8a6414;
   --gradient-gold: linear-gradient(135deg, #f5c542 0%, #b8860b 55%, #8a6414 100%);
   /* The button stops at the middle stop so its dark label keeps AA contrast. */
   --gradient-gold-button: linear-gradient(135deg, #f5c542 0%, #b8860b 100%);
+  /* Display headings: warm white into gold. Every stop clears 3:1 (large text). */
+  --gradient-display: linear-gradient(180deg, #f6f1e4 0%, #f2dc9c 55%, #e0b445 100%);
 
   /* Lines: gold at low opacity, so borders read as structure, not decoration. */
   --color-line: rgb(245 197 66 / 0.14);
   --color-line-strong: rgb(245 197 66 / 0.32);
   --color-line-neutral: rgb(237 237 237 / 0.1);
+  /* The hairline of a surface's edge: neutral, so gold stays rare. */
+  --color-line-hair: rgb(255 255 255 / 0.07);
 
   /* Feedback. All three keep at least 7:1 on --color-surface-raised. */
   --color-danger: #ff8a80;
@@ -65,12 +74,16 @@
   --text-2xl: 1.75rem; /* 28px */
   --text-3xl: clamp(2rem, 1.4rem + 2.4vw, 3rem); /* 32-48px */
   --text-4xl: clamp(2.5rem, 1.6rem + 3.6vw, 4rem); /* 40-64px */
+  /* The landing page's one display size. */
+  --text-display: clamp(2.6rem, 1.5rem + 4.6vw, 5.25rem); /* 42-84px */
 
   --leading-tight: 1.15;
   --leading-snug: 1.35;
   --leading-normal: 1.6;
+  --leading-display: 1.02;
 
   --tracking-tight: -0.02em;
+  --tracking-display: -0.035em;
   --tracking-wide: 0.08em;
 
   /* Spacing on a 4px grid. */
@@ -86,32 +99,43 @@
   --space-16: 4rem;
   --space-20: 5rem;
   --space-24: 6rem;
+  --space-32: 8rem;
 
-  --radius-sm: 4px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  /* Radii: chips, controls, cards, panels. */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
   --radius-full: 999px;
 
-  --container-max: 72rem;
+  --container-max: 74rem;
   --container-narrow: 48rem;
   --container-padding: clamp(1rem, 0.6rem + 2vw, 2rem);
 
   /* WCAG 2.5.5: every control is at least this tall and wide. */
   --tap-target: 44px;
 
+  /* Motion: fast to answer, slow only to arrive (docs/DESIGN.md, Stufe 6e). */
   --duration-fast: 120ms;
   --duration-base: 220ms;
   --duration-slow: 480ms;
-  --duration-reveal: 640ms;
-  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --duration-reveal: 720ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   /* Delay between two neighbours fading in; the index is capped where it is
      set, so a long list never waits seconds for its last item. */
   --stagger-step: 70ms;
 
-  /* Depth: one very soft shadow for raised cards, never a glow. */
-  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 12px 32px -24px rgb(0 0 0 / 0.9);
+  /* Depth: soft, low shadows and a faint top light on raised surfaces. Never
+     a coloured glow. */
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 16px 40px -28px rgb(0 0 0 / 0.95);
+  --shadow-float: 0 1px 0 rgb(255 255 255 / 0.06) inset, 0 30px 80px -40px rgb(0 0 0 / 1),
+    0 12px 24px -16px rgb(0 0 0 / 0.8);
+  --surface-light: linear-gradient(180deg, rgb(255 255 255 / 0.035) 0%, rgb(255 255 255 / 0) 42%);
   /* The hairline that appears along a card's top edge on hover and focus. */
   --gradient-hairline: linear-gradient(90deg, transparent 0%, #f5c542 30%, #b8860b 70%, transparent 100%);
+  /* A gold edge for the one highlighted surface of a group (Pro, the demo). */
+  --gradient-edge: linear-gradient(160deg, rgb(245 197 66 / 0.7), rgb(184 134 11 / 0.18) 40%, rgb(255 255 255 / 0.06) 70%, rgb(245 197 66 / 0.35));
 }
 
 *,
@@ -129,6 +153,8 @@ html {
 }
 
 body {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   margin: 0;
@@ -171,6 +197,33 @@ main {
   flex: 1 0 auto;
 }
 
+/* The page's ambient light: one soft warm light at the top and a faint
+   cipher grid that fades out downwards. Static and behind everything; it
+   gives the near-black depth without a single moving pixel. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 32rem at 50% -12rem, rgb(245 197 66 / 0.09), transparent 70%),
+    radial-gradient(40rem 24rem at 100% 0%, rgb(184 134 11 / 0.05), transparent 70%);
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgb(255 255 255 / 0.028) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(255 255 255 / 0.028) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(70rem 40rem at 50% 0%, #000 0%, transparent 75%);
+}
+
 main:focus {
   outline: none;
 }
@@ -183,6 +236,42 @@ ul {
 img {
   max-width: 100%;
   height: auto;
+}
+
+/* Form controls: one look everywhere. Gold marks the chosen state; a field's
+   edge keeps 3:1 against its surroundings (WCAG 1.4.11), which the gold line
+   tokens do not, so edges use the subtle text grey. */
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1.05rem;
+  height: 1.05rem;
+  margin: 0;
+  accent-color: var(--color-gold-300);
+  cursor: pointer;
+}
+
+input[type="search"],
+input[type="text"],
+select {
+  color-scheme: dark;
+  font: inherit;
+}
+
+input[type="search"]:hover,
+input[type="text"]:hover,
+select:hover {
+  border-color: var(--color-text-muted);
+}
+
+input[type="search"]:focus-visible,
+input[type="text"]:focus-visible,
+select:focus-visible {
+  border-color: var(--color-gold-300);
+  border-radius: var(--radius-md);
+}
+
+kbd {
+  font-family: var(--font-mono);
 }
 
 :focus-visible {

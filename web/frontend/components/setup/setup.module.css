@@ -4,27 +4,119 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
-  padding-block: var(--space-12) var(--space-20);
+  padding-block: var(--space-8) var(--space-24);
+}
+
+/* The way back, above the heading: small, quiet, always in the same place. */
+.crumbs {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-target);
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap-target);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.backLink:hover {
+  color: var(--color-text);
+}
+
+.backArrow {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-bottom: 1.5px solid currentColor;
+  border-left: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+[dir="rtl"] .backArrow {
+  transform: rotate(-135deg);
 }
 
 .header {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-bottom: var(--space-6);
-  border-bottom: 1px solid var(--color-line);
 }
 
 .header h1 {
   font-size: var(--text-3xl);
+  letter-spacing: var(--tracking-display);
   min-width: 0;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
-.backLink {
-  align-self: flex-start;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+
+/* The area's name above the heading, in mono, with its glyph. */
+.kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-gold-300);
+}
+
+/* One glyph per area, drawn from the brand's shapes: the ring (Aura's own
+   settings), the solid square (facts), the outlined square (candidates
+   waiting), three lines (what is kept), the square on its corner (the plan). */
+.kickerGlyph {
+  display: inline-block;
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
+.glyph_setup {
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  border-top-color: transparent;
+}
+
+.glyph_knowledge {
+  background: currentColor;
+  border-radius: 2px;
+}
+
+.glyph_review {
+  border: 1.5px dashed currentColor;
+  border-radius: 2px;
+}
+
+.glyph_data {
+  background:
+    linear-gradient(currentColor, currentColor) 0 0 / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 0 50% / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 0 100% / 100% 2px no-repeat;
+}
+
+.glyph_plan {
+  border: 1.5px solid currentColor;
+  transform: rotate(45deg) scale(0.85);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
 }
 
 .muted {

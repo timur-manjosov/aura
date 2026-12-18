@@ -1,29 +1,99 @@
 .notice {
+  --notice-accent: var(--color-gold-500);
+
+  position: relative;
   display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-raised);
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--notice-accent) 9%, transparent), transparent 60%),
+    var(--color-surface-raised);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+/* The edge: a short gold-or-state line on the leading side. */
+.notice::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--space-2);
+  inset-inline-start: -1px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--notice-accent);
+}
+
+.body {
+  display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  background: var(--color-surface-raised);
-  border: 1px solid var(--color-line);
-  border-left-width: 3px;
-  border-radius: var(--radius-md);
-  color: var(--color-text);
+  min-width: 0;
+}
+
+.mark {
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-top: 0.45em;
 }
 
 .info {
-  border-left-color: var(--color-gold-500);
+  --notice-accent: var(--color-gold-500);
+}
+
+.info .mark {
+  border: 2px solid var(--color-gold-300);
+  border-radius: 50%;
 }
 
 .success {
-  border-left-color: var(--color-success);
+  --notice-accent: var(--color-success);
+}
+
+.success .mark {
+  background: var(--color-success);
+  border-radius: 2px;
 }
 
 .warning {
-  border-left-color: var(--color-warning);
+  --notice-accent: var(--color-warning);
+}
+
+.warning .mark {
+  border: 2px solid var(--color-warning);
+  border-radius: 2px;
 }
 
 .danger {
-  border-left-color: var(--color-danger);
+  --notice-accent: var(--color-danger);
+}
+
+.danger .mark {
+  border: 2px solid var(--color-danger);
+  transform: rotate(45deg) scale(0.85);
+}
+
+/* A notice that appears answers something: it settles in, once. */
+@media (prefers-reduced-motion: no-preference) {
+  .notice[role] {
+    animation: notice-in var(--duration-slow) var(--ease-out) both;
+  }
+}
+
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }

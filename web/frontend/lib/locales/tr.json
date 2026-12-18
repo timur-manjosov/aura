@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "#{id} yerine geçti",
   "review_skip_button": "Şimdilik geç",
   "review_keys_label": "Klavye, öneri odaktayken:",
-  "review_progress": "Bu ziyarette {done} karar verildi, {open} hâlâ açık"
+  "review_progress": "Bu ziyarette {done} karar verildi, {open} hâlâ açık",
+  "nav_app_servers": "Sunucular",
+  "nav_app_setup": "Kurulum",
+  "footer_link_change": "Bilgiler nasıl değişir",
+  "footer_advisory_note": "Aura yalnızca yanıt verir. Mesaj silmez, kimseyi atmaz veya yasaklamaz, rol değiştirmez.",
+  "footer_product_heading": "Ürün",
+  "footer_project_heading": "Açık kaynak",
+  "nav_breadcrumb_label": "Gezinti yolu"
 }

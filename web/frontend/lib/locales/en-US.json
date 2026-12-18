@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "Replaced #{id}",
   "review_skip_button": "Skip for now",
   "review_keys_label": "Keyboard, while the candidate is focused:",
-  "review_progress": "{done} decided in this visit, {open} still open"
+  "review_progress": "{done} decided in this visit, {open} still open",
+  "nav_app_servers": "Servers",
+  "nav_app_setup": "Setup",
+  "footer_link_change": "How facts change",
+  "footer_advisory_note": "Aura only answers. It never deletes messages, kicks, bans or changes roles.",
+  "footer_product_heading": "Product",
+  "footer_project_heading": "Open source",
+  "nav_breadcrumb_label": "Breadcrumb"
 }

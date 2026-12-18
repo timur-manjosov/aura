@@ -9,6 +9,7 @@ import { LinkButton } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
 import { Notice } from "@/components/ui/Notice";
 import { logout, type CurrentUser } from "@/lib/api";
+import { cleanDisplayText } from "@/lib/displayText";
 import { LOGIN_PATH } from "@/lib/site";
 
 import styles from "./setup.module.css";
@@ -21,19 +22,22 @@ type SetupShellProps = {
   children: ReactNode;
 };
 
+/** Discord's longest display name; a longer one is cut rather than shown in the header. */
+const MAX_ACCOUNT_NAME_LENGTH = 32;
+
 /** The frame of both setup views: the site's header with the account menu, and the content column. */
 export function SetupShell({ user, onSignedOut, children }: SetupShellProps) {
   const headerAction =
     user === null ? undefined : (
       <AccountMenu
-        name={user.global_name ?? user.username}
+        name={cleanDisplayText(user.global_name ?? user.username, "", MAX_ACCOUNT_NAME_LENGTH)}
         onSignOut={() => {
           void logout().then(onSignedOut);
         }}
       />
     );
   return (
-    <PageShell headerAction={headerAction}>
+    <PageShell headerAction={headerAction} mode="app">
       <Container className={styles.page}>{children}</Container>
     </PageShell>
   );

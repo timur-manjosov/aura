@@ -456,5 +456,12 @@
   "knowledge_history_replaced_undated": "Sustituyó a #{id}",
   "review_skip_button": "Saltar por ahora",
   "review_keys_label": "Teclado, con la propuesta enfocada:",
-  "review_progress": "{done} decididas en esta visita, {open} aún abiertas"
+  "review_progress": "{done} decididas en esta visita, {open} aún abiertas",
+  "nav_app_servers": "Servidores",
+  "nav_app_setup": "Configuración",
+  "footer_link_change": "Cómo cambian los hechos",
+  "footer_advisory_note": "Aura solo responde. Nunca borra mensajes, expulsa, banea ni cambia roles.",
+  "footer_product_heading": "Producto",
+  "footer_project_heading": "Código abierto",
+  "nav_breadcrumb_label": "Ruta de navegación"
 }

@@ -1,10 +1,41 @@
+/* One pixel at the very top of the document: while it is on screen the page
+   has not been scrolled. */
+.sentinel {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+}
+
 .header {
   position: sticky;
   top: 0;
-  z-index: 10;
-  background: rgb(10 10 10 / 0.88);
-  border-bottom: 1px solid var(--color-line);
-  backdrop-filter: blur(8px);
+  z-index: 20;
+}
+
+/* The glass: present from the start (so text under the header never shows
+   through unblurred), but only its surface fades in once scrolled. */
+.header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--color-surface-glass);
+  border-bottom: 1px solid var(--color-line-hair);
+  backdrop-filter: saturate(140%) blur(14px);
+  -webkit-backdrop-filter: saturate(140%) blur(14px);
+  opacity: 0;
+}
+
+.header[data-scrolled="true"]::before {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .header::before {
+    transition: opacity var(--duration-base) var(--ease-out);
+  }
 }
 
 .inner {
@@ -15,7 +46,7 @@
   gap: var(--space-4);
   max-width: var(--container-max);
   margin-inline: auto;
-  padding: var(--space-2) var(--container-padding);
+  padding: var(--space-3) var(--container-padding);
 }
 
 .brand {
@@ -41,7 +72,7 @@
   justify-content: center;
   gap: var(--space-1);
   margin: 0;
-  padding: 0;
+  padding: var(--space-1);
   list-style: none;
 }
 
@@ -49,10 +80,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--space-1);
   min-height: var(--tap-target);
   min-width: var(--tap-target);
   padding-inline: var(--space-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
   text-decoration: none;
@@ -61,6 +93,16 @@
 
 .link:hover {
   color: var(--color-text);
+  background: rgb(255 255 255 / 0.04);
+}
+
+/* A small arrow up and out: the link leaves the site. */
+.external {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-top: 1.5px solid currentColor;
+  border-right: 1.5px solid currentColor;
+  opacity: 0.7;
 }
 
 .cta {
@@ -70,8 +112,8 @@
   min-width: 0;
 }
 
-/* Below this width the four links no longer fit beside the logo and the
-   button: they move to a row of their own that scrolls sideways. */
+/* Below this width the links no longer fit beside the logo and the button:
+   they move to a row of their own that scrolls sideways. */
 @media (max-width: 52rem) {
   .inner {
     grid-template-columns: auto minmax(0, 1fr);
@@ -79,15 +121,23 @@
       "brand cta"
       "nav nav";
     row-gap: 0;
+    padding-block: var(--space-2) 0;
   }
 
   .links {
     justify-content: flex-start;
     overflow-x: auto;
     scrollbar-width: none;
+    padding-inline: 0;
   }
 
-  .link:first-child {
+  .links li:first-child .link {
     padding-left: 0;
+  }
+
+  /* On a phone the header is always on glass: its second row would
+     otherwise float over the content. */
+  .header::before {
+    opacity: 1;
   }
 }
