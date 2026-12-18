@@ -1,7 +1,6 @@
 {
   "app_name": "Aura",
   "app_tagline": "Aura knows your server.",
-  "phase_notice": "Sign in, see your servers, manage each server's plan and set Aura up here. Managing facts from here comes later.",
   "login_button": "Sign in with Discord",
   "logout_button": "Sign out",
   "loading": "Loading…",
@@ -488,5 +487,20 @@
   "pricing_pro_plus_title": "Pro Plus",
   "pricing_pro_plus_intro": "Everything in Pro, with more room for large servers.",
   "pricing_footnote": "Which plans a server can choose depends on how Aura is run. Once you sign in, each server's plan page shows what applies to it.",
-  "closing_secondary": "Compare plans"
+  "closing_secondary": "Compare plans",
+  "dashboard_lead": "Pick a server to see what Aura knows there, review its candidates, set it up or manage its plan.",
+  "overview_summary_label": "Summary of your servers",
+  "overview_stat_servers": "Servers",
+  "overview_stat_pro": "With Pro features",
+  "overview_stat_free": "On Free",
+  "overview_stat_attention": "Billing to check",
+  "guilds_showing": "{shown} of {total} servers",
+  "guilds_show_more": "Show {count} more",
+  "guilds_remaining": "{count} not shown yet",
+  "signin_title": "Sign in to continue",
+  "signin_step_scopes": "Discord asks you to let Aura read your name and your list of servers.",
+  "signin_step_servers": "Aura shows only the servers you may manage.",
+  "signin_step_password": "Your Discord password is entered at Discord only, never here.",
+  "signin_expired_note": "Were you signed in a moment ago? Sessions end after a while and when the site restarts. Signing in again takes you back to your servers.",
+  "error_page_code": "Error"
 }

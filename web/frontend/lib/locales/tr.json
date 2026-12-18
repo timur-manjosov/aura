@@ -1,7 +1,6 @@
 {
   "app_name": "Aura",
   "app_tagline": "Aura sunucunuzu tanır.",
-  "phase_notice": "Buradan giriş yapabilir, sunucularınızı görebilir, her sunucunun planını yönetebilir ve Aura'yı kurabilirsiniz. Bilgileri buradan yönetmek daha sonra gelecek.",
   "login_button": "Discord ile giriş yap",
   "logout_button": "Çıkış yap",
   "loading": "Yükleniyor…",
@@ -488,5 +487,20 @@
   "pricing_pro_plus_title": "Pro Plus",
   "pricing_pro_plus_intro": "Pro'daki her şey, büyük sunucular için daha fazla alanla.",
   "pricing_footnote": "Bir sunucunun seçebileceği planlar Aura'nın nasıl işletildiğine bağlıdır. Giriş yaptıktan sonra her sunucunun plan sayfası onun için geçerli olanı gösterir.",
-  "closing_secondary": "Planları karşılaştır"
+  "closing_secondary": "Planları karşılaştır",
+  "dashboard_lead": "Aura'nın orada ne bildiğini görmek, adayları incelemek, kurulumu yapmak ya da planı yönetmek için bir sunucu seçin.",
+  "overview_summary_label": "Sunucularınızın özeti",
+  "overview_stat_servers": "Sunucular",
+  "overview_stat_pro": "Pro özellikli",
+  "overview_stat_free": "Free planında",
+  "overview_stat_attention": "Kontrol edilecek ödeme",
+  "guilds_showing": "{total} sunucudan {shown} tanesi",
+  "guilds_show_more": "{count} tane daha göster",
+  "guilds_remaining": "{count} tanesi henüz gösterilmedi",
+  "signin_title": "Devam etmek için giriş yapın",
+  "signin_step_scopes": "Discord, Aura'nın adınızı ve sunucu listenizi okumasına izin vermenizi ister.",
+  "signin_step_servers": "Aura yalnızca yönetebileceğiniz sunucuları gösterir.",
+  "signin_step_password": "Discord şifrenizi yalnızca Discord'da girersiniz, asla burada değil.",
+  "signin_expired_note": "Az önce giriş yapmış mıydınız? Oturumlar bir süre sonra ve site yeniden başlatıldığında sona erer. Tekrar giriş yaptığınızda sunucularınıza dönersiniz.",
+  "error_page_code": "Hata"
 }

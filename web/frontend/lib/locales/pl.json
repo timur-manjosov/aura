@@ -1,7 +1,6 @@
 {
   "app_name": "Aura",
   "app_tagline": "Aura zna Twój serwer.",
-  "phase_notice": "Zaloguj się, zobacz swoje serwery, zarządzaj planem każdego z nich i skonfiguruj tu Aurę. Zarządzanie faktami z tego miejsca pojawi się później.",
   "login_button": "Zaloguj się przez Discord",
   "logout_button": "Wyloguj się",
   "loading": "Wczytywanie…",
@@ -488,5 +487,20 @@
   "pricing_pro_plus_title": "Pro Plus",
   "pricing_pro_plus_intro": "Wszystko z planu Pro, z większym zapasem dla dużych serwerów.",
   "pricing_footnote": "To, które plany może wybrać serwer, zależy od sposobu prowadzenia Aury. Po zalogowaniu strona planu każdego serwera pokazuje, co go dotyczy.",
-  "closing_secondary": "Porównaj plany"
+  "closing_secondary": "Porównaj plany",
+  "dashboard_lead": "Wybierz serwer, aby zobaczyć, co Aura o nim wie, przejrzeć propozycje, skonfigurować go lub zarządzać planem.",
+  "overview_summary_label": "Podsumowanie twoich serwerów",
+  "overview_stat_servers": "Serwery",
+  "overview_stat_pro": "Z funkcjami Pro",
+  "overview_stat_free": "Na planie Free",
+  "overview_stat_attention": "Płatności do sprawdzenia",
+  "guilds_showing": "{shown} z {total} serwerów",
+  "guilds_show_more": "Pokaż {count} więcej",
+  "guilds_remaining": "{count} jeszcze niepokazanych",
+  "signin_title": "Zaloguj się, aby kontynuować",
+  "signin_step_scopes": "Discord poprosi o zgodę, by Aura mogła odczytać twoją nazwę i listę serwerów.",
+  "signin_step_servers": "Aura pokazuje tylko serwery, którymi możesz zarządzać.",
+  "signin_step_password": "Hasło do Discorda wpisujesz tylko w Discordzie, nigdy tutaj.",
+  "signin_expired_note": "Przed chwilą byłeś zalogowany? Sesje wygasają po pewnym czasie i przy ponownym uruchomieniu strony. Po ponownym zalogowaniu wrócisz do swoich serwerów.",
+  "error_page_code": "Błąd"
 }

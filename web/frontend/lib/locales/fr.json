@@ -1,7 +1,6 @@
 {
   "app_name": "Aura",
   "app_tagline": "Aura connaît votre serveur.",
-  "phase_notice": "Connectez-vous, retrouvez vos serveurs, gérez l'offre de chacun et configurez Aura ici. La gestion des faits depuis cette page arrivera plus tard.",
   "login_button": "Se connecter avec Discord",
   "logout_button": "Se déconnecter",
   "loading": "Chargement…",
@@ -488,5 +487,20 @@
   "pricing_pro_plus_title": "Pro Plus",
   "pricing_pro_plus_intro": "Tout ce que propose Pro, avec plus de marge pour les grands serveurs.",
   "pricing_footnote": "Les plans qu'un serveur peut choisir dépendent de la façon dont Aura est exploitée. Une fois connecté, la page Plan de chaque serveur indique ce qui s'y applique.",
-  "closing_secondary": "Comparer les plans"
+  "closing_secondary": "Comparer les plans",
+  "dashboard_lead": "Choisissez un serveur pour voir ce qu'Aura en sait, examiner ses propositions, le configurer ou gérer son plan.",
+  "overview_summary_label": "Résumé de vos serveurs",
+  "overview_stat_servers": "Serveurs",
+  "overview_stat_pro": "Avec les fonctions Pro",
+  "overview_stat_free": "Sur Free",
+  "overview_stat_attention": "Facturation à vérifier",
+  "guilds_showing": "{shown} serveurs sur {total}",
+  "guilds_show_more": "Afficher {count} de plus",
+  "guilds_remaining": "{count} pas encore affichés",
+  "signin_title": "Connectez-vous pour continuer",
+  "signin_step_scopes": "Discord vous demande d'autoriser Aura à lire votre nom et votre liste de serveurs.",
+  "signin_step_servers": "Aura n'affiche que les serveurs que vous pouvez gérer.",
+  "signin_step_password": "Votre mot de passe Discord se saisit uniquement chez Discord, jamais ici.",
+  "signin_expired_note": "Vous étiez connecté il y a un instant ? Les sessions expirent au bout d'un moment et au redémarrage du site. Une nouvelle connexion vous ramène à vos serveurs.",
+  "error_page_code": "Erreur"
 }

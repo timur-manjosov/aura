@@ -32,6 +32,11 @@ export function guildSectionHref(guildId: string, section: GuildSection): string
   return section === "setup" ? base : `${base}&section=${section}`;
 }
 
+/** An area's glyph, drawn from the brand's shapes; decoration only. */
+export function SectionGlyph({ section }: { section: GuildSection }) {
+  return <span className={`${setupStyles.kickerGlyph} ${setupStyles[`glyph_${section}`]}`} aria-hidden="true" />;
+}
+
 /**
  * The calm row of links between a server's areas; the current one is marked
  * for every reader (aria-current, a raised surface and its glyph in gold).
@@ -49,7 +54,7 @@ export function GuildNav({ guildId, current }: { guildId: string; current: Guild
               href={guildSectionHref(guildId, section)}
               aria-current={section === current ? "page" : undefined}
             >
-              <span className={`${setupStyles.kickerGlyph} ${setupStyles[`glyph_${section}`]}`} aria-hidden="true" />
+              <SectionGlyph section={section} />
               {translate(SECTION_LABEL_KEYS[section])}
             </Link>
           </li>

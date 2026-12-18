@@ -342,3 +342,85 @@
   }
 }
 
+
+/* The overview's list: toolbar, cards, "Show more". */
+.guildList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* The sign-in panel: the open ring beside what signing in does. */
+.signIn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-6);
+  max-width: 44rem;
+  padding: var(--space-8);
+  background: var(--surface-light), var(--color-surface-raised);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+}
+
+.signInRing {
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 3px solid var(--color-gold-300);
+  border-top-color: transparent;
+  border-radius: 50%;
+  transform: rotate(-30deg);
+}
+
+.signInBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.signInTitle {
+  font-size: var(--text-2xl);
+}
+
+.signInSteps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-block: 1px solid var(--color-line-hair);
+  list-style: none;
+}
+
+.signInStep {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.signInIndex {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-gold-300);
+}
+
+.signInActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.signInNote {
+  font-size: var(--text-sm);
+  color: var(--color-text-subtle);
+}
+
+@media (max-width: 30rem) {
+  .signIn {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-6);
+  }
+}

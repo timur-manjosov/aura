@@ -1,7 +1,6 @@
 {
   "app_name": "Aura",
   "app_tagline": "Aura はあなたのサーバーを把握しています。",
-  "phase_notice": "ここでサインインしてサーバーを確認し、各サーバーのプランを管理し、Aura を設定できます。ここからのファクトの管理は今後対応予定です。",
   "login_button": "Discord でログイン",
   "logout_button": "ログアウト",
   "loading": "読み込み中…",
@@ -488,5 +487,20 @@
   "pricing_pro_plus_title": "Pro Plus",
   "pricing_pro_plus_intro": "Pro のすべてに、大きなサーバー向けの余裕を。",
   "pricing_footnote": "サーバーが選べるプランは Aura の運用方法によって異なります。ログイン後、各サーバーのプランページに適用内容が表示されます。",
-  "closing_secondary": "プランを比較"
+  "closing_secondary": "プランを比較",
+  "dashboard_lead": "サーバーを選ぶと、Aura が知っていること、確認待ちの候補、設定、プランを見られます。",
+  "overview_summary_label": "サーバーの概要",
+  "overview_stat_servers": "サーバー",
+  "overview_stat_pro": "Pro 機能あり",
+  "overview_stat_free": "Free プラン",
+  "overview_stat_attention": "確認が必要な請求",
+  "guilds_showing": "{total} 件中 {shown} 件",
+  "guilds_show_more": "さらに {count} 件表示",
+  "guilds_remaining": "未表示 {count} 件",
+  "signin_title": "続けるにはログインしてください",
+  "signin_step_scopes": "Discord が、Aura に名前とサーバー一覧の読み取りを許可するか確認します。",
+  "signin_step_servers": "Aura は管理できるサーバーだけを表示します。",
+  "signin_step_password": "Discord のパスワードは Discord でのみ入力し、ここでは入力しません。",
+  "signin_expired_note": "さっきまでログインしていましたか？セッションは一定時間後とサイトの再起動時に終了します。再ログインするとサーバー一覧に戻ります。",
+  "error_page_code": "エラー"
 }

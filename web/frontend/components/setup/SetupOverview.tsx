@@ -17,6 +17,8 @@ import { useCallback, useEffect, useState } from "react";
 import { GuildCard, GuildGrid } from "@/components/dashboard/GuildCard";
 import type { GuildLine } from "@/components/dashboard/GuildCard";
 import { GuildGridSkeleton } from "@/components/dashboard/GuildGridSkeleton";
+import { GuildListMore, GuildListToolbar, useGuildList } from "@/components/dashboard/GuildListTools";
+import type { GuildSection } from "@/components/knowledge/GuildNav";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { Button, LinkButton } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -43,6 +45,12 @@ const STATUS_LOOKUP_LIMIT = 12;
 
 /** How many status reads run at once. */
 const STATUS_LOOKUP_CONCURRENCY = 2;
+
+/** The areas a present server's card links to directly; its setup is the card's main action. */
+const CARD_AREAS: readonly GuildSection[] = ["knowledge", "review", "data", "plan"];
+
+/** No servers yet: the list's input while the page loads or is signed out. */
+const NO_GUILDS: readonly SetupGuild[] = [];
 
 type GuildStatus = { featuresOn: number; tier: "free" | "pro" } | "unknown";
 
@@ -123,6 +131,7 @@ export function SetupOverview() {
 
   const invite = inviteUrl();
   const user = state.status === "ready" ? state.user : null;
+  const list = useGuildList(state.status === "ready" ? state.guilds : NO_GUILDS);
 
   return (
     <SetupShell user={user} onSignedOut={() => setState({ status: "signed-out" })}>
@@ -152,12 +161,18 @@ export function SetupOverview() {
             headingLevel="h2"
           />
         ) : (
-          <section aria-labelledby="setup-guilds-heading">
+          <section className={styles.guildList} aria-labelledby="setup-guilds-heading">
           <h2 id="setup-guilds-heading" className="visually-hidden">
             {translate("guilds_heading")}
           </h2>
+          <GuildListToolbar total={state.guilds.length} list={list} />
+          {list.shown.length === 0 && (
+            <p className={styles.muted} role="status">
+              {translate("guilds_filter_empty")}
+            </p>
+          )}
           <GuildGrid>
-            {state.guilds.map((guild, order) => {
+            {list.shown.map((guild, order) => {
               const status = statuses[guild.id];
               const lines: GuildLine[] = [];
               if (!guild.aura_present) {
@@ -196,6 +211,7 @@ export function SetupOverview() {
                         }
                   }
                   lines={lines}
+                  areaLinks={guild.aura_present ? { guildId: guild.id, sections: CARD_AREAS } : undefined}
                   primaryAction={
                     guild.aura_present ? (
                       <LinkButton size="small" href={`/setup?guild=${guild.id}`}>
@@ -211,6 +227,7 @@ export function SetupOverview() {
               );
             })}
           </GuildGrid>
+          <GuildListMore remaining={list.remaining} onMore={list.showMore} />
           </section>
         ))}
     </SetupShell>

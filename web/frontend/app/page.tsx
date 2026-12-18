@@ -26,7 +26,7 @@
  * servers must not depend on billing being reachable.
  */
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   fetchBillingGuilds,
@@ -44,7 +44,9 @@ import { AccountMenu } from "@/components/dashboard/AccountMenu";
 import { GuildCard, GuildGrid } from "@/components/dashboard/GuildCard";
 import type { GuildLine } from "@/components/dashboard/GuildCard";
 import { GuildGridSkeleton } from "@/components/dashboard/GuildGridSkeleton";
-import { guildSectionHref } from "@/components/knowledge/GuildNav";
+import { GuildListMore, GuildListToolbar, useGuildList } from "@/components/dashboard/GuildListTools";
+import { OverviewSummary, type SummaryFigure } from "@/components/dashboard/OverviewSummary";
+import { guildSectionHref, type GuildSection } from "@/components/knowledge/GuildNav";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LandingPage } from "@/components/landing/LandingPage";
 import { PageShell } from "@/components/site/PageShell";
@@ -54,7 +56,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Notice } from "@/components/ui/Notice";
 
 import styles from "./page.module.css";
-import { cleanDisplayText, matchesFilter } from "@/lib/displayText";
+import { cleanDisplayText } from "@/lib/displayText";
 import { DEFAULT_LOCALE } from "@/lib/locales";
 import type { Translate } from "@/lib/locales";
 
@@ -96,9 +98,6 @@ const CHECKOUT_NOTICES: Record<string, string> = {
 
 const MILLISECONDS_PER_SECOND = 1000;
 
-/** From this many servers on, the list gets a filter field. Below it, a filter is clutter. */
-const GUILD_FILTER_MIN_COUNT = 9;
-
 /** How a plan's dates are shown, in every locale. */
 const PLAN_DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
 
@@ -112,8 +111,50 @@ function formatDate(seconds: number, locale: string): string {
   }
 }
 
-/** The longest filter text accepted; no server name is longer than 100 characters. */
-const MAX_FILTER_LENGTH = 100;
+/** The areas each server's card links to directly; its setup is the card's main action. */
+const CARD_AREAS: readonly GuildSection[] = ["knowledge", "review", "data", "plan"];
+
+/** Standings that ask the payer to look at billing. */
+const ATTENTION_STANDINGS: ReadonlySet<GuildPlan["standing"]> = new Set([
+  "payment_pending",
+  "payment_grace",
+  "renewal_pending",
+]);
+
+/** Whether a server's plan asks for a look: a payment to settle, or more than one subscription. */
+function needsAttention(plan: GuildPlan): boolean {
+  return ATTENTION_STANDINGS.has(plan.standing) || plan.active_subscription_count > 1;
+}
+
+/** The counts above the server list, from the plans already loaded. */
+function summaryFigures(
+  guilds: readonly ManageableGuild[],
+  plans: Record<string, GuildPlan>,
+  translate: Translate,
+): SummaryFigure[] {
+  const known = guilds.map((guild) => plans[guild.id]).filter((plan): plan is GuildPlan => plan !== undefined);
+  return [
+    { key: "servers", label: translate("overview_stat_servers"), value: guilds.length, mark: "ring" },
+    {
+      key: "paid",
+      label: translate("overview_stat_pro"),
+      value: known.filter((plan) => plan.tier === "pro").length,
+      mark: "solid",
+    },
+    {
+      key: "free",
+      label: translate("overview_stat_free"),
+      value: known.filter((plan) => plan.tier === "free").length,
+      mark: "outline",
+    },
+    {
+      key: "attention",
+      label: translate("overview_stat_attention"),
+      value: known.filter(needsAttention).length,
+      mark: "warning",
+    },
+  ];
+}
 
 /** Discord's longest display name; a longer one is cut rather than shown in a heading. */
 const MAX_GREETING_NAME_LENGTH = 32;
@@ -191,8 +232,6 @@ export default function HomePage() {
   // the session is checked, and a failed check shows its error and retry on
   // top of the landing page rather than in place of it.
   const [expectSession, setExpectSession] = useState(false);
-  const [filter, setFilter] = useState("");
-  const filterId = useId();
 
   // Read the checkout return parameter after mount, never during render: the
   // server does not have it, and reading it during render would make the
@@ -252,10 +291,8 @@ export default function HomePage() {
     [],
   );
 
-  const shownGuilds = useMemo(
-    () => (state.status === "signed-in" ? state.guilds.filter((guild) => matchesFilter(guild.name, filter)) : []),
-    [state, filter],
-  );
+  const allGuilds = useMemo(() => (state.status === "signed-in" ? state.guilds : []), [state]);
+  const list = useGuildList(allGuilds);
 
   const anyFreeGuild =
     state.status === "signed-in" &&
@@ -290,7 +327,7 @@ export default function HomePage() {
     ) : undefined;
 
   return (
-    <PageShell headerAction={headerAction}>
+    <PageShell headerAction={headerAction} mode="app">
       <Container className={styles.dashboard}>
         <header className={`${styles.header} enter`}>
           <p className={styles.kicker}>
@@ -302,8 +339,15 @@ export default function HomePage() {
               ? translate("dashboard_greeting", { name: displayName(state.user) })
               : translate("dashboard_heading")}
           </h1>
-          <p className={styles.lead}>{translate("phase_notice")}</p>
+          <p className={styles.lead}>{translate("dashboard_lead")}</p>
         </header>
+
+        {state.status === "signed-in" && state.plans !== null && state.guilds.length > 0 && (
+          <OverviewSummary
+            label={translate("overview_summary_label")}
+            figures={summaryFigures(state.guilds, state.plans, translate)}
+          />
+        )}
 
         {notice !== null && (
           <Notice tone={notice === "checkout_success_notice" ? "success" : "info"} live>
@@ -318,43 +362,23 @@ export default function HomePage() {
 
         {state.status === "signed-in" && (
           <section className={styles.guilds} aria-labelledby="guilds-heading">
-            <div className={styles.guildsHeader}>
-              <h2 id="guilds-heading">{translate("guilds_heading")}</h2>
-              {state.guilds.length > 0 && (
-                <p className={`${styles.count} tabular`}>
-                  {translate("guilds_count", { count: state.guilds.length })}
-                </p>
-              )}
-            </div>
+            <h2 id="guilds-heading">{translate("guilds_heading")}</h2>
             {state.plans === null && <Notice tone="warning">{translate("billing_unavailable")}</Notice>}
             {anyFreeGuild && <p className={styles.lead}>{translate("pro_features_note")}</p>}
-            {state.guilds.length >= GUILD_FILTER_MIN_COUNT && (
-              <div className={styles.filter}>
-                <label htmlFor={filterId}>{translate("guilds_filter_label")}</label>
-                <input
-                  id={filterId}
-                  type="search"
-                  value={filter}
-                  maxLength={MAX_FILTER_LENGTH}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) => setFilter(event.target.value)}
-                />
-              </div>
-            )}
+            {state.guilds.length > 0 && <GuildListToolbar total={state.guilds.length} list={list} />}
             {state.guilds.length === 0 ? (
               <EmptyState
                 title={translate("guilds_empty_title")}
                 body={translate("guilds_empty_body")}
                 imageAlt={translate("image_alt_empty")}
               />
-            ) : shownGuilds.length === 0 ? (
+            ) : list.shown.length === 0 ? (
               <p className={styles.lead} role="status">
                 {translate("guilds_filter_empty")}
               </p>
             ) : (
               <GuildGrid>
-                {shownGuilds.map((guild, order) => {
+                {list.shown.map((guild, order) => {
                   const plan = state.plans?.[guild.id] ?? null;
                   const description = plan ? planDescription(plan, translate, locale) : null;
                   const busy = busyGuild === guild.id;
@@ -401,6 +425,7 @@ export default function HomePage() {
                           : null
                       }
                       lines={lines}
+                      areaLinks={{ guildId: guild.id, sections: CARD_AREAS }}
                       primaryAction={
                         <LinkButton size="small" href={`/setup?guild=${guild.id}`}>
                           {translate("setup_nav_link")}
@@ -432,6 +457,7 @@ export default function HomePage() {
                 })}
               </GuildGrid>
             )}
+            <GuildListMore remaining={list.remaining} onMore={list.showMore} />
           </section>
         )}
       </Container>

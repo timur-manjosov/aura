@@ -13,8 +13,8 @@
   gap: var(--space-4);
   min-width: 0;
   padding: var(--space-5);
-  background: var(--color-surface-raised);
-  border: 1px solid var(--color-line);
+  background: var(--surface-light), var(--color-surface-raised);
+  border: 1px solid var(--color-line-hair);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
   /* Hundreds of servers: cards far off screen are not laid out or painted
@@ -135,6 +135,36 @@
 
 .danger {
   color: var(--color-danger);
+}
+
+/* Straight into an area: four quiet links, each with its area's glyph. */
+.areas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.area {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.area:hover {
+  background: var(--color-surface-high);
+  color: var(--color-text);
+}
+
+.area > span:first-child {
+  color: var(--color-gold-300);
 }
 
 /* The main action first and full width; anything else below it. */

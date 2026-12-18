@@ -1,7 +1,6 @@
 {
   "app_name": "Aura",
   "app_tagline": "Aura kennt deinen Server.",
-  "phase_notice": "Melde dich an, sieh deine Server, verwalte den Plan jedes Servers und richte Aura hier ein. Fakten von hier aus verwalten kommt später.",
   "login_button": "Mit Discord anmelden",
   "logout_button": "Abmelden",
   "loading": "Wird geladen…",
@@ -488,5 +487,20 @@
   "pricing_pro_plus_title": "Pro Plus",
   "pricing_pro_plus_intro": "Alles aus Pro, mit mehr Spielraum für große Server.",
   "pricing_footnote": "Welche Pläne ein Server wählen kann, hängt davon ab, wie Aura betrieben wird. Nach der Anmeldung zeigt die Planseite jedes Servers, was für ihn gilt.",
-  "closing_secondary": "Pläne vergleichen"
+  "closing_secondary": "Pläne vergleichen",
+  "dashboard_lead": "Wähle einen Server, um zu sehen, was Aura dort weiß, Vorschläge zu prüfen, Aura einzurichten oder den Plan zu verwalten.",
+  "overview_summary_label": "Übersicht deiner Server",
+  "overview_stat_servers": "Server",
+  "overview_stat_pro": "Mit Pro-Funktionen",
+  "overview_stat_free": "Auf Free",
+  "overview_stat_attention": "Abrechnung prüfen",
+  "guilds_showing": "{shown} von {total} Servern",
+  "guilds_show_more": "{count} weitere zeigen",
+  "guilds_remaining": "{count} noch nicht angezeigt",
+  "signin_title": "Melde dich an, um fortzufahren",
+  "signin_step_scopes": "Discord fragt, ob Aura deinen Namen und deine Serverliste lesen darf.",
+  "signin_step_servers": "Aura zeigt nur die Server, die du verwalten darfst.",
+  "signin_step_password": "Dein Discord-Passwort gibst du nur bei Discord ein, nie hier.",
+  "signin_expired_note": "Warst du eben noch angemeldet? Sitzungen enden nach einiger Zeit und beim Neustart der Seite. Nach erneuter Anmeldung siehst du wieder deine Server.",
+  "error_page_code": "Fehler"
 }

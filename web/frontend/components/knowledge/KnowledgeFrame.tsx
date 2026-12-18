@@ -8,7 +8,7 @@ import { SetupShell } from "@/components/setup/SetupShell";
 import setupStyles from "@/components/setup/setup.module.css";
 import type { CurrentUser } from "@/lib/api";
 
-import { GuildNav, SECTION_LABEL_KEYS, type GuildSection } from "./GuildNav";
+import { GuildNav, SECTION_LABEL_KEYS, SectionGlyph, type GuildSection } from "./GuildNav";
 import styles from "./knowledge.module.css";
 
 type KnowledgeFrameProps = {
@@ -40,7 +40,7 @@ export function KnowledgeFrame({ guildId, section, heading, lead, user, onSigned
       </nav>
       <header className={`${setupStyles.header} enter`}>
         <p className={setupStyles.kicker}>
-          <span className={`${setupStyles.kickerGlyph} ${setupStyles[`glyph_${section}`]}`} aria-hidden="true" />
+          <SectionGlyph section={section} />
           {translate(SECTION_LABEL_KEYS[section])}
         </p>
         <div className={setupStyles.titleRow}>

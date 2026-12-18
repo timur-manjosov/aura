@@ -16,7 +16,9 @@
 }
 
 .header h1 {
-  font-size: var(--text-3xl);
+  font-size: var(--text-4xl);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.06;
   overflow-wrap: anywhere;
 }
 
@@ -28,27 +30,12 @@
 .guilds {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
+  margin-top: var(--space-4);
 }
 
 .guilds h2 {
   font-size: var(--text-xl);
-}
-
-.guildsHeader {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-2) var(--space-4);
-}
-
-.count {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--color-text-subtle);
 }
 
 /* "Dashboard", in mono above the greeting, after a short gold hairline:
@@ -69,34 +56,6 @@
   width: var(--space-6);
   height: 1px;
   background: var(--gradient-gold);
-}
-
-.filter {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  max-width: 24rem;
-}
-
-.filter label {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-
-.filter input {
-  min-height: var(--tap-target);
-  padding: var(--space-2) var(--space-3);
-  background: var(--color-surface);
-  /* A form field's edge needs 3:1 against its surroundings (WCAG 1.4.11);
-     the gold line tokens are decorative and reach about 2:1. */
-  border: 1px solid var(--color-text-subtle);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  font: inherit;
-}
-
-.filter input:focus-visible {
-  border-color: var(--color-gold-300);
 }
 
 /* A failed first load, shown above the landing page. */

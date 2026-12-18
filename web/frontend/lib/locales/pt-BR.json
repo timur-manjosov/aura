@@ -1,7 +1,6 @@
 {
   "app_name": "Aura",
   "app_tagline": "A Aura conhece o seu servidor.",
-  "phase_notice": "Entre, veja seus servidores, gerencie o plano de cada um e configure a Aura aqui. O gerenciamento de fatos por aqui virá depois.",
   "login_button": "Entrar com o Discord",
   "logout_button": "Sair",
   "loading": "Carregando…",
@@ -488,5 +487,20 @@
   "pricing_pro_plus_title": "Pro Plus",
   "pricing_pro_plus_intro": "Tudo do Pro, com mais espaço para servidores grandes.",
   "pricing_footnote": "Quais planos um servidor pode escolher depende de como a Aura é operada. Depois de entrar, a página de plano de cada servidor mostra o que vale para ele.",
-  "closing_secondary": "Comparar planos"
+  "closing_secondary": "Comparar planos",
+  "dashboard_lead": "Escolha um servidor para ver o que a Aura sabe dele, revisar candidatos, configurá-lo ou gerenciar o plano.",
+  "overview_summary_label": "Resumo dos seus servidores",
+  "overview_stat_servers": "Servidores",
+  "overview_stat_pro": "Com recursos Pro",
+  "overview_stat_free": "No Free",
+  "overview_stat_attention": "Cobrança a verificar",
+  "guilds_showing": "{shown} de {total} servidores",
+  "guilds_show_more": "Mostrar mais {count}",
+  "guilds_remaining": "{count} ainda não exibidos",
+  "signin_title": "Entre para continuar",
+  "signin_step_scopes": "O Discord pede que você permita à Aura ler seu nome e sua lista de servidores.",
+  "signin_step_servers": "A Aura mostra apenas os servidores que você pode gerenciar.",
+  "signin_step_password": "Sua senha do Discord é digitada só no Discord, nunca aqui.",
+  "signin_expired_note": "Você estava conectado há pouco? As sessões terminam depois de um tempo e quando o site reinicia. Ao entrar de novo, você volta aos seus servidores.",
+  "error_page_code": "Erro"
 }
