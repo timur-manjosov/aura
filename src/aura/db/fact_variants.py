@@ -14,6 +14,7 @@ was built against.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from datetime import datetime
 
@@ -217,4 +218,7 @@ async def get_active_fact_variants(conn: aiosqlite.Connection, guild_id: int) ->
             (guild_id,),
         ) as cursor:
             rows = await cursor.fetchall()
-    return [_row_to_variant(row) for row in rows]
+    # 6c: thousands of rows become pydantic models in a worker thread, not on
+    # the event loop (measured: 2,000 facts with six variants each held the
+    # loop for about 75 ms per search here).
+    return await asyncio.to_thread(lambda: [_row_to_variant(row) for row in rows])

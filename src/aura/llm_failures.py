@@ -33,6 +33,13 @@ names the kind of refusal, the call's fixed purpose label and the configured
 model string; never the exception text, which for OpenRouter contains a link
 naming the key.
 
+**A trace for the caller (6c).** A call site returns a safe value on failure,
+so its caller cannot tell a refused key from a malformed reply. A caller that
+needs to know -- proactive relief writes it onto the message's diagnostic row
+-- wraps the call in `capture_call_failure()`; every failure recorded inside
+(`record_call_failure`, `note_unusable_reply`, `note_call_timeout`) is noted on
+the trace as one closed label. The trace holds no text, only that label.
+
 **State in memory only.** The alarm needs no durability: a restart forgets the
 last refusal, and the next refused call records it again. Not thread-safe and
 need not be: every caller runs on the bot's one event loop and nothing here
@@ -45,6 +52,10 @@ from __future__ import annotations
 
 import logging
 import re
+import traceback
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import Enum
@@ -177,6 +188,41 @@ def classify_call_failure(exc: BaseException) -> CallFailureKind:
     if isinstance(exc, _TRANSPORT_EXCEPTIONS):
         return CallFailureKind.TRANSPORT
     return CallFailureKind.REQUEST
+
+
+def describe_call_failure(exc: BaseException, kind: CallFailureKind) -> str:
+    """Return a log-safe description of a failed model call.
+
+    Parameters
+    ----------
+    exc
+        What the call raised.
+    kind
+        Its classification (`classify_call_failure`).
+
+    Returns
+    -------
+    str
+        The kind, the exception's class name, its HTTP status when it carries
+        one, and the file and line of the innermost frame that raised it --
+        never the exception's text.
+
+    Notes
+    -----
+    A provider's error text can quote the request (OpenRouter echoes flagged
+    input in a moderation refusal, i.e. a member's message or a fact) and
+    links the key's settings page; a traceback logged with `logger.exception`
+    carries that text. The class, status and raising line are what an
+    operator needs to tell a refused key from a bug, and hold no content.
+    """
+    status = _status_code(exc)
+    where = "unknown location"
+    frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
+    if frames:
+        innermost = frames[-1]
+        where = f"{innermost.filename.rsplit('/', 1)[-1]}:{innermost.lineno}"
+    status_part = f", HTTP {status}" if status is not None else ""
+    return f"{kind.value}: {type(exc).__name__}{status_part} at {where}"
 
 
 def is_retryable(kind: CallFailureKind) -> bool:
@@ -316,6 +362,86 @@ class KeyAlarm:
 KEY_ALARM: Final = KeyAlarm()
 
 
+class FailureLabel(Enum):
+    """The closed set of labels a `FailureTrace` can hold."""
+
+    KEY_LIMIT = "key_limit"
+    KEY_INVALID = "key_invalid"
+    TRANSPORT = "transport"
+    REQUEST = "request"
+    UNUSABLE_REPLY = "unusable_reply"
+    """The call returned, but the reply was cut off, empty, unparsable or broke its schema."""
+
+    TIMEOUT = "timeout"
+    """The call ran past a hard deadline (`asyncio.wait_for`)."""
+
+
+_KIND_LABELS: Final[dict[CallFailureKind, FailureLabel]] = {
+    CallFailureKind.KEY_LIMIT: FailureLabel.KEY_LIMIT,
+    CallFailureKind.KEY_INVALID: FailureLabel.KEY_INVALID,
+    CallFailureKind.TRANSPORT: FailureLabel.TRANSPORT,
+    CallFailureKind.REQUEST: FailureLabel.REQUEST,
+}
+
+
+@dataclass
+class FailureTrace:
+    """The latest model-call failure noted while a `capture_call_failure` block ran.
+
+    Attributes
+    ----------
+    label
+        None when no failure was noted; otherwise the label of the latest one.
+    """
+
+    label: FailureLabel | None = None
+
+
+_ACTIVE_TRACE: Final[ContextVar[FailureTrace | None]] = ContextVar(
+    "aura_llm_failure_trace", default=None
+)
+
+
+@contextmanager
+def capture_call_failure() -> Iterator[FailureTrace]:
+    """Note every model-call failure recorded inside the block on a fresh trace.
+
+    Yields
+    ------
+    FailureTrace
+        Empty at the start; holds the latest failure's label afterwards.
+
+    Notes
+    -----
+    A context variable, so concurrent messages (each its own asyncio task)
+    never see each other's trace, and a nested block shadows the outer one
+    until it ends. A call outside any block notes nothing.
+    """
+    trace = FailureTrace()
+    token = _ACTIVE_TRACE.set(trace)
+    try:
+        yield trace
+    finally:
+        _ACTIVE_TRACE.reset(token)
+
+
+def _note(label: FailureLabel) -> None:
+    """Put `label` on the active trace, if there is one."""
+    trace = _ACTIVE_TRACE.get()
+    if trace is not None:
+        trace.label = label
+
+
+def note_unusable_reply() -> None:
+    """Note on the active trace that a call returned an unusable reply."""
+    _note(FailureLabel.UNUSABLE_REPLY)
+
+
+def note_call_timeout() -> None:
+    """Note on the active trace that a call ran past its hard deadline."""
+    _note(FailureLabel.TIMEOUT)
+
+
 def record_call_failure(exc: BaseException, *, purpose: str, model: str) -> CallFailureKind:
     """Classify a failed model call and feed a refusal of the key to the alarm.
 
@@ -337,10 +463,11 @@ def record_call_failure(exc: BaseException, *, purpose: str, model: str) -> Call
     Notes
     -----
     Never raises, and never logs the exception: the caller logs its own line,
-    as before.
+    as before. Notes the kind on the active `FailureTrace`, if any.
     """
     kind = classify_call_failure(exc)
     KEY_ALARM.note_refusal(kind, purpose=purpose, model=model, now=datetime.now(UTC))
+    _note(_KIND_LABELS[kind])
     return kind
 
 

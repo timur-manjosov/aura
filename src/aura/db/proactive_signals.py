@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
+from typing import Final
 
 import aiosqlite
 from pydantic import BaseModel, Field
@@ -37,7 +38,8 @@ _SIGNAL_COLUMNS = (
     "id, guild_id, channel_id, message_id, stage1_score, stage1_passed, "
     "stage2_top_score, stage2_runner_up_score, stage2_gap, stage2_passed, "
     "cooldown_seconds_remaining, daily_count, daily_cap, "
-    "synthesis_answers_question, synthesis_posted, grace_period_outcome, verdict, created_at"
+    "synthesis_answers_question, synthesis_posted, grace_period_outcome, verdict, created_at, "
+    "synthesis_outcome, call_failure_kind"
 )
 
 # The column that proves a table is the current shape rather than Phase 2a-1's:
@@ -55,6 +57,24 @@ _SYNTHESIS_COLUMNS = ("synthesis_answers_question", "synthesis_posted")
 # -- no existing column's meaning changes -- so it is migrated in place too,
 # just with its own ALTER (it is a text enum, not a 0/1 boolean).
 _GRACE_COLUMN = "grace_period_outcome"
+
+# The 6c columns: why a message that reached the paid stage was or was not
+# posted, and -- when a model call produced nothing -- why. Additive like the
+# two above; rows written before them keep NULL, which reads as "not recorded".
+_OUTCOME_COLUMN = "synthesis_outcome"
+_FAILURE_COLUMN = "call_failure_kind"
+
+# The labels call_failure_kind may hold. The same strings as
+# aura.llm_failures.FailureLabel (a test keeps the two equal); spelled out here
+# because this module must not import the model-calling layer.
+CALL_FAILURE_LABELS: Final[tuple[str, ...]] = (
+    "key_limit",
+    "key_invalid",
+    "transport",
+    "request",
+    "unusable_reply",
+    "timeout",
+)
 
 
 class OutdatedDiagnosticTableError(Exception):
@@ -127,6 +147,45 @@ class GracePeriodOutcome(StrEnum):
     # disabled mid-wait, or that a newer escalation had already superseded
     # this one in the same channel -- so synthesis was never even attempted.
     STOOD_DOWN_ON_RECHECK = "stood_down_on_recheck"
+
+
+class SynthesisOutcome(StrEnum):
+    """Where an ELIGIBLE message's paid stage ended (6c).
+
+    Set together with synthesis_posted, once per message that got past the
+    grace period's recheck. Exhaustive and mutually exclusive, in pipeline
+    order; exactly one of them is POSTED. Content-free by construction: every
+    value is a fixed label, so the row says WHERE an answer was lost without
+    holding a word of it.
+    """
+
+    POSTED = "posted"
+    NOT_CONFIGURED = "not_configured"
+    """No PROACTIVE_MODEL or no key: proactive relief cannot answer at all."""
+    NO_FACTS = "no_facts"
+    """No fact cleared the bar any more by the time the answer was written."""
+    CALL_FAILED = "call_failed"
+    """The answer call produced nothing; call_failure_kind says why."""
+    DECLINED = "declined"
+    """The model said the facts do not answer the message."""
+    NOT_A_REQUEST = "not_a_request"
+    """v2: the model read the message as something other than a sincere request."""
+    CONFLICT = "conflict"
+    """v2: the cited facts conflict, or it is unclear whether both apply."""
+    UNCITED = "uncited"
+    """The model claimed an answer but cited no fact."""
+    CHECK_REFUSED = "check_refused"
+    """The independent check found a statement its facts do not support."""
+    CHECK_FAILED = "check_failed"
+    """The check produced no verdict; call_failure_kind says why when known."""
+    CHANNEL_DISABLED = "channel_disabled"
+    """A moderator switched the channel off while the answer was written."""
+    MOVED_ON = "moved_on"
+    """A different member wrote, or the question was edited or deleted, after the grace period."""
+    TOO_LATE = "too_late"
+    """The answer arrived after the posting deadline."""
+    SEND_FAILED = "send_failed"
+    """Discord refused the post (permissions, a deleted channel, an outage)."""
 
 
 class DecisionTrail(BaseModel):
@@ -202,6 +261,8 @@ class ProactiveSignal(DecisionTrail):
     synthesis_posted: bool | None = None
     grace_period_outcome: GracePeriodOutcome | None = None
     created_at: datetime
+    synthesis_outcome: SynthesisOutcome | None = None
+    call_failure_kind: str | None = None
 
 
 async def verify_signal_schema(conn: aiosqlite.Connection) -> None:
@@ -285,6 +346,20 @@ async def verify_signal_schema(conn: aiosqlite.Connection) -> None:
             await conn.execute(
                 f"ALTER TABLE proactive_signals ADD COLUMN {_GRACE_COLUMN} TEXT "
                 f"CHECK ({_GRACE_COLUMN} IN ({outcomes}))"
+            )
+            migrated = True
+        if _OUTCOME_COLUMN not in columns:
+            outcomes = ", ".join(f"'{outcome.value}'" for outcome in SynthesisOutcome)
+            await conn.execute(
+                f"ALTER TABLE proactive_signals ADD COLUMN {_OUTCOME_COLUMN} TEXT "
+                f"CHECK ({_OUTCOME_COLUMN} IN ({outcomes}))"
+            )
+            migrated = True
+        if _FAILURE_COLUMN not in columns:
+            labels = ", ".join(f"'{label}'" for label in CALL_FAILURE_LABELS)
+            await conn.execute(
+                f"ALTER TABLE proactive_signals ADD COLUMN {_FAILURE_COLUMN} TEXT "
+                f"CHECK ({_FAILURE_COLUMN} IN ({labels}))"
             )
             migrated = True
         if migrated:
@@ -376,6 +451,8 @@ async def update_synthesis_outcome(
     message_id: int,
     answers_question: bool | None,
     posted: bool,
+    outcome: SynthesisOutcome | None = None,
+    call_failure_kind: str | None = None,
 ) -> None:
     """Record what synthesis decided for an already-recorded eligible message.
 
@@ -389,10 +466,21 @@ async def update_synthesis_outcome(
         The model's own self-assessment.
     posted
         Whether Aura actually sent the answer.
+    outcome
+        Where the paid stage ended; None leaves the column NULL.
+    call_failure_kind
+        One of CALL_FAILURE_LABELS when a model call produced nothing, else
+        None.
 
     Returns
     -------
     None
+
+    Raises
+    ------
+    ValueError
+        If `call_failure_kind` is not one of CALL_FAILURE_LABELS, or `posted`
+        disagrees with `outcome` (POSTED exactly when posted).
 
     Notes
     -----
@@ -414,16 +502,23 @@ async def update_synthesis_outcome(
     ELIGIBLE trail another task recorded) simply keeps its NULL synthesis
     columns, which the debug view renders honestly as "no synthesis outcome".
     """
+    if call_failure_kind is not None and call_failure_kind not in CALL_FAILURE_LABELS:
+        raise ValueError(f"unknown call failure kind {call_failure_kind!r}")
+    if outcome is not None and (outcome is SynthesisOutcome.POSTED) != posted:
+        raise ValueError(f"outcome {outcome.value} contradicts posted={posted}")
     async with connection_lock(conn):
         await conn.execute(
             """
             UPDATE proactive_signals
-            SET synthesis_answers_question = ?, synthesis_posted = ?
+            SET synthesis_answers_question = ?, synthesis_posted = ?,
+                synthesis_outcome = ?, call_failure_kind = ?
             WHERE channel_id = ? AND message_id = ?
             """,
             (
                 None if answers_question is None else int(answers_question),
                 int(posted),
+                None if outcome is None else outcome.value,
+                call_failure_kind,
                 channel_id,
                 message_id,
             ),
@@ -547,6 +642,8 @@ async def get_recent_signals(
             grace_period_outcome=None if row[15] is None else GracePeriodOutcome(row[15]),
             verdict=GateVerdict(row[16]),
             created_at=row[17],
+            synthesis_outcome=None if row[18] is None else SynthesisOutcome(row[18]),
+            call_failure_kind=row[19],
         )
         for row in rows
     ]

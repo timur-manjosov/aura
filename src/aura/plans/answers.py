@@ -90,6 +90,79 @@ async def answer_brake(
     return AnswerBrake.NONE
 
 
+class ProactiveAllowance(StrEnum):
+    """Whether proactive relief may escalate in a guild right now, and if not, why (6c)."""
+
+    ALLOWED = "allowed"
+    PLAN_EXCLUDES = "plan_excludes"
+    COST_BRAKE = "cost_brake"
+    MONTHLY_QUOTA = "monthly_quota"
+    CHECK_FAILED = "check_failed"
+
+
+async def proactive_allowance(
+    conn: aiosqlite.Connection,
+    gate: PlanGate,
+    *,
+    guild_id: int,
+    settings: Settings,
+    now: datetime,
+) -> ProactiveAllowance:
+    """Return whether proactive relief may escalate a message in this guild right now.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    gate
+        The plan gate.
+    guild_id
+        The guild.
+    settings
+        Loaded configuration.
+    now
+        Timezone-aware moment.
+
+    Returns
+    -------
+    ProactiveAllowance
+        ALLOWED only when the plan includes proactive relief, neither cost
+        brake is engaged, and the month's answers (asked plus posted) are below
+        the plan's quota; otherwise the first check that refused, in that
+        order. CHECK_FAILED on any exception. Never raises.
+
+    Notes
+    -----
+    A READ, not a claim: the quota is written when an answer is POSTED
+    (aura.db.proactive_posts), because an escalation that is never posted must
+    not count. So two answers whose checks ran before either was posted can
+    both post at quota minus one -- a small overhang. It is bounded by the
+    per-channel cooldown (PROACTIVE_COOLDOWN_SECONDS: one escalation per
+    channel at a time) and the guild's PROACTIVE_DAILY_CAP, and in practice by
+    the number of proactive channels whose grace periods end in the same
+    seconds.
+    """
+    try:
+        limits = gate.safe_limits_for(guild_id)
+        if not limits.includes(Capability.PROACTIVE):
+            return ProactiveAllowance.PLAN_EXCLUDES
+        brake = await answer_brake(
+            conn, gate, guild_id=guild_id, limits=limits, settings=settings, now=now
+        )
+        if brake is not AnswerBrake.NONE:
+            return ProactiveAllowance.COST_BRAKE
+        window = month_window(now)
+        used = await count_month_answers(
+            conn, guild_id=guild_id, first_day=window.first_day, last_day=window.last_day
+        )
+        if used < limits.monthly_answers:
+            return ProactiveAllowance.ALLOWED
+        return ProactiveAllowance.MONTHLY_QUOTA
+    except Exception:
+        logger.exception("Could not check a guild's proactive allowance; staying silent")
+        return ProactiveAllowance.CHECK_FAILED
+
+
 async def proactive_answer_allowed(
     conn: aiosqlite.Connection,
     gate: PlanGate,
@@ -116,35 +189,7 @@ async def proactive_answer_allowed(
     Returns
     -------
     bool
-        True only when the plan includes proactive relief, neither cost brake
-        is engaged, and the month's answers (asked plus posted) are below the
-        plan's quota. False on any exception.
-
-    Notes
-    -----
-    A READ, not a claim: the quota is written when an answer is POSTED
-    (aura.db.proactive_posts), because an escalation that is never posted must
-    not count. So two answers whose checks ran before either was posted can
-    both post at quota minus one -- a small overhang. It is bounded by the
-    per-channel cooldown (PROACTIVE_COOLDOWN_SECONDS: one escalation per
-    channel at a time) and the guild's PROACTIVE_DAILY_CAP, and in practice by
-    the number of proactive channels whose grace periods end in the same
-    seconds.
+        True exactly when `proactive_allowance` returns ALLOWED. Never raises.
     """
-    try:
-        limits = gate.safe_limits_for(guild_id)
-        if not limits.includes(Capability.PROACTIVE):
-            return False
-        brake = await answer_brake(
-            conn, gate, guild_id=guild_id, limits=limits, settings=settings, now=now
-        )
-        if brake is not AnswerBrake.NONE:
-            return False
-        window = month_window(now)
-        used = await count_month_answers(
-            conn, guild_id=guild_id, first_day=window.first_day, last_day=window.last_day
-        )
-        return used < limits.monthly_answers
-    except Exception:
-        logger.exception("Could not check a guild's proactive allowance; staying silent")
-        return False
+    allowance = await proactive_allowance(conn, gate, guild_id=guild_id, settings=settings, now=now)
+    return allowance is ProactiveAllowance.ALLOWED

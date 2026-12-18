@@ -618,6 +618,17 @@ class Settings(BaseSettings):
         default=13.0, ge=0.0, le=24 * 60 * 60.0, allow_inf_nan=False
     )
 
+    # 6c: whether a message in a public thread is governed by its parent
+    # channel's proactive switch. Off (the behaviour before 6c): a thread has
+    # its own channel ID, which no moderator can switch on, so questions asked
+    # in threads are never considered -- now counted as thread_not_followed in
+    # proactive_intake. On: the parent's switch and the parent's cooldown apply
+    # (shared by all its threads), the grace period watches the thread, the
+    # answer is posted in the thread. Private
+    # threads are never followed. Default off because it changes where Aura
+    # may post unprompted.
+    proactive_follow_threads: bool = False
+
     # --- Automatic fact extraction (CLAUDE.md's Phase 3a, first filter only) --
     # Minimum contrastive fact-worthiness score (fact-worthy-exemplar similarity
     # minus not-fact-worthy-exemplar similarity; see

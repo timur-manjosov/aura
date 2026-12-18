@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Final
 import discord
 from discord import app_commands
 
+from aura.cooldown_stamps import forget_expired
 from aura.db.connection import utc_now
 from aura.db.deletion import DeletionCounts, MemberDeletionMode
 from aura.i18n import t
@@ -203,6 +204,7 @@ class DeletionConfirmView(discord.ui.View):
                 content=t("privacy_too_soon", self._locale), embed=None, view=None
             )
             return
+        forget_expired(_last_request, now=now_monotonic, window=REQUEST_COOLDOWN_SECONDS)
         _last_request[self._invoker_id] = now_monotonic
         await interaction.response.defer()
         client = interaction.client

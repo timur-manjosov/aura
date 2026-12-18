@@ -76,7 +76,12 @@ from pydantic import BaseModel, StrictBool, ValidationError
 
 from aura.config import ModelComponent, Settings
 from aura.db.models import Fact
-from aura.llm_failures import record_call_failure
+from aura.llm_failures import (
+    describe_call_failure,
+    note_call_timeout,
+    note_unusable_reply,
+    record_call_failure,
+)
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
 
@@ -528,8 +533,10 @@ async def _request_verdict(
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError is a ValueError subclass, so it is covered here.
         logger.error("Grounding check response was malformed: %s", content_free_reason(exc))
+        note_unusable_reply()
         return None
     except TimeoutError:
+        note_call_timeout()
         logger.error(
             "Grounding check timed out after %.1fs; the answer will not be sent",
             timeout_seconds,
@@ -537,8 +544,8 @@ async def _request_verdict(
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).
-        record_call_failure(exc, purpose="grounding", model=model)
-        logger.exception("Grounding check call failed")
+        kind = record_call_failure(exc, purpose="grounding", model=model)
+        logger.error("Grounding check call failed (%s)", describe_call_failure(exc, kind))
         return None
 
 

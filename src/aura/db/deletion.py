@@ -69,6 +69,7 @@ REMOVED_ID: Final = 0
 # their own helpers.
 _GUILD_TABLES: Final[tuple[tuple[str, str, bool], ...]] = (
     ("proactive_signals", "created_at", True),
+    ("proactive_intake", "first_seen_at", False),
     ("proactive_escalations", "escalated_at", True),
     ("extraction_queue", "enqueued_at", True),
     ("extraction_calls", "called_at", False),
@@ -684,6 +685,15 @@ async def apply_retention(
                 "proactive_escalations",
                 "DELETE FROM proactive_escalations WHERE escalated_at < ?",
                 (signals_before,),
+            )
+            # 6c: the pre-gate counts follow the trail they explain. A day key
+            # is compared with the cutoff's day: a day wholly before it goes.
+            await _run(
+                conn,
+                counts,
+                "proactive_intake",
+                "DELETE FROM proactive_intake WHERE day < ?",
+                (signals_before[:10],),
             )
             await _run(
                 conn,

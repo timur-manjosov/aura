@@ -51,7 +51,7 @@ from aura.db.fact_variants import FactVariant, store_fact_variants
 from aura.db.models import Fact
 from aura.db.variant_state import try_acquire_variant_call_slot
 from aura.embeddings import EMBEDDING_DTYPE, embed_texts
-from aura.llm_failures import record_call_failure
+from aura.llm_failures import describe_call_failure, record_call_failure
 from aura.llm_usage import was_cut_off
 from aura.log_safety import content_free_reason
 
@@ -326,8 +326,8 @@ async def _generate_variants(canonical: str, *, count: int, model: str) -> list[
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).
-        record_call_failure(exc, purpose="variants", model=model)
-        logger.exception("Variant generation call failed")
+        kind = record_call_failure(exc, purpose="variants", model=model)
+        logger.error("Variant generation call failed (%s)", describe_call_failure(exc, kind))
         return None
 
 
@@ -436,8 +436,8 @@ async def _audit_variants(
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).
-        record_call_failure(exc, purpose="variants-audit", model=model)
-        logger.exception("Variant fidelity audit call failed")
+        kind = record_call_failure(exc, purpose="variants-audit", model=model)
+        logger.error("Variant fidelity audit call failed (%s)", describe_call_failure(exc, kind))
         return None
 
 

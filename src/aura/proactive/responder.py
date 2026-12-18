@@ -87,10 +87,16 @@ from aura.answer_card import (
     with_answer_labels,
 )
 from aura.answer_check import build_statements, verify_answer_v2
-from aura.answer_contract import synthesize_contract_answer
+from aura.answer_contract import (
+    ContractAnswer,
+    ProactiveMessageKind,
+    RelationKind,
+    synthesize_contract_answer,
+)
 from aura.config import AnswerFormat, CardStyle, ModelComponent, Settings
 from aura.db.models import Fact
 from aura.db.proactive_channel_config import is_channel_enabled
+from aura.db.proactive_signals import SynthesisOutcome
 from aura.discord_context import channel_display_name, fact_channel_names
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
 from aura.grounding import (
@@ -100,6 +106,7 @@ from aura.grounding import (
 )
 from aura.i18n import DEFAULT_LOCALE, t
 from aura.links_service import expand_with_linked_facts
+from aura.llm_failures import FailureLabel, FailureTrace, capture_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.plans.text_limit import cut_message
 from aura.rendering import source_link
@@ -169,19 +176,29 @@ async def _within_deadline[T](call: Awaitable[T], settings: Settings) -> T:
     return await asyncio.wait_for(call, timeout=timeout)
 
 
-def _stale(freshness: AnswerFreshness | None, settings: Settings, channel: object) -> bool:
-    """Report (and log) whether the answer must not be posted any more."""
+# AnswerWatch.stale_reason's log labels, mapped to the trail's outcome.
+_STALE_OUTCOMES: Final[dict[str, SynthesisOutcome]] = {
+    "the conversation moved on": SynthesisOutcome.MOVED_ON,
+    "too late": SynthesisOutcome.TOO_LATE,
+}
+
+
+def _stale(
+    freshness: AnswerFreshness | None, settings: Settings, channel: object
+) -> SynthesisOutcome | None:
+    """Return (and log) why the answer must not be posted any more, or None when it may."""
     if freshness is None:
-        return False
+        return None
     reason = freshness.stale_reason(deadline_seconds=answer_deadline_seconds(settings))
     if reason is None:
-        return False
+        return None
     logger.info(
         "Proactive answer withheld in channel %s: %s",
         getattr(channel, "id", "<unknown>"),
         reason,
     )
-    return True
+    # An unknown label is still a stale answer; MOVED_ON is the conservative name.
+    return _STALE_OUTCOMES.get(reason, SynthesisOutcome.MOVED_ON)
 
 
 # A deliberately distinct colour so an unsolicited proactive answer never looks
@@ -196,11 +213,32 @@ class ProactiveResponseOutcome(BaseModel):
     answers_question mirrors the LLM's self-assessment, or is None when
     synthesis produced no usable result at all (not configured, call failed,
     knowledge model changed out from under it). posted is always definite:
-    True only if a message was genuinely sent.
+    True only if a message was genuinely sent. outcome (6c) names where the
+    paid stage ended -- None only when it never started (the grace period
+    stood the message down) -- and call_failure_kind why a model call
+    produced nothing (aura.llm_failures.FailureLabel's value), else None.
     """
 
     answers_question: bool | None
     posted: bool
+    outcome: SynthesisOutcome | None = None
+    call_failure_kind: str | None = None
+
+
+def _ended(
+    outcome: SynthesisOutcome,
+    *,
+    answers_question: bool | None = None,
+    trace: FailureTrace | None = None,
+) -> ProactiveResponseOutcome:
+    """Return the outcome record for a paid stage that ended at `outcome`."""
+    label = trace.label.value if trace is not None and trace.label is not None else None
+    return ProactiveResponseOutcome(
+        answers_question=answers_question,
+        posted=outcome is SynthesisOutcome.POSTED,
+        outcome=outcome,
+        call_failure_kind=label,
+    )
 
 
 def _proactive_locale(guild: discord.Guild) -> str:
@@ -289,6 +327,7 @@ async def _respond_in_v2(
     proactive_model: str,
     freshness: AnswerFreshness | None,
     question: str,
+    config_channel_id: int,
 ) -> ProactiveResponseOutcome:
     """Trigger 2 in the v2 answer format: the same hard code-gate, an answer card.
 
@@ -314,6 +353,9 @@ async def _respond_in_v2(
     freshness
         The caller's watch over the conversation; None skips the freshness
         check (direct callers, tests).
+    config_channel_id
+        The channel whose proactive switch governs this message (the thread's
+        parent when threads are followed).
 
     Returns
     -------
@@ -329,32 +371,34 @@ async def _respond_in_v2(
     """
     channel = message.channel
     try:
-        answer = await _within_deadline(
-            synthesize_contract_answer(
-                synthesis_facts,
-                question,
-                locale,
-                model=proactive_model,
-                settings=settings,
-                extra_body=_proactive_route(settings, proactive_model),
-                # P5: the proactive variant of the contract -- the model first
-                # says what the message is, and only a sincere request may be
-                # answered (ContractAnswer.answers_unprompted); it is told the
-                # posting date so a fact about a date already past is not
-                # offered as current.
-                proactive_posted_at=message.created_at,
-                max_output_tokens=settings.proactive_max_output_tokens,
-                timeout_seconds=settings.proactive_request_timeout_seconds,
-            ),
-            settings,
-        )
+        with capture_call_failure() as call_trace:
+            answer = await _within_deadline(
+                synthesize_contract_answer(
+                    synthesis_facts,
+                    question,
+                    locale,
+                    model=proactive_model,
+                    settings=settings,
+                    extra_body=_proactive_route(settings, proactive_model),
+                    # P5: the proactive variant of the contract -- the model first
+                    # says what the message is, and only a sincere request may be
+                    # answered (ContractAnswer.answers_unprompted); it is told the
+                    # posting date so a fact about a date already past is not
+                    # offered as current.
+                    proactive_posted_at=message.created_at,
+                    max_output_tokens=settings.proactive_max_output_tokens,
+                    timeout_seconds=settings.proactive_request_timeout_seconds,
+                ),
+                settings,
+            )
     except TimeoutError:
         _log_deadline_passed(channel, settings)
-        return ProactiveResponseOutcome(answers_question=None, posted=False)
+        call_trace.label = FailureLabel.TIMEOUT
+        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
     if answer is None:
-        return ProactiveResponseOutcome(answers_question=None, posted=False)
+        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
     if not answer.answers_unprompted:
-        return ProactiveResponseOutcome(answers_question=answer.answers_question, posted=False)
+        return _ended(_v2_refusal(answer), answers_question=answer.answers_question)
 
     guild = message.guild
     assert guild is not None  # only reached for a guild message
@@ -370,28 +414,34 @@ async def _respond_in_v2(
         proactive=True,
     )
     assert card.checked_lead is not None  # always set on an answer card
-    grounding = await verify_answer_v2(
-        build_statements(
-            card.checked_lead,
-            [(point.text, point.fact_ids) for point in card.checked_points],
-            card.cited_fact_ids,
-        ),
-        [facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
-        settings=settings,
-        timeout_seconds=PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
-    )
+    with capture_call_failure() as check_trace:
+        grounding = await verify_answer_v2(
+            build_statements(
+                card.checked_lead,
+                [(point.text, point.fact_ids) for point in card.checked_points],
+                card.cited_fact_ids,
+            ),
+            [facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
+            settings=settings,
+            timeout_seconds=PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
+        )
     if grounding is not GroundingOutcome.GROUNDED:
         logger.warning(
             "Proactive answer withheld in channel %s: v2 answer check returned %s",
             getattr(channel, "id", "<unknown>"),
             grounding.value,
         )
-        return ProactiveResponseOutcome(answers_question=answer.answers_question, posted=False)
+        return _ended(
+            _check_outcome(grounding),
+            answers_question=answer.answers_question,
+            trace=check_trace if grounding is not GroundingOutcome.UNGROUNDED else None,
+        )
 
-    if not await is_channel_enabled(db, channel_id=channel.id):
-        return ProactiveResponseOutcome(answers_question=answer.answers_question, posted=False)
-    if _stale(freshness, settings, channel):
-        return ProactiveResponseOutcome(answers_question=answer.answers_question, posted=False)
+    if not await is_channel_enabled(db, channel_id=config_channel_id):
+        return _ended(SynthesisOutcome.CHANNEL_DISABLED, answers_question=answer.answers_question)
+    stale = _stale(freshness, settings, channel)
+    if stale is not None:
+        return _ended(stale, answers_question=answer.answers_question)
 
     # P7a: the AI label and the privacy line, added after the check (they are
     # template text, never checked) and only when switched on.
@@ -412,8 +462,28 @@ async def _respond_in_v2(
             )
     except Exception:
         logger.exception("Proactive post failed in channel %s", getattr(channel, "id", "<unknown>"))
-        return ProactiveResponseOutcome(answers_question=answer.answers_question, posted=False)
-    return ProactiveResponseOutcome(answers_question=answer.answers_question, posted=True)
+        return _ended(SynthesisOutcome.SEND_FAILED, answers_question=answer.answers_question)
+    return _ended(SynthesisOutcome.POSTED, answers_question=answer.answers_question)
+
+
+def _v2_refusal(answer: ContractAnswer) -> SynthesisOutcome:
+    """Return why a v2 answer may not be posted unprompted (`answers_unprompted` is false)."""
+    if answer.message_kind not in (None, ProactiveMessageKind.SINCERE_REQUEST):
+        return SynthesisOutcome.NOT_A_REQUEST
+    if answer.has_relation(RelationKind.SAME_DETAIL_CONFLICT) or answer.has_relation(
+        RelationKind.UNCLEAR_IF_SAME
+    ):
+        return SynthesisOutcome.CONFLICT
+    if not answer.answers_question:
+        return SynthesisOutcome.DECLINED
+    return SynthesisOutcome.UNCITED
+
+
+def _check_outcome(grounding: GroundingOutcome) -> SynthesisOutcome:
+    """Return the trail's outcome for a check that did not pass the answer."""
+    if grounding is GroundingOutcome.UNGROUNDED:
+        return SynthesisOutcome.CHECK_REFUSED
+    return SynthesisOutcome.CHECK_FAILED
 
 
 def question_text(content: str, settings: Settings) -> str:
@@ -446,6 +516,7 @@ async def respond_with_synthesis(
     model: TextEmbedding,
     settings: Settings,
     freshness: AnswerFreshness | None = None,
+    config_channel_id: int | None = None,
 ) -> ProactiveResponseOutcome:
     """Synthesize an answer for an already-eligible message and post it, if confident.
 
@@ -464,6 +535,9 @@ async def respond_with_synthesis(
         The listener's watch over the conversation since the grace period
         ended (aura.proactive.grace.AnswerWatch); None skips the freshness
         check.
+    config_channel_id
+        The channel whose proactive switch is re-checked before the post; None
+        means the message's own channel.
 
     Returns
     -------
@@ -487,14 +561,16 @@ async def respond_with_synthesis(
     assert guild is not None  # only reached for a guild message (see should_classify)
     channel = message.channel
     locale = _proactive_locale(guild)
+    if config_channel_id is None:
+        config_channel_id = channel.id
 
     if not settings.is_llm_configured(ModelComponent.PROACTIVE):
         # Proactive relief is not operational here: no funded LLM. The eligible
         # message already spent a budget slot (bounded by the daily cap, no
-        # money, no post), and it shows in the debug trail as ELIGIBLE with no
-        # synthesis outcome -- which is exactly the signal a moderator needs
-        # that a channel was enabled but no model is configured.
-        return ProactiveResponseOutcome(answers_question=None, posted=False)
+        # money, no post), and it shows in the debug trail as ELIGIBLE with
+        # synthesis_outcome not_configured -- exactly the signal a moderator
+        # needs that a channel was enabled but no model is configured.
+        return _ended(SynthesisOutcome.NOT_CONFIGURED)
 
     # PROACTIVE_SIMILARITY_THRESHOLD, not the direct-query SIMILARITY_THRESHOLD.
     # Through Phase 2b-3 this filtered on the latter (0.40) while the gate that
@@ -521,7 +597,7 @@ async def respond_with_synthesis(
     if not relevant_facts:
         # The knowledge model moved between the gate and here (a fact was
         # superseded, say). No basis to answer; stay silent.
-        return ProactiveResponseOutcome(answers_question=None, posted=False)
+        return _ended(SynthesisOutcome.NO_FACTS)
 
     # Link expansion, identical to /aura-ask's -- one mechanism, two triggers,
     # per CLAUDE.md. Placed strictly AFTER the emptiness check above, which is
@@ -596,37 +672,42 @@ async def respond_with_synthesis(
             proactive_model=proactive_model,
             freshness=freshness,
             question=question,
+            config_channel_id=config_channel_id,
         )
     try:
-        result = await _within_deadline(
-            synthesize_answer(
-                synthesis_facts,
-                question,
-                locale,
-                model=proactive_model,
-                question_channel_name=channel_display_name(channel, channel.id),
-                question_asked_at=message.created_at,
-                fact_channel_names=fact_channel_names(
-                    guild, {fact.channel_id for fact in synthesis_facts}
+        with capture_call_failure() as call_trace:
+            result = await _within_deadline(
+                synthesize_answer(
+                    synthesis_facts,
+                    question,
+                    locale,
+                    model=proactive_model,
+                    question_channel_name=channel_display_name(channel, channel.id),
+                    question_asked_at=message.created_at,
+                    fact_channel_names=fact_channel_names(
+                        guild, {fact.channel_id for fact in synthesis_facts}
+                    ),
+                    extra_body=_proactive_route(settings, proactive_model),
+                    timeout_seconds=settings.proactive_request_timeout_seconds,
                 ),
-                extra_body=_proactive_route(settings, proactive_model),
-                timeout_seconds=settings.proactive_request_timeout_seconds,
-            ),
-            settings,
-        )
+                settings,
+            )
     except TimeoutError:
         _log_deadline_passed(channel, settings)
-        return ProactiveResponseOutcome(answers_question=None, posted=False)
+        call_trace.label = FailureLabel.TIMEOUT
+        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
 
     if result is None:
-        return ProactiveResponseOutcome(answers_question=None, posted=False)
+        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
 
     # The hard code-gate. answers_question is an additional requirement on top
     # of the numeric gates, never a substitute -- and a claim to answer with no
     # cited fact is treated as not-confident, since a confident answer that
     # draws from nothing is a contradiction.
-    if not result.answers_question or not result.used_fact_ids:
-        return ProactiveResponseOutcome(answers_question=result.answers_question, posted=False)
+    if not result.answers_question:
+        return _ended(SynthesisOutcome.DECLINED, answers_question=False)
+    if not result.used_fact_ids:
+        return _ended(SynthesisOutcome.UNCITED, answers_question=True)
 
     # Against synthesis_facts, not relevant_facts, for the reason /aura-ask
     # states at its own copy of this line: a fact cited only because a link
@@ -645,32 +726,38 @@ async def respond_with_synthesis(
     # than posted; see the module docstring for why Trigger 2 differs from
     # /aura-ask here. The escalation slot stays spent, the same documented
     # direction every other refusal on this path takes.
-    grounding = await verify_answer_grounded(
-        answer=result.answer,
-        cited_facts=cited_facts,
-        settings=settings,
-        timeout_seconds=PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
-    )
+    with capture_call_failure() as check_trace:
+        grounding = await verify_answer_grounded(
+            answer=result.answer,
+            cited_facts=cited_facts,
+            settings=settings,
+            timeout_seconds=PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
+        )
     if grounding in (GroundingOutcome.UNGROUNDED, GroundingOutcome.CHECK_FAILED):
         logger.warning(
             "Proactive answer withheld in channel %s: grounding check returned %s",
             getattr(channel, "id", "<unknown>"),
             grounding.value,
         )
-        return ProactiveResponseOutcome(answers_question=result.answers_question, posted=False)
+        return _ended(
+            _check_outcome(grounding),
+            answers_question=result.answers_question,
+            trace=check_trace if grounding is GroundingOutcome.CHECK_FAILED else None,
+        )
 
     # Freshest-setting check: re-read the channel switch right before posting,
     # not the value the pipeline saw seconds ago, so a moderator who toggles the
     # channel off mid-synthesis is obeyed. The slot stays spent -- that is the
     # documented direction for a budget whose job is bounding cost.
-    if not await is_channel_enabled(db, channel_id=channel.id):
-        return ProactiveResponseOutcome(answers_question=result.answers_question, posted=False)
+    if not await is_channel_enabled(db, channel_id=config_channel_id):
+        return _ended(SynthesisOutcome.CHANNEL_DISABLED, answers_question=result.answers_question)
 
     # P5c: the conversation must not have moved on while the answer was being
     # written and checked -- the last word before the send, after the channel
     # re-check (see the module docstring).
-    if _stale(freshness, settings, channel):
-        return ProactiveResponseOutcome(answers_question=result.answers_question, posted=False)
+    stale = _stale(freshness, settings, channel)
+    if stale is not None:
+        return _ended(stale, answers_question=result.answers_question)
 
     # Still the full candidate list, not the cited_facts computed above:
     # _build_proactive_embed does its own used_fact_ids filtering, and passing
@@ -692,6 +779,6 @@ async def respond_with_synthesis(
         # an error. Fail closed -- no post recorded -- and let the caller record
         # the outcome. CancelledError is a BaseException and still propagates.
         logger.exception("Proactive post failed in channel %s", getattr(channel, "id", "<unknown>"))
-        return ProactiveResponseOutcome(answers_question=result.answers_question, posted=False)
+        return _ended(SynthesisOutcome.SEND_FAILED, answers_question=result.answers_question)
 
-    return ProactiveResponseOutcome(answers_question=result.answers_question, posted=True)
+    return _ended(SynthesisOutcome.POSTED, answers_question=result.answers_question)

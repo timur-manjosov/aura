@@ -74,7 +74,7 @@ from pydantic import BaseModel, ValidationError
 from aura.config import load_settings
 from aura.db.extraction_queue import QueuedMessage
 from aura.db.pending_facts import FactCategory
-from aura.llm_failures import is_retryable, record_call_failure
+from aura.llm_failures import describe_call_failure, is_retryable, record_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
@@ -416,9 +416,9 @@ async def distill_facts(
         return None
     except Exception as exc:
         kind = record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)
-        logger.exception(
+        logger.error(
             "Distillation call failed (%s) for a %d-message batch in #%s",
-            kind.value,
+            describe_call_failure(exc, kind),
             len(candidates),
             channel_name,
         )

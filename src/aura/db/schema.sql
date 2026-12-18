@@ -125,6 +125,22 @@ CREATE TABLE IF NOT EXISTS proactive_signals (
     ),
     verdict TEXT NOT NULL,
     created_at TEXT NOT NULL,
+    -- 6c: where the paid stage of an ELIGIBLE message ended, and why a model
+    -- call produced nothing (see aura.db.proactive_signals.SynthesisOutcome
+    -- and CALL_FAILURE_LABELS). NULL for every other verdict and for rows
+    -- written before 6c. Fixed labels only: no message or answer text.
+    synthesis_outcome TEXT CHECK (
+        synthesis_outcome IN (
+            'posted', 'not_configured', 'no_facts', 'call_failed', 'declined',
+            'not_a_request', 'conflict', 'uncited', 'check_refused', 'check_failed',
+            'channel_disabled', 'moved_on', 'too_late', 'send_failed'
+        )
+    ),
+    call_failure_kind TEXT CHECK (
+        call_failure_kind IN (
+            'key_limit', 'key_invalid', 'transport', 'request', 'unusable_reply', 'timeout'
+        )
+    ),
     -- Discord's gateway can redeliver an event after a resumed session; the
     -- same message classified twice is one observation, not two, and a
     -- duplicate row would quietly skew every reading taken from this table.
@@ -995,3 +1011,37 @@ CREATE TABLE IF NOT EXISTS guild_import_allowance (
 -- (aura.db.extraction_queue.trim_held_queue).
 CREATE INDEX IF NOT EXISTS idx_extraction_queue_guild_enqueued
     ON extraction_queue(guild_id, enqueued_at);
+
+-- 6c: how many human messages proactive relief saw per guild, UTC day and
+-- outcome BEFORE the gate, so "why does Aura never answer here?" can be read
+-- from the database: whether messages arrive in channels nobody switched on,
+-- in threads, or are stopped by the plan, and how many were classified at all.
+-- Counts only -- no channel, message or member reference -- buffered in memory
+-- and written at most once a minute (aura.proactive.intake). Not part of the
+-- knowledge model; deleted with the guild's data and by retention.
+CREATE TABLE IF NOT EXISTS proactive_intake (
+    guild_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    reason TEXT NOT NULL CHECK (
+        reason IN (
+            'classified', 'channel_off', 'thread_not_followed',
+            'plan_excludes', 'cost_brake', 'monthly_quota', 'check_failed'
+        )
+    ),
+    count INTEGER NOT NULL CHECK (count >= 1),
+    first_seen_at TEXT NOT NULL,
+    PRIMARY KEY (guild_id, day, reason)
+);
+
+-- 6c: the cross-guild budget (aura.db.cross_guild_budget) counts each ledger's
+-- rows for ONE day across ALL guilds, on every escalation, extraction batch
+-- and /aura-ask answer. The (guild_id, day) indexes above cannot serve a query
+-- without guild_id unless ANALYZE has run (which nothing runs), so SQLite
+-- scanned every ledger in full: measured 25 ms per check after a year of 300
+-- rows a day per ledger, growing without bound; 0.06 ms with these.
+CREATE INDEX IF NOT EXISTS idx_proactive_escalations_day ON proactive_escalations(escalation_day);
+CREATE INDEX IF NOT EXISTS idx_extraction_calls_day ON extraction_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_supersession_calls_day ON supersession_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_variant_calls_day ON variant_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_backfill_calls_day ON backfill_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_ask_calls_day ON ask_calls(call_day);

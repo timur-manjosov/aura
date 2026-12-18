@@ -237,9 +237,15 @@ meet at two points:
   every active fact of one guild (each against its canonical embedding and up
   to `VARIANT_COUNT` variants) and sorts. A guild holds hundreds of facts, so
   an index would be infrastructure for a scale problem Aura does not have.
-  Measured on this branch: 22.6 ms for 200 facts and 88.8 ms for 2,000 facts,
-  each including one query embedding. The scoring loop runs on the event loop;
-  only the embedding is offloaded to a thread.
+  Since Stufe 6c the scoring is one float64 matrix product over every
+  representation (`aura.embeddings.score_facts`), run in a worker thread like
+  the query embedding; the row-to-model conversion of the fact and variant
+  reads is offloaded too. Measured with `scripts/benchmark_similarity.py`: the
+  event loop is held about 1 ms per search at 200 facts x 6 representations
+  and about 7 ms at 2,000 x 6 (before: about 14 ms and 158 ms). A stored
+  vector of another length (an `EMBEDDING_MODEL` change) is skipped with a
+  WARNING instead of failing every search; a model change at the SAME length
+  is not detectable this way. NaN scores rank last.
 - **Hybrid retrieval for `/aura-ask` only.** Proactive relief and extraction
   dedup are calibrated on similarity alone (CLAUDE.md).
 - **No APScheduler.** The digest scheduler is a plain asyncio loop; the
