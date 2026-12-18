@@ -36,8 +36,9 @@ redundant, because any one of them alone is easy to skim past.
 
 from __future__ import annotations
 
+import contextlib
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiosqlite
 import discord
@@ -329,10 +330,14 @@ class PendingReviewView(discord.ui.View):
             self.stop()
             return
 
+        next_view = await self._next_view()
         await edit_into_confirmation(
             interaction,
             t("pending_confirmed", self._locale, pending_id=self._candidate.id, fact_id=fact.id),
+            view=next_view,
         )
+        if next_view is not None:
+            next_view.message = interaction.message
         self.stop()
 
     @discord.ui.button(style=discord.ButtonStyle.secondary)
@@ -373,10 +378,29 @@ class PendingReviewView(discord.ui.View):
             self.stop()
             return
 
+        next_view = await self._next_view()
         await edit_into_confirmation(
-            interaction, t("pending_discarded", self._locale, pending_id=self._candidate.id)
+            interaction,
+            t("pending_discarded", self._locale, pending_id=self._candidate.id),
+            view=next_view,
         )
+        if next_view is not None:
+            next_view.message = interaction.message
         self.stop()
+
+    async def _next_view(self) -> PendingNextView | None:
+        """Return the "next suggestion" button when more candidates wait, else None."""
+        remaining = await count_pending_facts(self._db, guild_id=self._guild_id)
+        if remaining <= 0:
+            return None
+        return PendingNextView(
+            db=self._db,
+            model=self._model,
+            guild_id=self._guild_id,
+            locale=self._locale,
+            invoker_id=self._invoker_id,
+            remaining=remaining,
+        )
 
     async def on_timeout(self) -> None:
         """A moderator who never answers leaves the candidate exactly as it was."""
@@ -390,6 +414,178 @@ class PendingReviewView(discord.ui.View):
             await self.message.edit(
                 content=t("pending_expired", self._locale), embed=None, view=None
             )
+
+
+async def _next_review(
+    db: aiosqlite.Connection,
+    model: TextEmbedding,
+    *,
+    guild_id: int,
+    locale: str,
+    invoker_id: int,
+) -> tuple[discord.Embed, PendingReviewView] | None:
+    """Return the oldest open candidate's review screen, or None when none is open.
+
+    Parameters
+    ----------
+    db
+        The database.
+    model
+        The embedding model `confirm_fact` needs.
+    guild_id
+        The server.
+    locale
+        The moderator's language.
+    invoker_id
+        Who may press the buttons.
+
+    Returns
+    -------
+    tuple[discord.Embed, PendingReviewView] or None
+        The embed and its buttons, exactly what /aura-pending shows.
+    """
+    candidates = await get_pending_facts(db, guild_id=guild_id, limit=1)
+    if not candidates:
+        return None
+    candidate = candidates[0]
+    remaining = await count_pending_facts(db, guild_id=guild_id)
+    embed = await _build_candidate_embed(db, candidate, remaining=remaining, locale=locale)
+    view = PendingReviewView(
+        db=db,
+        model=model,
+        guild_id=guild_id,
+        candidate=candidate,
+        locale=locale,
+        invoker_id=invoker_id,
+    )
+    return embed, view
+
+
+class PendingNextView(discord.ui.View):
+    """The "next suggestion" button left on a decided review (Stufe 6d).
+
+    A second way to an existing function: pressing it shows exactly what
+    running /aura-pending again would -- the oldest open candidate with its two
+    buttons -- in the same private message, so a moderator works through the
+    queue without typing the command each time.
+
+    Every press is checked again as the command checks it: only the moderator
+    who ran the command, only in the server it ran in, and only while they
+    still hold Manage Server (`interaction.permissions` is resolved by Discord
+    for each press, so a permission removed in between is seen).
+    """
+
+    def __init__(
+        self,
+        *,
+        db: aiosqlite.Connection,
+        model: TextEmbedding,
+        guild_id: int,
+        locale: str,
+        invoker_id: int,
+        remaining: int,
+    ) -> None:
+        super().__init__(timeout=_CONFIRMATION_TIMEOUT_SECONDS)
+        self._db = db
+        self._model = model
+        self._guild_id = guild_id
+        self._locale = locale
+        self._invoker_id = invoker_id
+        self._pressed = False
+        self.message: discord.Message | None = None
+        button: discord.ui.Button[PendingNextView] = discord.ui.Button(
+            label=t("pending_next_button", locale, count=remaining),
+            style=discord.ButtonStyle.primary,
+        )
+        button.callback = self._show_next  # type: ignore[method-assign,assignment]
+        self.add_item(button)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Let only the moderator who ran the command, still holding Manage Server, press it.
+
+        Parameters
+        ----------
+        interaction
+            The press.
+
+        Returns
+        -------
+        bool
+            True only for the invoker, in the same server, with Manage Server
+            now; everyone else gets a private refusal.
+        """
+        if interaction.user.id != self._invoker_id or interaction.guild_id != self._guild_id:
+            await interaction.response.send_message(
+                t("pending_wrong_user_error", self._locale), ephemeral=True
+            )
+            return False
+        permissions = getattr(interaction, "permissions", None)
+        if permissions is None or not permissions.manage_guild:
+            await interaction.response.send_message(
+                t("pending_permission_error", self._locale), ephemeral=True
+            )
+            return False
+        return True
+
+    async def on_timeout(self) -> None:
+        """Take the button away once it no longer answers; the confirmation stays."""
+        if self._pressed or self.message is None:
+            return
+        with contextlib.suppress(discord.HTTPException):
+            await self.message.edit(view=None)
+
+    async def _show_next(self, interaction: discord.Interaction) -> None:
+        if self._pressed:
+            if not interaction.response.is_done():
+                await interaction.response.defer()
+            return
+        self._pressed = True
+        self.stop()
+        review = await _next_review(
+            self._db,
+            self._model,
+            guild_id=self._guild_id,
+            locale=self._locale,
+            invoker_id=self._invoker_id,
+        )
+        if review is None:
+            await interaction.response.edit_message(
+                content=t("pending_none", self._locale), embed=None, view=None
+            )
+            return
+        embed, view = review
+        await interaction.response.edit_message(content=None, embed=embed, view=view)
+        view.message = interaction.message
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction[Any],
+        error: Exception,
+        item: discord.ui.Item[Any],
+    ) -> None:
+        """Answer a failure privately; log only its type.
+
+        Parameters
+        ----------
+        interaction
+            The press.
+        error
+            What was raised.
+        item
+            The button.
+
+        Returns
+        -------
+        None
+        """
+        logger.error("The next-suggestion button failed: %s", type(error).__name__)
+        with contextlib.suppress(discord.HTTPException):
+            if interaction.response.is_done():
+                await interaction.followup.send(t("pending_error", self._locale), ephemeral=True)
+            else:
+                await interaction.response.send_message(
+                    t("pending_error", self._locale), ephemeral=True
+                )
 
 
 async def _handle_pending_command_error(
@@ -447,23 +643,13 @@ async def pending_command(interaction: discord.Interaction[AuraClient]) -> None:
     model = interaction.client.embedding_model
     assert model is not None  # setup_hook always finishes before commands go live
 
-    candidates = await get_pending_facts(db, guild_id=interaction.guild_id, limit=1)
-    if not candidates:
+    review = await _next_review(
+        db, model, guild_id=interaction.guild_id, locale=locale, invoker_id=interaction.user.id
+    )
+    if review is None:
         await interaction.response.send_message(t("pending_none", locale), ephemeral=True)
         return
-
-    candidate = candidates[0]
-    remaining = await count_pending_facts(db, guild_id=interaction.guild_id)
-    embed = await _build_candidate_embed(db, candidate, remaining=remaining, locale=locale)
-
-    view = PendingReviewView(
-        db=db,
-        model=model,
-        guild_id=interaction.guild_id,
-        candidate=candidate,
-        locale=locale,
-        invoker_id=interaction.user.id,
-    )
+    embed, view = review
     # Ephemeral: reviewing a candidate is the moderator's work, not an
     # announcement to the channel they happen to run it in.
     await interaction.response.send_message(embed=embed, view=view, ephemeral=True)

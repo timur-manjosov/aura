@@ -68,7 +68,9 @@ async def send_confirmation(interaction: discord.Interaction[Any], text: str) ->
     await interaction.response.send_message(text, ephemeral=True)
 
 
-async def edit_into_confirmation(interaction: discord.Interaction[Any], text: str) -> None:
+async def edit_into_confirmation(
+    interaction: discord.Interaction[Any], text: str, *, view: discord.ui.View | None = None
+) -> None:
     """Replace a component's message with a confirmation (the /aura-pending buttons).
 
     Parameters
@@ -77,12 +79,15 @@ async def edit_into_confirmation(interaction: discord.Interaction[Any], text: st
         The button press.
     text
         The localized confirmation, exactly what the classic look shows.
+    view
+        Components to leave on the message (Stufe 6d: /aura-pending's "next
+        suggestion" button); None removes every component, as before.
 
     Returns
     -------
     None
     """
     if notice_cards_on(interaction):
-        await edit_with_card(interaction, build_notice(MessageKind.CONFIRM, text))
+        await edit_with_card(interaction, build_notice(MessageKind.CONFIRM, text), view=view)
         return
-    await interaction.response.edit_message(content=text, embed=None, view=None)
+    await interaction.response.edit_message(content=text, embed=None, view=view)
