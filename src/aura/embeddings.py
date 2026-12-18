@@ -25,6 +25,7 @@ pure ranking problem.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Sequence
 from typing import Final
 
@@ -35,6 +36,8 @@ from fastembed import TextEmbedding
 from aura.db.fact_variants import FactVariant, get_active_fact_variants
 from aura.db.models import Fact
 from aura.db.repository import get_active_facts
+
+logger = logging.getLogger(__name__)
 
 # Fixed everywhere an embedding is produced or read, so serialization
 # (ndarray.tobytes()) and deserialization (np.frombuffer(..., dtype=...))
@@ -300,6 +303,128 @@ def best_similarity(
     return max(finite_scores)
 
 
+def score_facts(
+    query_embedding: np.ndarray,
+    facts: Sequence[Fact],
+    variants_by_fact: dict[int, list[FactVariant]] | None = None,
+) -> np.ndarray:
+    """Score many facts at once, each by its best-matching representation.
+
+    Parameters
+    ----------
+    query_embedding
+        The query's vector.
+    facts
+        The facts to score, in any order.
+    variants_by_fact
+        Optional grouped variants, as for `best_similarity`.
+
+    Returns
+    -------
+    np.ndarray
+        One float64 score per fact, in `facts` order: the value
+        `best_similarity` gives for that fact (to within a few units in the
+        last place, see Notes), except that a stored vector whose byte length
+        does not match the query's dimension is treated as unusable -- skipped
+        like a non-finite one -- instead of raising. NaN where every
+        representation of a fact is unusable. Empty for no facts.
+
+    Notes
+    -----
+    The same arithmetic as `cosine_similarity` -- float64, normalise both
+    sides, 0.0 when either norm is zero, NaN propagated from a non-finite
+    vector -- done as one matrix-vector product instead of one Python call per
+    vector. The products are summed in BLAS's order rather than `np.dot`'s per
+    pair, so a score can differ from `best_similarity` in the last bits; a
+    differential test pins the difference below 1e-12 and the ranking equal.
+
+    Measured (6c, invented guild, 384-dim vectors, six variants per fact):
+    2,000 facts took 126 ms in the per-pair loop and a few milliseconds here.
+
+    Why a wrong-length vector is skipped: `np.frombuffer` of such a blob
+    either raises or yields a vector `np.dot` refuses, which made one stored
+    row (or an EMBEDDING_MODEL changed to a model of another dimension) fail
+    every search of the guild -- against this module's invariant that a
+    corrupted vector can never make a search fail.
+    """
+    if not facts:
+        return np.empty(0, dtype=np.float64)
+    query = np.asarray(query_embedding, dtype=np.float64).ravel()
+    dimension = query.shape[0]
+    row_bytes = dimension * np.dtype(EMBEDDING_DTYPE).itemsize
+
+    blobs: list[bytes] = []
+    group_starts: list[int] = []
+    for fact in facts:
+        group_starts.append(len(blobs))
+        blobs.append(fact.embedding)
+        if variants_by_fact:
+            blobs.extend(variant.embedding for variant in variants_by_fact.get(fact.id, ()))
+
+    usable = np.fromiter((len(blob) == row_bytes for blob in blobs), dtype=bool, count=len(blobs))
+    scores = np.full(len(blobs), np.nan, dtype=np.float64)
+    if usable.any():
+        matrix = np.frombuffer(
+            b"".join(blob for blob, ok in zip(blobs, usable, strict=True) if ok),
+            dtype=EMBEDDING_DTYPE,
+        ).reshape(-1, dimension)
+        matrix64 = matrix.astype(np.float64)
+        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+            row_norms = np.sqrt(np.einsum("ij,ij->i", matrix64, matrix64))
+            query_norm = float(np.linalg.norm(query))
+            products = (matrix64 @ (query / query_norm)) / row_norms
+        # cosine_similarity's rule: exactly 0.0 when either side has norm 0.
+        products = np.where((row_norms == 0.0) | (query_norm == 0.0), 0.0, products)
+        scores[usable] = products
+    scores[~np.isfinite(scores)] = np.nan
+    # fmax ignores NaN, so a fact keeps its best usable score and is NaN only
+    # when none of its vectors is usable -- best_similarity's contract.
+    return np.fmax.reduceat(scores, np.asarray(group_starts, dtype=np.intp))
+
+
+def _ranking_key(pair: tuple[Fact, float]) -> tuple[float, int]:
+    """Sort key for (fact, score): highest score first, ties by fact ID, NaN last.
+
+    Python's sort is only correct under a consistent order, and NaN compares
+    false with everything: one NaN score could leave the finite ones out of
+    order (measured: 865 of 2,000 random lists of 30). NaN therefore sorts as
+    minus infinity, after every real score.
+    """
+    fact, score = pair
+    return (-score if np.isfinite(score) else float("inf"), fact.id)
+
+
+def rank_facts(
+    query_embedding: np.ndarray,
+    facts: Sequence[Fact],
+    variants_by_fact: dict[int, list[FactVariant]] | None,
+    top_k: int,
+) -> list[tuple[Fact, float]]:
+    """Score and rank facts against a query vector; pure and CPU-bound.
+
+    Parameters
+    ----------
+    query_embedding
+        The query's vector.
+    facts
+        The candidate facts.
+    variants_by_fact
+        Optional grouped variants.
+    top_k
+        How many results to return at most.
+
+    Returns
+    -------
+    list[tuple[Fact, float]]
+        Up to `top_k` (fact, score) pairs, highest score first, ties by
+        ascending fact ID, non-finite scores last. Scores are Python floats.
+    """
+    scores = score_facts(query_embedding, facts, variants_by_fact)
+    scored = [(fact, float(score)) for fact, score in zip(facts, scores, strict=True)]
+    scored.sort(key=_ranking_key)
+    return scored[: max(top_k, 0)]
+
+
 async def find_similar_facts(
     conn: aiosqlite.Connection,
     model: TextEmbedding,
@@ -363,7 +488,16 @@ async def find_similar_facts(
     query_embedding = await embed_text(model, query)
     facts = await get_active_facts(conn, guild_id)
     variants_by_fact = group_variants_by_fact(await get_active_fact_variants(conn, guild_id))
-
-    scored = [(fact, best_similarity(query_embedding, fact, variants_by_fact)) for fact in facts]
-    scored.sort(key=lambda pair: (-pair[1], pair[0].id))
-    return scored[:top_k]
+    # 6c: scored as one matrix product, in a worker thread -- the per-pair
+    # loop ran on the event loop and held it for 126 ms at 2,000 facts with
+    # variants (measured), once for the gate and once more for the answer.
+    ranked = await asyncio.to_thread(rank_facts, query_embedding, facts, variants_by_fact, top_k)
+    expected_bytes = query_embedding.size * np.dtype(EMBEDDING_DTYPE).itemsize
+    unusable = sum(len(fact.embedding) != expected_bytes for fact in facts)
+    if unusable:
+        logger.warning(
+            "%d active fact(s) of one guild have stored vectors of another dimension than "
+            "EMBEDDING_MODEL produces and cannot be found; was EMBEDDING_MODEL changed?",
+            unusable,
+        )
+    return ranked

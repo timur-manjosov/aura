@@ -832,7 +832,9 @@ async def get_active_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fa
             (guild_id, FactStatus.ACTIVE),
         ) as cursor:
             rows = await cursor.fetchall()
-    return [_row_to_fact(row) for row in rows]
+    # 6c: converted in a worker thread -- every similarity search reads all of
+    # a guild's active facts, and validating them on the event loop held it.
+    return await asyncio.to_thread(lambda: [_row_to_fact(row) for row in rows])
 
 
 async def get_facts_created_between(

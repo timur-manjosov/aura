@@ -899,15 +899,15 @@ class TestBlankAndDegenerateContent:
 
         assert await count_escalations_on(conn, guild_id=GUILD_A, day="2026-07-24") == 0
 
-    async def test_a_fact_embedded_at_another_dimension_fails_closed(
-        self, conn: aiosqlite.Connection
+    async def test_a_fact_embedded_at_another_dimension_is_skipped_not_fatal(
+        self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
         # Reachable by changing EMBEDDING_MODEL on a database that already has
-        # facts: the stored vectors no longer line up with what the new model
-        # produces, and the comparison raises instead of scoring. That is a
-        # Phase 1d-wide problem (/aura-ask hits it too), so what matters here
-        # is only the direction of the failure -- no escalation, nothing
-        # spent -- and that the listener above turns it into a log line.
+        # facts, or by one corrupted row. Until 6c the comparison raised and
+        # took every search of the guild down with it (/aura-ask too). Now the
+        # unusable vector is skipped like a non-finite one: it can never win,
+        # the rest of the guild's facts are still scored, and a WARNING names
+        # the count so the operator sees the misconfiguration.
         model = await _seed_scored_facts(conn, [0.9])
         await add_fact(
             conn,
@@ -918,10 +918,11 @@ class TestBlankAndDegenerateContent:
             content="fact:0",
         )
 
-        with pytest.raises(ValueError):
-            await _evaluate(conn, model, _stub_detector(0.5))
+        decision = await _evaluate(conn, model, _stub_detector(0.5))
 
-        assert await count_escalations_on(conn, guild_id=GUILD_A, day="2026-07-24") == 0
+        assert decision.stage2_top_score == pytest.approx(0.9)
+        assert decision.stage2_runner_up_score is None
+        assert "unusable" in caplog.text
 
     async def test_cancellation_mid_evaluation_claims_no_slot(
         self, conn: aiosqlite.Connection

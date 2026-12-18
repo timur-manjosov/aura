@@ -80,7 +80,7 @@ from aura.db.pending_facts import (
 )
 from aura.db.repository import get_active_facts
 from aura.db.supersession_state import try_acquire_supersession_call_slot
-from aura.embeddings import EMBEDDING_DTYPE, best_similarity, embed_texts, group_variants_by_fact
+from aura.embeddings import EMBEDDING_DTYPE, embed_texts, group_variants_by_fact, score_facts
 from aura.extraction.distiller import DistillationUnavailable, DistilledFact, distill_facts
 from aura.extraction.supersession import judge_relationship
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
@@ -1063,8 +1063,10 @@ def _best_matching_fact(
     """
     best_fact: Fact | None = None
     best_score = 0.0
-    for fact in facts:
-        score = best_similarity(embedding, fact, variants_by_fact)
+    # 6c: every fact scored in one matrix product (aura.embeddings.score_facts)
+    # instead of one best_similarity call each; the selection below is the same.
+    for fact, raw_score in zip(facts, score_facts(embedding, facts, variants_by_fact), strict=True):
+        score = float(raw_score)
         if not np.isfinite(score):
             logger.warning(
                 "Fact %s scored non-finite similarity against a new candidate; "
