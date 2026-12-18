@@ -17,11 +17,12 @@ from aura.db.deletion import RetentionPolicy, apply_retention, purge_guild
 from aura.db.proactive_channel_config import set_channel_enabled
 from aura.db.proactive_intake import IntakeReason, add_intake_counts
 from aura.db.proactive_posts import record_proactive_post
+from aura.db.proactive_state import try_acquire_escalation_slot
 from aura.db.repository import init_schema
 from aura.proactive.channels import governing_channel_id
 from aura.proactive.grace import GraceRegistry
 from aura.proactive.intake import IntakeCounter
-from aura.proactive.listener import handle_message
+from aura.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
 from aura.proactive.responder import ProactiveResponseOutcome
 
 GUILD = 100000000000000001
@@ -172,7 +173,7 @@ class TestTheListenerCountsEveryOutcome:
         await _handle(conn, _message(channel=_thread()), intake=intake)
         assert _reasons(intake) == {IntakeReason.CHANNEL_OFF: 1}
 
-    async def test_a_followed_thread_reaches_the_gate_under_its_own_id(
+    async def test_a_followed_thread_reaches_the_gate_under_its_parents_cooldown(
         self, conn: aiosqlite.Connection
     ) -> None:
         await _enable(conn)
@@ -184,9 +185,37 @@ class TestTheListenerCountsEveryOutcome:
             intake=intake,
             escalate=True,
         )
-        assert evaluate.await_args.kwargs["channel_id"] == THREAD
+        assert evaluate.await_args.kwargs["channel_id"] == CHANNEL
         assert respond.await_args.kwargs["config_channel_id"] == CHANNEL
         assert _reasons(intake) == {IntakeReason.CLASSIFIED: 1}
+
+    async def test_a_thread_question_is_stale_once_its_parent_escalated_again(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        await _enable(conn)
+        for offset, message_id in ((0, 1), (60, 2)):
+            attempt = await try_acquire_escalation_slot(
+                conn,
+                guild_id=GUILD,
+                channel_id=CHANNEL,
+                message_id=message_id,
+                cooldown_seconds=0,
+                daily_cap=10,
+                now=T0 + timedelta(seconds=offset),
+            )
+            assert attempt.granted
+        fresh = {
+            message_id: await _still_fresh_enough_for_synthesis(
+                conn,
+                guild_id=GUILD,
+                channel_id=THREAD,
+                message_id=message_id,
+                plan_gate=PlanGate.unenforced(),
+                config_channel_id=CHANNEL,
+            )
+            for message_id in (1, 2)
+        }
+        assert fresh == {1: False, 2: True}
 
     async def test_a_followed_private_thread_still_stops(self, conn: aiosqlite.Connection) -> None:
         await _enable(conn)

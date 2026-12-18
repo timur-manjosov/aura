@@ -84,7 +84,7 @@ class IntakeCounter:
         """
         try:
             key = (guild_id, utc_day(now), reason)
-        except Exception:
+        except ValueError:
             self.dropped += 1
             return
         if key not in self._counts and len(self._counts) >= self._max_keys:

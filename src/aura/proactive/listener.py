@@ -265,7 +265,10 @@ async def handle_message(
             model,
             detector,
             guild_id=message.guild.id,
-            channel_id=message.channel.id,
+            # The governing channel, not the thread: a followed thread shares
+            # its parent's cooldown, so following threads cannot multiply how
+            # often Aura speaks up in one channel.
+            channel_id=config_channel_id,
             message_id=message.id,
             content=question_text(message.content, settings),
             config=config,
@@ -563,4 +566,6 @@ async def _still_fresh_enough_for_synthesis(
     switch_channel_id = channel_id if config_channel_id is None else config_channel_id
     if not await is_channel_enabled(conn, channel_id=switch_channel_id):
         return False
-    return await is_still_freshest_escalation(conn, channel_id=channel_id, message_id=message_id)
+    return await is_still_freshest_escalation(
+        conn, channel_id=switch_channel_id, message_id=message_id
+    )
