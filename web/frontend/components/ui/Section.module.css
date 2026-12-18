@@ -61,3 +61,27 @@
   color: var(--color-text-muted);
   text-wrap: pretty;
 }
+
+/* Header and aside: stacked, then side by side once both have room. */
+.headerRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-10);
+  margin-bottom: clamp(var(--space-10), 5vw, var(--space-16));
+}
+
+.headerRow > .header {
+  margin-bottom: 0;
+}
+
+@media (min-width: 56.0625rem) {
+  .headerRow {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: var(--space-16);
+  }
+}
+
+.headerRow:last-child {
+  margin-bottom: 0;
+}

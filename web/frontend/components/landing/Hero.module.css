@@ -1,65 +1,53 @@
+/*
+ * The hero. Mobile first: text, then the lit ring with the example record.
+ * From 56rem the two stand side by side. The record's entries settle in one
+ * after another as the page arrives; their base styles are where they end.
+ */
+
 .hero {
   position: relative;
-  display: flex;
-  align-items: center;
-  min-height: min(48rem, 88vh);
   overflow: hidden;
-  border-bottom: 1px solid var(--color-line);
-  isolation: isolate;
+  padding-block: clamp(var(--space-12), 7vw, var(--space-24)) clamp(var(--space-16), 8vw, var(--space-24));
 }
 
 .texture {
   position: absolute;
   inset: 0;
-  z-index: -2;
-  opacity: 0.25;
+  z-index: -1;
+  opacity: 0.22;
+  mask-image: radial-gradient(60% 70% at 70% 40%, #000 0%, transparent 80%);
 }
 
 .textureImage {
   object-fit: cover;
 }
 
-.visual {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-}
-
-.visualImage {
-  object-fit: cover;
-  object-position: right center;
-}
-
-/* Between the stacked layout and a full-width screen the image is cropped
-   from the left and its logo can reach under the text; the first shade keeps
-   the text on near-black whatever the crop. The second fades out the 3D
-   render's slightly grey floor (manifest note) into the page background. */
-.visual::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(90deg, rgb(10 10 10 / 0.92) 0%, rgb(10 10 10 / 0.75) 40%, rgb(10 10 10 / 0) 70%),
-    linear-gradient(0deg, var(--color-bg) 0%, rgb(10 10 10 / 0) 28%);
+.inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-12);
+  max-width: var(--container-max);
+  margin-inline: auto;
+  padding-inline: var(--container-padding);
 }
 
 .content {
-  width: 100%;
-  max-width: var(--container-max);
-  margin-inline: auto;
-  padding: var(--space-16) var(--container-padding);
-}
-
-
-.content > * {
-  max-width: 34rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-6);
+  min-width: 0;
 }
 
 .eyebrow {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
+  gap: var(--space-2);
+  padding: 0.3rem 0.8rem 0.3rem 0.5rem;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-full);
+  background: rgb(245 197 66 / 0.05);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-wide);
@@ -67,69 +55,274 @@
   color: var(--color-gold-300);
 }
 
-/* A short gold hairline before the eyebrow: the section's one gold line. */
-.eyebrowMark {
-  flex: none;
-  width: var(--space-6);
-  height: 1px;
-  background: var(--gradient-gold);
+.eyebrowRing {
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  transform: rotate(45deg);
 }
 
+/* The display heading: warm white into gold, set tight. */
 .title {
-  font-size: var(--text-4xl);
-  background: var(--gradient-gold);
-  background-clip: text;
+  max-width: 13ch;
+  font-size: var(--text-display);
+  font-weight: 600;
+  line-height: var(--leading-display);
+  letter-spacing: var(--tracking-display);
+  color: var(--color-gold-100);
+  background: var(--gradient-display);
   -webkit-background-clip: text;
-  color: transparent;
-  /* The gradient's darkest stop is under 4.5:1 on black; at this size the
-     large-text threshold (3:1) applies, and every stop clears it (>= 3.69). */
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-wrap: balance;
+  /* Room for descenders, which background-clip would otherwise cut. */
+  padding-bottom: 0.08em;
+}
+
+:lang(ja) .title,
+:lang(ko) .title {
+  max-width: 16ch;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
 }
 
 .body {
-  margin-top: var(--space-6);
-  font-size: var(--text-lg);
+  max-width: 34rem;
+  font-size: clamp(var(--text-base), 0.9rem + 0.4vw, var(--text-lg));
   color: var(--color-text-muted);
+  text-wrap: pretty;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
-  margin-top: var(--space-8);
 }
 
 .note {
-  margin-top: var(--space-6);
-  padding-left: var(--space-3);
-  border-left: 1px solid var(--color-line-strong);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  max-width: 30rem;
   font-size: var(--text-sm);
   color: var(--color-text-subtle);
 }
 
-/* No free side for the text: stack the image under it. */
-@media (max-width: 56rem) {
-  .hero {
-    flex-direction: column;
-    align-items: stretch;
-    min-height: 0;
+.noteMark {
+  flex: none;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-top: 0.45em;
+  border: 1.5px solid var(--color-gold-500);
+  transform: rotate(45deg);
+}
+
+/* --- the stage: the ring in a lit frame, the record over it ---------------- */
+
+.stage {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  padding-bottom: var(--space-10);
+}
+
+/* One warm light behind the ring. Static: it never pulses. */
+.halo {
+  position: absolute;
+  inset: 5% 10% 20%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(245 197 66 / 0.16), rgb(184 134 11 / 0.06) 55%, transparent 100%);
+  filter: blur(10px);
+  pointer-events: none;
+}
+
+.visual {
+  position: relative;
+  width: min(100%, 26rem);
+  aspect-ratio: 1;
+  margin-inline: auto;
+}
+
+.visualImage {
+  object-fit: contain;
+  /* Both pictures are 16:9 inside a square box, with their own dark ground:
+     fade that ground's edges into the page. */
+  mask-image: radial-gradient(50% 28% at 50% 50%, #000 55%, transparent 100%);
+}
+
+.record {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: min(100%, 22rem);
+  margin: calc(-1 * var(--space-16)) auto 0;
+  padding: var(--space-4);
+  background: var(--color-surface-glass);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+}
+
+.recordLabel {
+  align-self: flex-end;
+  padding: 0 0.4rem;
+  border: 1px dashed var(--color-text-subtle);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.entry {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-md);
+  background: rgb(255 255 255 / 0.02);
+}
+
+.entry > :first-child,
+.entryLinked > :nth-child(2) {
+  margin-top: 0.3rem;
+}
+
+.entryCurrent {
+  border-color: var(--color-line-strong);
+  background: linear-gradient(90deg, rgb(245 197 66 / 0.08), transparent 70%);
+}
+
+.entryOld {
+  border-style: dashed;
+  border-color: rgb(184 134 11 / 0.45);
+}
+
+.entryLinked {
+  margin-inline-start: var(--space-6);
+}
+
+/* The thin line that ties the linked fact to the current one. */
+.linkTick {
+  position: absolute;
+  top: -0.6rem;
+  bottom: 50%;
+  left: calc(-1 * var(--space-4));
+  width: var(--space-4);
+  border-left: 1px solid var(--color-line-strong);
+  border-bottom: 1px solid var(--color-line-strong);
+  border-bottom-left-radius: 6px;
+}
+
+[dir="rtl"] .linkTick {
+  left: auto;
+  right: calc(-1 * var(--space-4));
+  border-left: 0;
+  border-right: 1px solid var(--color-line-strong);
+}
+
+.entryMeta {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.entryText {
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.struck {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+  text-decoration-color: rgb(184 134 11 / 0.7);
+}
+
+@media (min-width: 56.0625rem) {
+  .inner {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
   }
 
   .visual {
-    position: relative;
-    order: 2;
-    z-index: 0;
-    aspect-ratio: 4 / 3;
+    width: min(100%, 34rem);
   }
 
-  .visualImage {
-    object-position: 78% center;
+  .record {
+    position: absolute;
+    bottom: 0;
+    left: -8%;
+    margin: 0;
+  }
+}
+
+/* The entries settle in after the headline: the newest fact, then the one
+   it replaced, then the link. Only on arrival, never again. */
+@media (prefers-reduced-motion: no-preference) {
+  .visual {
+    animation: hero-ring-in 1200ms var(--ease-out) 120ms both;
   }
 
-  .visual::after {
-    content: none;
+  .record {
+    animation: hero-rise 900ms var(--ease-out) 420ms both;
   }
 
-  .content {
-    padding-bottom: var(--space-8);
+  .entryCurrent {
+    animation: hero-rise 700ms var(--ease-out) 760ms both;
+  }
+
+  .entryOld {
+    animation: hero-settle 900ms var(--ease-out) 980ms both;
+  }
+
+  .entryLinked {
+    animation: hero-rise 700ms var(--ease-out) 1200ms both;
+  }
+}
+
+@keyframes hero-ring-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94) rotate(-8deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes hero-settle {
+  from {
+    opacity: 1;
+    transform: translateY(-46px) scale(1.02);
+  }
+  60% {
+    opacity: 0.6;
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
