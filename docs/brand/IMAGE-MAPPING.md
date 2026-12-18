@@ -46,6 +46,10 @@ Jedes Bild unter `web/frontend/public/images` ist eingebaut; die vollständige L
 
 Keine Bilddatei wurde erzeugt, geändert oder umbenannt.
 
+## Stufe 6d (2026-12-18)
+
+Kein neues Bild und keine neue Bilddatei. Die neuen Web-Elemente (Beispielkarte auf der Startseite, Verlaufskette, Fortschrittslinie im Prüfeingang) sind reines CSS in der Formensprache: offener Ring, gefülltes und gestricheltes Quadrat, dünne Linien. Die Zuordnung oben bleibt unverändert.
+
 ## Nicht enthalten (ersetzt)
 
 - Nr. 9 erster Versuch: Quadrat wirkte, als flöge es hinaus; ersetzt

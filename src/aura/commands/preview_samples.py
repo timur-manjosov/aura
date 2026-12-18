@@ -482,3 +482,194 @@ def card_look_samples(
             ),
         ),
     ]
+
+
+# --- Stufe 6d -------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ScreenSample:
+    """One sample of a screen that is not an answer card (help, setup), as its embed.
+
+    Attributes
+    ----------
+    caption
+        English, not translated: the preview is an operator tool.
+    title
+        The embed's title, exactly as the command sets it.
+    description
+        The embed's description, exactly as the command builds it.
+    """
+
+    caption: str
+    title: str
+    description: str
+
+
+_LEGACY_ANSWER: Final[dict[str, str]] = {
+    "de": (
+        "Der Filmabend ist **jeden Sonntag um 20 Uhr** im Voice-Kanal Kino. "
+        "Der Film wird am Freitag davor per Umfrage gewählt."
+    ),
+    "en": (
+        "Movie night is **every Sunday at 20:00** in the Cinema voice channel. "
+        "The movie is chosen by a poll on the Friday before."
+    ),
+}
+
+
+def answer_look_samples(locale: str, *, guild_id: int) -> list[PreviewSample]:
+    """Build the samples of ANSWER_LOOK and PROACTIVE_LOOK (Stufe 6d).
+
+    Parameters
+    ----------
+    locale
+        The operator's locale: picks the labels, and German or English content.
+    guild_id
+        The guild the preview runs in; the sample source links point into it.
+
+    Returns
+    -------
+    list[PreviewSample]
+        A legacy /aura-ask answer, a legacy proactive answer, the "possibly
+        related" list and an error, each as the card the look draws, built by
+        the real builders from invented content.
+    """
+    from aura.cards import build_legacy_answer_card
+
+    language = content_language(locale)
+    texts = _TEXT[language]
+    facts = _facts(language, guild_id, ("film_time", "film_vote"))
+    channels = _CHANNELS[language]
+    return [
+        PreviewSample(
+            "6d 1/4 · /aura-ask answer (ANSWER_LOOK=card)",
+            build_legacy_answer_card(
+                _LEGACY_ANSWER[language],
+                facts,
+                question=texts.film_question,
+                locale=locale,
+                channel_names=channels,
+            ),
+        ),
+        PreviewSample(
+            "6d 2/4 · proactive answer (PROACTIVE_LOOK=card)",
+            build_legacy_answer_card(
+                _LEGACY_ANSWER[language],
+                facts,
+                question=None,
+                locale=locale,
+                channel_names=channels,
+                proactive=True,
+            ),
+        ),
+        PreviewSample(
+            "6d 3/4 · nothing exact, possibly related (ANSWER_LOOK=card)",
+            build_fact_list_card(
+                MessageKind.RELATED,
+                t("ask_no_info_related", locale),
+                facts,
+                question=texts.related_question,
+            ),
+        ),
+        PreviewSample(
+            "6d 4/4 · an error (ANSWER_LOOK=card)",
+            build_notice_card(
+                MessageKind.ERROR, t("ask_error", locale), question=texts.film_question
+            ),
+        ),
+    ]
+
+
+def screen_samples(locale: str, *, dashboard_url: str | None) -> list[ScreenSample]:
+    """Build the samples of /aura-help and the setup assistant (Stufe 6d).
+
+    Parameters
+    ----------
+    locale
+        The operator's locale.
+    dashboard_url
+        BILLING_DASHBOARD_URL, or None.
+
+    Returns
+    -------
+    list[ScreenSample]
+        /aura-help for an admin and for a member, the first and the last
+        settings screen, the summary and the result -- each exactly as the
+        command would build it, with invented channels.
+    """
+    from aura.commands.help import build_help_text
+    from aura.commands.setup import render_result, render_step_body, render_summary
+    from aura.config import Settings
+    from aura.setup_flow import (
+        ApplyOutcome,
+        ApplyReport,
+        ChangeKind,
+        ChangeResult,
+        ChangeStatus,
+        ChannelProblem,
+        CheckedChanges,
+        RejectedChange,
+        SetupChange,
+        SetupStep,
+    )
+
+    settings = Settings.model_construct()
+    learn = SetupChange(ChangeKind.EXTRACTION_ON, _SAMPLE_CHANNEL_ID)
+    digest = SetupChange(ChangeKind.DIGEST_ON, _SAMPLE_CHANNEL_ID + 1, 7 * 24 * 3600)
+    proactive = SetupChange(ChangeKind.PROACTIVE_ON, _SAMPLE_CHANNEL_ID + 2)
+    checked = CheckedChanges(
+        accepted=(learn, digest),
+        rejected=(
+            RejectedChange(
+                change=proactive,
+                problems=(ChannelProblem.MISSING_SEND_MESSAGES,),
+            ),
+        ),
+    )
+    report = ApplyReport(
+        outcome=ApplyOutcome.PARTIAL,
+        results=(
+            ChangeResult(learn, ChangeStatus.APPLIED),
+            ChangeResult(digest, ChangeStatus.APPLIED),
+            ChangeResult(proactive, ChangeStatus.SKIPPED, (ChannelProblem.MISSING_SEND_MESSAGES,)),
+        ),
+    )
+    return [
+        ScreenSample(
+            "6d · /aura-help for an admin (with the Set up Aura button)",
+            t("help_title", locale),
+            build_help_text(settings, locale=locale, can_manage=True, dashboard_url=dashboard_url),
+        ),
+        ScreenSample(
+            "6d · /aura-help for a member",
+            t("help_title", locale),
+            build_help_text(settings, locale=locale, can_manage=False, dashboard_url=dashboard_url),
+        ),
+        ScreenSample(
+            "6d · /aura-setup, screen 1",
+            t("setup_title_learn", locale),
+            render_step_body(
+                SetupStep.LEARN,
+                locale=locale,
+                editable=True,
+                pro_note=None,
+                privacy_notice=True,
+            ),
+        ),
+        ScreenSample(
+            "6d · /aura-setup, summary",
+            t("setup_title_summary", locale),
+            render_summary(checked, locale=locale, pro_note=None),
+        ),
+        ScreenSample(
+            "6d · /aura-setup, result with a skipped channel",
+            t("setup_title_result", locale),
+            render_result(report, locale=locale, refusal=None, dashboard_url=dashboard_url),
+        ),
+    ]
+
+
+# Invented channel IDs for the setup samples: they render as Discord's
+# "#unknown" placeholder, which the preview's intro mentions.
+_SAMPLE_CHANNEL_ID: Final = 1

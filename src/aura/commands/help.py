@@ -7,9 +7,11 @@ command that does not exist or miss one that does
 (`tests/test_help_command.py`). Operator commands (`/aura-operator-*`) are
 deliberately absent: they answer only the operator, who has DEPLOYMENT.md.
 
-Every member may run it. Members without Manage Server see what Aura is, the
-commands for everyone and where an admin starts; members with it also see the
-moderator and admin commands. Ephemeral, as an embed, no mentions.
+Every member may run it. Members without Manage Server see what Aura is, how
+to start (ask with /aura-ask) and the commands for everyone; members with it
+see the three steps that make Aura useful, the moderator and admin commands,
+and a "Set up Aura" button that opens /aura-setup after the same checks the
+welcome button makes (Stufe 6d). Ephemeral, as an embed, no mentions.
 """
 
 from __future__ import annotations
@@ -18,12 +20,14 @@ import contextlib
 import logging
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import discord
 from discord import app_commands
 
+from aura.commands.setup import open_setup_wizard
 from aura.config import Settings
+from aura.glyphs import BRAND_ACCENT
 from aura.i18n import t
 
 if TYPE_CHECKING:
@@ -118,6 +122,18 @@ HELP_ENTRIES: Final[tuple[HelpEntry, ...]] = (
     _slash("aura-delete-server-data", Audience.ADMINS, Registration.DATA_DELETION),
 )
 
+# The three steps that make Aura useful, in the order an admin takes them.
+_ADMIN_START_KEYS: Final[tuple[str, ...]] = (
+    "help_start_admin_1",
+    "help_start_admin_2",
+    "help_start_admin_3",
+)
+
+# How long the overview's "Set up Aura" button answers. The overview is a
+# private message the admin reads now; after five minutes /aura-setup is the
+# way in, and the button says so when pressed.
+HELP_VIEW_TIMEOUT_SECONDS: Final = 300.0
+
 _SECTION_KEYS: Final[dict[Audience, str]] = {
     Audience.EVERYONE: "help_section_everyone",
     Audience.MODERATORS: "help_section_moderators",
@@ -194,7 +210,17 @@ def build_help_text(
         What Aura is, the asker's commands grouped by audience, where to set it
         up, and the dashboard when configured. Pure; within the embed limit.
     """
-    lines = [t("help_intro", locale)]
+    lines = [t("help_intro", locale), ""]
+    # Stufe 6d: the next step comes before the reference list. An admin gets
+    # the three steps that make Aura useful, in order; a member gets the one
+    # thing they can do and who can set Aura up.
+    lines.append(f"**{t('help_start_heading', locale)}**")
+    if can_manage:
+        lines += [
+            f"{number}. {t(key, locale)}" for number, key in enumerate(_ADMIN_START_KEYS, start=1)
+        ]
+    else:
+        lines += [t("help_start_member", locale), t("help_setup_member", locale)]
     entries = visible_entries(settings, can_manage=can_manage)
     for audience in Audience:
         section = [entry for entry in entries if entry.audience is audience]
@@ -203,9 +229,8 @@ def build_help_text(
         lines.append("")
         lines.append(f"**{t(_SECTION_KEYS[audience], locale)}**")
         lines += [f"`{entry.shown_as}` · {t(entry.description_key, locale)}" for entry in section]
-    lines.append("")
-    lines.append(t("help_setup_admin" if can_manage else "help_setup_member", locale))
     if dashboard_url:
+        lines.append("")
         lines.append(t("plan_manage_link", locale, url=dashboard_url))
     return "\n".join(lines)[:_EMBED_DESCRIPTION_LIMIT]
 
@@ -234,11 +259,98 @@ async def help_command(interaction: discord.Interaction[AuraClient]) -> None:
         can_manage=can_manage,
         dashboard_url=settings.billing_dashboard_url,
     )
+    embed = discord.Embed(title=t("help_title", locale), description=text, color=BRAND_ACCENT)
+    if can_manage and interaction.guild_id is not None:
+        await interaction.response.send_message(
+            embed=embed,
+            view=HelpSetupView(
+                locale=locale, invoker_id=interaction.user.id, guild_id=interaction.guild_id
+            ),
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        return
     await interaction.response.send_message(
-        embed=discord.Embed(title=t("help_title", locale), description=text),
+        embed=embed,
         ephemeral=True,
         allowed_mentions=discord.AllowedMentions.none(),
     )
+
+
+class HelpSetupView(discord.ui.View):
+    """The overview's "Set up Aura" button, shown only to someone with Manage Server.
+
+    Parameters
+    ----------
+    locale
+        The label's language.
+    invoker_id
+        Who ran /aura-help; only they may press it.
+    guild_id
+        The server it was run in; the button works only there.
+
+    Notes
+    -----
+    A second way to an existing function: the press opens exactly what
+    /aura-setup opens, after the same checks the welcome button makes --
+    inside this server, by the person who asked, and holding Manage Server at
+    the moment of the press (Discord resolves `interaction.permissions` per
+    interaction, so a permission removed in between is seen).
+    """
+
+    def __init__(self, *, locale: str, invoker_id: int, guild_id: int) -> None:
+        super().__init__(timeout=HELP_VIEW_TIMEOUT_SECONDS)
+        self._invoker_id = invoker_id
+        self._guild_id = guild_id
+        button: discord.ui.Button[HelpSetupView] = discord.ui.Button(
+            label=t("welcome_setup_button", locale), style=discord.ButtonStyle.primary
+        )
+        button.callback = self._open  # type: ignore[method-assign,assignment]
+        self.add_item(button)
+
+    async def _open(self, interaction: discord.Interaction[AuraClient]) -> None:
+        locale = str(interaction.locale)
+        if interaction.guild_id != self._guild_id or interaction.user.id != self._invoker_id:
+            await _reply_privately(interaction, t("setup_wrong_user", locale))
+            return
+        permissions = getattr(interaction, "permissions", None)
+        if permissions is None or not permissions.manage_guild:
+            await _reply_privately(interaction, t("config_permission_error", locale))
+            return
+        await open_setup_wizard(interaction)
+
+    async def on_error(
+        self,
+        interaction: discord.Interaction[Any],
+        error: Exception,
+        item: discord.ui.Item[Any],
+    ) -> None:
+        """Answer a failure privately; log only its type.
+
+        Parameters
+        ----------
+        interaction
+            The press.
+        error
+            What was raised.
+        item
+            The button.
+
+        Returns
+        -------
+        None
+        """
+        logger.error("The help overview's setup button failed: %s", type(error).__name__)
+        await _reply_privately(interaction, t("setup_error", str(interaction.locale)))
+
+
+async def _reply_privately(interaction: discord.Interaction[Any], text: str) -> None:
+    """Answer a press privately, whether or not it was answered already."""
+    with contextlib.suppress(discord.HTTPException):
+        if interaction.response.is_done():
+            await interaction.followup.send(text, ephemeral=True)
+        else:
+            await interaction.response.send_message(text, ephemeral=True)
 
 
 async def _handle_help_command_error(

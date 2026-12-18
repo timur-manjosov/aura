@@ -101,6 +101,13 @@ tested for them:
   whole, and the later one wins, as with the existing commands;
 - the seven translations other than English and German, which are drafts.
 
+The Stufe 6d views were checked locally against stand-ins: every new look
+and screen in all nine languages against Discord's limits, hostile member
+text, and the web pages in headless Chromium at 360, 768 and 1440 px with and
+without reduced motion. Not tested: how real Discord clients (desktop,
+mobile, light theme) render the new cards and symbols, real screen readers,
+and browsers other than Chromium.
+
 Web setup (Stufe 4) was attacked locally against stand-ins for Discord and the
 bot and against the real bot routes on a temporary database (permissions on
 every request, revoked rights, forged and oversized bodies, cross-site
@@ -291,6 +298,25 @@ database and the grey zones, without new features and without a model change.
 - **Benchmarks** (outside the suite): `scripts/benchmark_similarity.py`.
 - **Checks on this branch:** `pytest -q` 7710 passed, 9 skipped, 0 failed, in
   266 s; `ruff` clean; `mypy` clean, 183 source files.
+
+## Design update (Stufe 6d, 2026-12-18)
+
+One handwriting for Discord and the web (docs/DESIGN.md, "Stufe 6d"); no new
+capability, no schema change, no prompt change, every live default unchanged.
+
+- **Discord, dark behind two new switches**: `ANSWER_LOOK` and
+  `PROACTIVE_LOOK` (default `classic`) draw the legacy answers as cards with
+  source buttons. The P5 card looks were redrawn with one symbol set
+  (`aura.glyphs`, no colour emoji) and pass member-written text through
+  `aura.display_safety` exactly once.
+- **Discord, directly (pure UI)**: `/aura-help` starts with "Start here" and a
+  setup button for admins; `/aura-setup` shows progress, a permission fix and
+  what to try next; `/aura-pending` offers "Next" after a decision.
+- **Preview**: `/aura-operator-preview samples:6d` shows every new look and
+  screen in any language without a model.
+- **Web**: an `/aura-ask` example on the landing page, a fact's history as a
+  chain, the review inbox by keyboard with progress. No new package
+  (docs/WEB-DEPENDENCIES.md); the Content Security Policy is unchanged.
 
 ## Timeline
 

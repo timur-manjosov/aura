@@ -5,6 +5,7 @@ import { Section } from "@/components/ui/Section";
 import type { ImageName } from "@/lib/images";
 import { SECTION_IDS } from "@/lib/site";
 
+import { AskDemo } from "./AskDemo";
 import { FeatureCard } from "./FeatureCard";
 import styles from "./landing.module.css";
 
@@ -20,7 +21,7 @@ const MOMENTS: ReadonlyArray<{ key: string; image: ImageName; command: string }>
   { key: "moment_digest", image: "digest", command: "/aura-digest" },
 ];
 
-/** The four ways the same record is used. */
+/** The four ways the same record is used, then an example of the first one to try. */
 export function MomentsSection() {
   const { translate } = useTranslation();
   return (
@@ -44,6 +45,7 @@ export function MomentsSection() {
           />
         ))}
       </ul>
+      <AskDemo />
     </Section>
   );
 }

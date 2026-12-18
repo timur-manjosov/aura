@@ -34,22 +34,34 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Final
 
-from aura.answer_card import AnswerCard, CardItem, CardSection, build_notice_card
+from aura.answer_card import (
+    MAX_CARD_ACTIONS,
+    AnswerCard,
+    CardItem,
+    CardLink,
+    CardSection,
+    build_notice_card,
+    numbered_source_line,
+    question_line,
+)
 from aura.billing import GuildPlan, PlanBasis
 from aura.db.models import Fact
+from aura.display_safety import defuse_links, safe_inline, safe_prose
+from aura.glyphs import ARROW, OUTLINE, SOLID
 from aura.i18n import t
 from aura.rendering import (
     collapse_display_text,
     discord_timestamp,
-    escape_display_markdown,
     link_label,
     shorten,
     source_link,
 )
 from aura.theme import (
     CHANNEL_LABEL_MAX_CHARS,
+    EMBED_DESCRIPTION_LIMIT,
     KIND_SYMBOLS,
     MAX_SECTION_ITEMS,
+    MAX_SOURCES,
     SECTION_ITEM_MAX_CHARS,
     SOURCE_SEPARATOR,
     MessageKind,
@@ -75,16 +87,21 @@ _SUMMARY_SEPARATOR: Final = " · "
 
 
 def _fact_text(text: str, limit: int = SECTION_ITEM_MAX_CHARS) -> str:
-    """Return one fact's sentence as a single escaped line of at most `limit` characters."""
-    collapsed = collapse_display_text(text) or "…"
-    return escape_display_markdown(shorten(collapsed, limit), at_line_start=False)
+    """Return one fact's sentence as a single safe line of at most `limit` characters.
+
+    Notes
+    -----
+    Stufe 6d: through `aura.display_safety.safe_inline`, so on top of the
+    escaping a pasted address or invite in a fact is shown, never linked.
+    """
+    return safe_inline(text, limit, at_line_start=False)
 
 
 def _source_meta(fact: Fact, channel_names: Mapping[int, str], locale: str) -> str:
     """Return the quiet source line of one fact: the channel as a link, then the date."""
     name = channel_names.get(fact.channel_id)
     if name and name != str(fact.channel_id):
-        label = link_label(f"#{name}", CHANNEL_LABEL_MAX_CHARS)
+        label = defuse_links(link_label(f"#{name}", CHANNEL_LABEL_MAX_CHARS))
     else:
         label = link_label(t("answer_source_message", locale), CHANNEL_LABEL_MAX_CHARS)
     return f"[{label}]({source_link(fact)}){SOURCE_SEPARATOR}{discord_timestamp(fact.created_at)}"
@@ -96,8 +113,16 @@ def _section(
     *,
     more_template: str,
     numbered: bool = False,
+    marker: str = SOLID,
 ) -> CardSection:
-    """Return a section showing at most `MAX_SECTION_ITEMS` lines, the rest counted."""
+    """Return a section showing at most `MAX_SECTION_ITEMS` lines, the rest counted.
+
+    Notes
+    -----
+    Stufe 6d: a line of a current fact starts with the solid square, a changed
+    fact with the outlined one -- the brand's shapes, next to words that say
+    the same (the section heading), never instead of them.
+    """
     shown = tuple(items[:MAX_SECTION_ITEMS])
     return CardSection(
         heading=heading,
@@ -105,6 +130,7 @@ def _section(
         hidden=len(items) - len(shown),
         more_template=more_template,
         numbered=numbered,
+        marker=marker,
     )
 
 
@@ -115,7 +141,7 @@ def _change_item(change: DigestChange, channel_names: Mapping[int, str], locale:
     meta = _source_meta(change.current, channel_names, locale)
     if change.collapsed_steps > 0:
         meta += " " + t("digest_change_collapsed", locale, count=change.collapsed_steps)
-    return CardItem(text=f"~~{previous}~~ → {current}", meta=meta)
+    return CardItem(text=f"~~{previous}~~ {ARROW} {SOLID} {current}", meta=meta)
 
 
 def build_digest_card(
@@ -185,6 +211,7 @@ def build_digest_card(
                 t("digest_card_changed", locale),
                 [_change_item(change, channel_names, locale) for change in content.changes],
                 more_template=more,
+                marker=OUTLINE,
             )
         )
     return AnswerCard(
@@ -502,3 +529,119 @@ def build_notice(kind: MessageKind, text: str) -> AnswerCard:
     lines = [line for line in text.split("\n") if line.strip()] or [text]
     first = f"{KIND_SYMBOLS[kind]} {lines[0]}"
     return AnswerCard(kind=kind, top_line=None, paragraphs=(first, *lines[1:]))
+
+
+# --- Stufe 6d: the answer look of the legacy format ---------------------------
+
+# How much of a legacy answer the card shows. The legacy embed allowed the whole
+# description (4,096); the card keeps room for the sources and the frame inside
+# a Components V2 message's 4,000 characters. The legacy answer is bounded by
+# ASK_SYNTHESIS_MAX_OUTPUT_TOKENS (700) long before this.
+LEGACY_ANSWER_MAX_CHARS: Final = 3000
+
+
+def source_actions(facts: Sequence[Fact], locale: str) -> tuple[CardLink, ...]:
+    """Return one "Source N" link button per cited fact, at most `MAX_CARD_ACTIONS`.
+
+    Parameters
+    ----------
+    facts
+        The cited facts, in citation order.
+    locale
+        The reader's locale.
+
+    Returns
+    -------
+    tuple[CardLink, ...]
+        Buttons numbered as the sources lines are; each URL built from IDs by
+        `source_link`. A fact whose link was removed (message ID 0) gets no
+        button: its link leads to the server, not to a message.
+    """
+    return tuple(
+        CardLink(label=t("card_source_button", locale, number=number), url=source_link(fact))
+        for number, fact in enumerate(facts, start=1)
+        if fact.message_id != 0
+    )[:MAX_CARD_ACTIONS]
+
+
+def build_legacy_answer_card(
+    answer: str,
+    cited_facts: Sequence[Fact],
+    *,
+    question: str | None,
+    locale: str,
+    channel_names: Mapping[int, str],
+    proactive: bool = False,
+) -> AnswerCard:
+    """Render a legacy-format answer as an answer card (ANSWER_LOOK / PROACTIVE_LOOK=card).
+
+    Parameters
+    ----------
+    answer
+        The legacy synthesis's answer text, already checked -- exactly the text
+        the classic embed would show.
+    cited_facts
+        The facts the answer cites, in the order the classic embed lists them.
+    question
+        The asker's question (/aura-ask); ignored for a proactive answer.
+    locale
+        The reader's locale.
+    channel_names
+        Channel names by channel ID, for the sources lines.
+    proactive
+        Render proactive relief's framing label and footer.
+
+    Returns
+    -------
+    AnswerCard
+        Kind ANSWER or PROACTIVE: the context line, the answer as escaped prose
+        (`aura.display_safety.safe_prose`: emphasis kept, links, mentions and
+        markup neutralised), one sources line per cited fact and one link
+        button for each of the first three, the footer.
+
+    Notes
+    -----
+    Nothing is added to or taken from what the answer says. The card only
+    arranges it: the classic embed's raw permalinks become readable
+    "#channel · date" lines that link to the same messages.
+    """
+    kind = MessageKind.PROACTIVE if proactive else MessageKind.ANSWER
+    sources = tuple(
+        numbered_source_line(number, fact, channel_names, locale)
+        for number, fact in enumerate(cited_facts[:MAX_SOURCES], start=1)
+    )
+    top_line = (
+        f"{KIND_SYMBOLS[MessageKind.PROACTIVE]} {t('proactive_card_label', locale)}"
+        if proactive
+        else question_line(question)
+    )
+    body = safe_prose(answer, LEGACY_ANSWER_MAX_CHARS)
+    return AnswerCard(
+        kind=kind,
+        top_line=top_line,
+        paragraphs=(shorten(body, EMBED_DESCRIPTION_LIMIT),),
+        sources_label=t("ask_sources_label", locale) if sources else None,
+        sources=sources,
+        footer=t("proactive_reply_footer", locale) if proactive else t("answer_footer", locale),
+        actions=source_actions(cited_facts[:MAX_SOURCES], locale),
+    )
+
+
+def build_answer_look_notice(kind: MessageKind, text: str, *, question: str | None) -> AnswerCard:
+    """Render a no-answer reply of /aura-ask (error, nothing recorded) in ANSWER_LOOK=card.
+
+    Parameters
+    ----------
+    kind
+        ERROR or RELATED.
+    text
+        The localized reply, exactly the classic text.
+    question
+        The asker's question, shown on top.
+
+    Returns
+    -------
+    AnswerCard
+        The kind's symbol before the text, the question on top.
+    """
+    return build_notice_card(kind, text, question=question)

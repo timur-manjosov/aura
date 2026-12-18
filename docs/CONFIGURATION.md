@@ -165,6 +165,8 @@ Each switch is independent; `classic` sends the old message byte for byte.
 | `ONBOARDING_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = the onboarding message in the card look. |
 | `PLAN_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = `/aura-plan` in the card look. |
 | `NOTICE_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = command confirmations and the Pro refusal in the card look. |
+| `ANSWER_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch (Stufe 6d).** `card` = a legacy-format `/aura-ask` reply (answer, nothing recorded, possibly related, limit, error) as an answer card with source buttons. Read only while `ANSWER_FORMAT=legacy`. |
+| `PROACTIVE_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch (Stufe 6d).** `card` = a legacy-format proactive answer as an answer card with source buttons. Read only while `PROACTIVE_ANSWER_FORMAT=legacy`. |
 
 ### Digest and onboarding
 

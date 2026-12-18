@@ -1296,6 +1296,21 @@ class Settings(BaseSettings):
     plan_look: MessageLook = MessageLook.CLASSIC
     notice_look: MessageLook = MessageLook.CLASSIC
 
+    # --- Answer looks (Stufe 6d) ---------------------------------------------
+    # The look of the two answering triggers in the LEGACY answer format.
+    # CLASSIC, the default, sends every legacy answer byte for byte as before.
+    # CARD draws the same answer text -- nothing the model wrote, nothing the
+    # check decided, changes -- as an answer card in ANSWER_CARD_STYLE: the
+    # question on top, the answer escaped (aura.display_safety), the sources as
+    # "`1` #channel · date" lines instead of raw links, a quiet footer and a row
+    # of buttons that open the source messages. ANSWER_LOOK covers /aura-ask
+    # (the answer, the "nothing recorded" reply, the possibly-related list, the
+    # free answer after a limit and the error replies); PROACTIVE_LOOK covers a
+    # proactive answer. Both are read only while the trigger's format is LEGACY:
+    # the v2 format is a card already.
+    answer_look: MessageLook = MessageLook.CLASSIC
+    proactive_look: MessageLook = MessageLook.CLASSIC
+
     # --- Cross-guild operator budget (Phase 4a-2) ---------------------------
     # CLAUDE.md's Open Items section named this gap before any code existed for
     # it, and every one of the five daily-cap comments above already points

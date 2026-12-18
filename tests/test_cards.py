@@ -147,7 +147,7 @@ class TestTheDigestCard:
         assert card.paragraphs[1].startswith("Zeitraum: <t:")
         assert [section.heading for section in card.sections] == ["Meilensteine", "Neu", "Geändert"]
         change = card.sections[2].items[0]
-        assert change.text == "~~Bingo um 19 Uhr.~~ → Bingo um 20 Uhr."
+        assert change.text == "~~Bingo um 19 Uhr.~~ → ■ Bingo um 20 Uhr."
         assert change.meta is not None and "[#events](" in change.meta
         assert "Zwischenschritt" in change.meta
         assert card.footer == t("digest_card_footer", "de", interval="wöchentlich")

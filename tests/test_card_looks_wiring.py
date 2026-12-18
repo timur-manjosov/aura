@@ -27,7 +27,7 @@ from aura.config import CardStyle, MessageLook, Settings
 from aura.db.repository import init_schema
 from aura.digest.scheduler import send_due_digests
 from aura.onboarding.listener import handle_member_join
-from aura.theme import ACCENT_COLORS, MessageKind
+from aura.theme import ACCENT_COLORS, KIND_SYMBOLS, MessageKind
 
 
 def _settings(**overrides: object) -> Settings:
@@ -211,7 +211,10 @@ class TestOnboarding:
         channel = await self._join(conn, MessageLook.CARD)
 
         embed = channel.sent[0]["embed"]
-        assert embed.author.name == "👋 Willkommen auf Bastelstube!"
+        assert (
+            embed.author.name
+            == f"{KIND_SYMBOLS[MessageKind.ONBOARDING]} Willkommen auf Bastelstube!"
+        )
         assert embed.colour.value == ACCENT_COLORS[MessageKind.ONBOARDING]
         assert channel.sent[0]["allowed_mentions"].everyone is False
 

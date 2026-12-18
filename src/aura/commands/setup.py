@@ -50,6 +50,7 @@ from discord import app_commands
 from aura.billing.plan_gate import tiers_on
 from aura.commands.plan import plan_name, plan_refusal_text, pro_feature_refusal
 from aura.digest.intervals import DigestInterval, describe_interval
+from aura.glyphs import BRAND_ACCENT, OUTLINE, SOLID
 from aura.i18n import t
 from aura.plans.limits import Capability
 from aura.plans.setup_rules import setup_plan_rules
@@ -269,7 +270,9 @@ def describe_problems(problems: Sequence[ChannelProblem], locale: str) -> str:
         A short reason, e.g. "Aura needs Send Messages, Embed Links there".
     """
     reasons = [t(_PROBLEM_REASON_KEYS[p], locale) for p in problems if p in _PROBLEM_REASON_KEYS]
-    missing = [t(_PERMISSION_NAME_KEYS[p], locale) for p in problems if p in _PERMISSION_NAME_KEYS]
+    missing = [
+        f"*{t(_PERMISSION_NAME_KEYS[p], locale)}*" for p in problems if p in _PERMISSION_NAME_KEYS
+    ]
     if missing:
         reasons.append(
             t(
@@ -279,6 +282,29 @@ def describe_problems(problems: Sequence[ChannelProblem], locale: str) -> str:
             )
         )
     return "; ".join(reasons)
+
+
+def permission_fix_line(
+    problem_sets: Iterable[Sequence[ChannelProblem]], locale: str
+) -> str | None:
+    """Return the one line that says how to give Aura a missing permission, when one is missing.
+
+    Parameters
+    ----------
+    problem_sets
+        The problems of every skipped change.
+    locale
+        The admin's language.
+
+    Returns
+    -------
+    str or None
+        The fix, said once under the list (Stufe 6d: an error names its remedy);
+        None when no permission is missing.
+    """
+    if any(p in _PERMISSION_NAME_KEYS for problems in problem_sets for p in problems):
+        return t("setup_permission_fix", locale)
+    return None
 
 
 def fit_lines(lines: Sequence[str], locale: str, *, limit: int = EMBED_DESCRIPTION_LIMIT) -> str:
@@ -312,6 +338,53 @@ def fit_lines(lines: Sequence[str], locale: str, *, limit: int = EMBED_DESCRIPTI
     return "\n".join(kept)[:limit]  # pragma: no cover - the loop always returns
 
 
+def progress_line(step: SetupStep) -> str:
+    """Return the assistant's progress in the brand's shapes, e.g. "■ ■ □ □".
+
+    Parameters
+    ----------
+    step
+        A settings screen (not SUMMARY).
+
+    Returns
+    -------
+    str
+        One solid square per screen reached, one outlined square per screen
+        ahead. The title says "2/4" in words; the shapes only repeat it.
+    """
+    screens = [s for s in SetupStep if s is not SetupStep.SUMMARY]
+    return " ".join(SOLID if s <= step else OUTLINE for s in screens)
+
+
+def try_it_lines(applied: Sequence[SetupChange], locale: str) -> list[str]:
+    """Return the result screen's "Try it now" block for what was just applied.
+
+    Parameters
+    ----------
+    applied
+        The changes that were applied.
+    locale
+        The admin's language.
+
+    Returns
+    -------
+    list[str]
+        A bold heading and numbered steps: when a channel was switched on for
+        learning, where to write and where to confirm; always how to ask.
+        Each step names an existing command; none promises a timing.
+    """
+    learning = [c for c in applied if c.kind is ChangeKind.EXTRACTION_ON]
+    steps: list[str] = []
+    if learning:
+        steps.append(t("setup_try_learn", locale, channel=_mention(learning[0].channel_id)))
+        steps.append(t("setup_try_pending", locale))
+    steps.append(t("setup_try_ask", locale))
+    return [
+        f"**{t('setup_try_heading', locale)}**",
+        *(f"{number}. {step}" for number, step in enumerate(steps, start=1)),
+    ]
+
+
 def render_step_body(
     step: SetupStep,
     *,
@@ -341,7 +414,7 @@ def render_step_body(
     str
         The screen's text, within the embed limit.
     """
-    lines = [t(_STEP_BODY_KEYS[step], locale)]
+    lines = [progress_line(step), t(_STEP_BODY_KEYS[step], locale)]
     if step is SetupStep.LEARN and privacy_notice:
         lines.append(t("setup_learn_notice", locale))
     if not editable:
@@ -389,6 +462,9 @@ def render_summary(checked: CheckedChanges, *, locale: str, pro_note: str | None
             )
             for rejected in checked.rejected
         ]
+        fix = permission_fix_line((r.problems for r in checked.rejected), locale)
+        if fix is not None:
+            lines.append(fix)
     if pro_note is None:
         return fit_lines(lines, locale)
     # The plan note survives a long list: it explains why Apply will refuse.
@@ -450,7 +526,10 @@ def render_result(
     if missed:
         lines.append(t("setup_result_not_applied_header", locale))
         lines += [_result_line(r.change, r.status, r.problems, locale) for r in missed]
-    next_steps = [t("setup_next_steps", locale)]
+        fix = permission_fix_line((r.problems for r in missed), locale)
+        if fix is not None:
+            lines.append(fix)
+    next_steps = ["", *try_it_lines([r.change for r in applied], locale), t("setup_again", locale)]
     if dashboard_url:
         next_steps.append(t("plan_manage_link", locale, url=dashboard_url))
     # The next steps are the part an admin needs most, so they survive a long
@@ -468,7 +547,7 @@ def _changed_channel_ids(changes: Iterable[SetupChange]) -> set[int]:
 
 
 def _embed(title: str, description: str) -> discord.Embed:
-    return discord.Embed(title=title, description=description)
+    return discord.Embed(title=title, description=description, color=BRAND_ACCENT)
 
 
 async def _send_ephemeral(interaction: discord.Interaction[Any], text: str) -> None:

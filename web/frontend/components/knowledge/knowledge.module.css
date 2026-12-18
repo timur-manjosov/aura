@@ -212,18 +212,22 @@
   font-size: var(--text-base);
 }
 
-/* The replacement history: a vertical thin line, one square per fact. */
+/* The replacement history: a chain on one vertical thin line, every step
+   tied to it by a short tick. */
 .timeline {
+  --rail-gap: var(--space-2);
+
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   margin: 0;
-  padding: 0 0 0 var(--space-2);
+  padding: 0 0 0 var(--rail-gap);
   list-style: none;
   border-left: 1px solid var(--color-line-strong);
 }
 
 .timelineItem {
+  position: relative;
   display: flex;
   gap: var(--space-3);
   align-items: flex-start;
@@ -243,6 +247,50 @@
 
 .timelineItem > :first-child {
   margin-top: 0.4em;
+}
+
+.timelineItem::before {
+  content: "";
+  position: absolute;
+  top: 1.35em;
+  left: calc(-1 * var(--rail-gap) - 1px);
+  width: var(--rail-gap);
+  border-top: 1px solid var(--color-line-strong);
+}
+
+/* "Version 2 of 3", and "This fact" on the opened one. */
+.step {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.stepHere {
+  color: var(--color-gold-300);
+}
+
+/* "Replaced #12 on ...": a thin arrow up the chain to what this step replaced. */
+.replaced {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.replacedArrow {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-top: 1px solid var(--color-gold-500);
+  border-left: 1px solid var(--color-gold-500);
+  transform: rotate(45deg) translate(1px, 1px);
 }
 
 /* Linked facts: a thin line from the fact to each. */
@@ -286,6 +334,68 @@
 
 .candidate {
   border-style: dashed;
+}
+
+/* Focused by script after a decision; the ring shows only for the keyboard. */
+.candidateHeading:focus {
+  outline: none;
+}
+
+.candidateHeading:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* A thin gold line that fills as candidates are decided in this visit. */
+.progressTrack {
+  height: 2px;
+  max-width: 24rem;
+  overflow: hidden;
+  background: var(--color-line);
+}
+
+.progressFill {
+  height: 100%;
+  background: var(--gradient-gold-button);
+  transform-origin: left center;
+}
+
+[dir="rtl"] .progressFill {
+  transform-origin: right center;
+}
+
+/* The shortcuts; left out where there is no keyboard to press them on. */
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.keys kbd {
+  display: inline-block;
+  min-width: 1.6em;
+  padding: 0 var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-align: center;
+  color: var(--color-text);
+  border: 1px solid var(--color-text-subtle);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .keys {
+    display: none;
+  }
 }
 
 .contradiction {
@@ -364,7 +474,7 @@
   }
 
   .timeline {
-    padding-left: var(--space-4);
+    --rail-gap: var(--space-4);
   }
 
   .compare {
@@ -435,6 +545,10 @@
   .detail,
   .candidateEnter {
     animation: knowledge-appear 200ms ease-out both;
+  }
+
+  .progressFill {
+    transition: transform var(--duration-base) var(--ease-out);
   }
 
   @keyframes knowledge-appear {

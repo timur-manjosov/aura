@@ -42,10 +42,23 @@ from typing import TYPE_CHECKING, Final
 import discord
 from discord import app_commands
 
-from aura.answer_card import card_to_embed, card_to_layout_view, components_v2_available
-from aura.commands.preview_samples import PreviewSample, card_look_samples, preview_samples
+from aura.answer_card import (
+    card_actions_view,
+    card_to_embed,
+    card_to_layout_view,
+    components_v2_available,
+)
+from aura.commands.preview_samples import (
+    PreviewSample,
+    ScreenSample,
+    answer_look_samples,
+    card_look_samples,
+    preview_samples,
+    screen_samples,
+)
 from aura.db.connection import utc_day, utc_now
 from aura.db.cross_guild_budget import get_cross_guild_status
+from aura.glyphs import BRAND_ACCENT
 from aura.i18n import t
 from aura.llm_failures import KEY_ALARM, CallFailureKind, KeyAlarmStatus
 
@@ -56,6 +69,18 @@ logger = logging.getLogger(__name__)
 
 # The preview's style choices: both card styles one after the other, or one.
 _PREVIEW_STYLES: Final[tuple[str, ...]] = ("both", "embed", "container")
+
+# The preview's sample sets: the v2 answer and P5 card looks, or Stufe 6d's.
+_PREVIEW_SET_6D: Final = "6d"
+_PREVIEW_SETS: Final[tuple[str, ...]] = ("cards", _PREVIEW_SET_6D)
+
+_PREVIEW_INTRO_6D: Final = (
+    "**Preview of the Stufe 6d looks** -- invented facts, no AI call, nothing "
+    "stored, visible only to you. First the answer looks (ANSWER_LOOK, "
+    "PROACTIVE_LOOK) with their source buttons, then /aura-help and the setup "
+    "screens. Source links lead nowhere; the setup samples' channels are "
+    "invented and show as Discord's placeholder for an unknown channel."
+)
 
 _PREVIEW_INTRO: Final = (
     "**Preview of the v2 answer cards** -- invented facts, no AI call, nothing "
@@ -258,12 +283,22 @@ async def _send_preview_sample(
         return
     try:
         if style == "embed":
-            await interaction.followup.send(
-                content=caption,
-                embed=card_to_embed(sample.card),
-                ephemeral=True,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            actions = card_actions_view(sample.card)
+            if actions is None:
+                await interaction.followup.send(
+                    content=caption,
+                    embed=card_to_embed(sample.card),
+                    ephemeral=True,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+            else:
+                await interaction.followup.send(
+                    content=caption,
+                    embed=card_to_embed(sample.card),
+                    view=actions,
+                    ephemeral=True,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
         else:
             await interaction.followup.send(
                 view=card_to_layout_view(sample.card, caption=caption),
@@ -281,14 +316,20 @@ async def _send_preview_sample(
     name="aura-operator-preview",
     description="Operator-only: sample answer cards of the new format (invented facts, no AI).",
 )
-@app_commands.describe(style="Which card style to show (default: both)")
+@app_commands.describe(
+    style="Which card style to show (default: both)",
+    samples="Which samples: the v2 answer and P5 card looks (default), or the Stufe 6d looks",
+)
 @app_commands.choices(
-    style=[app_commands.Choice(name=name, value=name) for name in _PREVIEW_STYLES]
+    style=[app_commands.Choice(name=name, value=name) for name in _PREVIEW_STYLES],
+    samples=[app_commands.Choice(name=name, value=name) for name in _PREVIEW_SETS],
 )
 @app_commands.guild_only()
 @app_commands.check(_is_operator)
 async def operator_preview_command(
-    interaction: discord.Interaction[AuraClient], style: app_commands.Choice[str] | None = None
+    interaction: discord.Interaction[AuraClient],
+    style: app_commands.Choice[str] | None = None,
+    samples: app_commands.Choice[str] | None = None,
 ) -> None:
     """Show the v2 answer card samples, visible only to the operator.
 
@@ -299,6 +340,10 @@ async def operator_preview_command(
         language of the samples.
     style
         "both" (the default), "embed" or "container".
+    samples
+        "cards" (the default): the v2 answer cards and the P5 card looks.
+        "6d": the Stufe 6d answer looks (each in the chosen styles) and the
+        help and setup screens (always embeds, as their commands send them).
 
     Returns
     -------
@@ -315,10 +360,13 @@ async def operator_preview_command(
     await interaction.response.defer(ephemeral=True, thinking=True)
     chosen = style.value if style is not None else "both"
     styles = ("embed", "container") if chosen == "both" else (chosen,)
-    await interaction.followup.send(_PREVIEW_INTRO, ephemeral=True)
     settings = interaction.client.settings
+    if samples is not None and samples.value == _PREVIEW_SET_6D:
+        await _preview_6d(interaction, styles, settings.billing_dashboard_url)
+        return
+    await interaction.followup.send(_PREVIEW_INTRO, ephemeral=True)
     now = utc_now()
-    samples = [
+    cards = [
         *preview_samples(str(interaction.locale), guild_id=interaction.guild_id, now=now),
         *card_look_samples(
             str(interaction.locale),
@@ -332,9 +380,72 @@ async def operator_preview_command(
             dashboard_url=settings.billing_dashboard_url,
         ),
     ]
-    for sample in samples:
+    for sample in cards:
         for one_style in styles:
             await _send_preview_sample(interaction, sample, one_style)
+
+
+async def _preview_6d(
+    interaction: discord.Interaction[AuraClient],
+    styles: tuple[str, ...],
+    dashboard_url: str | None,
+) -> None:
+    """Show the Stufe 6d samples: the answer looks, then the help and setup screens.
+
+    Parameters
+    ----------
+    interaction
+        The deferred, ephemeral preview interaction.
+    styles
+        The card styles to show each answer look in.
+    dashboard_url
+        BILLING_DASHBOARD_URL, or None.
+
+    Returns
+    -------
+    None
+    """
+    assert interaction.guild_id is not None  # guaranteed by guild_only()
+    locale = str(interaction.locale)
+    await interaction.followup.send(_PREVIEW_INTRO_6D, ephemeral=True)
+    for sample in answer_look_samples(locale, guild_id=interaction.guild_id):
+        for one_style in styles:
+            await _send_preview_sample(interaction, sample, one_style)
+    for screen in screen_samples(locale, dashboard_url=dashboard_url):
+        await _send_screen_sample(interaction, screen)
+
+
+async def _send_screen_sample(
+    interaction: discord.Interaction[AuraClient], screen: ScreenSample
+) -> None:
+    """Send one help or setup screen as its command would, or name why Discord refused it.
+
+    Parameters
+    ----------
+    interaction
+        The deferred, ephemeral preview interaction.
+    screen
+        The screen.
+
+    Returns
+    -------
+    None
+    """
+    caption = f"**{screen.caption}**"
+    try:
+        await interaction.followup.send(
+            content=caption,
+            embed=discord.Embed(
+                title=screen.title, description=screen.description, color=BRAND_ACCENT
+            ),
+            ephemeral=True,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except discord.HTTPException as exc:
+        logger.warning("Preview screen %r was refused: %s", screen.caption, exc.status)
+        await interaction.followup.send(
+            f"{caption}: Discord refused this sample (HTTP {exc.status}).", ephemeral=True
+        )
 
 
 async def _handle_operator_preview_error(

@@ -680,3 +680,18 @@ translated sentence in all nine locales.
   word matching.
 - A fact's history is cut after 20 steps each way, its links after 50.
 
+### Stufe 6d: reading and deciding faster, nothing new sent
+
+- **History as a chain**: each step of a fact's history says its place
+  ("Version 2 of 3") and which fact it replaced on which day; the day is the
+  one the bot sent as `superseded_at` and is left out when there is none.
+- **Review by keyboard**: with focus inside the candidate, C confirms, D
+  discards, S skips, Escape leaves a contradiction's second step. They call
+  exactly the button handlers: the same request, the same once-only guard,
+  and a contradiction still needs its second, explicit step. Skipping only
+  reorders the candidates already on the page; it sends nothing and stores
+  nothing. After a decision, focus moves to the next candidate's heading.
+- **Landing page example**: an `/aura-ask` example on an invented server,
+  built from translation keys only; it fetches nothing.
+
+

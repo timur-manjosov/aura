@@ -45,12 +45,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Final
+from typing import Any, Final
 
 import discord
 
 from aura.answer_contract import AnswerPoint, ContractAnswer, RelationKind
 from aura.db.models import Fact
+from aura.display_safety import defuse_links
 from aura.i18n import t
 from aura.rendering import (
     collapse_display_text,
@@ -86,6 +87,13 @@ from aura.theme import (
 # Discord's own cap on a plain message's content.
 PLAIN_MESSAGE_LIMIT: Final = 2000
 
+# Discord's own cap on a button's label.
+BUTTON_LABEL_LIMIT: Final = 80
+
+# How many source buttons a card shows: one row, and few enough that each
+# button stays wide enough to tap on a phone.
+MAX_CARD_ACTIONS: Final = 3
+
 # The note each relation kind adds to a card, by translation key. A
 # complementary pair needs none: merging it is the answer.
 _RELATION_NOTE_KEYS: Final[dict[RelationKind, str]] = {
@@ -111,6 +119,23 @@ class CardItem:
 
 
 @dataclass(frozen=True)
+class CardLink:
+    """A link button under a card (Stufe 6d): it opens a source message.
+
+    Attributes
+    ----------
+    label
+        Trusted locale text, at most `BUTTON_LABEL_LIMIT` characters.
+    url
+        A Discord permalink built from IDs by `aura.rendering.source_link`,
+        never text from a fact.
+    """
+
+    label: str
+    url: str
+
+
+@dataclass(frozen=True)
 class CardSection:
     """A titled group of lines in a card (P5: the digest, onboarding and /aura-plan).
 
@@ -128,6 +153,9 @@ class CardSection:
         last line when `hidden` is above zero; None shows nothing.
     numbered
         Number the lines (1., 2., ...) instead of bulleting them.
+    marker
+        The symbol before each unnumbered line (Stufe 6d: the solid square for
+        a list of current facts); the bullet by default.
     """
 
     heading: str
@@ -135,6 +163,7 @@ class CardSection:
     hidden: int = 0
     more_template: str | None = None
     numbered: bool = False
+    marker: str = BULLET
 
 
 @dataclass(frozen=True)
@@ -173,6 +202,10 @@ class AnswerCard:
     sections
         Titled groups of lines after the body (P5); empty for every answer card,
         which then renders exactly as before sections existed.
+    actions
+        Link buttons under the card (Stufe 6d), at most
+        `MAX_CARD_ACTIONS`; empty for every card built before Stufe 6d, which
+        then renders exactly as before.
     """
 
     kind: MessageKind
@@ -187,6 +220,7 @@ class AnswerCard:
     checked_points: tuple[AnswerPoint, ...] = ()
     cited_fact_ids: tuple[int, ...] = ()
     sections: tuple[CardSection, ...] = ()
+    actions: tuple[CardLink, ...] = ()
 
 
 def question_line(question: str | None) -> str | None:
@@ -236,13 +270,37 @@ def _source_line(number: int, fact: Fact, channel_names: Mapping[int, str], loca
     """
     name = channel_names.get(fact.channel_id)
     if name and name != str(fact.channel_id):
-        label = link_label(f"#{name}", CHANNEL_LABEL_MAX_CHARS)
+        label = defuse_links(link_label(f"#{name}", CHANNEL_LABEL_MAX_CHARS))
     else:
         label = link_label(t("answer_source_message", locale), CHANNEL_LABEL_MAX_CHARS)
     return (
         f"`{number}` [{label}]({source_link(fact)}){SOURCE_SEPARATOR}"
         f"{discord_timestamp(fact.created_at)}"
     )
+
+
+def numbered_source_line(
+    number: int, fact: Fact, channel_names: Mapping[int, str], locale: str
+) -> str:
+    """Return one sources line exactly as an answer card shows it (Stufe 6d's public name).
+
+    Parameters
+    ----------
+    number
+        The citation number.
+    fact
+        The cited fact.
+    channel_names
+        Channel names by channel ID.
+    locale
+        The reader's locale.
+
+    Returns
+    -------
+    str
+        `` `1` [#channel](link) · <date> ``.
+    """
+    return _source_line(number, fact, channel_names, locale)
 
 
 def compose_description(card: AnswerCard, *, notes_as_subtext: bool) -> str:
@@ -381,7 +439,7 @@ def build_answer_card(
         return AnswerCard(
             kind=kind,
             top_line=(
-                collapse_display_text(t("proactive_reply_label", locale))
+                f"{KIND_SYMBOLS[MessageKind.PROACTIVE]} {t('proactive_card_label', locale)}"
                 if proactive
                 else question_line(question)
             ),
@@ -440,7 +498,7 @@ def with_answer_labels(
     top_line = card.top_line
     footer = card.footer
     if ai_label:
-        label = t("ai_label", locale)
+        label = t("answer_ai_label", locale)
         top_line = f"{label}{LABEL_SEPARATOR}{top_line}" if top_line else label
     if privacy_line:
         privacy = t("privacy_answer_footer", locale)
@@ -589,7 +647,7 @@ def section_lines(section: CardSection, *, subtext: bool) -> list[str]:
     """
     lines: list[str] = []
     for number, item in enumerate(section.items, start=1):
-        marker = f"{number}." if section.numbered else BULLET
+        marker = f"{number}." if section.numbered else section.marker
         if item.meta is None:
             lines.append(f"{marker} {item.text}")
         elif subtext:
@@ -615,6 +673,7 @@ def _without_last_item(card: AnswerCard) -> AnswerCard | None:
         hidden=section.hidden + 1,
         more_template=section.more_template,
         numbered=section.numbered,
+        marker=section.marker,
     )
     sections = (*card.sections[:longest], shorter, *card.sections[longest + 1 :])
     return replace(card, sections=sections)
@@ -711,7 +770,7 @@ def _embed_with_sections(base: discord.Embed, card: AnswerCard) -> discord.Embed
 
 def _layout_texts(card: AnswerCard) -> tuple[str | None, str, str | None, str | None]:
     """Return a layout view's four text blocks: top line, body, sources, footer."""
-    top = f"-# {escape_display_markdown(card.top_line)}" if card.top_line else None
+    top = f"-# {defuse_links(escape_display_markdown(card.top_line))}" if card.top_line else None
     body = compose_description(card, notes_as_subtext=True)
     sources = None
     if card.sources and card.sources_label:
@@ -822,6 +881,7 @@ def card_to_layout_view(card: AnswerCard, *, caption: str | None = None) -> disc
     if caption:
         view.add_item(discord.ui.TextDisplay(caption))
     view.add_item(container)
+    _add_action_row(view, card)
     return view
 
 
@@ -863,6 +923,59 @@ def _layout_view_with_sections(card: AnswerCard, *, caption: str | None) -> disc
     if caption:
         view.add_item(discord.ui.TextDisplay(caption))
     view.add_item(container)
+    _add_action_row(view, card)
+    return view
+
+
+def _link_buttons(card: AnswerCard) -> list[discord.ui.Button[Any]]:
+    """Return the card's link buttons, at most `MAX_CARD_ACTIONS`, labels bounded."""
+    return [
+        discord.ui.Button(
+            style=discord.ButtonStyle.link,
+            label=shorten(collapse_display_text(action.label) or "…", BUTTON_LABEL_LIMIT),
+            url=action.url,
+        )
+        for action in card.actions[:MAX_CARD_ACTIONS]
+    ]
+
+
+def _add_action_row(view: discord.ui.LayoutView, card: AnswerCard) -> None:
+    """Add the card's link buttons to a layout view as one row under the container."""
+    buttons = _link_buttons(card)
+    if not buttons:
+        return
+    row: discord.ui.ActionRow[discord.ui.LayoutView] = discord.ui.ActionRow()
+    for button in buttons:
+        row.add_item(button)
+    view.add_item(row)
+
+
+def card_actions_view(card: AnswerCard) -> discord.ui.View | None:
+    """Return the card's link buttons as a view for an embed or plain message.
+
+    Parameters
+    ----------
+    card
+        The card.
+
+    Returns
+    -------
+    discord.ui.View or None
+        One row of link buttons; None when the card has no actions, so a
+        caller passes nothing and the message is exactly as before.
+
+    Notes
+    -----
+    Link buttons send no interaction to Aura: Discord opens the URL itself.
+    There is nothing to authorise, nothing to time out and nothing a forged
+    click could reach.
+    """
+    buttons = _link_buttons(card)
+    if not buttons:
+        return None
+    view = discord.ui.View(timeout=None)
+    for button in buttons:
+        view.add_item(button)
     return view
 
 
@@ -887,7 +1000,7 @@ def card_to_plain_text(card: AnswerCard) -> str:
     `discord.AllowedMentions.none()`. The top line is escaped here because,
     unlike an embed's author line, plain content renders markdown.
     """
-    parts = [f"**{escape_display_markdown(card.top_line)}**"] if card.top_line else []
+    parts = [f"**{defuse_links(escape_display_markdown(card.top_line))}**"] if card.top_line else []
     parts.append(compose_description(card, notes_as_subtext=False))
     parts.extend(
         "\n".join(

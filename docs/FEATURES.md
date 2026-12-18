@@ -26,7 +26,7 @@ With the default `BILLING_MODE=disabled` every guild has every feature.
 | Modules | `aura.commands.ask`, `aura.retrieval` (hybrid retrieval), `aura.embeddings`, `aura.links_service`, `aura.synthesis`, `aura.grounding`; v2: `aura.answer_contract`, `aura.answer_check`, `aura.answer_card`; ledger `aura.db.ask_state` |
 | Tests | `test_ask_command`, `test_ask_cost_bounds`, `test_ask_hybrid_retrieval`, `test_ask_retrieval_settings_and_scale`, `test_ask_settings_and_views`, `test_ask_state`, `test_retrieval_*`, `test_synthesis`, `test_grounding`, `test_link_retrieval`, `test_answer_*` |
 | Status | active (legacy format); v2 format dark |
-| Switches | `ANSWER_FORMAT`, `ANSWER_CARD_STYLE`, `AI_LABEL_ENABLED`, `PRIVACY_INFO_ENABLED`, `ASK_REQUEST_TIMEOUT_SECONDS` |
+| Switches | `ANSWER_FORMAT`, `ANSWER_LOOK` (Stufe 6d), `ANSWER_CARD_STYLE`, `AI_LABEL_ENABLED`, `PRIVACY_INFO_ENABLED`, `ASK_REQUEST_TIMEOUT_SECONDS` |
 | Plan | Free and Pro; the daily caps differ (Free: 10 per guild, 5 per member; Pro: 25 per guild) |
 
 Every active fact is scored by embedding similarity and by lexical coverage of
@@ -103,7 +103,7 @@ asyncio task, not APScheduler (the reasoning is in `aura.digest.scheduler`).
 | Link two facts | `/aura-link`, `/aura-unlink` `fact_a_id fact_b_id` | `aura.commands.links`, `aura.links_service` | `test_link_command`, `test_fact_links`, `test_links_service` | active | Free |
 | Automatic extraction | `/aura-config extraction:on` per channel, then every message | `aura.extraction.pipeline`, `.fact_worthiness`, `.distiller`, `.supersession`; `aura.db.extraction_queue`, `extraction_state`, `pending_facts`, `supersession_state` | `test_extraction_*`, `test_distiller`, `test_fact_worthiness`, `test_supersession_*`, `test_p5c_supersession` | active | Pro |
 | Extraction verification | a second call per batch | `aura.extraction.verifier`, `.verify_retry` | `test_extraction_verifier`, `test_verify_retry`, `test_extraction_call_retry` | dark (`EXTRACTION_VERIFY_MODEL`) | Pro |
-| Review candidates | `/aura-pending` (Confirm / Discard, one at a time) | `aura.commands.pending`, `aura.db.pending_facts` | `test_pending_command`, `test_pending_facts` | active | Free |
+| Review candidates | `/aura-pending` (Confirm / Discard, one at a time; since Stufe 6d a "Next suggestion" button after each decision shows the next one in place, Manage Server checked on every press) | `aura.commands.pending`, `aura.db.pending_facts` | `test_pending_command`, `test_pending_facts` | active | Free |
 | Backfill history | `/aura-backfill start / status / pause / cancel` | `aura.backfill.worker`, `.history`, `.gateway`; `aura.db.backfill_runs`, `backfill_state` | `test_backfill_*` | active | Pro (`start`) |
 | Fact variants | generated when a fact becomes active; read by `aura.embeddings` (best of canonical and variants) | `aura.variants_service`, `aura.db.fact_variants`, `aura.db.variant_state` | `test_variants_service`, `test_fact_variants`, `test_variant_state` | active when `VARIANT_AUDIT_MODEL` is set | Free |
 
@@ -116,13 +116,13 @@ candidates, and a supersession judgement is a proposal shown to the moderator.
 |---|---|---|---|---|
 | Guided setup | `/aura-setup` (Manage Server, private): four steps (learning channels, digest, onboarding, proactive relief), one summary, one Apply | `aura.setup_flow` (pure: state, diff, channel checks, apply), `aura.commands.setup` (screens) | `test_setup_flow`, `test_setup_command` | active (switching on is Pro only while `BILLING_MODE=enforced`, all or nothing) |
 | Welcome on join | one message when Aura first joins a server, with a "Set up Aura" button (Manage Server on every click) | `aura.commands.welcome`, `aura.main.on_guild_join` | `test_welcome` | active |
-| Help | `/aura-help` (everyone, private): the commands this deployment registers, by audience | `aura.commands.help` | `test_help_command` | active |
+| Help | `/aura-help` (everyone, private): "Start here" first (an admin's three steps, with a "Set up Aura" button that opens `/aura-setup` after the same checks; a member's one), then the commands this deployment registers, by audience | `aura.commands.help` | `test_help_command` | active |
 | Channel switches | `/aura-config channel: [proactive:] [extraction:]` | `aura.commands.config`, `aura.db.proactive_channel_config`, `aura.db.extraction_channel_config` | `test_config_command`, `test_channel_config`, `test_extraction_channel_config` | active |
 | Plan view | `/aura-plan` | `aura.commands.plan`, `aura.billing` | `test_billing_*`, `test_plan_gate` | active |
 | Pro refusal | any command that would switch a Pro feature on | `aura.commands.plan.pro_feature_refusal` | `test_billing_gating`, `test_audit_4c_gating` | active (refuses only when `BILLING_MODE=enforced`) |
 | Plan enforcement | `aura.billing.plan_gate`, checked by every Pro trigger at run time | `aura.billing.*`, `aura.db.subscriptions` | `test_billing_*`, `test_audit_4c_*`, `test_payment_grace_ordering` | dark (`BILLING_MODE`) |
 | Internal billing API | `POST {prefix}/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans` | `aura.billing.internal_api`, `aura.billing.apply` | `test_internal_api`, `test_billing_contract` | starts only with `INTERNAL_API_SECRET` |
-| Card looks | digest, onboarding, `/aura-plan`, confirmations | `aura.cards`, `aura.card_delivery`, `aura.commands.notices` | `test_cards`, `test_card_looks_wiring` | dark (`*_LOOK`) |
+| Card looks | digest, onboarding, `/aura-plan`, confirmations; since Stufe 6d also the legacy `/aura-ask` and proactive answers (source buttons), all in the brand's symbols and colours | `aura.cards`, `aura.card_delivery`, `aura.commands.notices`, `aura.display_safety`, `aura.glyphs` | `test_cards`, `test_card_looks_wiring`, `test_design_6d` | dark (`*_LOOK`) |
 
 ## Data obligations (P7a)
 
