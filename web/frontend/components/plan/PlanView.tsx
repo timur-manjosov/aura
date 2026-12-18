@@ -196,19 +196,24 @@ function PlanSections(props: SectionsProps) {
         {own?.upgrade_payment_pending && <Notice tone="info">{translate("plan_upgrade_payment_pending")}</Notice>}
         {page.own_subscription_unavailable && <Notice tone="info">{translate("plan_own_unavailable")}</Notice>}
         {page.usage !== null && (
-          <ul className={knowledgeStyles.cards}>
-            <li className={knowledgeStyles.card}>
-              <span className={knowledgeStyles.cardLabel}>
-                {translate("plan_usage_label", { date: formatDay(page.usage.resets_at, locale) })}
-              </span>
-              <span className={knowledgeStyles.cardValue}>
-                {translate("plan_usage_value", {
-                  used: formatCount(page.usage.month_used, locale),
-                  limit: formatCount(page.usage.month_limit, locale),
-                })}
-              </span>
-            </li>
-          </ul>
+          <div className={styles.usage}>
+            <p className={styles.usageLabel}>
+              {translate("plan_usage_label", { date: formatDay(page.usage.resets_at, locale) })}
+            </p>
+            <p className={`${styles.usageValue} tabular`}>
+              {translate("plan_usage_value", {
+                used: formatCount(page.usage.month_used, locale),
+                limit: formatCount(page.usage.month_limit, locale),
+              })}
+            </p>
+            {/* The same numbers as a line; the words above carry them. */}
+            <div className={styles.usageTrack} aria-hidden="true">
+              <div
+                className={styles.usageFill}
+                style={{ transform: `scaleX(${usageShare(page.usage.month_used, page.usage.month_limit)})` }}
+              />
+            </div>
+          </div>
         )}
       </section>
 
@@ -441,4 +446,12 @@ function PriceLine({
       )}
     </>
   );
+}
+
+/** How much of the month's answers is used, from 0 to 1; 0 for a limit of 0 or nonsense numbers. */
+function usageShare(used: number, limit: number): number {
+  if (!Number.isFinite(used) || !Number.isFinite(limit) || limit <= 0 || used <= 0) {
+    return 0;
+  }
+  return Math.min(used / limit, 1);
 }

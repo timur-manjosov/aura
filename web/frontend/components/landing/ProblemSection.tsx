@@ -4,20 +4,18 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { revealProps } from "@/components/motion/useScrollReveal";
 import { BrandPicture } from "@/components/site/BrandPicture";
 import { Section } from "@/components/ui/Section";
-import { StatusMark } from "@/components/ui/StatusMark";
-import type { FactStatus } from "@/components/ui/StatusMark";
 
 import styles from "./landing.module.css";
 
-/** The four parts of the knowledge model, each with the mark that stands for it. */
-const MODEL_PARTS: ReadonlyArray<{ key: string; mark: FactStatus }> = [
-  { key: "model_fact", mark: "current" },
-  { key: "model_time", mark: "open" },
-  { key: "model_status", mark: "outdated" },
-  { key: "model_link", mark: "current" },
-];
+/** How many repeated-question shapes the scroll picture draws. */
+const SCROLL_LINES = 7;
 
-/** Why Aura exists, and the four-part record that is its answer. */
+/**
+ * Why Aura exists: what was said once is lost in the scroll, and the same
+ * questions come back. Beside the words, a quiet picture of that scroll: the
+ * same question shape again and again, fading upwards. It is decoration and
+ * carries no text.
+ */
 export function ProblemSection() {
   const { translate } = useTranslation();
   return (
@@ -28,23 +26,18 @@ export function ProblemSection() {
         eyebrow={translate("problem_eyebrow")}
         title={translate("problem_title")}
         subtitle={translate("problem_body")}
-      >
-        <div {...revealProps(0)}>
-          <h3 className={styles.subheading}>{translate("solution_title")}</h3>
-          <p className={styles.subbody}>{translate("solution_body")}</p>
-        </div>
-        <ul className={styles.modelList}>
-          {MODEL_PARTS.map((part, order) => (
-            <li key={part.key} className={styles.modelItem} {...revealProps(order)}>
-              <h4 className={styles.modelTitle}>
-                <StatusMark status={part.mark} label={null} />
-                {translate(`${part.key}_title`)}
-              </h4>
-              <p className={styles.muted}>{translate(`${part.key}_body`)}</p>
-            </li>
-          ))}
-        </ul>
-      </Section>
+        aside={
+          <div className={styles.scroll} aria-hidden="true" {...revealProps(1)}>
+            {Array.from({ length: SCROLL_LINES }, (_, index) => (
+              <div key={index} className={`${styles.scrollLine} ${index % 3 === 1 ? styles.scrollAsk : ""}`}>
+                <span className={styles.scrollAvatar} />
+                <span className={styles.scrollBar} style={{ width: `${48 + ((index * 17) % 40)}%` }} />
+                {index % 3 === 1 && <span className={styles.scrollQuestion}>?</span>}
+              </div>
+            ))}
+          </div>
+        }
+      />
       <div className={styles.band}>
         <BrandPicture name="cityNight" sizes="100vw" className={styles.bandImage} />
       </div>

@@ -1,23 +1,28 @@
 .section {
-  padding-block: clamp(var(--space-16), 8vw, var(--space-24));
+  position: relative;
+  padding-block: clamp(var(--space-20), 10vw, var(--space-32));
 }
 
 .raised {
-  background: var(--color-surface);
-  border-block: 1px solid var(--color-line);
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.015), transparent 30%),
+    rgb(17 17 17 / 0.7);
+  border-block: 1px solid var(--color-line-hair);
 }
 
 .header {
-  max-width: var(--container-narrow);
-  margin-bottom: var(--space-12);
+  max-width: 44rem;
+  margin-bottom: clamp(var(--space-10), 5vw, var(--space-16));
 }
 
+/* "[ 01 ] THE PROBLEM": the section's number in brackets, then its topic --
+   the page's one cipher-like label, set in mono. */
 .eyebrow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
-  margin-bottom: var(--space-3);
+  margin-bottom: var(--space-4);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   letter-spacing: var(--tracking-wide);
@@ -25,8 +30,6 @@
   color: var(--color-gold-300);
 }
 
-/* "01": the section's number, followed by a short gold hairline -- the
-   section's one gold accent besides the eyebrow text. */
 .index {
   display: inline-flex;
   align-items: center;
@@ -34,20 +37,51 @@
   color: var(--color-text-subtle);
 }
 
+.index::before {
+  content: "[";
+  color: var(--color-gold-700);
+}
+
 .index::after {
-  content: "";
-  width: var(--space-6);
-  height: 1px;
-  background: var(--gradient-gold);
+  content: "]";
+  color: var(--color-gold-700);
 }
 
 .title {
-  font-size: var(--text-3xl);
+  font-size: var(--text-4xl);
+  letter-spacing: var(--tracking-display);
+  line-height: 1.06;
+  text-wrap: balance;
 }
 
 .subtitle {
-  margin-top: var(--space-4);
+  margin-top: var(--space-5);
   font-size: var(--text-lg);
   line-height: var(--leading-normal);
   color: var(--color-text-muted);
+  text-wrap: pretty;
+}
+
+/* Header and aside: stacked, then side by side once both have room. */
+.headerRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-10);
+  margin-bottom: clamp(var(--space-10), 5vw, var(--space-16));
+}
+
+.headerRow > .header {
+  margin-bottom: 0;
+}
+
+@media (min-width: 56.0625rem) {
+  .headerRow {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: var(--space-16);
+  }
+}
+
+.headerRow:last-child {
+  margin-bottom: 0;
 }

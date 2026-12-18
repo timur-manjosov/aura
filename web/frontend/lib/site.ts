@@ -49,6 +49,7 @@ export const LOGIN_PATH = "/api/auth/login";
  * so the same header works on the 404 page, where they navigate home.
  */
 export const SECTION_IDS = {
+  how: "how",
   features: "features",
   change: "change",
   privacy: "privacy",

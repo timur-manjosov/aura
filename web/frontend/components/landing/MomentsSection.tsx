@@ -28,7 +28,7 @@ export function MomentsSection() {
     <Section
       id={SECTION_IDS.features}
       tone="raised"
-      index={2}
+      index={3}
       eyebrow={translate("moments_eyebrow")}
       title={translate("moments_title")}
       subtitle={translate("moments_subtitle")}

@@ -1,4 +1,5 @@
 .button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -12,9 +13,11 @@
   font-size: var(--text-base);
   font-weight: 600;
   line-height: var(--leading-snug);
+  letter-spacing: -0.005em;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Only the lift moves; colour changes on hover are instant. */
@@ -29,9 +32,18 @@
   transform: translateY(-1px);
 }
 
+.button:active {
+  transform: translateY(1px) scale(0.99);
+}
+
+/* Gold, with a fine inner top light so the surface reads as metal, not paint. */
 .primary {
   background: var(--gradient-gold-button);
   color: var(--color-text-on-gold);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.35),
+    inset 0 -1px 0 rgb(0 0 0 / 0.18),
+    0 8px 24px -12px rgb(184 134 11 / 0.55);
 }
 
 .primary:hover {
@@ -39,27 +51,79 @@
 }
 
 .secondary {
-  background: transparent;
+  background: rgb(255 255 255 / 0.02);
   color: var(--color-text);
   border-color: var(--color-line-strong);
 }
 
 .secondary:hover {
   border-color: var(--color-gold-300);
-  background: rgb(245 197 66 / 0.06);
+  background: rgb(245 197 66 / 0.07);
 }
 
-.button:active {
-  transform: translateY(1px);
+.ghost {
+  background: transparent;
+  color: var(--color-text-muted);
+  border-color: transparent;
+}
+
+.ghost:hover {
+  color: var(--color-text);
+  background: rgb(255 255 255 / 0.05);
+}
+
+.ghost[aria-expanded="true"] {
+  color: var(--color-gold-300);
+  background: rgb(245 197 66 / 0.08);
+}
+
+.danger {
+  background: transparent;
+  color: var(--color-danger);
+  border-color: rgb(255 138 128 / 0.55);
+}
+
+.danger:hover {
+  background: rgb(255 138 128 / 0.08);
+  border-color: var(--color-danger);
 }
 
 .button:disabled {
-  cursor: progress;
-  opacity: 0.6;
+  cursor: not-allowed;
+  opacity: 0.55;
   transform: none;
+  filter: none;
+}
+
+.button[aria-busy="true"]:disabled {
+  cursor: progress;
+  opacity: 0.8;
 }
 
 .small {
   padding: var(--space-2) var(--space-4);
   font-size: var(--text-sm);
+}
+
+/* The busy mark: Aura's open ring, turning. Without motion it simply stands. */
+.spinner {
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .spinner {
+    animation: button-turn 0.9s linear infinite;
+  }
+}
+
+@keyframes button-turn {
+  to {
+    transform: rotate(360deg);
+  }
 }

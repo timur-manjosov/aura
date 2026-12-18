@@ -1,18 +1,22 @@
 .empty {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-8) var(--space-6);
+  padding: var(--space-12) var(--space-6);
+  background:
+    radial-gradient(24rem 12rem at 50% 0%, rgb(245 197 66 / 0.06), transparent 70%),
+    rgb(255 255 255 / 0.012);
   border: 1px dashed var(--color-line-strong);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-xl);
   text-align: center;
 }
 
 .image {
-  width: 12rem;
+  width: 11rem;
   height: auto;
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 .title {

@@ -26,7 +26,7 @@ export function SourceLink({ url }: { url: string | null }) {
     return <span>{translate("knowledge_no_source")}</span>;
   }
   return (
-    <LinkButton size="small" variant="secondary" href={url} external>
+    <LinkButton size="small" variant="ghost" href={url} external>
       {translate("knowledge_open_in_discord")}
     </LinkButton>
   );
@@ -62,7 +62,7 @@ export function FactText({
         )}
       </p>
       {showSource && (
-        <div className={styles.meta}>
+        <div className={styles.sourceRow}>
           <SourceLink url={fact.source_url} />
         </div>
       )}

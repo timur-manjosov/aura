@@ -18,7 +18,7 @@
 
 .plans {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
   gap: var(--space-4);
   margin: 0;
   padding: 0;
@@ -30,13 +30,16 @@
   flex-direction: column;
   gap: var(--space-3);
   min-width: 0;
-  padding: var(--space-4);
+  padding: var(--space-5);
+  background: var(--color-bg);
   border: 1px solid var(--color-line);
   border-radius: var(--radius-md);
 }
 
+/* The server's own plan: a gold edge, and the "Current" badge says it in words. */
 .current {
-  border-color: var(--color-accent, var(--color-line));
+  border-color: var(--color-gold-500);
+  box-shadow: 0 0 0 3px rgb(245 197 66 / 0.08);
 }
 
 .planHead {
@@ -65,4 +68,47 @@
   padding-left: var(--space-4);
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+
+/* This month's AI answers: the count in words, then a thin gold line. */
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 28rem;
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-bg);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-md);
+}
+
+.usageLabel {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.usageValue {
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.usageTrack {
+  height: 4px;
+  overflow: hidden;
+  background: var(--color-line);
+  border-radius: 999px;
+}
+
+.usageFill {
+  height: 100%;
+  background: var(--gradient-gold-button);
+  transform-origin: left center;
+}
+
+[dir="rtl"] .usageFill {
+  transform-origin: right center;
 }

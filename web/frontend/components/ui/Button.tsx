@@ -3,7 +3,12 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 import styles from "./Button.module.css";
 
-type Variant = "primary" | "secondary";
+/**
+ * `primary`: the one gold action of a view. `secondary`: outlined, for the
+ * actions beside it. `ghost`: a quiet text action in dense rows (a list's
+ * "details"). `danger`: an action that cannot be undone on the web.
+ */
+type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "default" | "small";
 
 type CommonProps = {
@@ -14,7 +19,14 @@ type CommonProps = {
 };
 
 type ButtonProps = CommonProps &
-  Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children">;
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children"> & {
+    /**
+     * The action is under way: a turning ring before the label, and
+     * `aria-busy`. The caller still decides whether the button is disabled
+     * and what its label says.
+     */
+    busy?: boolean;
+  };
 
 type LinkButtonProps = CommonProps & {
   href: string;
@@ -39,9 +51,15 @@ function buttonClasses(
 }
 
 /** A button. Defaults to `type="button"` so it never submits a form by accident. */
-export function Button({ children, variant, size, className, type = "button", ...rest }: ButtonProps) {
+export function Button({ children, variant, size, className, type = "button", busy = false, ...rest }: ButtonProps) {
   return (
-    <button type={type} className={buttonClasses(variant, size, className)} {...rest}>
+    <button
+      type={type}
+      className={buttonClasses(variant, size, className)}
+      aria-busy={busy || undefined}
+      {...rest}
+    >
+      {busy && <span className={styles.spinner} aria-hidden="true" />}
       {children}
     </button>
   );

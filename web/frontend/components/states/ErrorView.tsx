@@ -37,13 +37,17 @@ export function ErrorView({ onRetry, withShell }: ErrorViewProps) {
       <p className={`${styles.mark} enter`} aria-hidden="true">
         <StatusMark status="outdated" label={null} />
       </p>
-      <h1 className={`${styles.title} enter`} style={enterStyle(1)}>
+      <p className={`${styles.code} enter`} style={enterStyle(1)}>
+        <span className={styles.codeMark} aria-hidden="true" />
+        {translate("error_page_code")}
+      </p>
+      <h1 className={`${styles.title} enter`} style={enterStyle(2)}>
         {translate("error_page_title")}
       </h1>
-      <p className={`${styles.body} enter`} style={enterStyle(2)}>
+      <p className={`${styles.body} enter`} style={enterStyle(3)}>
         {translate("error_page_body")}
       </p>
-      <div className={`${styles.actions} enter`} style={enterStyle(3)}>
+      <div className={`${styles.actions} enter`} style={enterStyle(4)}>
         <Button onClick={onRetry}>{translate("retry_button")}</Button>
         <LinkButton href="/" variant="secondary">
           {translate("not_found_cta")}

@@ -4,27 +4,119 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
-  padding-block: var(--space-12) var(--space-20);
+  padding-block: var(--space-8) var(--space-24);
+}
+
+/* The way back, above the heading: small, quiet, always in the same place. */
+.crumbs {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-target);
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap-target);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.backLink:hover {
+  color: var(--color-text);
+}
+
+.backArrow {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-bottom: 1.5px solid currentColor;
+  border-left: 1.5px solid currentColor;
+  transform: rotate(45deg);
+}
+
+[dir="rtl"] .backArrow {
+  transform: rotate(-135deg);
 }
 
 .header {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding-bottom: var(--space-6);
-  border-bottom: 1px solid var(--color-line);
 }
 
 .header h1 {
   font-size: var(--text-3xl);
+  letter-spacing: var(--tracking-display);
   min-width: 0;
   overflow-wrap: anywhere;
+  text-wrap: balance;
 }
 
-.backLink {
-  align-self: flex-start;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+
+/* The area's name above the heading, in mono, with its glyph. */
+.kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-gold-300);
+}
+
+/* One glyph per area, drawn from the brand's shapes: the ring (Aura's own
+   settings), the solid square (facts), the outlined square (candidates
+   waiting), three lines (what is kept), the square on its corner (the plan). */
+.kickerGlyph {
+  display: inline-block;
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+}
+
+.glyph_setup {
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  border-top-color: transparent;
+}
+
+.glyph_knowledge {
+  background: currentColor;
+  border-radius: 2px;
+}
+
+.glyph_review {
+  border: 1.5px dashed currentColor;
+  border-radius: 2px;
+}
+
+.glyph_data {
+  background:
+    linear-gradient(currentColor, currentColor) 0 0 / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 0 50% / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) 0 100% / 100% 2px no-repeat;
+}
+
+.glyph_plan {
+  border: 1.5px solid currentColor;
+  transform: rotate(45deg) scale(0.85);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
 }
 
 .muted {
@@ -36,9 +128,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-5);
-  background: var(--color-surface-raised);
-  border: 1px solid var(--color-line);
+  padding: var(--space-6);
+  background: var(--surface-light), var(--color-surface-raised);
+  border: 1px solid var(--color-line-hair);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
 }
@@ -189,9 +281,20 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
-  padding: var(--space-5);
+  padding: var(--space-6);
+  background: var(--color-surface);
   border: 1px solid var(--color-line-strong);
   border-radius: var(--radius-lg);
+}
+
+/* Focused by the bar's "Review changes"; the ring shows only for the keyboard. */
+.reviewHeading:focus {
+  outline: none;
+}
+
+.reviewHeading:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
 }
 
 .review h2 {
@@ -250,3 +353,219 @@
   }
 }
 
+
+/* The overview's list: toolbar, cards, "Show more". */
+.guildList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+/* The sign-in panel: the open ring beside what signing in does. */
+.signIn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-6);
+  max-width: 44rem;
+  padding: var(--space-8);
+  background: var(--surface-light), var(--color-surface-raised);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+}
+
+.signInRing {
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 3px solid var(--color-gold-300);
+  border-top-color: transparent;
+  border-radius: 50%;
+  transform: rotate(-30deg);
+}
+
+.signInBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.signInTitle {
+  font-size: var(--text-2xl);
+}
+
+.signInSteps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-block: 1px solid var(--color-line-hair);
+  list-style: none;
+}
+
+.signInStep {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+
+.signInIndex {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-gold-300);
+}
+
+.signInActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.signInNote {
+  font-size: var(--text-sm);
+  color: var(--color-text-subtle);
+}
+
+@media (max-width: 30rem) {
+  .signIn {
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-6);
+  }
+}
+
+/*
+ * One server's setup: the settings, and beside them from 64rem the review
+ * of what would change, which stays in view while the settings scroll.
+ */
+.setupLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.setupMain,
+.setupAside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+@media (min-width: 64rem) {
+  .setupLayout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 22rem);
+  }
+
+  .setupAside {
+    position: sticky;
+    top: 9rem;
+    max-height: calc(100vh - 10rem);
+    overflow-y: auto;
+  }
+}
+
+/* "What applies now": four ruled lines, the state in words beside its mark. */
+.now {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-lg);
+}
+
+.nowTitle {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  letter-spacing: var(--tracking-wide);
+  text-transform: uppercase;
+  color: var(--color-gold-300);
+}
+
+.nowList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+
+.nowRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--color-line-hair);
+}
+
+.nowRow:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.nowLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  color: var(--color-text);
+}
+
+.nowValue {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.nowOff {
+  color: var(--color-text-subtle);
+}
+
+/* The unsaved count, kept in view on a narrow screen until the review is reached. */
+.setupBar {
+  position: sticky;
+  bottom: var(--space-3);
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-glass);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.setupBarCount {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.setupBarMark {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border: 1.5px dashed var(--color-gold-300);
+  border-radius: 1px;
+}
+
+@media (min-width: 64rem) {
+  .setupBar {
+    display: none;
+  }
+}

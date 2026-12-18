@@ -3,6 +3,9 @@
   align-items: center;
   gap: var(--space-3);
   color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  letter-spacing: 0.02em;
 }
 
 .mark {
@@ -10,7 +13,7 @@
   width: 0.875rem;
   height: 0.875rem;
   border: 1.5px dashed var(--color-gold-500);
-  border-radius: 1px;
+  border-radius: 2px;
 }
 
 /* A slow, shallow breath of the mark only -- never a blink. */
@@ -23,8 +26,10 @@
 @keyframes loading-breath {
   from {
     opacity: 0.45;
+    transform: rotate(0deg);
   }
   to {
     opacity: 1;
+    transform: rotate(90deg);
   }
 }

@@ -29,7 +29,7 @@ export function ControlSection() {
     <Section
       id={SECTION_IDS.privacy}
       tone="raised"
-      index={4}
+      index={5}
       eyebrow={translate("control_eyebrow")}
       title={translate("control_title")}
       subtitle={translate("control_subtitle")}
@@ -58,12 +58,14 @@ export function ControlSection() {
         >
           <p className={styles.languages}>{translate("languages_list")}</p>
         </FeatureCard>
+      </ul>
+      <ul className={`${styles.grid} ${styles.gridPair}`}>
         <FeatureCard
           title={translate("control_encryption_title")}
           body={translate("control_encryption_body")}
-          order={3}
+          order={0}
         />
-        <FeatureCard title={translate("control_logs_title")} body={translate("control_logs_body")} order={4} />
+        <FeatureCard title={translate("control_logs_title")} body={translate("control_logs_body")} order={1} />
       </ul>
       <div className={`${styles.split} ${styles.openSource}`} {...revealProps(0)}>
         <BrandPicture name="selfHosting" sizes="(max-width: 56rem) 100vw, 36rem" className={styles.splitImage} />

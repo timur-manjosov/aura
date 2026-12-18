@@ -8,22 +8,39 @@ import { Section } from "@/components/ui/Section";
 import { SECTION_IDS } from "@/lib/site";
 
 import { FeatureCard } from "./FeatureCard";
+import { KnowledgeChain } from "./KnowledgeChain";
 import styles from "./landing.module.css";
 import { SupersessionExample } from "./SupersessionExample";
 
-/** How the record keeps up with change: supersession, sources, links, history. */
+/**
+ * How the record keeps up with change: supersession, sources, links, history.
+ *
+ * The knowledge-chain scene plays on a stage whose backdrop is the
+ * supersession illustration, kept faint so the scene stays the subject; the
+ * illustration keeps its alt text, so it is still described. Beside the
+ * stage, the command and a worked example in words.
+ */
 export function ChangeSection() {
   const { translate } = useTranslation();
   return (
     <Section
       id={SECTION_IDS.change}
-      index={3}
+      index={4}
       eyebrow={translate("change_eyebrow")}
       title={translate("change_title")}
       subtitle={translate("change_subtitle")}
     >
       <div className={styles.split} {...revealProps(0)}>
-        <BrandPicture name="supersession" sizes="(max-width: 56rem) 100vw, 36rem" className={styles.splitImage} />
+        <div className={styles.stage}>
+          <BrandPicture
+            name="supersession"
+            sizes="(max-width: 56rem) 100vw, 36rem"
+            className={styles.stageBackdrop}
+          />
+          <div className={styles.stageScene}>
+            <KnowledgeChain caption={translate("hero_chain_caption")} />
+          </div>
+        </div>
         <div className={styles.splitText}>
           <h3 className={styles.splitTitle}>{translate("change_supersession_title")}</h3>
           <p>

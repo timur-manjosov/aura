@@ -1,8 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import Link from "next/link";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 
+import { useTranslation } from "@/components/i18n/LocaleProvider";
+import {
+  SECTION_LABEL_KEYS,
+  SectionGlyph,
+  guildSectionHref,
+  type GuildSection,
+} from "@/components/knowledge/GuildNav";
 import { enterStyle } from "@/components/motion/useScrollReveal";
 import { Badge } from "@/components/ui/Badge";
 import { StatusMark } from "@/components/ui/StatusMark";
@@ -36,7 +44,12 @@ type GuildCardProps = {
   secondaryActions?: ReactNode;
   /** The card's position in its list, for the staggered entrance. */
   order: number;
+  /** Direct links into some of this server's areas, such as its knowledge. */
+  areaLinks?: { guildId: string; sections: readonly GuildSection[] };
 };
+
+/** Cards past this position enter without a stagger, so a long list never waits on its tail. */
+const MAX_STAGGERED_CARDS = 12;
 
 /** Width and height, in CSS pixels, of a server's icon on its card. */
 const GUILD_ICON_SIZE_PX = 48;
@@ -63,13 +76,16 @@ export function GuildCard({
   primaryAction,
   secondaryActions,
   order,
+  areaLinks,
 }: GuildCardProps) {
+  const { translate } = useTranslation();
+  const headingId = useId();
   const shownName = cleanDisplayText(name, fallbackName);
   // A stale or unreachable icon falls back to the initial instead of the
   // browser's broken-image glyph.
   const [iconFailed, setIconFailed] = useState(false);
   return (
-    <li className={`${styles.guild} enter`} style={enterStyle(order)}>
+    <li className={`${styles.guild} enter`} style={enterStyle(Math.min(order, MAX_STAGGERED_CARDS))}>
       <div className={styles.top}>
         {iconUrl && !iconFailed ? (
           // eslint-disable-next-line @next/next/no-img-element -- a 48px avatar
@@ -99,7 +115,7 @@ export function GuildCard({
           </span>
         )}
         <div className={styles.heading}>
-          <h3 className={styles.name} title={shownName}>
+          <h3 id={headingId} className={styles.name} title={shownName}>
             <bdi>{shownName}</bdi>
           </h3>
           <div className={styles.meta}>
@@ -116,6 +132,24 @@ export function GuildCard({
             </p>
           ))}
         </div>
+      )}
+      {areaLinks && areaLinks.sections.length > 0 && (
+        <ul className={styles.areas}>
+          {areaLinks.sections.map((section) => (
+            <li key={section}>
+              {/* The card's heading names the server, so every "Knowledge"
+                  link is also told apart by assistive technology. */}
+              <Link
+                className={styles.area}
+                href={guildSectionHref(areaLinks.guildId, section)}
+                aria-describedby={headingId}
+              >
+                <SectionGlyph section={section} />
+                <span>{translate(SECTION_LABEL_KEYS[section])}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
       )}
       {(primaryAction || secondaryActions) && (
         <div className={styles.actions}>

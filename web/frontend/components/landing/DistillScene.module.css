@@ -1,0 +1,558 @@
+/*
+ * The "how it works" scene (DistillScene.tsx).
+ *
+ * The base styles are the scene's END state: the new fact in the record, the
+ * old one superseded and struck through, the related one linked, the source
+ * message marked. Every animation sits in the `no-preference` query at the
+ * end and only changes `opacity` and `transform`.
+ */
+
+.figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.scene {
+  --travel: 4.5rem;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background:
+    radial-gradient(30rem 16rem at 70% 0%, rgb(245 197 66 / 0.06), transparent 70%),
+    var(--color-surface);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+}
+
+@media (min-width: 48rem) {
+  .scene {
+    grid-template-columns: minmax(0, 1fr) 5.5rem minmax(0, 1.1fr);
+    align-items: center;
+    padding: var(--space-6);
+  }
+}
+
+.channel,
+.record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-lg);
+}
+
+.record {
+  background: var(--surface-light), var(--color-surface-raised);
+  border-color: var(--color-line);
+}
+
+.panelLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.hash {
+  color: var(--color-text-subtle);
+}
+
+.recordRing {
+  width: 0.7rem;
+  height: 0.7rem;
+  border: 2px solid var(--color-gold-300);
+  border-top-color: transparent;
+  border-radius: 50%;
+  transform: rotate(45deg);
+}
+
+.example {
+  margin-inline-start: auto;
+  padding: 0 0.35rem;
+  border: 1px dashed var(--color-text-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.625rem;
+}
+
+.messages,
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  list-style: none;
+}
+
+.message {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+}
+
+/* The mark on the message the fact came from. */
+.message::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-md);
+  background: rgb(245 197 66 / 0.05);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sourceMessage::after {
+  opacity: 0.6;
+}
+
+.avatar {
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #2a2a2a, #1a1a1a);
+  border: 1px solid var(--color-line-hair);
+}
+
+.messageBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.nameBar {
+  display: block;
+  width: 5.5rem;
+  height: 0.5rem;
+  margin-top: 0.2rem;
+  border-radius: var(--radius-full);
+  background: rgb(255 255 255 / 0.1);
+}
+
+.nameShort {
+  width: 3.5rem;
+}
+
+.messageText {
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.sourceMessage .messageText {
+  color: var(--color-text);
+}
+
+/* --- the bridge: a line, a travelling square, the ring --------------------- */
+
+.bridge {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 3.5rem;
+}
+
+.bridgeLine {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  border-left: 1px dashed var(--color-line-strong);
+}
+
+.packet {
+  position: absolute;
+  top: 0;
+  left: calc(50% - 0.3rem);
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 2px;
+  background: var(--gradient-gold-button);
+  opacity: 0;
+}
+
+.ring {
+  position: relative;
+  width: 1.9rem;
+  height: 1.9rem;
+  border: 3px solid var(--color-gold-300);
+  border-top-color: transparent;
+  border-radius: 50%;
+  background: var(--color-surface);
+  transform: rotate(45deg);
+}
+
+@media (min-width: 48rem) {
+  .bridge {
+    height: auto;
+    align-self: stretch;
+  }
+
+  .bridgeLine {
+    top: 50%;
+    bottom: auto;
+    left: 0;
+    right: 0;
+    border-left: 0;
+    border-top: 1px dashed var(--color-line-strong);
+  }
+
+  .packet {
+    top: calc(50% - 0.3rem);
+    left: 0;
+  }
+}
+
+/* --- the record ---------------------------------------------------------- */
+
+.fact {
+  position: relative;
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding: var(--space-3);
+  border: 1px solid var(--color-line-hair);
+  border-radius: var(--radius-md);
+  background: rgb(255 255 255 / 0.015);
+}
+
+.newFact {
+  border-color: var(--color-line-strong);
+  background: linear-gradient(90deg, rgb(245 197 66 / 0.08), transparent 70%);
+}
+
+.oldFact {
+  border-style: dashed;
+  border-color: rgb(184 134 11 / 0.45);
+}
+
+.linkedFact {
+  margin-inline-start: var(--space-6);
+}
+
+.mark,
+.markFrame {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  margin-top: 0.25rem;
+  border-radius: 2px;
+}
+
+.mark {
+  background: var(--gradient-gold-button);
+}
+
+.markFrame {
+  position: relative;
+  border: 1.5px dashed var(--color-gold-500);
+}
+
+.markFrame .mark {
+  position: absolute;
+  inset: -1.5px;
+  margin: 0;
+}
+
+/* Superseded: the fill has gone, the dashed frame stays. */
+.oldFill {
+  opacity: 0;
+}
+
+.factBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.factMeta {
+  display: grid;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+/* "Current" and "Superseded" share one cell; one of them shows. */
+.metaCurrent,
+.metaReplaced {
+  grid-area: 1 / 1;
+}
+
+.metaCurrent {
+  opacity: 0;
+}
+
+.factText {
+  position: relative;
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  overflow-wrap: anywhere;
+}
+
+.oldFact .factText {
+  color: var(--color-text-muted);
+}
+
+/* The strike drawn over the old sentence, from the start of the line. */
+.strike {
+  position: absolute;
+  top: 0.7em;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgb(184 134 11 / 0.8);
+  transform-origin: left center;
+}
+
+[dir="rtl"] .strike {
+  transform-origin: right center;
+}
+
+/* The thin line that links the related fact to the new one above it. */
+.linkLine {
+  position: absolute;
+  top: calc(-1 * var(--space-2) - 1px);
+  bottom: 50%;
+  left: calc(-1 * var(--space-4));
+  width: var(--space-4);
+  border-left: 1px solid var(--color-line-strong);
+  border-bottom: 1px solid var(--color-line-strong);
+  border-bottom-left-radius: 6px;
+  transform-origin: top center;
+}
+
+[dir="rtl"] .linkLine {
+  left: auto;
+  right: calc(-1 * var(--space-4));
+  border-left: 0;
+  border-right: 1px solid var(--color-line-strong);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 6px;
+}
+
+.caption {
+  max-width: 44rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: var(--leading-normal);
+  letter-spacing: 0.02em;
+  color: var(--color-text-subtle);
+}
+
+/* --- the cycle: 11 seconds, then the end state above holds ------------------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .sourceMessage::after {
+    animation: distill-source 11s var(--ease-in-out) both;
+  }
+
+  .packet {
+    animation: distill-packet-down 11s var(--ease-in-out) both;
+  }
+
+  .ring {
+    animation: distill-ring 11s var(--ease-out) both;
+  }
+
+  .newFact {
+    animation: distill-arrive 11s var(--ease-out) both;
+  }
+
+  .oldFill {
+    animation: distill-fill 11s var(--ease-in-out) both;
+  }
+
+  .strike {
+    animation: distill-strike 11s var(--ease-in-out) both;
+  }
+
+  .metaCurrent {
+    animation: distill-meta-out 11s var(--ease-in-out) both;
+  }
+
+  .metaReplaced {
+    animation: distill-meta-in 11s var(--ease-in-out) both;
+  }
+
+  .linkLine {
+    animation: distill-link 11s var(--ease-out) both;
+  }
+
+  .scene[data-playing="false"] .sourceMessage::after,
+  .scene[data-playing="false"] .packet,
+  .scene[data-playing="false"] .ring,
+  .scene[data-playing="false"] .newFact,
+  .scene[data-playing="false"] .oldFill,
+  .scene[data-playing="false"] .strike,
+  .scene[data-playing="false"] .metaCurrent,
+  .scene[data-playing="false"] .metaReplaced,
+  .scene[data-playing="false"] .linkLine {
+    animation-play-state: paused;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (min-width: 48rem) {
+  .packet {
+    animation-name: distill-packet-across;
+  }
+}
+
+@keyframes distill-source {
+  0% {
+    opacity: 0;
+  }
+  10%,
+  42% {
+    opacity: 1;
+  }
+  60%,
+  100% {
+    opacity: 0.6;
+  }
+}
+
+@keyframes distill-packet-across {
+  0%,
+  12% {
+    opacity: 0;
+    transform: none;
+  }
+  16% {
+    opacity: 1;
+    transform: none;
+  }
+  34% {
+    opacity: 1;
+    transform: translateX(var(--travel));
+  }
+  38%,
+  100% {
+    opacity: 0;
+    transform: translateX(var(--travel));
+  }
+}
+
+@keyframes distill-packet-down {
+  0%,
+  12% {
+    opacity: 0;
+    transform: none;
+  }
+  16% {
+    opacity: 1;
+    transform: none;
+  }
+  34% {
+    opacity: 1;
+    transform: translateY(2.9rem);
+  }
+  38%,
+  100% {
+    opacity: 0;
+    transform: translateY(2.9rem);
+  }
+}
+
+@keyframes distill-ring {
+  0%,
+  33% {
+    transform: rotate(45deg);
+  }
+  38% {
+    transform: rotate(135deg) scale(1.12);
+  }
+  46%,
+  100% {
+    transform: rotate(135deg);
+  }
+}
+
+@keyframes distill-arrive {
+  0%,
+  36% {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  46%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes distill-fill {
+  0%,
+  62% {
+    opacity: 1;
+  }
+  72%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes distill-strike {
+  0%,
+  64% {
+    transform: scaleX(0);
+  }
+  74%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes distill-meta-out {
+  0%,
+  62% {
+    opacity: 1;
+  }
+  70%,
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes distill-meta-in {
+  0%,
+  64% {
+    opacity: 0;
+  }
+  72%,
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes distill-link {
+  0%,
+  46% {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+  56%,
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
