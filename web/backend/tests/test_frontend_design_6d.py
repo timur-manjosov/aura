@@ -183,8 +183,20 @@ class TestTheReviewKeys:
         source = REVIEW_VIEW.read_text(encoding="utf-8")
         handler = source[source.index("const onCandidateKey") :]
         handler = handler[: handler.index("\n  };\n")]
-        assert "contradiction && confirmStep" in handler
         assert "askConfirm()" in handler
+        second_step = handler[handler.index("if (confirmStep) {") :]
+        second_step = second_step[: second_step.index("\n      return;\n    }")]
+        assert "REVIEW_KEYS.confirm && contradiction" in second_step
+        assert '"escape"' in second_step
+
+    def test_the_second_step_offers_no_key_its_buttons_do_not(self) -> None:
+        """Only "confirm" and "cancel" are on screen there; discard and skip are not."""
+        source = REVIEW_VIEW.read_text(encoding="utf-8")
+        handler = source[source.index("const onCandidateKey") :]
+        second_step = handler[handler.index("if (confirmStep) {") :]
+        second_step = second_step[: second_step.index("\n      return;\n    }")]
+        assert "REVIEW_KEYS.discard" not in second_step
+        assert "REVIEW_KEYS.skip" not in second_step
 
     def test_no_shortcut_acts_while_a_decision_is_out_or_review_is_off(self) -> None:
         source = REVIEW_VIEW.read_text(encoding="utf-8")

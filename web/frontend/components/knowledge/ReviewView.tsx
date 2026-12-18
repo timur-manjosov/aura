@@ -191,19 +191,20 @@ export function ReviewView({ guildId }: { guildId: string }) {
       return;
     }
     const key = event.key.toLowerCase();
-    if (key === "escape" && confirmStep) {
-      event.preventDefault();
-      setConfirmStep(false);
+    if (confirmStep) {
+      // The second step offers only "confirm" and "cancel"; so do the keys.
+      if (key === "escape") {
+        event.preventDefault();
+        setConfirmStep(false);
+      } else if (key === REVIEW_KEYS.confirm && contradiction) {
+        event.preventDefault();
+        void decide("confirm");
+      }
       return;
     }
     if (key === REVIEW_KEYS.confirm) {
       event.preventDefault();
-      // In the second step of a contradiction, C is the explicit confirmation.
-      if (contradiction && confirmStep) {
-        void decide("confirm");
-      } else {
-        askConfirm();
-      }
+      askConfirm();
     } else if (key === REVIEW_KEYS.discard) {
       event.preventDefault();
       void decide("discard");
@@ -364,20 +365,22 @@ export function ReviewView({ guildId }: { guildId: string }) {
                       )}
                     </div>
                   )}
-                  <p className={styles.keys}>
-                    <span>{translate("review_keys_label")}</span>
-                    <span>
-                      <kbd>{REVIEW_KEYS.confirm.toUpperCase()}</kbd> {translate("review_confirm_button")}
-                    </span>
-                    <span>
-                      <kbd>{REVIEW_KEYS.discard.toUpperCase()}</kbd> {translate("review_discard_button")}
-                    </span>
-                    {queue.length > 1 && (
+                  {!confirmStep && (
+                    <p className={styles.keys}>
+                      <span>{translate("review_keys_label")}</span>
                       <span>
-                        <kbd>{REVIEW_KEYS.skip.toUpperCase()}</kbd> {translate("review_skip_button")}
+                        <kbd>{REVIEW_KEYS.confirm.toUpperCase()}</kbd> {translate("review_confirm_button")}
                       </span>
-                    )}
-                  </p>
+                      <span>
+                        <kbd>{REVIEW_KEYS.discard.toUpperCase()}</kbd> {translate("review_discard_button")}
+                      </span>
+                      {queue.length > 1 && (
+                        <span>
+                          <kbd>{REVIEW_KEYS.skip.toUpperCase()}</kbd> {translate("review_skip_button")}
+                        </span>
+                      )}
+                    </p>
+                  )}
                 </>
               )}
             </section>
