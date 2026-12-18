@@ -252,6 +252,30 @@ else gets a colour, a motion or a symbol.
 | Motion | 120 ms (feedback), 220 ms (state), 640 ms (entrance); `cubic-bezier(0.22, 1, 0.36, 1)` | fast to answer, slow only to arrive |
 | What moves | `opacity` and `transform` only | compositor-only, no layout shift |
 
+### The web in Stufe 6d
+
+- **An example you can try** (`AskDemo`, under the four moments on the landing
+  page): three questions, one answer card each, drawn in the Discord card's
+  grammar (ring, numbered sources, a replaced fact dashed and struck through,
+  "Not recorded: ..." in words, "AI-generated" at the foot). It says twice that
+  it is an example on an invented server; every sentence is a translation key
+  and every date a fixed day. All cards share one grid cell, so choosing a
+  question never moves the page; nothing plays by itself.
+- **The history as a chain** (`FactDetail`): every step says "Version 2 of 3"
+  and "Replaced #9 on ...", is tied to one thin rail by a short tick, a
+  replaced fact dashed, the opened one gold.
+- **The review inbox by keyboard** (`ReviewView`): with focus in the
+  candidate, C confirms (a contradiction still asks its second step), D
+  discards, S skips (only this page's order, nothing is sent), Escape leaves
+  the second step. Focus moves to the next candidate's heading after each
+  decision. A thin gold line shows what was decided in this visit; the
+  hint is left out on touch screens.
+- **Tools**: no new package (docs/WEB-DEPENDENCIES.md). CSS modules and
+  React state were enough; a motion library would have added a runtime
+  dependency and JavaScript for two fades and one line that grows. Budget:
+  the build's gzipped JavaScript grows by at most 12 kB, about half of it the
+  new sentences in nine languages (measured: 333.1 kB to 344.3 kB).
+
 ### The grammar of a Discord message
 
 Every message Aura sends in the Stufe 6d looks is built from the same five
