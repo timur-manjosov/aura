@@ -1032,3 +1032,16 @@ CREATE TABLE IF NOT EXISTS proactive_intake (
     first_seen_at TEXT NOT NULL,
     PRIMARY KEY (guild_id, day, reason)
 );
+
+-- 6c: the cross-guild budget (aura.db.cross_guild_budget) counts each ledger's
+-- rows for ONE day across ALL guilds, on every escalation, extraction batch
+-- and /aura-ask answer. The (guild_id, day) indexes above cannot serve a query
+-- without guild_id unless ANALYZE has run (which nothing runs), so SQLite
+-- scanned every ledger in full: measured 25 ms per check after a year of 300
+-- rows a day per ledger, growing without bound; 0.06 ms with these.
+CREATE INDEX IF NOT EXISTS idx_proactive_escalations_day ON proactive_escalations(escalation_day);
+CREATE INDEX IF NOT EXISTS idx_extraction_calls_day ON extraction_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_supersession_calls_day ON supersession_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_variant_calls_day ON variant_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_backfill_calls_day ON backfill_calls(call_day);
+CREATE INDEX IF NOT EXISTS idx_ask_calls_day ON ask_calls(call_day);
