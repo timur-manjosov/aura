@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import logging
 import unicodedata
+from datetime import datetime
 
 import aiosqlite
 import discord
@@ -44,6 +45,7 @@ from aura.billing.plan_gate import tiers_on
 from aura.config import Settings
 from aura.db.connection import utc_now
 from aura.db.proactive_channel_config import is_channel_enabled
+from aura.db.proactive_intake import IntakeReason
 from aura.db.proactive_posts import record_proactive_post
 from aura.db.proactive_signals import (
     GracePeriodOutcome,
@@ -52,9 +54,11 @@ from aura.db.proactive_signals import (
     update_synthesis_outcome,
 )
 from aura.db.proactive_state import is_still_freshest_escalation
-from aura.plans.answers import proactive_answer_allowed
+from aura.plans.answers import ProactiveAllowance, proactive_allowance, proactive_answer_allowed
+from aura.proactive.channels import governing_channel_id, thread_parent_id
 from aura.proactive.gate import ProactiveGateConfig, evaluate_message
 from aura.proactive.grace import GraceRegistry, GraceWaitOutcome
+from aura.proactive.intake import IntakeCounter
 from aura.proactive.question_detector import QuestionDetector
 from aura.proactive.responder import (
     ProactiveResponseOutcome,
@@ -175,6 +179,7 @@ async def handle_message(
     settings: Settings,
     grace_registry: GraceRegistry,
     plan_gate: PlanGate,
+    intake: IntakeCounter | None = None,
 ) -> None:
     """Run message through the full proactive pipeline, recording and (if confident) answering.
 
@@ -196,6 +201,9 @@ async def handle_message(
         Tracks the in-flight grace period for each channel.
     plan_gate
         Decides whether each guild may use this Pro trigger.
+    intake
+        Counts what happened to each human guild message before the gate
+        (aura.db.proactive_intake); None counts nothing.
 
     Returns
     -------
@@ -241,30 +249,15 @@ async def handle_message(
             message_id=message.id,
         )
 
-        # The cheapest gate that costs a DB read: a channel no moderator has
-        # opted in stops here, before any embedding inference, fact scan or
-        # diagnostic write. A disabled channel must incur literally zero of
-        # that work, not merely skip the post -- so this single indexed
-        # lookup is all it costs.
-        if not await is_channel_enabled(db, channel_id=message.channel.id):
-            return
-
-        # Phase 4c: proactive relief is a Pro trigger. Checked after the
-        # channel switch and before any embedding inference, diagnostic write
-        # or budget claim, so a Free guild's opted-in channel costs one
-        # in-memory lookup and nothing else. The grace-period notice above
-        # deliberately still runs: a human answer must stand down a pending
-        # answer whatever this guild's plan is.
-        if not tiers_on(plan_gate):
-            if not plan_gate.allows_pro(message.guild.id):
-                return
-        elif not await proactive_answer_allowed(
-            db, plan_gate, guild_id=message.guild.id, settings=settings, now=utc_now()
-        ):
-            # Stufe 6a: the plan must include proactive relief (Pro, Pro Plus,
-            # the trial), no cost brake may be engaged and the month's answers
-            # must be below the quota -- a read; the post is what counts.
-            # Pausing is silent: nothing is recorded and nothing is posted.
+        now = utc_now()
+        try:
+            config_channel_id = await _admitted_channel(
+                message, db=db, settings=settings, plan_gate=plan_gate, intake=intake, now=now
+            )
+        finally:
+            if intake is not None:
+                await intake.flush_if_due(db, now=now)
+        if config_channel_id is None:
             return
 
         decision = await evaluate_message(
@@ -309,6 +302,7 @@ async def handle_message(
                 settings=settings,
                 grace_registry=grace_registry,
                 plan_gate=plan_gate,
+                config_channel_id=config_channel_id,
             )
             if outcome.posted and tiers_on(plan_gate):
                 # Stufe 6a: the monthly quota counts a proactive answer once
@@ -322,11 +316,106 @@ async def handle_message(
                 message_id=message.id,
                 answers_question=outcome.answers_question,
                 posted=outcome.posted,
+                outcome=outcome.outcome,
+                call_failure_kind=outcome.call_failure_kind,
             )
             if outcome.posted:
                 logger.info("Aura posted a proactive answer to message %s", _log_reference(message))
     except Exception:
         logger.exception("Proactive pipeline failed for message %s", _log_reference(message))
+
+
+_ALLOWANCE_REASONS: dict[ProactiveAllowance, IntakeReason] = {
+    ProactiveAllowance.PLAN_EXCLUDES: IntakeReason.PLAN_EXCLUDES,
+    ProactiveAllowance.COST_BRAKE: IntakeReason.COST_BRAKE,
+    ProactiveAllowance.MONTHLY_QUOTA: IntakeReason.MONTHLY_QUOTA,
+    ProactiveAllowance.CHECK_FAILED: IntakeReason.CHECK_FAILED,
+}
+
+
+async def _admitted_channel(
+    message: discord.Message,
+    *,
+    db: aiosqlite.Connection,
+    settings: Settings,
+    plan_gate: PlanGate,
+    intake: IntakeCounter | None,
+    now: datetime,
+) -> int | None:
+    """Return the governing channel's ID when the message may go to the gate, else None.
+
+    Parameters
+    ----------
+    message
+        A message `should_classify` accepted.
+    db
+        Open database connection.
+    settings
+        Loaded configuration.
+    plan_gate
+        The plan gate.
+    intake
+        The pre-gate counter; None counts nothing.
+    now
+        Timezone-aware moment of this decision.
+
+    Returns
+    -------
+    int or None
+        The ID of the channel whose switch governs the message (its own, or a
+        followed thread's parent), or None when the message stops here. Every
+        outcome is counted on `intake` under exactly one reason.
+
+    Notes
+    -----
+    The channel switch comes first and is the cheapest gate that costs a DB
+    read: a channel no moderator opted in stops here, before any embedding
+    inference, fact scan or diagnostic write. The plan comes second (Phase 4c,
+    Stufe 6a): proactive relief is a Pro trigger, checked before any embedding
+    or budget claim, so a paused guild costs one lookup. The grace-period
+    notice in the caller deliberately runs before both: a human answer must
+    stand down a pending answer whatever this channel or plan says.
+    """
+    assert message.guild is not None  # guaranteed by should_classify
+    guild_id = message.guild.id
+
+    def count(reason: IntakeReason) -> None:
+        if intake is not None:
+            intake.note(guild_id, reason, now=now)
+
+    config_channel_id = governing_channel_id(
+        message.channel, follow_threads=settings.proactive_follow_threads
+    )
+    if config_channel_id is None:
+        # A thread that is not followed. Counted as a lost thread message only
+        # when its parent is switched on; anything else is an ordinary
+        # switched-off channel.
+        parent_id = thread_parent_id(message.channel)
+        parent_on = parent_id is not None and await is_channel_enabled(db, channel_id=parent_id)
+        count(IntakeReason.THREAD_NOT_FOLLOWED if parent_on else IntakeReason.CHANNEL_OFF)
+        return None
+    if not await is_channel_enabled(db, channel_id=config_channel_id):
+        count(IntakeReason.CHANNEL_OFF)
+        return None
+
+    if not tiers_on(plan_gate):
+        if not plan_gate.allows_pro(guild_id):
+            count(IntakeReason.PLAN_EXCLUDES)
+            return None
+    else:
+        # Stufe 6a: the plan must include proactive relief (Pro, Pro Plus, the
+        # trial), no cost brake may be engaged and the month's answers must be
+        # below the quota -- a read; the post is what counts. Nothing is
+        # posted; since 6c the pause is counted.
+        allowance = await proactive_allowance(
+            db, plan_gate, guild_id=guild_id, settings=settings, now=now
+        )
+        if allowance is not ProactiveAllowance.ALLOWED:
+            count(_ALLOWANCE_REASONS[allowance])
+            return None
+
+    count(IntakeReason.CLASSIFIED)
+    return config_channel_id
 
 
 async def _wait_then_respond(
@@ -337,6 +426,7 @@ async def _wait_then_respond(
     settings: Settings,
     grace_registry: GraceRegistry,
     plan_gate: PlanGate,
+    config_channel_id: int | None = None,
 ) -> ProactiveResponseOutcome:
     """Phase 2b-1's policy: wait for a human first, recheck freshness, then respond.
 
@@ -358,6 +448,8 @@ async def _wait_then_respond(
     """
     assert message.guild is not None  # guaranteed by should_classify, upstream
     channel_id = message.channel.id
+    if config_channel_id is None:
+        config_channel_id = channel_id
 
     await update_grace_outcome(
         db, channel_id=channel_id, message_id=message.id, outcome=GracePeriodOutcome.PENDING
@@ -391,6 +483,7 @@ async def _wait_then_respond(
         message_id=message.id,
         plan_gate=plan_gate,
         settings=settings,
+        config_channel_id=config_channel_id,
     ):
         await update_grace_outcome(
             db,
@@ -413,7 +506,12 @@ async def _wait_then_respond(
         channel_id=channel_id, asker_id=message.author.id, message_id=message.id
     ) as watch:
         return await respond_with_synthesis(
-            message, db=db, model=model, settings=settings, freshness=watch
+            message,
+            db=db,
+            model=model,
+            settings=settings,
+            freshness=watch,
+            config_channel_id=config_channel_id,
         )
 
 
@@ -425,6 +523,7 @@ async def _still_fresh_enough_for_synthesis(
     message_id: int,
     plan_gate: PlanGate,
     settings: Settings | None = None,
+    config_channel_id: int | None = None,
 ) -> bool:
     """The wake-time freshness recheck, run once the grace period expires normally.
 
@@ -461,6 +560,7 @@ async def _still_fresh_enough_for_synthesis(
         conn, plan_gate, guild_id=guild_id, settings=settings, now=utc_now()
     ):
         return False
-    if not await is_channel_enabled(conn, channel_id=channel_id):
+    switch_channel_id = channel_id if config_channel_id is None else config_channel_id
+    if not await is_channel_enabled(conn, channel_id=switch_channel_id):
         return False
     return await is_still_freshest_escalation(conn, channel_id=channel_id, message_id=message_id)

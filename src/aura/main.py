@@ -66,6 +66,7 @@ from aura.privacy.ledger import DeletionLedger
 from aura.privacy.requests import reapply_ledger
 from aura.privacy.sweeper import run_purge_sweeper
 from aura.proactive import GraceRegistry, ProactiveGateConfig, QuestionDetector, handle_message
+from aura.proactive.intake import IntakeCounter
 from aura.retrieval.hybrid import HybridRetrievalConfig
 from aura.retrieval.stopwords import StopwordLoadError, shipped_stopword_lists
 from aura.setup_api import SetupApi
@@ -118,6 +119,9 @@ class AuraClient(discord.Client):
         # why a restart simply dropping whatever was pending is correct, not
         # a gap.
         self.grace_registry: GraceRegistry = GraceRegistry()
+        # 6c: counts what happened to each message before the proactive gate,
+        # written at most once a minute (aura.proactive.intake).
+        self.proactive_intake: IntakeCounter = IntakeCounter()
         # Phase 4c: the one Free/Pro decision every Pro trigger asks, and the
         # internal listener through which the web backend changes what it
         # knows. Both are built in setup_hook straight after the database and
@@ -505,6 +509,9 @@ class AuraClient(discord.Client):
             await self.deletion_ledger.close()
             self.deletion_ledger = None
         if self.db is not None:
+            # The last minute of pre-gate counts; a failure drops them with a
+            # warning and never blocks the shutdown.
+            await self.proactive_intake.flush(self.db, now=utc_now())
             await self.db.close()
         await super().close()
 
@@ -574,6 +581,7 @@ class AuraClient(discord.Client):
             settings=self.settings,
             grace_registry=self.grace_registry,
             plan_gate=self.plan_gate,
+            intake=self.proactive_intake,
         )
 
         await handle_extraction_message(
