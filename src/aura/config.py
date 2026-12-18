@@ -622,8 +622,9 @@ class Settings(BaseSettings):
     # channel's proactive switch. Off (the behaviour before 6c): a thread has
     # its own channel ID, which no moderator can switch on, so questions asked
     # in threads are never considered -- now counted as thread_not_followed in
-    # proactive_intake. On: the parent's switch applies, the cooldown and the
-    # grace period are per thread, the answer is posted in the thread. Private
+    # proactive_intake. On: the parent's switch and the parent's cooldown apply
+    # (shared by all its threads), the grace period watches the thread, the
+    # answer is posted in the thread. Private
     # threads are never followed. Default off because it changes where Aura
     # may post unprompted.
     proactive_follow_threads: bool = False

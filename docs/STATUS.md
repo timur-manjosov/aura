@@ -262,6 +262,36 @@ subscriptions, tax, legal texts and the withdrawal button (Stufe 7), top-ups,
 coupons, fact export, 80 %/100 % notices; native-speaker review of the seven
 draft translations.
 
+## Optimization and audit (Stufe 6c, 2026-12-18)
+
+A measurement-driven pass over the proactive path, the similarity search, the
+database and the grey zones, without new features and without a model change.
+
+- **Why proactive relief can stay silent, now visible:** every paid attempt
+  records where it ended (`synthesis_outcome`: posted, declined, call failed,
+  check refused, moved on, ...) and, for a failed call, its kind (key limit,
+  invalid key, transport, timeout, ...). Messages stopped before the gate
+  (channel off, thread not followed, plan pause, quota) are counted per day in
+  `proactive_intake`. `python -m aura.db.proactive_diagnosis` reads both from
+  counts only.
+- **Model-call failures are logged by kind, class and HTTP status**, never with
+  the provider's text or a traceback (a structural test sweeps every call site).
+- **Threads:** `PROACTIVE_FOLLOW_THREADS` (default `false`) lets public threads
+  of a switched-on channel reach the gate under the parent's switch and
+  cooldown.
+- **Similarity search:** one matrix product in a worker thread, proven equal
+  to the old loop on random and degenerate inputs; NaN ranks last; a vector of
+  another length is skipped instead of failing every search.
+- **Database:** day indexes on every spend ledger for the cross-guild budget;
+  query plans pinned by tests.
+- **Grey zones closed:** two cooldown tables that grew per member/server are
+  pruned of expired stamps; the supersession chain's invariants are checked
+  under random mixed writes; boundary tests for mutants a mutation sample left
+  alive.
+- **Benchmarks** (outside the suite): `scripts/benchmark_similarity.py`.
+- **Checks on this branch:** `pytest -q` 7710 passed, 9 skipped, 0 failed, in
+  266 s; `ruff` clean; `mypy` clean, 183 source files.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase

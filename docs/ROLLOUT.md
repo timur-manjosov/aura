@@ -258,3 +258,31 @@ Once `CROSS_GUILD_DAILY_BUDGET_USD` sits comfortably above a normal day,
 switching to `hard` is an operator step of its own: append
 `CROSS_GUILD_BUDGET_MODE=hard` and restart the bot. From then on a day over the
 budget gives every server only the fact list until 00:00 UTC.
+
+## Proactive diagnosis and threads (Stufe 6c): `PROACTIVE_FOLLOW_THREADS`
+
+Deploying Stufe 6c changes no behaviour with the defaults. At start the bot
+adds, empty or by `ALTER TABLE`, two columns to `proactive_signals`
+(`synthesis_outcome`, `call_failure_kind`), the table `proactive_intake`
+(counts per server, UTC day and reason of messages stopped before the gate)
+and six day indexes on the spend ledgers. Only the bot is redeployed.
+
+**Reading why Aura stays silent.** On the host, with the bot running:
+
+```
+docker compose exec aura python -m aura.db.proactive_diagnosis data/aura.db --days 14
+```
+
+It reads `DATABASE_ENCRYPTION_KEY` from the container's environment (never
+from the command line), prints counts only -- no message text, no member ID,
+no key -- and ends with plain-language hints (no channel switched on, thread
+messages ignored, plan pauses, the daily cap spent on chat, model calls
+failing because of the key). `--guild <id>` limits it to one server, `--json`
+prints the numbers for a script. Rows from before 6c show as "not recorded".
+
+**Following threads.** `PROACTIVE_FOLLOW_THREADS=true` lets a message in a
+public thread of a switched-on channel reach the gate under its parent's
+switch and its parent's cooldown; private threads are never followed. Switch
+it on only after the diagnosis shows `thread_not_followed` counts, then
+watch `/aura-debug-signals` and the diagnosis for a day. Rollback: set it back
+to `false` and restart the bot; nothing is stored differently.
