@@ -65,7 +65,8 @@ class TestAskV2:
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         embed = (await _ask_v2(conn, embedding_model, **LABELS))["embed"]
-        assert embed.author.name.startswith("🤖 AI-generated · ")  # type: ignore[attr-defined]
+        # Stufe 6d: the card looks carry the label without the colour emoji.
+        assert embed.author.name.startswith("AI-generated · ")  # type: ignore[attr-defined]
         assert embed.footer.text.endswith(" · Privacy: /aura-privacy")  # type: ignore[attr-defined]
 
     async def test_switched_off_neither_appears(
@@ -116,7 +117,7 @@ class TestProactive:
             )
         assert outcome.posted is True
         embed = message.channel.send.await_args.kwargs["embed"]  # type: ignore[union-attr]
-        assert embed.author.name.startswith("🤖 AI-generated · 💡")
+        assert embed.author.name.startswith("AI-generated · ◎ Aura noticed")
         assert embed.footer.text.endswith("Privacy: /aura-privacy")
 
     async def test_legacy_embed_is_labelled_when_switched_on(

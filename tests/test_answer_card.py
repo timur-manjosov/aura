@@ -323,7 +323,9 @@ class TestTheAnswerCard:
         card = _card(facts, points=points, proactive=True, locale="de")
 
         assert card.kind is MessageKind.PROACTIVE
-        assert card.top_line == collapse_display_text(t("proactive_reply_label", "de"))
+        assert card.top_line == (
+            f"{KIND_SYMBOLS[MessageKind.PROACTIVE]} {t('proactive_card_label', 'de')}"
+        )
         assert len(card.bullets) == PROACTIVE_MAX_POINTS
         assert len(card.checked_points) == PROACTIVE_MAX_POINTS
         assert card.footer == t("proactive_reply_footer", "de")

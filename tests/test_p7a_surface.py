@@ -175,14 +175,14 @@ class TestLabels:
 
     def test_the_label_leads_the_top_line_and_privacy_joins_the_footer(self) -> None:
         card = with_answer_labels(_card(), locale="de", ai_label=True, privacy_line=True)
-        assert card.top_line == "🤖 KI-generiert · ❓ When is the raid?"
+        assert card.top_line == "KI-generiert · ❓ When is the raid?"
         assert card.footer is not None and card.footer.endswith(" · Datenschutz: /aura-privacy")
         assert card.paragraphs == _card().paragraphs  # the checked text is untouched
 
     def test_a_card_without_top_line_or_footer_gets_them(self) -> None:
         bare = AnswerCard(kind=MessageKind.PROACTIVE, top_line=None, paragraphs=("x",))
         labelled = with_answer_labels(bare, locale="en-US", ai_label=True, privacy_line=True)
-        assert labelled.top_line == "🤖 AI-generated"
+        assert labelled.top_line == "AI-generated"
         assert labelled.footer == "Privacy: /aura-privacy"
 
     def test_the_label_survives_in_the_embed_author_line(self) -> None:
@@ -192,7 +192,7 @@ class TestLabels:
         embed = card_to_embed(
             with_answer_labels(long_question, locale="en-US", ai_label=True, privacy_line=False)
         )
-        assert embed.author.name is not None and embed.author.name.startswith("🤖 AI-generated · ")
+        assert embed.author.name is not None and embed.author.name.startswith("AI-generated · ")
 
     def test_legacy_embeds_get_the_same_label_and_line(self) -> None:
         embed = discord.Embed(description="x")
