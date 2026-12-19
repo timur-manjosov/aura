@@ -56,6 +56,7 @@ from aura.db.pending_facts import (
     get_pending_facts,
 )
 from aura.db.repository import get_fact_by_id
+from aura.display_safety import safe_inline
 from aura.facts_service import confirm_fact
 from aura.i18n import t
 
@@ -93,6 +94,12 @@ _CONTRADICTION_ICON = "⚠️"
 # by something else -- and it stays well under an embed field value's 1024-
 # character hard cap either way.
 _REASONING_DISPLAY_LIMIT = 600
+
+# How much of a candidate's sentence the review shows, before escaping. A
+# candidate is one distilled sentence, far shorter than this; the bound only
+# binds on a row written by something else, and even fully escaped (every
+# character doubled) the description stays under Discord's 4,096 characters.
+_CANDIDATE_DISPLAY_LIMIT = 1500
 
 
 def _truncate(content: str, limit: int) -> str:
@@ -159,7 +166,7 @@ def _add_relationship_fields(
     if candidate.relationship_reasoning:
         embed.add_field(
             name=t("pending_relationship_reasoning_label", locale),
-            value=_truncate(candidate.relationship_reasoning, _REASONING_DISPLAY_LIMIT),
+            value=safe_inline(candidate.relationship_reasoning, _REASONING_DISPLAY_LIMIT),
             inline=False,
         )
 
@@ -180,7 +187,7 @@ async def _build_candidate_embed(
     """Render one candidate for review: the sentence, its category, source, and dedup hint."""
     embed = discord.Embed(
         title=t("pending_review_title", locale, pending_id=candidate.id),
-        description=candidate.content,
+        description=safe_inline(candidate.content, _CANDIDATE_DISPLAY_LIMIT),
     )
     # The first of the three redundant contradiction signals, set on the whole
     # embed rather than on the field that says it: colour is the one property a
@@ -215,7 +222,7 @@ async def _build_candidate_embed(
                     if candidate.similar_fact_score is not None
                     else "?",
                 ),
-                value=_truncate(similar.content, _FIELD_VALUE_DISPLAY_LIMIT),
+                value=safe_inline(similar.content, _FIELD_VALUE_DISPLAY_LIMIT),
                 inline=False,
             )
             _add_relationship_fields(embed, candidate, similar_fact_id=similar.id, locale=locale)

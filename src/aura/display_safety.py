@@ -37,11 +37,28 @@ produces a link.
 
 from __future__ import annotations
 
-import re
 import unicodedata
 from typing import Final
 
-from aura.rendering import collapse_display_text, escape_display_markdown, shorten
+from aura.rendering import (
+    collapse_display_text,
+    defuse_links,
+    escape_display_markdown,
+    shorten,
+)
+
+# Re-exported: the link defusing lives in aura.rendering so that the classic fact
+# lines (aura.rendering.inline_fact_text) can use it without an import cycle.
+__all__ = [
+    "LONG_RUN_CHARS",
+    "PROSE_MAX_LINES",
+    "break_long_runs",
+    "defuse_links",
+    "safe_inline",
+    "safe_plain",
+    "safe_prose",
+    "strip_invisible",
+]
 
 # A run of non-space characters longer than this gets a break opportunity. Long
 # enough that no word of any supported language is touched (German compounds in
@@ -53,14 +70,6 @@ _BREAK: Final = "\u200b"
 
 # What stands in for text that collapses to nothing.
 _EMPTY_PLACEHOLDER: Final = "…"
-
-# A URL scheme Discord links automatically ("https://", "http://", and any
-# other "word://" a client might link). The colon is escaped.
-_SCHEME: Final = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]{0,31}):(?=//)")
-
-# Invite and link hosts Discord turns into a link or an invite card even
-# without a scheme. The dot before the top-level domain is escaped.
-_BARE_LINK_HOSTS: Final = re.compile(r"(?i)\b(discord|discordapp|dsc)\.(gg|com|io|me)\b|\b(www)\.")
 
 # The emphasis characters model prose may keep; everything else markdown gives
 # a meaning to is escaped.
@@ -126,32 +135,6 @@ def break_long_runs(text: str, run: int = LONG_RUN_CHARS) -> str:
             streak += 1
         pieces.append(character)
     return "".join(pieces)
-
-
-def defuse_links(markdown: str) -> str:
-    """Escape what makes Discord link an address automatically.
-
-    Parameters
-    ----------
-    markdown
-        Text already escaped for a markdown slot.
-
-    Returns
-    -------
-    str
-        The text with the colon of every "scheme://" and the dot of every bare
-        invite or "www." host backslash-escaped. Discord shows the escaped
-        character as itself, so the address stays readable and is not a link.
-    """
-    defused = _SCHEME.sub(r"\1\\:", markdown)
-    return _BARE_LINK_HOSTS.sub(_escape_host_dot, defused)
-
-
-def _escape_host_dot(match: re.Match[str]) -> str:
-    """Return a matched invite or "www." host with its first dot escaped."""
-    host = match.group(0)
-    dot = host.index(".")
-    return host[:dot] + "\\" + host[dot:]
 
 
 def _one_line(text: str, limit: int) -> str:

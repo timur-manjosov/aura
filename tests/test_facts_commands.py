@@ -509,7 +509,10 @@ class TestListFactsCommand:
 
         _, kwargs = interaction.response.send_message.call_args
         field_value = kwargs["embed"].fields[0].value
-        assert len(field_value) <= _FIELD_VALUE_DISPLAY_LIMIT
+        # The bound is on the visible text; the escaping adds only invisible
+        # break opportunities here, and the whole value stays under Discord's cap.
+        assert len(field_value.replace("\u200b", "")) <= _FIELD_VALUE_DISPLAY_LIMIT
+        assert len(field_value) <= 1024
         assert field_value.endswith("…")
 
 

@@ -42,6 +42,7 @@ from aura.db.repository import (
     link_facts,
     unlink_facts,
 )
+from aura.display_safety import safe_inline
 from aura.i18n import t
 
 if TYPE_CHECKING:
@@ -118,7 +119,7 @@ def _build_link_embed(fact_a: Fact, fact_b: Fact, locale: str) -> discord.Embed:
     for fact in (fact_a, fact_b):
         embed.add_field(
             name=t("link_fact_label", locale, fact_id=fact.id),
-            value=_truncate(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
+            value=safe_inline(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
             inline=False,
         )
     return embed

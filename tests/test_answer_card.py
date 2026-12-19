@@ -378,7 +378,7 @@ class TestNoModelCards:
 
         assert card.paragraphs == (f"{KIND_SYMBOLS[MessageKind.RELATED]} Maybe related:",)
         assert len(card.bullets) == 2
-        assert card.bullets[0].startswith("[Rules are in \\[#welcome\\](https://evil.example).](")
+        assert card.bullets[0].startswith("[Rules are in \\[#welcome\\](https\\://evil.example).](")
         assert card.checked_lead is None
         assert card.sources == ()
 

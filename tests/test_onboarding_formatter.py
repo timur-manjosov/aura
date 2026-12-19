@@ -281,16 +281,16 @@ class TestHostileFactText:
         assert value is not None
         assert "서버가 500명을 넘었습니다 🎉 — Grüße" in value
 
-    def test_at_everyone_in_fact_text_is_present_but_not_specially_rendered(self) -> None:
-        # Suppression is the SEND-time responsibility (allowed_mentions=none()
-        # in aura.onboarding.listener) -- the embed itself renders the text
-        # verbatim, escaped only for the link-hijack concern above.
+    def test_at_everyone_in_fact_text_is_shown_but_defused(self) -> None:
+        # Suppression stays the SEND-time responsibility (allowed_mentions=none()
+        # in aura.onboarding.listener); the text itself is also defused, so it
+        # reads as written and cannot ping even if that ever changed.
         embed = build_onboarding_embed(
             content(rules=[fact(1, "@everyone read the rules")]), locale="en-US"
         )
 
         value = field_named(embed, "Rules")
-        assert value is not None and "@everyone" in value
+        assert value is not None and "@\u200beveryone read the rules" in value
 
 
 class TestLocalization:

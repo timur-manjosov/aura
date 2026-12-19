@@ -37,7 +37,7 @@ from aura.i18n import t
 from aura.privacy.export import ExportTooLargeError, build_export
 from aura.privacy.ledger import DeletionReason
 from aura.privacy.requests import execute_fact_deletion, execute_guild_purge
-from aura.rendering import collapse_display_text, escape_display_markdown
+from aura.rendering import collapse_display_text, defuse_links, escape_display_markdown
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -234,7 +234,7 @@ async def forget_command(interaction: discord.Interaction[AuraClient], fact_id: 
         content = content[: _FACT_DISPLAY_LIMIT - 1] + "…"
     embed = discord.Embed(
         title=t("forget_confirm_title", locale, fact_id=fact.id),
-        description=escape_display_markdown(collapse_display_text(content))
+        description=defuse_links(escape_display_markdown(collapse_display_text(content)))
         + "\n\n"
         + t("forget_confirm_text", locale),
     )
