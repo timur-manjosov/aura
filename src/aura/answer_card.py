@@ -363,7 +363,7 @@ def _answer_notes(answer: ContractAnswer, locale: str) -> tuple[str, ...]:
     ]
     if answer.not_covered_topics:
         topics = t("answer_list_separator", locale).join(
-            escape_display_markdown(topic, at_line_start=False)
+            defuse_links(escape_display_markdown(topic, at_line_start=False))
             for topic in answer.not_covered_topics
         )
         notes.append(t("answer_not_recorded", locale, topics=topics))
@@ -443,9 +443,9 @@ def build_answer_card(
                 if proactive
                 else question_line(question)
             ),
-            paragraphs=(escape_display_markdown(answer.lead),),
+            paragraphs=(defuse_links(escape_display_markdown(answer.lead)),),
             bullets=tuple(
-                f"{escape_display_markdown(point.text)} "
+                f"{defuse_links(escape_display_markdown(point.text))} "
                 f"{_citation_links(point.fact_ids, display_numbers, facts_by_id)}"
                 for point in points
             ),

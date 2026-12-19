@@ -30,6 +30,7 @@ from aura.db.repository import (
     get_fact_by_id,
     supersede_fact_with_existing_successor,
 )
+from aura.display_safety import safe_inline
 from aura.i18n import t
 
 if TYPE_CHECKING:
@@ -328,12 +329,12 @@ async def supersede_command(
     embed = discord.Embed(title=t("supersede_confirm_title", locale))
     embed.add_field(
         name=t("supersede_confirm_old_label", locale, fact_id=old_fact.id),
-        value=_truncate(old_fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
+        value=safe_inline(old_fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
         inline=False,
     )
     embed.add_field(
         name=t("supersede_confirm_new_label", locale, fact_id=new_fact.id),
-        value=_truncate(new_fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
+        value=safe_inline(new_fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
         inline=False,
     )
 

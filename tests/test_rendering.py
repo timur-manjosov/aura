@@ -96,10 +96,11 @@ class TestInlineFactText:
         text = "서버가 500명을 넘었습니다 🎉 — Grüße"
         assert inline_fact_text(text) == text
 
-    def test_asterisks_are_left_unescaped(self) -> None:
-        # Deliberate: matches how /aura-ask and /aura-pending already render
-        # fact text. Only [ ] \ are load-bearing for the link-hijack defence.
-        assert inline_fact_text("*emphasis* stays") == "*emphasis* stays"
+    def test_markdown_is_escaped_so_a_fact_shows_as_written(self) -> None:
+        assert inline_fact_text("*emphasis* stays") == "\\*emphasis\\* stays"
+
+    def test_an_address_in_a_fact_is_shown_but_not_clickable(self) -> None:
+        assert inline_fact_text("See https://x.example") == "See https\\://x.example"
 
     def test_zero_width_characters_alone_become_a_placeholder(self) -> None:
         assert inline_fact_text("\u200b\u200b\u200b") == "…"

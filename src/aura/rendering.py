@@ -27,6 +27,7 @@ gateway, an embed, or a locale beyond the string handed in. Imports only
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from datetime import datetime
 from typing import Final
@@ -62,32 +63,34 @@ def inline_fact_text(text: str) -> str:
 
     Notes
     -----
-    Two transformations, both load-bearing rather than cosmetic:
+    Three transformations, each load-bearing rather than cosmetic:
 
     * Whitespace runs collapse to single spaces. A fact entered through the
       modal can contain newlines, and one multi-line fact in a bulleted list
       turns the whole section into unreadable mush.
-    * Backslashes and square brackets are escaped, in that order. The sentence
-      becomes the label of a markdown link to its source message, and an
-      unescaped `]` inside the label ends the link early, leaving the rest of
-      the sentence and the raw URL spilled across the line.
-
-    Nothing else is escaped, matching how /aura-ask and /aura-pending already
-    render fact text: a fact containing `*` renders as emphasis, which is
-    untidy but harmless, and escaping every markdown character would make
-    ordinary punctuation-heavy sentences unreadable to fix a cosmetic problem.
+    * Every markdown character is escaped (`escape_display_markdown`), the
+      square brackets first among them. The sentence becomes the label of a
+      markdown link to its source message, and an unescaped `]` inside the
+      label ends the link early, leaving the rest of the sentence and the raw
+      URL spilled across the line. Escaping the rest keeps a fact from
+      showing a mention, a timestamp, a spoiler or a mass mention that no
+      reader can tell from Aura's own text.
+    * Addresses and invites are defused (`defuse_links`): a fact distilled
+      from a member's message may carry a URL or an invite, and Aura's message
+      must never turn it into a link the reader can click. The only link on
+      the line is the one code builds to the source message.
 
     Truncation happens BEFORE escaping, so a cut can never land inside an
     escape sequence and leave a trailing backslash that would eat the closing
     bracket.
     """
-    collapsed = " ".join(text.split())
-    # str.split() only recognises Unicode whitespace (category Z*), not the
-    # zero-width/format characters (category Cf: U+200B ZERO WIDTH SPACE,
-    # U+FEFF BOM, and friends) a member can also paste in isolation. Text that
-    # collapses to nothing but Cf characters is exactly as blank to a reader
-    # as true whitespace, so it gets the same placeholder rather than
-    # rendering as an invisible-but-technically-present link label.
+    # collapse_display_text also drops the format characters (category Cf:
+    # bidirectional overrides, U+200B ZERO WIDTH SPACE, U+FEFF BOM, ...) a
+    # member can paste, apart from the two joiners. Text that collapses to
+    # nothing but those joiners is exactly as blank to a reader as true
+    # whitespace, so it gets the same placeholder rather than rendering as an
+    # invisible-but-technically-present link label.
+    collapsed = collapse_display_text(text)
     if not collapsed or all(unicodedata.category(ch) == "Cf" for ch in collapsed):
         # A fact whose text is nothing but whitespace or zero-width
         # characters. Unreachable through the modal (it rejects blank input)
@@ -96,7 +99,7 @@ def inline_fact_text(text: str) -> str:
         return "…"
     if len(collapsed) > ITEM_TEXT_LIMIT:
         collapsed = collapsed[: ITEM_TEXT_LIMIT - 1] + "…"
-    return collapsed.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]")
+    return defuse_links(escape_display_markdown(collapsed, at_line_start=False))
 
 
 def collapse_display_text(text: str) -> str:
@@ -219,6 +222,46 @@ def escape_display_markdown(text: str, *, at_line_start: bool = True) -> str:
         if digits and escaped[digits : digits + 1] in {".", ")"}:
             escaped = escaped[:digits] + "\\" + escaped[digits:]
     return escaped
+
+
+# A URL scheme Discord links automatically ("https://", "http://", and any
+# other "word://" a client might link). The colon is escaped.
+_SCHEME: Final = re.compile(r"([A-Za-z][A-Za-z0-9+.\-]{0,31}):(?=//)")
+
+# Invite and link hosts Discord turns into a link or an invite card even
+# without a scheme. The dot before the top-level domain is escaped.
+_BARE_LINK_HOSTS: Final = re.compile(r"(?i)\b(discord|discordapp|dsc)\.(gg|com|io|me)\b|\b(www)\.")
+
+
+def defuse_links(markdown: str) -> str:
+    """Escape what makes Discord link an address automatically.
+
+    Parameters
+    ----------
+    markdown
+        Text already escaped for a markdown slot.
+
+    Returns
+    -------
+    str
+        The text with the colon of every "scheme://" and the dot of every bare
+        invite or "www." host backslash-escaped. Discord shows the escaped
+        character as itself, so the address stays readable and is not a link.
+
+    Notes
+    -----
+    Lives here rather than in `aura.display_safety`, which re-exports it, so
+    that `inline_fact_text` can use it without an import cycle.
+    """
+    defused = _SCHEME.sub(r"\1\\:", markdown)
+    return _BARE_LINK_HOSTS.sub(_escape_host_dot, defused)
+
+
+def _escape_host_dot(match: re.Match[str]) -> str:
+    """Return a matched invite or "www." host with its first dot escaped."""
+    host = match.group(0)
+    dot = host.index(".")
+    return host[:dot] + "\\" + host[dot:]
 
 
 def link_label(text: str, limit: int) -> str:

@@ -494,7 +494,7 @@ class TestTheFreeAnswer:
         embed, _ = _sent_embed(interaction)
         assert embed.description is not None
         line = next(line for line in embed.description.split("\n") if line.startswith("• "))
-        assert "\\](https://evil.example) \\[click here" in line
+        assert "\\](https\\://evil.example) \\[click here" in line
         assert "\n" not in line
         # The only real link target is the Discord permalink.
         assert re.findall(r"(?<!\\)\]\((\S+?)\)", line) == [line.split("](")[-1].split(")")[0]]

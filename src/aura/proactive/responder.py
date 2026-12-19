@@ -94,7 +94,7 @@ from aura.answer_contract import (
     synthesize_contract_answer,
 )
 from aura.card_delivery import send_card_to_channel
-from aura.cards import build_legacy_answer_card
+from aura.cards import build_legacy_answer_card, legacy_answer_markdown
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.models import Fact
 from aura.db.proactive_channel_config import is_channel_enabled
@@ -113,7 +113,6 @@ from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.plans.text_limit import cut_message
 from aura.rendering import source_link
 from aura.synthesis import SynthesisResult, synthesize_answer
-from aura.theme import EMBED_DESCRIPTION_LIMIT
 
 logger = logging.getLogger(__name__)
 
@@ -303,11 +302,11 @@ def _build_proactive_embed(
     turn it off. Server members must be able to tell at a glance that nobody
     asked Aura this -- it spoke up on its own.
     """
-    answer = result.answer
-    if len(answer) > EMBED_DESCRIPTION_LIMIT:
-        answer = answer[: EMBED_DESCRIPTION_LIMIT - 1] + "…"
-
-    embed = discord.Embed(description=answer, color=_PROACTIVE_EMBED_COLOR)
+    # The same escaping as the card look: a link in the answer is never
+    # clickable, in a message nobody asked Aura for least of all.
+    embed = discord.Embed(
+        description=legacy_answer_markdown(result.answer), color=_PROACTIVE_EMBED_COLOR
+    )
     embed.set_author(name=t("proactive_reply_label", locale))
 
     cited_facts = [fact for fact in facts if fact.id in result.used_fact_ids]

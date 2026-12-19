@@ -58,7 +58,7 @@ from aura.answer_check import build_statements, verify_answer_v2
 from aura.answer_contract import synthesize_contract_answer
 from aura.billing import PlanGate
 from aura.billing.plan_gate import tiers_on
-from aura.cards import build_legacy_answer_card
+from aura.cards import build_legacy_answer_card, legacy_answer_markdown
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
 from aura.db.connection import utc_day, utc_now
@@ -1032,7 +1032,8 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         )
         return
 
-    embed = discord.Embed(description=_truncate(result.answer, EMBED_DESCRIPTION_LIMIT))
+    # The same escaping as the card look: a link in the answer is never clickable.
+    embed = discord.Embed(description=legacy_answer_markdown(result.answer))
     if cited_facts:
         links = "\n".join(source_link(fact) for fact in cited_facts)
         embed.add_field(name=t("ask_sources_label", locale), value=links, inline=False)

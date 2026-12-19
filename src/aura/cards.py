@@ -540,6 +540,34 @@ def build_notice(kind: MessageKind, text: str) -> AnswerCard:
 LEGACY_ANSWER_MAX_CHARS: Final = 3000
 
 
+def legacy_answer_markdown(answer: str) -> str:
+    """Return a legacy answer's text as safe markdown for an embed description.
+
+    Parameters
+    ----------
+    answer
+        The legacy synthesis's answer text, already checked: model-written,
+        from member-written facts, so untrusted.
+
+    Returns
+    -------
+    str
+        The answer through `aura.display_safety.safe_prose` (emphasis kept;
+        masked links, raw addresses, invites, mentions, timestamps and block
+        markup neutralised), cut to `LEGACY_ANSWER_MAX_CHARS` before escaping
+        and to `EMBED_DESCRIPTION_LIMIT` after it. Non-empty.
+
+    Notes
+    -----
+    One function for every place the legacy answer is shown -- the card look
+    and the classic embeds of `/aura-ask` and proactive relief -- so the
+    classic look, the live default, can never again show a link that the card
+    look defuses. A fact can carry a member's address or invite, and a model
+    can repeat it; in a message posted by Aura it must not be clickable.
+    """
+    return shorten(safe_prose(answer, LEGACY_ANSWER_MAX_CHARS), EMBED_DESCRIPTION_LIMIT)
+
+
 def source_actions(facts: Sequence[Fact], locale: str) -> tuple[CardLink, ...]:
     """Return one "Source N" link button per cited fact, at most `MAX_CARD_ACTIONS`.
 
@@ -615,11 +643,10 @@ def build_legacy_answer_card(
         if proactive
         else question_line(question)
     )
-    body = safe_prose(answer, LEGACY_ANSWER_MAX_CHARS)
     return AnswerCard(
         kind=kind,
         top_line=top_line,
-        paragraphs=(shorten(body, EMBED_DESCRIPTION_LIMIT),),
+        paragraphs=(legacy_answer_markdown(answer),),
         sources_label=t("ask_sources_label", locale) if sources else None,
         sources=sources,
         footer=t("proactive_reply_footer", locale) if proactive else t("answer_footer", locale),

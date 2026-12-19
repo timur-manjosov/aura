@@ -12,6 +12,7 @@ from fastembed import TextEmbedding
 
 from aura.commands.notices import send_confirmation
 from aura.db.repository import get_active_facts
+from aura.display_safety import safe_inline
 from aura.embeddings import find_similar_facts
 from aura.facts_service import add_fact
 from aura.i18n import t
@@ -282,7 +283,7 @@ async def list_facts_command(
     for fact in shown:
         embed.add_field(
             name=f"#{fact.id}",
-            value=_truncate(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
+            value=safe_inline(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
             inline=False,
         )
     if remaining > 0:
@@ -314,7 +315,7 @@ async def _respond_with_search_results(
     for fact, score in results:
         embed.add_field(
             name=f"#{fact.id} ({score:.3f})",
-            value=_truncate(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
+            value=safe_inline(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
             inline=False,
         )
 
