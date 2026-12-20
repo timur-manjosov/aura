@@ -468,5 +468,18 @@
     "care_status_no_model": "La vérification compare seulement par code : aucun modèle n'est configuré ({waiting} paire(s) non comparée(s)).",
     "care_status_not_allowed": "Avec l'offre de ce serveur, la vérification compare seulement par code ({waiting} paire(s) non comparée(s)).",
     "care_status_suggestion_limit": "D'autres vérifications suivront une fois celles-ci tranchées.",
-    "digest_care_line": "{count} vérification(s) des connaissances attendent les modérateurs dans /aura-pending."
+    "digest_care_line": "{count} vérification(s) des connaissances attendent les modérateurs dans /aura-pending.",
+    "fact_list_page_hint": "Page {page} sur {pages} : utilise l'option page pour en voir plus.",
+    "fact_detail_title": "Fait #{fact_id}",
+    "fact_detail_status_label": "État",
+    "fact_detail_active": "Actif, enregistré le {date}",
+    "fact_detail_superseded": "Retiré le {date}",
+    "fact_detail_source_label": "Message source",
+    "fact_detail_replaced_by_label": "Remplacé par",
+    "fact_detail_replaces_label": "Remplace",
+    "fact_detail_links_label": "Faits liés",
+    "fact_detail_not_found": "Ce serveur n'a pas de fait #{fact_id}.",
+    "fact_reactivate_button": "Réactiver",
+    "fact_reactivated": "Le fait #{fact_id} est de nouveau actif. Les réponses peuvent l'utiliser dès la prochaine question.",
+    "fact_reactivate_failed": "Impossible de réactiver le fait #{fact_id} : il a changé entre-temps."
 }

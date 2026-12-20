@@ -468,5 +468,18 @@
     "care_status_no_model": "Wissens-Check vergleicht nur per Code: Kein Modell ist eingerichtet ({waiting} Paar(e) nicht verglichen).",
     "care_status_not_allowed": "Wissens-Check vergleicht in diesem Plan nur per Code ({waiting} Paar(e) nicht verglichen).",
     "care_status_suggestion_limit": "Weitere Wissens-Checks folgen, sobald diese entschieden sind.",
-    "digest_care_line": "{count} Wissens-Check(s) warten auf Moderatoren in /aura-pending."
+    "digest_care_line": "{count} Wissens-Check(s) warten auf Moderatoren in /aura-pending.",
+    "fact_list_page_hint": "Seite {page} von {pages}: Mit der Option page siehst du mehr.",
+    "fact_detail_title": "Fakt #{fact_id}",
+    "fact_detail_status_label": "Stand",
+    "fact_detail_active": "Aktiv, erfasst am {date}",
+    "fact_detail_superseded": "Abgelöst am {date}",
+    "fact_detail_source_label": "Quellnachricht",
+    "fact_detail_replaced_by_label": "Abgelöst durch",
+    "fact_detail_replaces_label": "Löst ab",
+    "fact_detail_links_label": "Verknüpfte Fakten",
+    "fact_detail_not_found": "Dieser Server hat keinen Fakt #{fact_id}.",
+    "fact_reactivate_button": "Wieder aktivieren",
+    "fact_reactivated": "Fakt #{fact_id} ist wieder aktiv. Antworten können ihn ab der nächsten Frage nutzen.",
+    "fact_reactivate_failed": "Fakt #{fact_id} konnte nicht wieder aktiviert werden: Er wurde inzwischen geändert."
 }

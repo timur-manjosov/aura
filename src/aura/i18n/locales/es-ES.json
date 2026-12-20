@@ -468,5 +468,18 @@
     "care_status_no_model": "La revisión del conocimiento solo compara por código: no hay ningún modelo configurado ({waiting} par(es) sin comparar).",
     "care_status_not_allowed": "En el plan de este servidor, la revisión del conocimiento solo compara por código ({waiting} par(es) sin comparar).",
     "care_status_suggestion_limit": "Habrá más revisiones cuando se decidan estas.",
-    "digest_care_line": "{count} revisión(es) del conocimiento esperan a los moderadores en /aura-pending."
+    "digest_care_line": "{count} revisión(es) del conocimiento esperan a los moderadores en /aura-pending.",
+    "fact_list_page_hint": "Página {page} de {pages}: usa la opción page para ver más.",
+    "fact_detail_title": "Hecho #{fact_id}",
+    "fact_detail_status_label": "Estado",
+    "fact_detail_active": "Activo, registrado el {date}",
+    "fact_detail_superseded": "Retirado el {date}",
+    "fact_detail_source_label": "Mensaje de origen",
+    "fact_detail_replaced_by_label": "Sustituido por",
+    "fact_detail_replaces_label": "Sustituye a",
+    "fact_detail_links_label": "Hechos vinculados",
+    "fact_detail_not_found": "Este servidor no tiene ningún hecho #{fact_id}.",
+    "fact_reactivate_button": "Reactivar",
+    "fact_reactivated": "El hecho #{fact_id} vuelve a estar activo. Las respuestas pueden usarlo desde la próxima pregunta.",
+    "fact_reactivate_failed": "No se pudo reactivar el hecho #{fact_id}: cambió mientras tanto."
 }

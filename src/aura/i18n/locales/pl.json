@@ -468,5 +468,18 @@
     "care_status_no_model": "Kontrola wiedzy porównuje tylko kodem: nie skonfigurowano modelu (nieporównane pary: {waiting}).",
     "care_status_not_allowed": "W planie tego serwera kontrola wiedzy porównuje tylko kodem (nieporównane pary: {waiting}).",
     "care_status_suggestion_limit": "Kolejne kontrole pojawią się, gdy te zostaną rozstrzygnięte.",
-    "digest_care_line": "Kontrole wiedzy czekające na moderatorów w /aura-pending: {count}."
+    "digest_care_line": "Kontrole wiedzy czekające na moderatorów w /aura-pending: {count}.",
+    "fact_list_page_hint": "Strona {page} z {pages}: użyj opcji page, aby zobaczyć więcej.",
+    "fact_detail_title": "Fakt #{fact_id}",
+    "fact_detail_status_label": "Stan",
+    "fact_detail_active": "Aktywny, zapisany {date}",
+    "fact_detail_superseded": "Wycofany {date}",
+    "fact_detail_source_label": "Wiadomość źródłowa",
+    "fact_detail_replaced_by_label": "Zastąpiony przez",
+    "fact_detail_replaces_label": "Zastępuje",
+    "fact_detail_links_label": "Powiązane fakty",
+    "fact_detail_not_found": "Ten serwer nie ma faktu #{fact_id}.",
+    "fact_reactivate_button": "Przywróć",
+    "fact_reactivated": "Fakt #{fact_id} znów jest aktywny. Odpowiedzi mogą go używać od następnego pytania.",
+    "fact_reactivate_failed": "Nie udało się przywrócić faktu #{fact_id}: w międzyczasie się zmienił."
 }

@@ -468,5 +468,18 @@
     "care_status_no_model": "Knowledge check compares by code only: no model is configured ({waiting} pair(s) not compared).",
     "care_status_not_allowed": "Knowledge check compares by code only on this server's plan ({waiting} pair(s) not compared).",
     "care_status_suggestion_limit": "More knowledge checks follow once these are decided.",
-    "digest_care_line": "{count} knowledge check(s) wait for moderators in /aura-pending."
+    "digest_care_line": "{count} knowledge check(s) wait for moderators in /aura-pending.",
+    "fact_list_page_hint": "Page {page} of {pages}: use the page option to see more.",
+    "fact_detail_title": "Fact #{fact_id}",
+    "fact_detail_status_label": "Status",
+    "fact_detail_active": "Active, recorded {date}",
+    "fact_detail_superseded": "Retired {date}",
+    "fact_detail_source_label": "Source message",
+    "fact_detail_replaced_by_label": "Replaced by",
+    "fact_detail_replaces_label": "Replaces",
+    "fact_detail_links_label": "Linked facts",
+    "fact_detail_not_found": "This server has no fact #{fact_id}.",
+    "fact_reactivate_button": "Reactivate",
+    "fact_reactivated": "Fact #{fact_id} is active again. Answers can use it from the next question on.",
+    "fact_reactivate_failed": "Fact #{fact_id} could not be reactivated: it was changed in the meantime."
 }

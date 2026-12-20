@@ -468,5 +468,18 @@
     "care_status_no_model": "지식 점검은 코드로만 비교해요. 설정된 모델이 없어요(비교하지 못한 쌍 {waiting}개).",
     "care_status_not_allowed": "이 서버의 플랜에서는 지식 점검이 코드로만 비교해요(비교하지 못한 쌍 {waiting}개).",
     "care_status_suggestion_limit": "이것들을 결정하면 다음 점검이 이어져요.",
-    "digest_care_line": "/aura-pending에서 모더레이터를 기다리는 지식 점검: {count}개."
+    "digest_care_line": "/aura-pending에서 모더레이터를 기다리는 지식 점검: {count}개.",
+    "fact_list_page_hint": "{pages}쪽 중 {page}쪽이에요. 더 보려면 page 옵션을 쓰세요.",
+    "fact_detail_title": "팩트 #{fact_id}",
+    "fact_detail_status_label": "상태",
+    "fact_detail_active": "활성, {date} 기록",
+    "fact_detail_superseded": "{date} 정리됨",
+    "fact_detail_source_label": "원본 메시지",
+    "fact_detail_replaced_by_label": "대체한 팩트",
+    "fact_detail_replaces_label": "대체된 팩트",
+    "fact_detail_links_label": "연결된 팩트",
+    "fact_detail_not_found": "이 서버에는 팩트 #{fact_id}이(가) 없어요.",
+    "fact_reactivate_button": "다시 활성화",
+    "fact_reactivated": "팩트 #{fact_id}이(가) 다시 활성화됐어요. 다음 질문부터 답변에 쓰일 수 있어요.",
+    "fact_reactivate_failed": "팩트 #{fact_id}을(를) 다시 활성화하지 못했어요. 그사이에 바뀌었어요."
 }

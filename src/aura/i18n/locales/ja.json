@@ -468,5 +468,18 @@
     "care_status_no_model": "ナレッジチェックはコードによる比較のみです：モデルが設定されていません（未比較のペア {waiting} 件）。",
     "care_status_not_allowed": "このサーバーのプランでは、ナレッジチェックはコードによる比較のみです（未比較のペア {waiting} 件）。",
     "care_status_suggestion_limit": "これらを決定すると、次のチェックが表示されます。",
-    "digest_care_line": "/aura-pending でモデレーターを待っているナレッジチェック：{count} 件。"
+    "digest_care_line": "/aura-pending でモデレーターを待っているナレッジチェック：{count} 件。",
+    "fact_list_page_hint": "{page} / {pages} ページ：続きは page オプションで表示できます。",
+    "fact_detail_title": "ファクト #{fact_id}",
+    "fact_detail_status_label": "状態",
+    "fact_detail_active": "有効（記録日 {date}）",
+    "fact_detail_superseded": "退役（{date}）",
+    "fact_detail_source_label": "元メッセージ",
+    "fact_detail_replaced_by_label": "置き換え先",
+    "fact_detail_replaces_label": "置き換え元",
+    "fact_detail_links_label": "関連するファクト",
+    "fact_detail_not_found": "このサーバーにファクト #{fact_id} はありません。",
+    "fact_reactivate_button": "再び有効にする",
+    "fact_reactivated": "ファクト #{fact_id} は再び有効です。次の質問から回答に使われます。",
+    "fact_reactivate_failed": "ファクト #{fact_id} を再び有効にできませんでした。その間に変更されています。"
 }

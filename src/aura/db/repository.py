@@ -932,6 +932,46 @@ async def get_guild_links(conn: aiosqlite.Connection, guild_id: int) -> list[tup
     return [(row[0], row[1]) for row in rows]
 
 
+async def get_fact_texts(
+    conn: aiosqlite.Connection, *, guild_id: int, include_superseded: bool = False
+) -> list[tuple[int, str, FactStatus]]:
+    """Return (ID, text, status) of a guild's facts, newest first, without embeddings.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        Guild to read.
+    include_superseded
+        Also return retired facts (after every active one).
+
+    Returns
+    -------
+    list[tuple[int, str, FactStatus]]
+        Active facts newest first, then (if asked) superseded ones newest
+        first.
+
+    Notes
+    -----
+    Stufe 6h: what fact lookups (autocomplete, text search) need, and nothing
+    they don't -- reading every embedding to match a few typed characters
+    would cost a megabyte per keystroke at 2,000 facts.
+    """
+    statuses = (
+        (FactStatus.ACTIVE, FactStatus.SUPERSEDED) if include_superseded else (FactStatus.ACTIVE,)
+    )
+    placeholders = ", ".join("?" for _ in statuses)
+    async with connection_lock(conn):
+        async with conn.execute(
+            f"SELECT id, content, status FROM facts WHERE guild_id = ? AND status IN "
+            f"({placeholders}) ORDER BY status = 'active' DESC, id DESC",
+            (guild_id, *statuses),
+        ) as cursor:
+            rows = await cursor.fetchall()
+    return [(int(row[0]), str(row[1]), FactStatus(row[2])) for row in rows]
+
+
 async def get_active_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fact]:
     """Return every currently-active fact for a guild.
 

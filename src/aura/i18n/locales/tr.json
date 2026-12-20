@@ -468,5 +468,18 @@
     "care_status_no_model": "Bilgi kontrolü yalnızca kodla karşılaştırıyor: yapılandırılmış model yok ({waiting} çift karşılaştırılmadı).",
     "care_status_not_allowed": "Bu sunucunun planında bilgi kontrolü yalnızca kodla karşılaştırır ({waiting} çift karşılaştırılmadı).",
     "care_status_suggestion_limit": "Bunlar karara bağlanınca yeni kontroller gelecek.",
-    "digest_care_line": "{count} bilgi kontrolü /aura-pending içinde moderatörleri bekliyor."
+    "digest_care_line": "{count} bilgi kontrolü /aura-pending içinde moderatörleri bekliyor.",
+    "fact_list_page_hint": "Sayfa {page}/{pages}: daha fazlasını görmek için page seçeneğini kullan.",
+    "fact_detail_title": "Bilgi #{fact_id}",
+    "fact_detail_status_label": "Durum",
+    "fact_detail_active": "Etkin, kayıt tarihi {date}",
+    "fact_detail_superseded": "Emekliye ayrıldı: {date}",
+    "fact_detail_source_label": "Kaynak mesaj",
+    "fact_detail_replaced_by_label": "Yerini alan",
+    "fact_detail_replaces_label": "Yerini aldığı",
+    "fact_detail_links_label": "Bağlantılı bilgiler",
+    "fact_detail_not_found": "Bu sunucuda #{fact_id} numaralı bilgi yok.",
+    "fact_reactivate_button": "Yeniden etkinleştir",
+    "fact_reactivated": "#{fact_id} bilgisi yeniden etkin. Yanıtlar bir sonraki sorudan itibaren onu kullanabilir.",
+    "fact_reactivate_failed": "#{fact_id} bilgisi yeniden etkinleştirilemedi: bu arada değişti."
 }
