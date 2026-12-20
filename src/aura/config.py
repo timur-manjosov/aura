@@ -915,6 +915,64 @@ class Settings(BaseSettings):
     # CLAUDE.md's Open Items).
     supersession_daily_cap: int = Field(default=50, ge=0, le=1_000_000)
 
+    # --- Knowledge care (Stufe 6h) -------------------------------------------
+    # The care scan (aura.care.scan) compares a server's ACTIVE facts with each
+    # other -- extraction only ever compares a new candidate with its single
+    # best match -- and stores suggestions for moderators: a fact replaced by a
+    # newer one, two that contradict each other, a duplicate, a dated event
+    # that is over. It never retires anything itself; a moderator decides in
+    # /aura-pending. Measurements: the private Stufe 6h report.
+
+    # The scan runs at all. Off: no suggestion is made and nothing is called;
+    # suggestions already stored stay decidable in /aura-pending.
+    care_scan_enabled: bool = True
+
+    # The scan's own per-guild, per-UTC-day ceiling on judge calls, a share of
+    # the guild's supersession budget (SUPERSESSION_DAILY_CAP, or the plan's
+    # PLAN_*_SUPERSESSION_DAILY_HINTS): both kinds of call count against that
+    # number, this one keeps the scan from spending all of it before a
+    # candidate needs a judgement. 0 = the scan makes only the suggestions code
+    # can make (duplicates, past dates) and judgements already stored.
+    # Worst case at the judge's ceiling cost (0.0095 USD): 20 x 0.0095 = 0.19
+    # USD per guild per day; measured typical cost per call is a quarter of it.
+    care_daily_judgements: int = Field(default=20, ge=0, le=1_000_000)
+
+    # New suggestions per guild per UTC day, whatever found them -- moderators
+    # get a short list, never a flood after a large import.
+    care_daily_suggestions: int = Field(default=10, ge=0, le=1_000)
+
+    # Open suggestions a guild may have waiting; at this number the scan stops
+    # making more until moderators have decided some.
+    care_max_open_suggestions: int = Field(default=30, ge=1, le=1_000)
+
+    # Pair choice (aura.care.pairs). A pair is a judge candidate when its
+    # embedding similarity reaches CARE_PAIR_SIMILARITY (extraction's dedup bar),
+    # or when its IDF-weighted subject overlap reaches CARE_SUBJECT_OVERLAP and
+    # its similarity is at least CARE_SUBJECT_SIMILARITY_FLOOR. Each fact keeps
+    # at most CARE_NEIGHBOURS_PER_FACT partners, so the candidates are at most
+    # facts x K / 2 -- never all against all. 0.15 / 0.30 found every replaced
+    # or contradicting pair of the invented case set (35 of 35; 0.5 found 33).
+    care_pair_similarity: float = Field(default=0.53, gt=0.0, le=1.0)
+    care_subject_overlap: float = Field(default=0.15, gt=0.0, le=1.0)
+    care_subject_similarity_floor: float = Field(default=0.30, ge=0.0, le=1.0)
+    care_neighbours_per_fact: int = Field(default=3, ge=1, le=20)
+
+    # How often the sweeper looks for servers whose facts changed (a fact
+    # becoming active also wakes it, after this debounce at the latest).
+    care_scan_interval_seconds: float = Field(default=900.0, ge=60.0, le=86_400.0)
+
+    # A hard deadline on one judge call (litellm's own timeout bounds a read,
+    # not the call); a call past it is a failed call with a trace.
+    care_judge_timeout_seconds: float = Field(default=90.0, ge=5.0, le=600.0)
+
+    # The newest this many active facts are scanned; older ones are left out
+    # (the scan logs that it did).
+    care_max_facts: int = Field(default=5000, ge=10, le=50_000)
+
+    # The digest shows how many suggestions wait for moderators -- a count and
+    # the command, never a fact (the digest is posted in a public channel).
+    digest_care_line: bool = True
+
     # --- Backfill over existing history (Phase 3b) --------------------------
     # Backfill runs the SAME already-hardened chain live extraction runs (first
     # filter, distillation, dedup hint, supersession proposal) over a channel's
@@ -1974,6 +2032,26 @@ class Settings(BaseSettings):
         if self.database_encryption_key is None:
             return None
         return self.database_encryption_key.get_secret_value()
+
+    @model_validator(mode="after")
+    def _care_floor_below_pair_similarity(self) -> Settings:
+        """Refuse a subject floor at or above the pair similarity it extends.
+
+        Returns
+        -------
+        Settings
+            Unchanged.
+
+        Raises
+        ------
+        ValueError
+            When CARE_SUBJECT_SIMILARITY_FLOOR >= CARE_PAIR_SIMILARITY: the
+            subject path would then add no pair at all, which is never what an
+            operator setting both meant.
+        """
+        if self.care_subject_similarity_floor >= self.care_pair_similarity:
+            raise ValueError("CARE_SUBJECT_SIMILARITY_FLOOR must be below CARE_PAIR_SIMILARITY")
+        return self
 
     @model_validator(mode="after")
     def _silent_cooldown_within_cooldown(self) -> Settings:

@@ -16,6 +16,8 @@ from aura.backfill import ClientBackfillGateway, run_backfill_worker
 from aura.billing import PlanGate
 from aura.billing.internal_api import InternalApiServer, start_internal_api
 from aura.billing.plan_gate import tiers_on
+from aura.care.scan import run_care_sweeper
+from aura.care.wake import CareScanWaker, register_waker
 from aura.commands import (
     register_ask_command,
     register_backfill_command,
@@ -101,6 +103,7 @@ class AuraClient(discord.Client):
         # and as fast as a run's page pause allows), and a failure in any one
         # must not be able to stop the others.
         self.extraction_sweeper: asyncio.Task[None] | None = None
+        self.care_sweeper: asyncio.Task[None] | None = None
         self.digest_scheduler: asyncio.Task[None] | None = None
         self.backfill_worker: asyncio.Task[None] | None = None
         # Onboarding (Phase 3d) has no background task -- it fires once per
@@ -361,6 +364,15 @@ class AuraClient(discord.Client):
             )
         )
 
+        # Stufe 6h's knowledge-care sweeper: compares active facts with each
+        # other and stores suggestions for /aura-pending. It never changes a
+        # fact; the fact service wakes it when a fact becomes active.
+        care_waker = CareScanWaker()
+        register_waker(care_waker)
+        self.care_sweeper = asyncio.create_task(
+            run_care_sweeper(self.db, settings=self.settings, plan_gate=plan_gate, waker=care_waker)
+        )
+
         # Phase 3e's periodic digest, the project's second background task and
         # the first that posts on a schedule rather than in reaction to a
         # message. Logged separately from the sweeper for the same reason the
@@ -494,6 +506,7 @@ class AuraClient(discord.Client):
             self.internal_api = None
         for task_name in (
             "extraction_sweeper",
+            "care_sweeper",
             "digest_scheduler",
             "backfill_worker",
             "purge_sweeper",

@@ -21,6 +21,7 @@ from aura.config import CrossGuildBudgetMode
 from aura.db.ask_state import try_acquire_ask_call_slot
 from aura.db.backfill_runs import start_backfill_run
 from aura.db.backfill_state import try_acquire_backfill_call_slot
+from aura.db.care import try_acquire_care_call_slot
 from aura.db.connection import utc_day
 from aura.db.cross_guild_budget import (
     Ledger,
@@ -166,6 +167,12 @@ async def _spend_ask(conn: aiosqlite.Connection, *, guild_id: int, user_id: int 
     assert attempt.granted
 
 
+async def _spend_care(conn: aiosqlite.Connection, *, guild_id: int) -> None:
+    assert await try_acquire_care_call_slot(
+        conn, guild_id=guild_id, daily_cap=1_000_000, care_daily_cap=1_000_000, now=NOON
+    )
+
+
 class TestGetCrossGuildStatusOnAnEmptyDatabase:
     async def test_every_ledger_reads_zero(self, conn: aiosqlite.Connection) -> None:
         status = await get_cross_guild_status(
@@ -179,6 +186,7 @@ class TestGetCrossGuildStatusOnAnEmptyDatabase:
             Ledger.VARIANT: 0,
             Ledger.BACKFILL: 0,
             Ledger.ASK: 0,
+            Ledger.CARE: 0,
         }
         assert not status.over_budget
 
@@ -228,6 +236,7 @@ class TestCrossGuildSummingIsActuallyCrossGuild:
         await _spend_variant(conn, embedding_model, guild_id=GUILD_B)
         await _spend_backfill(conn, guild_id=GUILD_C)
         await _spend_ask(conn, guild_id=GUILD_C)
+        await _spend_care(conn, guild_id=GUILD_A)
 
         status = await get_cross_guild_status(
             conn, day=DAY, budget_usd=1000.0, mode=CrossGuildBudgetMode.WARN
@@ -240,9 +249,11 @@ class TestCrossGuildSummingIsActuallyCrossGuild:
             Ledger.VARIANT: 1,
             Ledger.BACKFILL: 1,
             Ledger.ASK: 1,
+            Ledger.CARE: 1,
         }
-        # 0.0173 + 0.0078 + 0.0095 + 0.002 + 0.0078 + 0.0158 -- see _COST_PER_CALL_USD.
-        assert status.total_estimated_usd == pytest.approx(0.0602)
+        # 0.0173 + 0.0078 + 0.0095 + 0.002 + 0.0078 + 0.0158 + 0.0095 -- see
+        # _COST_PER_CALL_USD.
+        assert status.total_estimated_usd == pytest.approx(0.0697)
 
     async def test_a_different_utc_day_does_not_contribute(
         self, conn: aiosqlite.Connection

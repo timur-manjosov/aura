@@ -540,6 +540,127 @@ async def supersede_fact_with_existing_successor(
         await conn.commit()
 
 
+class FactNotSupersededError(RepositoryError):
+    """Raised by reinstate_fact when the fact is missing from the guild or already active."""
+
+
+async def retire_fact_within_transaction(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    fact_id: int,
+    successor_id: int | None,
+    retired_at: str,
+) -> bool:
+    """Mark one active fact superseded, by an active successor or by nothing, inside a transaction.
+
+    Parameters
+    ----------
+    conn
+        Open database connection. THE CALLER MUST ALREADY HOLD THE CONNECTION
+        LOCK, own the transaction and commit or roll back.
+    guild_id
+        Guild both facts must belong to.
+    fact_id
+        The fact to retire.
+    successor_id
+        The active fact that replaces it, or None for a fact retired with no
+        successor (an event whose date has passed).
+    retired_at
+        The timestamp to record, fixed-width UTC ISO-8601.
+
+    Returns
+    -------
+    bool
+        True when exactly this fact was retired; False when it is missing,
+        in another guild, already superseded, equal to the successor, or the
+        successor is missing, in another guild or not active. Nothing is
+        written when False is returned.
+
+    Notes
+    -----
+    The successor is checked in the same transaction as the update, so the
+    chain can never point at a fact that stopped being current in between --
+    the invariant that makes a cycle impossible: an active fact never has a
+    successor, and only an active fact can become one.
+    """
+    if successor_id is not None:
+        if successor_id == fact_id:
+            return False
+        async with conn.execute(
+            "SELECT status FROM facts WHERE id = ? AND guild_id = ?", (successor_id, guild_id)
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None or FactStatus(row[0]) is not FactStatus.ACTIVE:
+            return False
+    cursor = await conn.execute(
+        """
+        UPDATE facts
+        SET status = ?, superseded_by_id = ?, superseded_at = ?
+        WHERE id = ? AND guild_id = ? AND status = ?
+        """,
+        (FactStatus.SUPERSEDED, successor_id, retired_at, fact_id, guild_id, FactStatus.ACTIVE),
+    )
+    return cursor.rowcount == 1
+
+
+async def reinstate_fact(conn: aiosqlite.Connection, *, guild_id: int, fact_id: int) -> Fact:
+    """Make a superseded fact active again (taking a supersession back), atomically.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        Guild the fact must belong to.
+    fact_id
+        The fact to bring back.
+
+    Returns
+    -------
+    Fact
+        The fact, now active.
+
+    Raises
+    ------
+    FactNotSupersededError
+        If the guild has no such fact or it is already active. Nothing is
+        written.
+
+    Notes
+    -----
+    The chain stays sound: the fact loses its pointer to a successor (an
+    active fact never has one), and every older fact that pointed at it now
+    resolves to it again, because it is current. Its successor, if any, stays
+    active -- both facts hold until a moderator decides otherwise -- and
+    nothing else is touched.
+    """
+    async with connection_lock(conn):
+        try:
+            cursor = await conn.execute(
+                """
+                UPDATE facts
+                SET status = ?, superseded_by_id = NULL, superseded_at = NULL
+                WHERE id = ? AND guild_id = ? AND status = ?
+                """,
+                (FactStatus.ACTIVE, fact_id, guild_id, FactStatus.SUPERSEDED),
+            )
+            if cursor.rowcount != 1:
+                raise FactNotSupersededError(
+                    f"Fact {fact_id} in guild {guild_id} is not a superseded fact of that guild."
+                )
+            async with conn.execute(
+                f"SELECT {_FACT_COLUMNS} FROM facts WHERE id = ?", (fact_id,)
+            ) as read:
+                row = await read.fetchone()
+        except BaseException:
+            await conn.rollback()
+            raise
+        await conn.commit()
+    assert row is not None  # the UPDATE above just matched it
+    return _row_to_fact(row)
+
+
 async def get_fact_by_id(conn: aiosqlite.Connection, *, guild_id: int, fact_id: int) -> Fact | None:
     """Return one fact of a guild, or None if it has no such fact.
 
