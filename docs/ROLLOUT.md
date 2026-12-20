@@ -349,3 +349,65 @@ docker compose exec aura python -m aura.db.proactive_diagnosis data/aura.db --da
 restores the old cooldown; `PROACTIVE_ANSWER_RETRIES=0` turns the retry off.
 The prompt change is rolled back only with the code. The added columns stay
 and are harmless to older code.
+
+## Knowledge care (Stufe 6h)
+
+Knowledge care is on with the defaults (`CARE_SCAN_ENABLED=true`), because it
+only proposes: nothing about a server's knowledge changes until a moderator
+presses a button in `/aura-pending`. Only the bot is redeployed; the web is
+unchanged. At start the bot creates four tables (`care_suggestions`,
+`care_pair_verdicts`, `care_calls`, `care_scan_state`) with
+`CREATE TABLE IF NOT EXISTS`; nothing existing is altered or rewritten, and an
+encrypted database gets them the same way (tested on a pre-6h file, plain and
+SQLCipher).
+
+What changes with the defaults:
+
+- **A scan per server**, after a fact becomes active (30 s debounce) and once
+  per UTC day: duplicates (the same sentence with an introduction) and
+  one-off events that are over are found by code, free; pairs that may
+  replace or contradict each other go to the supersession judge
+  (`SUPERSESSION_MODEL`). The judge's calls come out of the guild's daily
+  supersession budget (`SUPERSESSION_DAILY_CAP` with plans off, the plan's
+  `PLAN_*_SUPERSESSION_DAILY_HINTS` with plans on), at most
+  `CARE_DAILY_JUDGEMENTS` (20) of them, and are counted in the cross-guild
+  budget as their own ledger. A pair of fact texts is judged once, ever.
+- **A server with existing facts has a backlog.** The newest facts are judged
+  first, so new problems are found the day they arrive; older pairs follow at
+  the daily number. On an invented server, about 1.5 candidate pairs per fact.
+- **`/aura-pending` shows the suggestions after the candidates**, one at a
+  time, each with one button that retires the right fact and an Undo. A
+  candidate that looks like a replacement gets "Confirm and replace #N".
+  When the last scan paused (today's number used up, the budget, a failed
+  call, no model, the plan), it says so in one sentence with the number of
+  pairs waiting.
+- **The digest names how many suggestions wait** (`DIGEST_CARE_LINE`), never a
+  fact, and makes no model call.
+- **The moderator commands take facts by text**: `/aura-supersede`,
+  `/aura-link`, `/aura-unlink`, `/aura-forget` and `/aura-facts fact:` offer
+  the matching facts as you type (Manage Server only); `/aura-facts page:`
+  pages the list; `/aura-facts fact:` shows a fact's status, history and links
+  and can reactivate a retired one.
+
+**Checking it.** After the restart the log shows one line
+`Care sweeper started: on, every 900s, up to 20 judge call(s) and 10
+suggestion(s) per guild per UTC day`, and per scanned server one content-free
+line `Care scan of guild <id>: <n> facts, <n> new suggestion(s), <n> judge
+call(s), <n> pair(s) waiting, outcome <outcome>`. In Discord, `/aura-pending`
+lists the suggestions after the candidates, or names why the check paused.
+The scan's state per server:
+
+```
+docker compose exec aura python -c "import sqlite3; c=sqlite3.connect('data/aura.db'); print(c.execute('SELECT guild_id, scanned_at, outcome, pairs_waiting FROM care_scan_state').fetchall()); print(c.execute('SELECT guild_id, kind, status, COUNT(*) FROM care_suggestions GROUP BY 1,2,3').fetchall())"
+```
+
+(With `DATABASE_ENCRYPTION_KEY` set, read it through the bot's own tooling
+instead; the plain `sqlite3` module cannot open the file.)
+
+**Rollback**, each on its own, then restart the bot: `CARE_SCAN_ENABLED=false`
+stops new scans and calls (open suggestions stay decidable);
+`CARE_DAILY_JUDGEMENTS=0` keeps only the free code checks;
+`DIGEST_CARE_LINE=false` removes the digest line. The tables stay and are
+harmless to older code; a decision a moderator made stays made (its Undo button
+works while the review message is open; afterwards `/aura-facts fact:`
+reactivates a retired fact).

@@ -390,6 +390,43 @@ referenced from CLAUDE.md). No model default changed; no new feature.
 - **Checks on this branch:** `pytest -q` 8118 passed, 9 skipped, 0 failed, in
   395 s; `ruff` clean; `mypy` clean, 185 source files.
 
+## Knowledge care (Stufe 6h, 2026-12-20)
+
+A server's knowledge stays clean almost by itself: Aura finds active facts
+that replace, contradict or repeat each other, and one-off events that are
+over, and proposes the correction to the moderators in `/aura-pending`. One
+press retires the right fact, with an Undo, and the next answer already goes
+by it. Aura still decides nothing on its own.
+
+- **Why the game-night question went unanswered**: only a new candidate's
+  single best match was ever judged, a "replaces" verdict left both facts
+  active after Confirm (retiring the old one took `/aura-supersede` with two
+  numbers), facts added by hand were never compared, and two facts that were
+  both active never were.
+- **The scan** (`aura.care.scan`, on with the defaults; see
+  [ROLLOUT.md](ROLLOUT.md), "Knowledge care"): pair choice by similarity or
+  shared subject (`aura.care.pairs`), duplicates and past dates by code
+  (`aura.care.dates`, nine languages), the unchanged supersession judge on
+  the rest, inside the guild's supersession budget and the cross-guild budget
+  (its own ledger). Every stop has a cause shown to moderators.
+- **The moderators' side**: suggestions after the candidates in
+  `/aura-pending`, one button each, Undo; "Confirm and replace #N" on a
+  candidate that replaces a fact; a digest line with the number waiting; fact
+  numbers found by typing their text in the moderator commands;
+  `/aura-facts page:` and `fact:` (status, history, links, reactivate).
+- **Schema**: four new tables, created at start; nothing altered.
+- **Acceptance** (`scripts/knowledge_care_acceptance.py`, invented server,
+  real judge, three runs): all 7 problem pairs found, no wrong suggestion; the
+  game-night question through proactive relief on the production route
+  posted 3 of 13 times before and 13 of 13 times after, each with the right
+  date. Free finds the same, over more days.
+- **Hardening found in the attack pass** (Class A, with regression tests): a
+  judge that raises ends the scan like a failed call; fact text compared word
+  by word is bounded; fact lookups match in a worker thread and stop when the
+  list is full; the candidate review re-checks server and Manage Server on
+  every press.
+- **Checks on this branch:** `pytest -q` 8342 passed, 9 skipped, 1 failed (a structural test listing the background tasks, updated for the care sweeper and re-run green), in 273 s; `ruff` clean; `ruff format` clean (509 files); `mypy` clean, 193 source files.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
@@ -415,6 +452,7 @@ names are the ones the commits and CLAUDE.md use.
 | 2026-10-10 | P7a | Data obligations: deletion, ledger, purge job, encryption, privacy commands (#15, #16) |
 | 2026-12-16 | — | Quality-diagnosis scripts (`scripts/quality_diagnosis_*`), commit message "." |
 | 2026-12-17 | 6a | Plans and quotas in the bot, dark (`PLAN_TIERS_ENABLED`) |
+| 2026-12-20 | 6h | Knowledge care: suggestions to keep the active facts consistent, decided in `/aura-pending` |
 
 The private phase reports that CLAUDE.md and DEPLOYMENT.md cite live in
 `reports/`, which is gitignored; they are not in the repository and could not
@@ -427,7 +465,8 @@ answer format, manual and automatic fact maintenance, backfill, variants (when
 `VARIANT_AUDIT_MODEL` is set), every daily cap, the cross-guild budget in
 `warn` mode, the deletion ledger and the purge job in `report` mode, the
 Stufe 6g proactive defaults (a 60-second hold after a silent escalation, one
-retry of a cut-off answer call), and the web interface (OAuth2 login, dashboard; billing in Stripe test mode; the
+retry of a cut-off answer call), knowledge care (Stufe 6h: suggestions only,
+`CARE_SCAN_ENABLED`), and the web interface (OAuth2 login, dashboard; billing in Stripe test mode; the
 setup pages, which show "not switched on yet" while the bot switch is off).
 
 **Dark** (finished, switched off; see [CONFIGURATION.md](CONFIGURATION.md)):
@@ -453,8 +492,9 @@ setup pages, which show "not switched on yet" while the bot switch is off).
 **Planned or open** (from CLAUDE.md, "Open Items", and DEPLOYMENT.md): the
 legal texts before Gate 3 of the data obligations; Stripe Tax before live
 payments; a calibration before `PROACTIVE_ANSWER_FORMAT=v2`; hybrid retrieval for proactive relief and dedup
-(needs a recalibration); native-speaker review of the non-German card and P7a
-texts; durable web sessions when a feature needs them; Discord verification
+(needs a recalibration); native-speaker review of the non-German card, P7a and
+knowledge-care texts; the Stufe 6h decisions (a durable expiry date,
+automatic supersession, confirming suggestions on the web); durable web sessions when a feature needs them; Discord verification
 near 100 servers.
 
 ## Dependency updates in this pull request
