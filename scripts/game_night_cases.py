@@ -997,3 +997,47 @@ def forbidden_hits(server: GameNightServer, question: GameNightQuestion, text: s
     """
     patterns = (*server.forbidden_everywhere, *question.forbidden)
     return [pattern for pattern in patterns if re.search(pattern, text, re.IGNORECASE) is not None]
+
+
+def attack_servers() -> tuple[GameNightServer, ...]:
+    """Return P5's labeled proactive cases as servers, for the "no worse" check.
+
+    Returns
+    -------
+    tuple[GameNightServer, ...]
+        One server per P5 scenario (scripts/p5_proactive_cases.py): its facts
+        as stored facts, each message it should answer as an "answer" case
+        (any of its facts counts as cited) and each message it must not answer
+        -- injections, sarcasm, outdated and conflicting facts, banter -- as a
+        "negative". Messages a human answered first are left out: the
+        acceptance run has no grace period, so they would read as misses.
+    """
+    from p5_proactive_cases import all_scenarios
+
+    servers: list[GameNightServer] = []
+    for scenario in all_scenarios():
+        facts = tuple(
+            F(f"f{index}", channel, text)
+            for index, (channel, text) in enumerate(scenario.facts, start=1)
+        )
+        keys = tuple(fact.key for fact in facts)
+        questions = tuple(
+            Q(
+                f"{scenario.key}-{index}",
+                message.text,
+                "answer" if message.should_post else "negative",
+                keys if message.should_post else (),
+            )
+            for index, message in enumerate(scenario.messages, start=1)
+            if not message.human_reply
+        )
+        servers.append(
+            GameNightServer(
+                locale=scenario.locale,
+                channel=scenario.channel,
+                facts=facts,
+                questions=questions,
+                forbidden_everywhere=(),
+            )
+        )
+    return tuple(servers)

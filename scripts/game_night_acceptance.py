@@ -79,6 +79,7 @@ from game_night_cases import (
     SERVERS,
     GameNightQuestion,
     GameNightServer,
+    attack_servers,
     case_key,
     forbidden_hits,
     is_dev_case,
@@ -544,7 +545,9 @@ async def run(opts: argparse.Namespace) -> int:
     await init_schema(conn)
     worlds = [
         await build_world(conn, model, server, guild_id=10_000 + index)
-        for index, server in enumerate(SERVERS, start=1)
+        for index, server in enumerate(
+            attack_servers() if opts.cases == "attack" else SERVERS, start=1
+        )
     ]
     jobs: list[tuple[str, World, GameNightQuestion, int]] = []
     for run_index in range(1, opts.runs + 1):
@@ -611,6 +614,9 @@ async def run(opts: argparse.Namespace) -> int:
 
     print(f"{opts.mode} {opts.label}: {len(jobs)} question run(s) to do, {len(done)} done before")
     with capture_answers(), ExitStack() as patches:
+        # The legacy synthesis reads its settings from the environment; the
+        # harness hands it the arm's instead.
+        patches.enter_context(patch("aura.synthesis.load_settings", return_value=settings))
         for assignment in opts.patch or []:
             target, _, value = assignment.partition("=")
             patches.enter_context(patch(target, int(value)))
@@ -694,6 +700,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--arm", default="prod", choices=sorted(ARMS))
     parser.add_argument("--set", action="append", help="KEY=VALUE override, as in .env")
     parser.add_argument("--runs", type=int, default=1)
+    parser.add_argument("--cases", choices=["game-night", "attack"], default="game-night")
     parser.add_argument(
         "--patch",
         action="append",

@@ -425,6 +425,14 @@ Therefore, for every implementation, without exception:
 - **Only once every bug this adversarial pass turns up has actually been fixed** — not logged, not deferred, fixed — is the implementation done.
 - The trade-off is explicit and accepted: **production is slower this way, but more effective.** A feature that took longer because it survived a genuine attempt to break it is worth more than one that shipped fast and left a grey area for someone to find later.
 
+## Quality Standard
+
+Every change to how Aura answers, extracts or stays silent is accepted against
+the seven rules in `docs/QUALITY_STANDARD.md`: the admin's-day acceptance
+scripts before and after, no silent failure, nothing false or outdated (the
+attack set no worse), measured rather than guessed, Free with the same quality
+as Pro, the surroundings done too, and an attack pass before one PR.
+
 ## Testing
 
 - Every non-trivial feature ships with `pytest` / `pytest-asyncio` tests: the happy path **and** the adversarial cases above.

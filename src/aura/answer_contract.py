@@ -703,8 +703,16 @@ something that may be one thing or two -- two schedules for a recurring \
 session, two places for a meeting -- and nothing says whether both still \
 apply. Give each fact its own details. Never say they are two different \
 things, the same thing, or that one moved, changed or replaced the other.
+   When a fact itself names the period or condition its value holds for -- a \
+season, months, school holidays, weekdays, the weather -- and the other fact \
+names none or another one, the two are "complementary", not unclear: give \
+each value with the condition its own fact names, and add no condition a \
+fact does not state.
    For both of these Aura adds the note that the facts conflict or that it is \
 unclear whether both apply, so do not write that note yourself.
+   Relate only facts that bear on what was asked: a conflict about a detail \
+the person did not ask about is left out of relations, and neither of its \
+facts is used.
    An empty list when fewer than two relevant facts share a subject.
 5. not_covered_topics: what the person explicitly asked that no fact covers, \
 as up to 3 short noun phrases in {language} (at most 6 words, no numbers, no \
