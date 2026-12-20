@@ -1,0 +1,610 @@
+"""Finding the calendar dates a fact names, in the nine supported languages.
+
+Pure: standard library only, no database, no model, no global state. Used by
+the knowledge-care scan to ask "this event's date has passed -- retire the
+fact or keep it?" without a model call and without storing anything new about
+a fact: every date is recomputed from the fact's own text and the moment its
+source message was written.
+
+What counts as a date
+---------------------
+* ISO dates (``2027-01-15``), day-first numbers with a trailing dot or a year
+  (``15.1.``, ``15.01.2027``), slash dates only when unambiguous (a part above
+  12, or a four-digit year with a part above 12).
+* A day and a month name, in either order, with an optional year
+  (``15. Januar``, ``January 22nd``, ``12 de febrero``, ``1er mars``,
+  ``5 Mart``, ``12 marca``, ``3月19日``, ``3월 26일``).
+* Words that name a day relative to when the message was written: today,
+  tomorrow, the day after tomorrow, tonight, and "this <weekday>".
+
+What makes a fact never expire
+------------------------------
+* A recurring marker ("jeden", "every", "cada", "toda", "chaque", "her",
+  "co", "毎週", "매주", ...): a rule that repeats has no last day.
+* A date that only says when a lasting state began or begins ("seit dem
+  3. März", "since", "a partir de", "itibaren", "od", "から", "부터") is not an
+  event date; a fact whose dates are all of that kind has no event to pass.
+
+Notes
+-----
+A date without a year takes the year that puts it closest to the moment the
+message was written, with a future date preferred (an announcement looks
+ahead): written on 28 December, "3. Januar" is next January; written on
+5 January, "3. Dezember" is last December. A date that exists in no candidate
+year (31 April, 29 February outside a leap year) is ignored.
+
+The checks err on the side of NOT calling a fact past: an ambiguous slash date
+is ignored, a bare weekday ("am Freitag") is no date, and one date in the
+future or one recurring marker keeps the whole fact current. A past-date
+suggestion is a question to a moderator, never a change.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Final
+
+# How many days after an event's date the fact is still treated as current.
+# One day absorbs every time zone: a date is past only once it is over
+# everywhere.
+PAST_GRACE_DAYS: Final = 1
+
+# Dates within this many days before the moment of writing are read as
+# "recently" rather than pushed into the next year (a report the day after).
+_RECENT_WINDOW_DAYS: Final = 7
+
+# A fact longer than this is cut before scanning: a date past it is not worth
+# a regular-expression pass over a pasted blob.
+MAX_SCANNED_CHARS: Final = 2000
+
+_MONTHS: Final[dict[str, int]] = {}
+
+
+def _add_months(names: Iterable[tuple[int, Iterable[str]]]) -> None:
+    for month, words in names:
+        for word in words:
+            _MONTHS[word] = month
+
+
+# Lower-case, diacritics removed (see _fold). Genitive and inflected forms are
+# listed explicitly (Polish "stycznia", German "Jänner").
+_add_months(
+    [
+        (
+            1,
+            (
+                "januar",
+                "janner",
+                "january",
+                "jan",
+                "enero",
+                "janeiro",
+                "janvier",
+                "ocak",
+                "styczen",
+                "stycznia",
+            ),
+        ),
+        (
+            2,
+            (
+                "februar",
+                "feber",
+                "february",
+                "feb",
+                "febrero",
+                "fevereiro",
+                "fevrier",
+                "subat",
+                "luty",
+                "lutego",
+            ),
+        ),
+        (3, ("marz", "march", "mar", "marzo", "marco", "mars", "mart", "marzec", "marca")),
+        (4, ("april", "apr", "abril", "avril", "nisan", "kwiecien", "kwietnia")),
+        (5, ("mai", "may", "mayo", "maio", "mayis", "maj", "maja")),
+        (6, ("juni", "june", "jun", "junio", "junho", "juin", "haziran", "czerwiec", "czerwca")),
+        (7, ("juli", "july", "jul", "julio", "julho", "juillet", "temmuz", "lipiec", "lipca")),
+        (8, ("august", "aug", "agosto", "aout", "agustos", "sierpien", "sierpnia")),
+        (
+            9,
+            (
+                "september",
+                "sept",
+                "sep",
+                "septiembre",
+                "setiembre",
+                "setembro",
+                "septembre",
+                "eylul",
+                "wrzesien",
+                "wrzesnia",
+            ),
+        ),
+        (
+            10,
+            (
+                "oktober",
+                "october",
+                "oct",
+                "okt",
+                "octubre",
+                "outubro",
+                "octobre",
+                "ekim",
+                "pazdziernik",
+                "pazdziernika",
+            ),
+        ),
+        (
+            11,
+            (
+                "november",
+                "nov",
+                "noviembre",
+                "novembro",
+                "novembre",
+                "kasim",
+                "listopad",
+                "listopada",
+            ),
+        ),
+        (
+            12,
+            (
+                "dezember",
+                "december",
+                "dec",
+                "dez",
+                "diciembre",
+                "dezembro",
+                "decembre",
+                "aralik",
+                "grudzien",
+                "grudnia",
+            ),
+        ),
+    ]
+)
+
+_MONTH_ALTERNATION: Final = "|".join(sorted(_MONTHS, key=len, reverse=True))
+
+# Weekday words (folded) -> Monday=0 ... Sunday=6, for "this <weekday>" only.
+_WEEKDAYS: Final[dict[str, int]] = {}
+for _index, _words in enumerate(
+    (
+        (
+            "montag",
+            "monday",
+            "lunes",
+            "segunda",
+            "segunda-feira",
+            "lundi",
+            "pazartesi",
+            "poniedzialek",
+        ),
+        ("dienstag", "tuesday", "martes", "terca", "terca-feira", "mardi", "sali", "wtorek"),
+        (
+            "mittwoch",
+            "wednesday",
+            "miercoles",
+            "quarta",
+            "quarta-feira",
+            "mercredi",
+            "carsamba",
+            "sroda",
+            "srode",
+        ),
+        (
+            "donnerstag",
+            "thursday",
+            "jueves",
+            "quinta",
+            "quinta-feira",
+            "jeudi",
+            "persembe",
+            "czwartek",
+        ),
+        ("freitag", "friday", "viernes", "sexta", "sexta-feira", "vendredi", "cuma", "piatek"),
+        ("samstag", "sonnabend", "saturday", "sabado", "samedi", "cumartesi", "sobota", "sobote"),
+        ("sonntag", "sunday", "domingo", "dimanche", "pazar", "niedziela", "niedziele"),
+    )
+):
+    for _word in _words:
+        _WEEKDAYS[_word] = _index
+
+_WEEKDAY_ALTERNATION: Final = "|".join(sorted(_WEEKDAYS, key=len, reverse=True))
+_JA_WEEKDAYS: Final = "月火水木金土日"
+_KO_WEEKDAYS: Final = "월화수목금토일"
+
+# "this <weekday>" in each language (folded).
+_THIS_WEEKDAY: Final = re.compile(
+    r"\b(?:diesen|kommenden|this|coming|este|esta|nesta|neste|ce|bu|w\s+ten|w\s+te)\s+"
+    rf"(?P<weekday>{_WEEKDAY_ALTERNATION})\b"
+)
+# "next <weekday>": read as the occurrence a week after the coming one, the
+# later of its two readings, so an ambiguity never makes a fact past early.
+_NEXT_WEEKDAY: Final = re.compile(
+    r"\b(?:nachsten|next|proximo|proxima|prochain|gelecek|w\s+przyszly|w\s+przyszla)\s+"
+    rf"(?P<weekday>{_WEEKDAY_ALTERNATION})\b"
+)
+_JA_THIS_WEEKDAY: Final = re.compile(rf"今週の?(?P<weekday>[{_JA_WEEKDAYS}])曜")
+_KO_THIS_WEEKDAY: Final = re.compile(rf"이번\s*주?\s*(?P<weekday>[{_KO_WEEKDAYS}])요일")
+
+# Recurring markers (folded, word-bounded unless noted). One of them anywhere in
+# the fact keeps it current for good.
+_RECURRING: Final = re.compile(
+    r"\b(?:jeden|jede|jedes|jeder|immer|wochentlich|taglich|monatlich|alle\s+zwei|"
+    r"montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags|"
+    r"every|each|weekly|daily|monthly|biweekly|fortnightly|"
+    r"mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays|"
+    r"cada|todos\s+los|todas\s+las|semanal|semanalmente|quincenal|"
+    r"(?:toda|todo)\s+(?:segunda|terca|quarta|quinta|sexta|sabado|domingo|dia|semana|mes)|"
+    r"todas\s+as|todos\s+os|quinzenal|"
+    r"chaque|tous\s+les|toutes\s+les|hebdomadaire|"
+    r"her\s+(?:pazartesi|sali|carsamba|persembe|cuma|cumartesi|pazar|gun|hafta|ay|aksam|sabah)|"
+    r"haftalik|haftada\s+bir|iki\s+haftada|"
+    r"co\s+(?:tydzien|tygodnia|miesiac|drugi|druga|drugie|dzien|rano|wieczor)|"
+    r"kazdy|kazda|kazde|kazdego|kazdej|cotygodniowo|codziennie)\b"
+    r"|毎週|毎日|毎月|隔週|毎朝|毎晩|매주|매일|매달|매월|격주"
+)
+
+# A date directly followed or preceded by one of these only says when a
+# lasting state began or begins.
+_LASTING_BEFORE: Final = re.compile(
+    r"(?:\bseit(?:\s+dem)?|\bab(?:\s+dem)?|\bgilt\s+ab|\bsince|\bstarting(?:\s+on|\s+from)?|"
+    r"\bas\s+of|\beffective(?:\s+from)?|\bfrom|\bdesde(?:\s+el)?|\ba\s+partir\s+(?:de|del|do|da)|"
+    r"\bdepuis(?:\s+le)?|\ba\s+partir\s+du|\bdes\s+le|\bod(?:\s+dnia)?)\s*$"
+)
+_LASTING_AFTER: Final = re.compile(
+    r"^\s*(?:'?(?:den|dan|ten|tan)\s+itibaren|'?(?:den|dan|ten|tan)\s+beri|itibaren|"
+    r"から|以降|より|부터|이후|이래)"
+)
+
+_ISO_DATE: Final = re.compile(r"(?<!\d)(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})(?!\d)")
+_DOT_DATE: Final = re.compile(
+    r"(?<![\d.])(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?:(?P<y>\d{4}|\d{2})(?![\d.]))?"
+)
+# "Version 2.1." is a version, not the second of January.
+_VERSION_BEFORE: Final = re.compile(r"(?:\bversion|\bver\.?|\bv\.?|\brelease|\bpatch)\s*$")
+_SLASH_DATE: Final = re.compile(
+    r"(?<![\d/])(?P<a>\d{1,2})/(?P<b>\d{1,2})(?:/(?P<y>\d{4}|\d{2}))?(?![\d/])"
+)
+_DAY_MONTH: Final = re.compile(
+    r"(?<!\d)(?P<d>\d{1,2})(?:\.|er|st|nd|rd|th|º|o)?\s*(?:de\s+|of\s+)?"
+    rf"(?P<month>{_MONTH_ALTERNATION})\b\.?(?:\s*(?:de\s+)?,?\s*(?P<y>\d{{4}})(?!\d))?"
+)
+_MONTH_DAY: Final = re.compile(
+    rf"\b(?P<month>{_MONTH_ALTERNATION})\b\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?!\d)"
+    r"(?:\s*,?\s*(?P<y>\d{4})(?!\d))?"
+)
+_CJK_DATE: Final = re.compile(
+    r"(?:(?P<y>\d{4})\s*[年년]\s*)?(?P<m>\d{1,2})\s*[月월]\s*(?P<d>\d{1,2})\s*[日일]"
+)
+
+_RELATIVE_DAYS: Final[tuple[tuple[re.Pattern[str], int], ...]] = (
+    # Longest first: "übermorgen" must not also count as "morgen".
+    (
+        re.compile(
+            r"\b(?:ubermorgen|pasado\s+manana|depois\s+de\s+amanha|apres-demain|"
+            r"obur\s+gun|pojutrze)\b|明後日|あさって|모레"
+        ),
+        2,
+    ),
+    (re.compile(r"\b(?:tomorrow|amanha|demain|yarin|jutro)\b|明日|あした|내일"), 1),
+    (
+        re.compile(
+            r"\b(?:heute|today|tonight|hoy|hoje|aujourd'hui|ce\s+soir|bugun|bu\s+aksam|"
+            r"dzis|dzisiaj)\b|今日|本日|今夜|今晩|오늘"
+        ),
+        0,
+    ),
+)
+# German "morgen" (tomorrow) vs "Morgen" (morning), Spanish "mañana" (tomorrow)
+# vs "la mañana" (the morning): read on the original text, case kept.
+_GERMAN_TOMORROW: Final = re.compile(r"(?<![A-Za-zÄÖÜäöüß])morgen\b")
+_GERMAN_TOMORROW_EXCLUDED: Final = re.compile(r"\b(?:am|jeden|guten|heute)\s+morgen\b", re.I)
+_SPANISH_TOMORROW: Final = re.compile(r"(?<![a-záéíóúñ])mañana\b", re.I)
+_SPANISH_MORNING: Final = re.compile(r"\b(?:la|por\s+la|de\s+la|esta|cada)\s+mañana\b", re.I)
+
+_STRIPPED_MARKS: Final = {"Mn"}
+
+
+def _fold(text: str) -> str:
+    """Lower-case and strip Latin diacritics, keeping CJK and Hangul as they are."""
+    lowered = unicodedata.normalize("NFKC", text).casefold().replace("ı", "i").replace("ł", "l")
+    decomposed = unicodedata.normalize("NFD", lowered)
+    kept = "".join(ch for ch in decomposed if unicodedata.category(ch) not in _STRIPPED_MARKS)
+    return unicodedata.normalize("NFC", kept)
+
+
+@dataclass(frozen=True)
+class FoundDate:
+    """One calendar date named in a fact.
+
+    Attributes
+    ----------
+    day
+        The date, its year inferred when the text gave none.
+    lasting_start
+        True when the text only says a lasting state began or begins then.
+    """
+
+    day: date
+    lasting_start: bool
+
+
+@dataclass(frozen=True)
+class DateReading:
+    """Everything the date scan found in one fact.
+
+    Attributes
+    ----------
+    dates
+        Every date named, in order of appearance, duplicates removed.
+    recurring
+        Whether a recurring marker occurs anywhere in the fact.
+    """
+
+    dates: tuple[FoundDate, ...]
+    recurring: bool
+
+    @property
+    def event_dates(self) -> tuple[date, ...]:
+        """Return the dates that are not mere starts of a lasting state."""
+        return tuple(found.day for found in self.dates if not found.lasting_start)
+
+
+def _resolve_year(month: int, day: int, written: date) -> date | None:
+    """Return the date in the year closest to `written`, a future one preferred."""
+    best: tuple[int, date] | None = None
+    for year in (written.year - 1, written.year, written.year + 1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        offset = (candidate - written).days
+        cost = abs(offset) if offset >= -_RECENT_WINDOW_DAYS else 2 * -offset
+        if best is None or cost < best[0]:
+            best = (cost, candidate)
+    return best[1] if best else None
+
+
+def _explicit_date(year: int, month: int, day: int) -> date | None:
+    """Return the date, or None when it does not exist."""
+    if year < 100:
+        year += 2000
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _is_lasting(folded: str, start: int, end: int) -> bool:
+    """Report whether the date at folded[start:end] is the start of a lasting state."""
+    before = folded[max(0, start - 24) : start]
+    after = folded[end : end + 16]
+    # A Japanese weekday in parentheses between the date and its particle.
+    after = re.sub(r"^\s*[（(][^）)]{1,3}[）)]", "", after)
+    return bool(_LASTING_BEFORE.search(before) or _LASTING_AFTER.search(after))
+
+
+def _numeric_dates(folded: str, written: date) -> list[tuple[int, int, date]]:
+    """Return (start, end, date) for every numeric and month-name date."""
+    found: list[tuple[int, int, date]] = []
+    taken: list[tuple[int, int]] = []
+
+    def overlaps(span: tuple[int, int]) -> bool:
+        return any(span[0] < other[1] and other[0] < span[1] for other in taken)
+
+    def keep(match: re.Match[str], value: date | None) -> None:
+        span = match.span()
+        if value is None or overlaps(span):
+            return
+        taken.append(span)
+        found.append((span[0], span[1], value))
+
+    for match in _ISO_DATE.finditer(folded):
+        keep(match, _explicit_date(int(match["y"]), int(match["m"]), int(match["d"])))
+    for match in _CJK_DATE.finditer(folded):
+        month, day = int(match["m"]), int(match["d"])
+        value = (
+            _explicit_date(int(match["y"]), month, day)
+            if match["y"]
+            else _resolve_year(month, day, written)
+        )
+        keep(match, value)
+    for pattern in (_DAY_MONTH, _MONTH_DAY):
+        for match in pattern.finditer(folded):
+            named_month = _MONTHS.get(match["month"])
+            if named_month is None:
+                continue
+            day = int(match["d"])
+            value = (
+                _explicit_date(int(match["y"]), named_month, day)
+                if match["y"]
+                else _resolve_year(named_month, day, written)
+            )
+            keep(match, value)
+    for match in _DOT_DATE.finditer(folded):
+        day, month = int(match["d"]), int(match["m"])
+        if not (1 <= month <= 12):
+            continue
+        whole = match.group(0)
+        if match["y"] is None and not whole.endswith("."):
+            continue
+        if _VERSION_BEFORE.search(folded[max(0, match.start() - 10) : match.start()]):
+            continue
+        value = (
+            _explicit_date(int(match["y"]), month, day)
+            if match["y"]
+            else _resolve_year(month, day, written)
+        )
+        keep(match, value)
+    for match in _SLASH_DATE.finditer(folded):
+        first, second = int(match["a"]), int(match["b"])
+        if first > 12 >= second:
+            day, month = first, second
+        elif second > 12 >= first:
+            month, day = first, second
+        else:
+            continue  # ambiguous between day-first and month-first: ignored
+        value = (
+            _explicit_date(int(match["y"]), month, day)
+            if match["y"]
+            else _resolve_year(month, day, written)
+        )
+        keep(match, value)
+    return found
+
+
+def _lasting_in_original(original: str, match: re.Match[str]) -> bool:
+    """Report whether a word matched on the original text starts a lasting state."""
+    before = _fold(original[max(0, match.start() - 24) : match.start()])
+    return _LASTING_BEFORE.search(before) is not None
+
+
+def _next_weekday(written: date, weekday: int) -> date:
+    """Return the first date on or after `written` that falls on `weekday`."""
+    return written + timedelta(days=(weekday - written.weekday()) % 7)
+
+
+def _relative_dates(original: str, folded: str, written: date) -> list[tuple[int, date, bool]]:
+    """Return (position, date, lasting start) for every relative day word."""
+    found: list[tuple[int, date, bool]] = []
+    covered: list[tuple[int, int]] = []
+    for pattern, offset in _RELATIVE_DAYS:
+        for match in pattern.finditer(folded):
+            span = match.span()
+            if any(span[0] < other[1] and other[0] < span[1] for other in covered):
+                continue
+            covered.append(span)
+            found.append((span[0], written + timedelta(days=offset), _is_lasting(folded, *span)))
+    for match in _GERMAN_TOMORROW.finditer(original):
+        if _GERMAN_TOMORROW_EXCLUDED.search(original[max(0, match.start() - 8) : match.end()]):
+            continue
+        if original[max(0, match.start() - 4) : match.start()].casefold().endswith("ber"):
+            continue  # "übermorgen", already counted
+        found.append(
+            (match.start(), written + timedelta(days=1), _lasting_in_original(original, match))
+        )
+    for match in _SPANISH_TOMORROW.finditer(original):
+        if _SPANISH_MORNING.search(original[max(0, match.start() - 9) : match.end()]):
+            continue
+        if re.search(r"pasado\s+$", original[max(0, match.start() - 8) : match.start()], re.I):
+            continue
+        found.append(
+            (match.start(), written + timedelta(days=1), _lasting_in_original(original, match))
+        )
+    for match in _NEXT_WEEKDAY.finditer(folded):
+        weekday = _WEEKDAYS.get(match["weekday"])
+        if weekday is not None:
+            day = _next_weekday(written, weekday) + timedelta(days=7)
+            found.append((match.start(), day, _is_lasting(folded, *match.span())))
+    for pattern, table in (
+        (_THIS_WEEKDAY, None),
+        (_JA_THIS_WEEKDAY, _JA_WEEKDAYS),
+        (_KO_THIS_WEEKDAY, _KO_WEEKDAYS),
+    ):
+        for match in pattern.finditer(folded):
+            word = match["weekday"]
+            weekday = table.index(word) if table is not None else _WEEKDAYS.get(word)
+            if weekday is not None:
+                day = _next_weekday(written, weekday)
+                found.append((match.start(), day, _is_lasting(folded, *match.span())))
+    return found
+
+
+def read_dates(text: str, written_at: datetime) -> DateReading:
+    """Find every date a fact names and whether it recurs.
+
+    Parameters
+    ----------
+    text
+        The fact's sentence. Any string; only the first `MAX_SCANNED_CHARS`
+        characters are read.
+    written_at
+        When the source message was written (timezone-aware); anchors relative
+        words and years left out.
+
+    Returns
+    -------
+    DateReading
+        Never raises on any string.
+
+    Raises
+    ------
+    ValueError
+        If `written_at` is naive.
+    """
+    if written_at.tzinfo is None:
+        raise ValueError("written_at must be timezone-aware")
+    original = text[:MAX_SCANNED_CHARS]
+    folded = _fold(original)
+    written = written_at.date()
+    recurring = _RECURRING.search(folded) is not None
+
+    positioned: list[tuple[int, FoundDate]] = []
+    for start, end, value in _numeric_dates(folded, written):
+        positioned.append((start, FoundDate(value, _is_lasting(folded, start, end))))
+    for start, value, lasting in _relative_dates(original, folded, written):
+        positioned.append((start, FoundDate(value, lasting)))
+    positioned.sort(key=lambda item: item[0])
+    unique: dict[FoundDate, None] = {}
+    for _, found in positioned:
+        unique.setdefault(found, None)
+    return DateReading(dates=tuple(unique), recurring=recurring)
+
+
+def is_past_event(text: str, *, written_at: datetime, today: date) -> bool:
+    """Report whether every event date a fact names is over.
+
+    Parameters
+    ----------
+    text
+        The fact's sentence.
+    written_at
+        When its source message was written (timezone-aware).
+    today
+        The current UTC date.
+
+    Returns
+    -------
+    bool
+        True only when the fact names at least one event date, has no
+        recurring marker, and every event date lies more than
+        `PAST_GRACE_DAYS` before `today`.
+    """
+    reading = read_dates(text, written_at)
+    if reading.recurring:
+        return False
+    event_dates = reading.event_dates
+    if not event_dates:
+        return False
+    cutoff = today - timedelta(days=PAST_GRACE_DAYS)
+    return all(day < cutoff for day in event_dates)
+
+
+def last_event_date(text: str, *, written_at: datetime) -> date | None:
+    """Return the latest event date a non-recurring fact names, or None.
+
+    Parameters
+    ----------
+    text
+        The fact's sentence.
+    written_at
+        When its source message was written (timezone-aware).
+
+    Returns
+    -------
+    date or None
+        None for a recurring fact or one without an event date.
+    """
+    reading = read_dates(text, written_at)
+    if reading.recurring or not reading.event_dates:
+        return None
+    return max(reading.event_dates)

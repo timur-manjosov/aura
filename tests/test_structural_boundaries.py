@@ -177,7 +177,12 @@ class TestWebBackendIsSeparateFromTheBot:
 class TestHybridRetrievalIsAskOnly:
     """Rule 4: only /aura-ask (and the startup log) reach aura.retrieval."""
 
-    _ALLOWED: frozenset[str] = frozenset({"src/aura/commands/ask.py", "src/aura/main.py"})
+    # Stufe 6h: the care scan's pair choice borrows the lexical TOKENIZER (not
+    # retrieval) to compare two facts' words; it selects nothing for an
+    # answer. Pinned to exactly those names by the test below.
+    _ALLOWED: frozenset[str] = frozenset(
+        {"src/aura/commands/ask.py", "src/aura/main.py", "src/aura/care/pairs.py"}
+    )
 
     @staticmethod
     def _importers() -> dict[str, list[str]]:
@@ -201,6 +206,18 @@ class TestHybridRetrievalIsAskOnly:
             f"{sorted(set(offenders) - self._ALLOWED)} import aura.retrieval; proactive "
             "relief and extraction dedup must keep their embedding-only retrieval"
         )
+
+    def test_the_care_pair_choice_borrows_only_the_tokenizer(self) -> None:
+        tree = ast.parse((_REPO_ROOT / "src/aura/care/pairs.py").read_text(encoding="utf-8"))
+        borrowed = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            and node.module is not None
+            and node.module.startswith("aura.retrieval")
+            for alias in node.names
+        }
+        assert borrowed == {"is_spaceless_script", "tokenize"}
 
     @pytest.mark.parametrize(
         "package",
