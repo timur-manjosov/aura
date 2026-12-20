@@ -75,7 +75,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aura.config import Settings
 from aura.db.models import Fact
-from aura.llm_failures import describe_call_failure, note_unusable_reply, record_call_failure
+from aura.llm_failures import (
+    describe_call_failure,
+    note_cut_off_reply,
+    note_unusable_reply,
+    record_call_failure,
+)
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
@@ -698,8 +703,16 @@ something that may be one thing or two -- two schedules for a recurring \
 session, two places for a meeting -- and nothing says whether both still \
 apply. Give each fact its own details. Never say they are two different \
 things, the same thing, or that one moved, changed or replaced the other.
+   When a fact itself names the period or condition its value holds for -- a \
+season, months, school holidays, weekdays, the weather -- and the other fact \
+names none or another one, the two are "complementary", not unclear: give \
+each value with the condition its own fact names, and add no condition a \
+fact does not state.
    For both of these Aura adds the note that the facts conflict or that it is \
 unclear whether both apply, so do not write that note yourself.
+   Relate only facts that bear on what was asked: a conflict about a detail \
+the person did not ask about is left out of relations, and neither of its \
+facts is used.
    An empty list when fewer than two relevant facts share a subject.
 5. not_covered_topics: what the person explicitly asked that no fact covers, \
 as up to 3 short noun phrases in {language} (at most 6 words, no numbers, no \
@@ -853,6 +866,10 @@ def _failure_reason(exc: Exception) -> str:
     return str(exc)[:300]
 
 
+class _CutOffReplyError(ContractViolationError):
+    """The reply stopped at the output ceiling (`finish_reason` "length")."""
+
+
 async def synthesize_contract_answer(
     facts: list[Fact],
     question: str,
@@ -975,7 +992,7 @@ async def synthesize_contract_answer(
             model=model,
         )
         if was_cut_off(response):
-            raise ContractViolationError("response was cut off at the output token limit")
+            raise _CutOffReplyError("response was cut off at the output token limit")
 
         raw_content = response.choices[0].message.content
         if not raw_content or not raw_content.strip():
@@ -986,7 +1003,10 @@ async def synthesize_contract_answer(
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError and ContractViolationError are ValueErrors.
         logger.error("Answer contract reply was unusable: %s", _failure_reason(exc))
-        note_unusable_reply()
+        if isinstance(exc, _CutOffReplyError):
+            note_cut_off_reply()
+        else:
+            note_unusable_reply()
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).

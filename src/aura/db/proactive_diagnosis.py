@@ -67,7 +67,12 @@ class GuildDiagnosis:
     outcomes
         Count per paid-stage outcome ("not recorded" for rows before 6c).
     failures
-        Count per call failure kind.
+        Count per call failure kind; an unusable reply cut off at the output
+        ceiling counts as "cut_off" (Stufe 6g).
+    retried
+        Eligible messages whose answer call ran a second time (Stufe 6g).
+    extra_calls
+        Answer calls beyond the first, from the escalation ledger.
     posted
         Messages answered.
     escalation_days
@@ -87,6 +92,8 @@ class GuildDiagnosis:
     grace: dict[str, int] = field(default_factory=dict)
     outcomes: dict[str, int] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
+    retried: int = 0
+    extra_calls: int = 0
     posted: int = 0
     escalation_days: dict[str, int] = field(default_factory=dict)
     daily_cap: int | None = None
@@ -164,15 +171,16 @@ def diagnose(
         columns = _columns(conn, "proactive_signals")
         has_outcome = "synthesis_outcome" in columns
         outcome_sql = "synthesis_outcome, call_failure_kind" if has_outcome else "NULL, NULL"
+        retry_sql = "call_cut_off, answer_retried" if "call_cut_off" in columns else "NULL, NULL"
         rows = conn.execute(
             "SELECT guild_id, verdict, grace_period_outcome, synthesis_posted, "
-            f"{outcome_sql}, stage1_score, stage2_top_score, daily_cap "
+            f"{outcome_sql}, stage1_score, stage2_top_score, daily_cap, {retry_sql} "
             f"FROM proactive_signals WHERE created_at >= ?{guild_filter} ORDER BY id",
             (since_iso, *guild_args),
         ).fetchall()
         stage1: dict[int, list[float]] = {}
         stage2: dict[int, list[float]] = {}
-        for gid, verdict, grace, posted, outcome, failure, score1, score2, cap in rows:
+        for gid, verdict, grace, posted, outcome, failure, score1, score2, cap, cut, re in rows:
             diagnosis = entry(gid)
             diagnosis.verdicts[verdict] = diagnosis.verdicts.get(verdict, 0) + 1
             if score1 is not None:
@@ -189,7 +197,10 @@ def diagnose(
                 outcome_key = outcome or "not recorded"
                 diagnosis.outcomes[outcome_key] = diagnosis.outcomes.get(outcome_key, 0) + 1
             if failure:
-                diagnosis.failures[failure] = diagnosis.failures.get(failure, 0) + 1
+                kind = "cut_off" if cut else failure
+                diagnosis.failures[kind] = diagnosis.failures.get(kind, 0) + 1
+            if re:
+                diagnosis.retried += 1
             if posted:
                 diagnosis.posted += 1
         for gid, scores in stage1.items():
@@ -204,6 +215,13 @@ def diagnose(
             (since_day, *guild_args),
         ):
             entry(gid).escalation_days[day] = int(count)
+        if "extra_answer_calls" in _columns(conn, "proactive_escalations"):
+            for gid, extra in conn.execute(
+                "SELECT guild_id, SUM(extra_answer_calls) FROM proactive_escalations "
+                f"WHERE escalation_day >= ?{guild_filter} GROUP BY guild_id",
+                (since_day, *guild_args),
+            ):
+                entry(gid).extra_calls = int(extra or 0)
 
     if "proactive_channel_config" in tables:
         for gid, count in conn.execute(
@@ -267,14 +285,21 @@ def _hints(d: GuildDiagnosis) -> list[str]:
             f"{key_failures} call(s) were refused because of the LLM key (spending limit, "
             "credits or an invalid key): a provider setting, not the model or a threshold."
         )
-    other_failures = sum(d.failures.values()) - key_failures
+    cut_offs = d.failures.get("cut_off", 0)
+    if cut_offs:
+        hints.append(
+            f"{cut_offs} answer(s) were cut off at PROACTIVE_MAX_OUTPUT_TOKENS even after the "
+            "one retry: the model spent its ceiling reasoning. A lower PROACTIVE_REASONING or "
+            "PROACTIVE_RETRY_REASONING, or a higher ceiling, makes that rarer."
+        )
+    other_failures = sum(d.failures.values()) - key_failures - cut_offs
     if other_failures:
         hints.append(
             f"{other_failures} call(s) failed for other reasons ("
             + ", ".join(
                 f"{kind} {count}"
                 for kind, count in sorted(d.failures.items())
-                if kind not in ("key_limit", "key_invalid")
+                if kind not in ("key_limit", "key_invalid", "cut_off")
             )
             + ")."
         )
@@ -311,6 +336,7 @@ def format_text(diagnoses: Sequence[GuildDiagnosis], *, days: int) -> str:
             f"  grace period:         {counts(d.grace)}",
             f"  paid stage:           {counts(d.outcomes)}",
             f"  call failures:        {counts(d.failures)}",
+            f"  retried answer calls: {d.retried} ({d.extra_calls} extra call(s) counted)",
             f"  posted:               {d.posted}",
             f"  escalations:          {sum(d.escalation_days.values())} on "
             f"{len(d.escalation_days)} day(s), busiest {busiest}, daily cap {d.daily_cap}",

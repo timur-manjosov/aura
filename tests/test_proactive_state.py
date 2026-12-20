@@ -949,6 +949,8 @@ class TestKnowledgeModelIsolation:
             "message_id",
             "escalated_at",
             "escalation_day",
+            "stood_down_at",
+            "extra_answer_calls",
         }
 
 

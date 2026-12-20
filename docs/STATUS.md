@@ -354,6 +354,42 @@ Security Policy is unchanged; the site stays `noindex`.
 - **Translations**: every new text in all nine languages; English and German
   written with care, the other seven are drafts for native speakers.
 
+## Proactive relief answers (Stufe 6g, 2026-12-20)
+
+A measured pass on why proactive relief stayed silent on questions the
+server's knowledge answers, under the rules of docs/QUALITY_STANDARD.md (new,
+referenced from CLAUDE.md). No model default changed; no new feature.
+
+- **Acceptance scripts** (outside the suite, invented servers in nine
+  languages): `scripts/game_night_acceptance.py` (one server per language with
+  game-night facts, a replaced time, a cancelled date, negatives, attacks;
+  `--cases attack` replays the labelled P5 attack cases),
+  `scripts/proactive_funnel.py` (a week of invented chat through the real
+  gate, cooldown and grace logic), `scripts/simulate_guild_day.py` (a Pro and
+  a Free server's first day), `scripts/answer_rubric.py` (a judge from a
+  different vendor scores posted answers). Paid runs are metered by
+  `scripts/llm_metering.py`.
+- **A cut-off answer is no longer a silent dead end**: a reply cut off at the
+  output limit (a reasoning model can spend the whole limit thinking) or a
+  transport failure is retried once while the question is still fresh
+  (`PROACTIVE_ANSWER_RETRIES`, `PROACTIVE_RETRY_REASONING`); the extra call is
+  counted by the cross-guild budget and the plan cost brakes.
+- **A silent escalation holds its channel briefly**
+  (`PROACTIVE_SILENT_COOLDOWN_SECONDS`, 60 s): the full cooldown is kept for
+  posts only; the daily cap is unchanged.
+- **Why nothing was posted is visible**: `/aura-debug-signals` names the reason
+  in nine languages; the diagnosis counts cut-offs and retried calls.
+- **The proactive contract reads a value with a named period as complementary**
+  and leaves a conflict about an unasked detail out of the answer;
+  `/aura-ask`'s contract is byte for byte unchanged (fingerprints pinned).
+- **Schema**: four additive columns, added at start (docs/ROLLOUT.md,
+  "Proactive relief answers more often").
+- **Measured and not kept**: more facts per answer (eight instead of five),
+  chatter exemplars for the question detector, cancelling the grace period
+  only on a real answer (left to the operator).
+- **Checks on this branch:** `pytest -q` 8118 passed, 9 skipped, 0 failed, in
+  395 s; `ruff` clean; `mypy` clean, 185 source files.
+
 ## Timeline
 
 Taken from the commit history of `main` (92 commits up to `b8b5d6b`). Phase
@@ -389,8 +425,9 @@ be checked here (unverified).
 **Active** with the default configuration: the four triggers in the legacy
 answer format, manual and automatic fact maintenance, backfill, variants (when
 `VARIANT_AUDIT_MODEL` is set), every daily cap, the cross-guild budget in
-`warn` mode, the deletion ledger and the purge job in `report` mode, and the
-web interface (OAuth2 login, dashboard; billing in Stripe test mode; the
+`warn` mode, the deletion ledger and the purge job in `report` mode, the
+Stufe 6g proactive defaults (a 60-second hold after a silent escalation, one
+retry of a cut-off answer call), and the web interface (OAuth2 login, dashboard; billing in Stripe test mode; the
 setup pages, which show "not switched on yet" while the bot switch is off).
 
 **Dark** (finished, switched off; see [CONFIGURATION.md](CONFIGURATION.md)):

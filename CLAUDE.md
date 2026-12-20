@@ -425,6 +425,14 @@ Therefore, for every implementation, without exception:
 - **Only once every bug this adversarial pass turns up has actually been fixed** — not logged, not deferred, fixed — is the implementation done.
 - The trade-off is explicit and accepted: **production is slower this way, but more effective.** A feature that took longer because it survived a genuine attempt to break it is worth more than one that shipped fast and left a grey area for someone to find later.
 
+## Quality Standard
+
+Every change to how Aura answers, extracts or stays silent is accepted against
+the seven rules in `docs/QUALITY_STANDARD.md`: the admin's-day acceptance
+scripts before and after, no silent failure, nothing false or outdated (the
+attack set no worse), measured rather than guessed, Free with the same quality
+as Pro, the surroundings done too, and an attack pass before one PR.
+
 ## Testing
 
 - Every non-trivial feature ships with `pytest` / `pytest-asyncio` tests: the happy path **and** the adversarial cases above.
@@ -465,7 +473,10 @@ Therefore, for every implementation, without exception:
 - **Open from P5.** (1) Resolved in P5c: the supersession prompt has an
   exception for changes limited in time (see below). (2) A same-detail conflict
   on an unasked detail still sets `answers_question` false for the whole answer
-  (P4 contract rule), which costs some proactive hits. (3) No native-speaker
+  (P4 contract rule), which costs some proactive hits. Since Stufe 6g the
+  proactive contract's prompt leaves a conflict about an unasked detail out of
+  `relations` and reads values with a named period (a summer place) as
+  complementary; `/aura-ask`'s contract is unchanged. (3) No native-speaker
   review of the eight non-German card texts. (4) An LLM-written digest summary
   is a proposal only (P5 report). (5) Resolved in P5c: a failed extraction CALL
   is held and retried like a failed verification call.
@@ -520,6 +531,21 @@ Therefore, for every implementation, without exception:
   `pro_required`. Plan-aware web texts are Stufe 6b. (4) The cross-guild
   estimator's per-call costs are now the measured ceilings, also with the
   switch off, so its warnings come earlier than before.
+
+- **Open from Stufe 6g (proactive relief answers more often).** (1) An
+  escalation that ends without a post holds its channel for
+  `PROACTIVE_SILENT_COOLDOWN_SECONDS` (60) instead of the whole cooldown; the
+  daily cap still counts it. (2) A cut-off or transport-failed answer call is
+  retried once (`PROACTIVE_ANSWER_RETRIES`), so one escalation can cost two
+  answer calls; the extra call is counted in the cross-guild budget and the
+  plan cost brakes (`extra_answer_calls`), the cap itself still counts
+  escalations. (3) The grace period is still cancelled by ANY message from a
+  different member, also chatter that does not answer the question; only
+  cancelling on a real answer would post far more often in a busy channel, at
+  the cost of occasional duplicates -- an operator decision, not made here.
+  (4) Fact selection for proactive relief stays the top `SYNTHESIS_FACT_LIMIT`
+  (5) by embedding: eight facts measured worse (more conflicts, more cut-off
+  replies), so a needed fact ranked sixth is still missed.
 
 - **Cross-guild shared budget — RESOLVED in Phase 4a-2.** The note that used to
   stand here said the five per-guild daily caps bound one guild's worst case

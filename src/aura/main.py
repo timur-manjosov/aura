@@ -46,6 +46,7 @@ from aura.db.guild_trials import load_trials
 from aura.db.pending_facts import verify_pending_facts_schema
 from aura.db.privacy_schema import verify_data_obligations_schema
 from aura.db.proactive_signals import OutdatedDiagnosticTableError, verify_signal_schema
+from aura.db.proactive_state import verify_escalation_schema
 from aura.db.subscriptions import load_subscription_records, verify_subscriptions_schema
 from aura.digest import ClientDigestGateway, run_digest_scheduler
 from aura.embeddings import SYNTHESIS_FACT_LIMIT
@@ -160,6 +161,9 @@ class AuraClient(discord.Client):
         # loudly, here rather than being discovered one logged exception per
         # message later.
         await verify_signal_schema(self.db)
+        # Stufe 6g's two additive escalation columns (silent cooldown, counted
+        # retries), migrated in place before the gate reads the ledger.
+        await verify_escalation_schema(self.db)
         # The same class of problem for Phase 3a-3's two additive columns on
         # pending_facts, and the same one-shot reconciliation -- except purely
         # additive, so it migrates in place instead of asking an operator to

@@ -47,7 +47,12 @@ from pydantic import BaseModel, ValidationError
 
 from aura.config import load_settings
 from aura.db.models import Fact
-from aura.llm_failures import describe_call_failure, note_unusable_reply, record_call_failure
+from aura.llm_failures import (
+    describe_call_failure,
+    note_cut_off_reply,
+    note_unusable_reply,
+    record_call_failure,
+)
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
 
@@ -322,6 +327,10 @@ def _build_messages(
     ]
 
 
+class _CutOffReplyError(ValueError):
+    """The reply stopped at the output ceiling (`finish_reason` "length")."""
+
+
 async def synthesize_answer(
     facts: list[Fact],
     question: str,
@@ -443,7 +452,7 @@ async def synthesize_answer(
         # An answer stopped at max_tokens is incomplete, even if what arrived
         # happens to parse: the same path as malformed JSON (see aura.llm_usage).
         if was_cut_off(response):
-            raise ValueError("response was cut off at the output token limit")
+            raise _CutOffReplyError("response was cut off at the output token limit")
 
         raw_content = response.choices[0].message.content
         if not raw_content or not raw_content.strip():
@@ -475,7 +484,10 @@ async def synthesize_answer(
 
     except (json.JSONDecodeError, ValidationError, ValueError) as exc:
         logger.error("Synthesis response was malformed: %s", content_free_reason(exc))
-        note_unusable_reply()
+        if isinstance(exc, _CutOffReplyError):
+            note_cut_off_reply()
+        else:
+            note_unusable_reply()
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).

@@ -141,6 +141,11 @@ CREATE TABLE IF NOT EXISTS proactive_signals (
             'key_limit', 'key_invalid', 'transport', 'request', 'unusable_reply', 'timeout'
         )
     ),
+    -- Stufe 6g, additive (verify_signal_schema): whether the answer call's
+    -- unusable reply was cut off at its output ceiling, and whether a second
+    -- answer call was made under the same slot. NULL on older rows.
+    call_cut_off INTEGER CHECK (call_cut_off IN (0, 1)),
+    answer_retried INTEGER CHECK (answer_retried IN (0, 1)),
     -- Discord's gateway can redeliver an event after a resumed session; the
     -- same message classified twice is one observation, not two, and a
     -- duplicate row would quietly skew every reading taken from this table.
@@ -179,6 +184,15 @@ CREATE TABLE IF NOT EXISTS proactive_escalations (
     -- lookup and cannot drift from how a query happens to parse timestamps.
     -- UTC, not local time: see aura.db.proactive_state for why.
     escalation_day TEXT NOT NULL,
+    -- Stufe 6g, additive (verify_escalation_schema adds both to an older
+    -- table). When the escalation ended without a post: NULL while it runs,
+    -- after a post, and after a crash -- all three keep the full cooldown, so
+    -- only a settled silence shortens it (PROACTIVE_SILENT_COOLDOWN_SECONDS).
+    stood_down_at TEXT,
+    -- Answer calls made beyond the first under this one slot (the bounded
+    -- retry after a cut-off or transport failure), so the cross-guild budget
+    -- and the plan cost brake count every paid call, not only the slot.
+    extra_answer_calls INTEGER NOT NULL DEFAULT 0 CHECK (extra_answer_calls >= 0),
     -- Idempotency against Discord redelivering the same message event after a
     -- resumed session: a duplicate must not consume a second slot from either
     -- the cooldown or the daily cap.

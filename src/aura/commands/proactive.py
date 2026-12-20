@@ -26,9 +26,11 @@ from discord import app_commands
 
 from aura.db.connection import utc_now
 from aura.db.proactive_signals import (
+    CALL_FAILURE_LABELS,
     GateVerdict,
     GracePeriodOutcome,
     ProactiveSignal,
+    SynthesisOutcome,
     get_recent_signals,
 )
 from aura.db.proactive_state import count_escalations_on, utc_day
@@ -170,15 +172,63 @@ def _format_synthesis(signal: ProactiveSignal, locale: str) -> str:
     message whose synthesis produced no result at all -- the LLM call failed,
     or none is configured for this trigger -- shows a distinct "no answer"
     label so a moderator can tell "the model declined" (answers ✗) apart from
-    "there was no model to ask".
+    "there was no model to ask". Since Stufe 6g a message that was not posted
+    also names why (`_reason_key`): "answer cut off", "timed out", "facts
+    conflict", "check refused" and so on.
     """
     if signal.verdict is not GateVerdict.ELIGIBLE:
         return _NOT_EVALUATED
     if signal.synthesis_answers_question is None:
-        return t("debug_signals_synthesis_no_result", locale)
-    answers = _PASSED if signal.synthesis_answers_question else _FAILED
-    posted = _PASSED if signal.synthesis_posted else _FAILED
-    return t("debug_signals_synthesis", locale, answers=answers, posted=posted)
+        shown = t("debug_signals_synthesis_no_result", locale)
+    else:
+        answers = _PASSED if signal.synthesis_answers_question else _FAILED
+        posted = _PASSED if signal.synthesis_posted else _FAILED
+        shown = t("debug_signals_synthesis", locale, answers=answers, posted=posted)
+    reason = _reason_key(signal)
+    if reason is None:
+        return shown
+    text = t(reason, locale)
+    if signal.answer_retried:
+        text = t("debug_signals_reason_retried", locale, reason=text)
+    return f"{shown} · {t('debug_signals_reason', locale, reason=text)}"
+
+
+# Stufe 6g: why an eligible message was not posted, as a locale key. Every
+# outcome but POSTED has one; a test keeps the mapping exhaustive.
+_OUTCOME_REASON_KEYS: dict[SynthesisOutcome, str] = {
+    outcome: f"debug_signals_reason_{outcome.value}"
+    for outcome in SynthesisOutcome
+    if outcome is not SynthesisOutcome.POSTED
+}
+
+# A failed call is named by why it failed, when that was recorded.
+_FAILURE_REASON_KEYS: dict[str, str] = {
+    label: f"debug_signals_reason_{label}" for label in CALL_FAILURE_LABELS
+}
+
+
+def _reason_key(signal: ProactiveSignal) -> str | None:
+    """Return the locale key naming why an eligible message was not posted.
+
+    Returns
+    -------
+    str or None
+        None for a posted message and for a row written before the outcome
+        was recorded (6c); otherwise the outcome's key, refined for a failed
+        call by its failure kind and, for an unusable reply, by whether it
+        was cut off at the output ceiling.
+    """
+    outcome = signal.synthesis_outcome
+    if outcome is None or outcome is SynthesisOutcome.POSTED:
+        return None
+    if outcome is SynthesisOutcome.CALL_FAILED:
+        if signal.call_cut_off:
+            return "debug_signals_reason_cut_off"
+        if signal.call_failure_kind is not None:
+            return _FAILURE_REASON_KEYS.get(
+                signal.call_failure_kind, "debug_signals_reason_call_failed"
+            )
+    return _OUTCOME_REASON_KEYS[outcome]
 
 
 def _format_grace(signal: ProactiveSignal, locale: str) -> str:

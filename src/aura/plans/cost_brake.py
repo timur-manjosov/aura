@@ -44,7 +44,12 @@ from aura.billing.entitlement import PlanTier
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
 from aura.db.connection import connection_lock, utc_day
-from aura.db.cross_guild_budget import Ledger, cost_per_call_usd, ledger_table
+from aura.db.cross_guild_budget import (
+    Ledger,
+    cost_per_call_usd,
+    ledger_calls_expression,
+    ledger_table,
+)
 from aura.plans.calendar import month_window
 from aura.plans.limits import PlanLimits
 
@@ -85,7 +90,8 @@ async def free_daily_spend_usd(
             table, day_column = ledger_table(ledger)
             # Both names come from the fixed mapping in cross_guild_budget.
             query = (
-                f"SELECT guild_id, COUNT(*) FROM {table} WHERE {day_column} = ? GROUP BY guild_id"
+                f"SELECT guild_id, {ledger_calls_expression(ledger)} FROM {table} "
+                f"WHERE {day_column} = ? GROUP BY guild_id"
             )
             async with conn.execute(query, (day,)) as cursor:
                 rows = await cursor.fetchall()
@@ -174,7 +180,8 @@ async def guild_month_cost_eur(
         for ledger, cost in _typical_costs(settings).items():
             table, day_column = ledger_table(ledger)
             query = (
-                f"SELECT COUNT(*) FROM {table} WHERE guild_id = ? AND {day_column} BETWEEN ? AND ?"
+                f"SELECT {ledger_calls_expression(ledger)} FROM {table} "
+                f"WHERE guild_id = ? AND {day_column} BETWEEN ? AND ?"
             )
             async with conn.execute(query, (guild_id, window.first_day, window.last_day)) as cursor:
                 row = await cursor.fetchone()

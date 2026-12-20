@@ -255,3 +255,34 @@ class TestHintBoundaries:
         )
         assert any("declined" in hint for hint in _hints(at_share))
         assert not any("declined" in hint for hint in _hints(below))
+
+
+class TestCutOffsAndRetries:
+    """Stufe 6g: a cut-off reply and a retried call are counted, not just "unusable"."""
+
+    def test_cut_offs_and_retries_are_counted_apart(self, database: Path) -> None:
+        db = sqlite3.connect(database)
+        recent = _iso(NOW - timedelta(hours=2))
+        db.execute(
+            "INSERT INTO proactive_signals (guild_id, channel_id, message_id, stage1_score, "
+            "stage1_passed, stage2_top_score, verdict, created_at, grace_period_outcome, "
+            "synthesis_posted, synthesis_outcome, call_failure_kind, call_cut_off, "
+            "answer_retried, daily_cap) VALUES (?, ?, ?, 0.1, 1, 0.5, 'eligible', ?, "
+            "'expired_and_proceeded', 0, 'call_failed', 'unusable_reply', 1, 1, 60)",
+            (GUILD_MAIN, CHANNEL, MEMBER_LIKE_ID + 50, recent),
+        )
+        db.execute(
+            "INSERT INTO proactive_escalations (guild_id, channel_id, message_id, escalated_at, "
+            "escalation_day, extra_answer_calls) VALUES (?, ?, ?, ?, ?, 1)",
+            (GUILD_MAIN, CHANNEL, MEMBER_LIKE_ID + 50, recent, recent[:10]),
+        )
+        db.commit()
+
+        main = diagnose(db, now=NOW, days=14)[0]
+        db.close()
+
+        assert main.failures == {"key_limit": 2, "timeout": 1, "cut_off": 1}
+        assert main.retried == 1
+        assert main.extra_calls == 1
+        assert any("PROACTIVE_MAX_OUTPUT_TOKENS" in hint for hint in main.hints)
+        assert "retried answer calls: 1" in format_text([main], days=14)

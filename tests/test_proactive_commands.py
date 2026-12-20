@@ -37,6 +37,7 @@ from aura.db.proactive_signals import (
     DecisionTrail,
     GateVerdict,
     GracePeriodOutcome,
+    SynthesisOutcome,
     record_signal,
     update_grace_outcome,
     update_synthesis_outcome,
@@ -915,3 +916,96 @@ class TestGuildIsolation:
         args, kwargs = interaction.response.send_message.call_args
         assert "embed" not in kwargs
         assert "no question signals" in args[0].lower()
+
+
+class TestWhyNothingWasPosted:
+    """Stufe 6g: an eligible message that was not posted names the reason."""
+
+    async def _seed(
+        self,
+        conn: aiosqlite.Connection,
+        *,
+        outcome: SynthesisOutcome,
+        failure: str | None = None,
+        cut_off: bool = False,
+        retried: bool = False,
+    ) -> str:
+        await record_signal(
+            conn, guild_id=GUILD_A, channel_id=7, message_id=7, decision=ELIGIBLE_TRAIL
+        )
+        await update_synthesis_outcome(
+            conn,
+            channel_id=7,
+            message_id=7,
+            answers_question=None if outcome is SynthesisOutcome.CALL_FAILED else False,
+            posted=outcome is SynthesisOutcome.POSTED,
+            outcome=outcome,
+            call_failure_kind=failure,
+            call_cut_off=cut_off,
+            answer_retried=retried,
+        )
+        interaction = _make_interaction(db=conn)
+        await _invoke(interaction)
+        return _sent_embed(interaction).fields[0].value or ""
+
+    @pytest.mark.parametrize(
+        "outcome", [o for o in SynthesisOutcome if o is not SynthesisOutcome.POSTED]
+    )
+    async def test_every_silent_outcome_names_its_reason(
+        self, conn: aiosqlite.Connection, outcome: SynthesisOutcome
+    ) -> None:
+        value = await self._seed(conn, outcome=outcome)
+
+        assert t(f"debug_signals_reason_{outcome.value}", "en-US") in value
+
+    async def test_a_cut_off_reply_reads_as_cut_off(self, conn: aiosqlite.Connection) -> None:
+        value = await self._seed(
+            conn,
+            outcome=SynthesisOutcome.CALL_FAILED,
+            failure="unusable_reply",
+            cut_off=True,
+        )
+
+        assert t("debug_signals_reason_cut_off", "en-US") in value
+
+    @pytest.mark.parametrize(
+        "failure", ["key_limit", "key_invalid", "transport", "request", "timeout"]
+    )
+    async def test_a_failed_call_names_its_failure(
+        self, conn: aiosqlite.Connection, failure: str
+    ) -> None:
+        value = await self._seed(conn, outcome=SynthesisOutcome.CALL_FAILED, failure=failure)
+
+        assert t(f"debug_signals_reason_{failure}", "en-US") in value
+
+    async def test_a_retried_call_says_so(self, conn: aiosqlite.Connection) -> None:
+        value = await self._seed(
+            conn, outcome=SynthesisOutcome.CALL_FAILED, failure="transport", retried=True
+        )
+
+        reason = t("debug_signals_reason_transport", "en-US")
+        assert t("debug_signals_reason_retried", "en-US", reason=reason) in value
+
+    async def test_a_posted_answer_names_no_reason(self, conn: aiosqlite.Connection) -> None:
+        value = await self._seed(conn, outcome=SynthesisOutcome.POSTED)
+
+        assert t("debug_signals_reason", "en-US", reason="") not in value
+
+    @pytest.mark.parametrize(
+        "locale", ["en-US", "es-ES", "pt-BR", "de", "fr", "tr", "pl", "ja", "ko"]
+    )
+    def test_every_reason_is_translated(self, locale: str) -> None:
+        import json
+        from pathlib import Path
+
+        import aura.i18n
+
+        path = Path(aura.i18n.__file__).parent / "locales" / f"{locale}.json"
+        keys = json.loads(path.read_text(encoding="utf-8"))
+        names = [o.value for o in SynthesisOutcome if o is not SynthesisOutcome.POSTED]
+        names += ["key_limit", "key_invalid", "transport", "request", "timeout"]
+        names += ["unusable_reply", "cut_off", "call_failed"]
+        for name in names:
+            assert keys.get(f"debug_signals_reason_{name}"), name
+        assert "{reason}" in keys["debug_signals_reason"]
+        assert "{reason}" in keys["debug_signals_reason_retried"]

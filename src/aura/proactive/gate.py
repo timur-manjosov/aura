@@ -70,7 +70,7 @@ from typing import TYPE_CHECKING
 
 import aiosqlite
 from fastembed import TextEmbedding
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aura.config import CrossGuildBudgetMode
 from aura.db.connection import utc_day
@@ -148,6 +148,11 @@ class ProactiveGateConfig(BaseModel):
     # Upper-bounded, not merely non-negative: see MAX_COOLDOWN_SECONDS and
     # MAX_DAILY_CAP for the arithmetic that overflows past them.
     cooldown_seconds: float = Field(ge=0.0, le=MAX_COOLDOWN_SECONDS, allow_inf_nan=False)
+    # Stufe 6g: the cooldown after a slot that ended without a post; None is
+    # cooldown_seconds (see aura.db.proactive_state, "A silence is not a post").
+    silent_cooldown_seconds: float | None = Field(
+        default=None, ge=0.0, le=MAX_COOLDOWN_SECONDS, allow_inf_nan=False
+    )
     daily_cap: int = Field(ge=0, le=MAX_DAILY_CAP)
     # Phase 4a-2's operator-wide brake, checked ahead of this guild's own
     # per-guild daily_cap above -- see aura.db.cross_guild_budget. Carried
@@ -156,6 +161,27 @@ class ProactiveGateConfig(BaseModel):
     # startup rather than silently never binding.
     cross_guild_daily_budget_usd: float = Field(ge=0.0, allow_inf_nan=False)
     cross_guild_budget_mode: CrossGuildBudgetMode
+
+    @model_validator(mode="after")
+    def _silent_cooldown_within_cooldown(self) -> ProactiveGateConfig:
+        """Refuse a silent cooldown longer than the cooldown.
+
+        Returns
+        -------
+        ProactiveGateConfig
+            Unchanged when valid.
+
+        Raises
+        ------
+        ValueError
+            When `silent_cooldown_seconds` exceeds `cooldown_seconds`.
+        """
+        if (
+            self.silent_cooldown_seconds is not None
+            and self.silent_cooldown_seconds > self.cooldown_seconds
+        ):
+            raise ValueError("silent_cooldown_seconds must not exceed cooldown_seconds")
+        return self
 
     @classmethod
     def from_settings(cls, settings: Settings) -> ProactiveGateConfig:
@@ -177,6 +203,7 @@ class ProactiveGateConfig(BaseModel):
             question_threshold=settings.proactive_question_threshold,
             similarity_threshold=settings.proactive_similarity_threshold,
             cooldown_seconds=settings.proactive_cooldown_seconds,
+            silent_cooldown_seconds=settings.proactive_silent_cooldown_seconds,
             daily_cap=settings.proactive_daily_cap,
             cross_guild_daily_budget_usd=settings.cross_guild_daily_budget_usd,
             cross_guild_budget_mode=settings.cross_guild_budget_mode,
@@ -292,6 +319,7 @@ async def evaluate_message(
         cooldown_seconds=config.cooldown_seconds,
         daily_cap=config.daily_cap,
         now=now,
+        silent_cooldown_seconds=config.silent_cooldown_seconds,
     )
 
     return DecisionTrail(
