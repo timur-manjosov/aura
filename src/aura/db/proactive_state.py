@@ -35,6 +35,20 @@ the cooldown alone cannot bound spending: someone creating threads could earn
 one escalation per thread. The per-guild daily cap is what closes that, which
 is precisely why the two protections are independent rather than one.
 
+**A silence is not a post (Stufe 6g).** The cooldown exists so Aura does not
+interrupt a channel too often, and it used to start at every granted slot --
+also when the paid stage then posted nothing (the message was banter, a human
+answered first, the facts did not cover it). Stage 1 cannot tell chatter from
+a question (the Stufe 6g funnel measured the same score band for both), so in
+a lively channel nearly every message is eligible, and the first "lol" after a
+quiet quarter of an hour silenced the channel for the next fifteen minutes:
+the invented game-night traffic lost nine answerable questions in ten that
+way. An escalation that ended without a post is therefore marked
+(`mark_escalation_stood_down`) and blocks the channel only for
+`silent_cooldown_seconds`; a posted answer, one still running and one whose
+process died mid-way keep the full cooldown. The daily cap still counts every
+slot, so the spend bound is unchanged; it only binds more often.
+
 **Why UTC for the daily boundary, not local time.** Stated explicitly because
 it is a real decision, not a default that fell out of the implementation:
 
@@ -78,7 +92,8 @@ logger = logging.getLogger(__name__)
 # One statement that checks the cooldown, checks the cap, and writes the row.
 # The three guards are deliberately not three round trips:
 #   * WHERE NOT EXISTS (...)  -- this channel has no escalation newer than the
-#     cooldown cutoff.
+#     cooldown cutoff, or, for one that ended without a post, newer than the
+#     (shorter or equal) silent-cooldown cutoff.
 #   * (SELECT COUNT(*) ...) < ?  -- this guild has capacity left today.
 #   * ON CONFLICT DO NOTHING  -- this exact message has not escalated before
 #     (Discord redelivering an event must not consume a second slot).
@@ -95,6 +110,7 @@ SELECT ?, ?, ?, ?, ?
 WHERE NOT EXISTS (
         SELECT 1 FROM proactive_escalations
         WHERE channel_id = ? AND escalated_at > ?
+          AND (stood_down_at IS NULL OR escalated_at > ?)
     )
   AND (
         SELECT COUNT(*) FROM proactive_escalations
@@ -141,13 +157,18 @@ class _LedgerState(BaseModel):
     already_escalated
         Whether this exact message already holds a slot (Discord redelivery).
     last_escalated_at
-        When this channel last spent a slot, or None if it never has.
+        When this channel last spent a slot that posted, is still running or
+        never settled, or None if it has none.
+    last_silent_at
+        When this channel last spent a slot that ended without a post, or
+        None if it has none.
     daily_count
         Slots this guild has spent on the current UTC day.
     """
 
     already_escalated: bool
     last_escalated_at: str | None
+    last_silent_at: str | None = None
     daily_count: int
 
 
@@ -295,6 +316,7 @@ async def try_acquire_escalation_slot(
     cooldown_seconds: float,
     daily_cap: int,
     now: datetime,
+    silent_cooldown_seconds: float | None = None,
 ) -> EscalationAttempt:
     """Atomically take one slot from the channel cooldown and the guild's daily cap.
 
@@ -317,6 +339,11 @@ async def try_acquire_escalation_slot(
     now
         Timezone-aware moment; supplies the timestamp, the UTC day key and the
         cooldown comparison, so none of the three can disagree.
+    silent_cooldown_seconds
+        How long an earlier slot in this channel that ended without a post
+        (`mark_escalation_stood_down`) silences it. None (the default) means
+        `cooldown_seconds`: every slot silences the channel equally, the
+        behaviour before Stufe 6g. Must lie in [0, cooldown_seconds].
 
     Returns
     -------
@@ -327,8 +354,10 @@ async def try_acquire_escalation_slot(
     Raises
     ------
     ValueError
-        If `cooldown_seconds` is non-finite or out of range, `daily_cap` is
-        outside [0, MAX_DAILY_CAP], or `now` is naive.
+        If `cooldown_seconds` is non-finite or out of range,
+        `silent_cooldown_seconds` is non-finite or outside [0,
+        cooldown_seconds], `daily_cap` is outside [0, MAX_DAILY_CAP], or `now`
+        is naive.
 
     Notes
     -----
@@ -356,6 +385,15 @@ async def try_acquire_escalation_slot(
             f"cooldown_seconds must be a finite number between 0 and {MAX_COOLDOWN_SECONDS}, "
             f"got {cooldown_seconds!r}"
         )
+    if silent_cooldown_seconds is None:
+        silent_cooldown_seconds = cooldown_seconds
+    if not isfinite(silent_cooldown_seconds) or not (
+        0 <= silent_cooldown_seconds <= cooldown_seconds
+    ):
+        raise ValueError(
+            "silent_cooldown_seconds must be a finite number between 0 and cooldown_seconds "
+            f"({cooldown_seconds!r}), got {silent_cooldown_seconds!r}"
+        )
     if not 0 <= daily_cap <= MAX_DAILY_CAP:
         raise ValueError(f"daily_cap must be between 0 and {MAX_DAILY_CAP}, got {daily_cap}")
     if now.tzinfo is None:
@@ -367,21 +405,18 @@ async def try_acquire_escalation_slot(
     # disagree -- two separate clock reads straddling midnight would file a row
     # under one day with a timestamp from another.
     cooldown_cutoff = utc_iso(now - timedelta(seconds=cooldown_seconds))
+    silent_cutoff = utc_iso(now - timedelta(seconds=silent_cooldown_seconds))
+    cutoffs = _Cutoffs(cooldown=cooldown_cutoff, silent=silent_cutoff)
+    durations = _Cooldowns(cooldown=cooldown_seconds, silent=silent_cooldown_seconds)
 
     async with connection_lock(conn):
         try:
             state = await _read_state(
                 conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
             )
-            blocked = _classify_block(state, cooldown_cutoff=cooldown_cutoff, daily_cap=daily_cap)
+            blocked = _classify_block(state, cutoffs=cutoffs, daily_cap=daily_cap)
             if blocked is not None:
-                return _refusal(
-                    blocked,
-                    state,
-                    now=now,
-                    cooldown_seconds=cooldown_seconds,
-                    daily_cap=daily_cap,
-                )
+                return _refusal(blocked, state, now=now, cooldowns=durations, daily_cap=daily_cap)
 
             cursor = await conn.execute(
                 _ACQUIRE_SLOT_SQL,
@@ -393,6 +428,7 @@ async def try_acquire_escalation_slot(
                     day,
                     channel_id,
                     cooldown_cutoff,
+                    silent_cutoff,
                     guild_id,
                     day,
                     daily_cap,
@@ -403,9 +439,7 @@ async def try_acquire_escalation_slot(
                 await conn.commit()
                 return EscalationAttempt(
                     outcome=EscalationOutcome.GRANTED,
-                    cooldown_seconds_remaining=_remaining(
-                        state.last_escalated_at, now=now, cooldown_seconds=cooldown_seconds
-                    ),
+                    cooldown_seconds_remaining=_remaining(state, now=now, cooldowns=durations),
                     daily_count=state.daily_count + 1,
                     daily_cap=daily_cap,
                 )
@@ -426,16 +460,10 @@ async def try_acquire_escalation_slot(
                 conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
             )
             lost_race = (
-                _classify_block(recheck, cooldown_cutoff=cooldown_cutoff, daily_cap=daily_cap)
+                _classify_block(recheck, cutoffs=cutoffs, daily_cap=daily_cap)
                 or EscalationOutcome.COOLDOWN_ACTIVE
             )
-            return _refusal(
-                lost_race,
-                recheck,
-                now=now,
-                cooldown_seconds=cooldown_seconds,
-                daily_cap=daily_cap,
-            )
+            return _refusal(lost_race, recheck, now=now, cooldowns=durations, daily_cap=daily_cap)
         except BaseException:
             await conn.rollback()
             raise
@@ -473,14 +501,18 @@ async def _read_state(
             ),
             (
                 SELECT MAX(escalated_at) FROM proactive_escalations
-                WHERE channel_id = ?
+                WHERE channel_id = ? AND stood_down_at IS NULL
+            ),
+            (
+                SELECT MAX(escalated_at) FROM proactive_escalations
+                WHERE channel_id = ? AND stood_down_at IS NOT NULL
             ),
             (
                 SELECT COUNT(*) FROM proactive_escalations
                 WHERE guild_id = ? AND escalation_day = ?
             )
         """,
-        (channel_id, message_id, channel_id, guild_id, day),
+        (channel_id, message_id, channel_id, channel_id, guild_id, day),
     ) as cursor:
         row = await cursor.fetchone()
 
@@ -488,12 +520,27 @@ async def _read_state(
     return _LedgerState(
         already_escalated=bool(row[0]),
         last_escalated_at=row[1],
-        daily_count=int(row[2]),
+        last_silent_at=row[2],
+        daily_count=int(row[3]),
     )
 
 
+class _Cutoffs(BaseModel):
+    """The two fixed-width UTC instants a previous slot must be newer than to block."""
+
+    cooldown: str
+    silent: str
+
+
+class _Cooldowns(BaseModel):
+    """The two configured cooldown lengths, in seconds, for the debug arithmetic."""
+
+    cooldown: float
+    silent: float
+
+
 def _classify_block(
-    state: _LedgerState, *, cooldown_cutoff: str, daily_cap: int
+    state: _LedgerState, *, cutoffs: _Cutoffs, daily_cap: int
 ) -> EscalationOutcome | None:
     """Return the reason this message cannot escalate, or None if nothing blocks it.
 
@@ -501,9 +548,11 @@ def _classify_block(
     ----------
     state
         One reading of the ledger, from `_read_state`.
-    cooldown_cutoff
-        The fixed-width UTC ISO-8601 instant before which a previous
-        escalation no longer silences the channel.
+    cutoffs
+        The fixed-width UTC ISO-8601 instants before which a previous
+        escalation no longer silences the channel: `cooldown` for one that
+        posted, is running or never settled, `silent` for one that ended
+        without a post.
     daily_cap
         Today's ceiling.
 
@@ -529,7 +578,9 @@ def _classify_block(
     """
     if state.already_escalated:
         return EscalationOutcome.ALREADY_ESCALATED
-    if state.last_escalated_at is not None and state.last_escalated_at > cooldown_cutoff:
+    if state.last_escalated_at is not None and state.last_escalated_at > cutoffs.cooldown:
+        return EscalationOutcome.COOLDOWN_ACTIVE
+    if state.last_silent_at is not None and state.last_silent_at > cutoffs.silent:
         return EscalationOutcome.COOLDOWN_ACTIVE
     if state.daily_count >= daily_cap:
         return EscalationOutcome.DAILY_CAP_REACHED
@@ -541,7 +592,7 @@ def _refusal(
     state: _LedgerState,
     *,
     now: datetime,
-    cooldown_seconds: float,
+    cooldowns: _Cooldowns,
     daily_cap: int,
 ) -> EscalationAttempt:
     """Package a refusal together with the state that caused it.
@@ -554,8 +605,8 @@ def _refusal(
         The ledger reading the refusal was decided from.
     now
         The moment the decision was made, for the cooldown arithmetic.
-    cooldown_seconds
-        The configured cooldown, for the same arithmetic.
+    cooldowns
+        The configured cooldown lengths, for the same arithmetic.
     daily_cap
         The ceiling to report alongside the count.
 
@@ -566,16 +617,16 @@ def _refusal(
     """
     return EscalationAttempt(
         outcome=outcome,
-        cooldown_seconds_remaining=_remaining(
-            state.last_escalated_at, now=now, cooldown_seconds=cooldown_seconds
-        ),
+        cooldown_seconds_remaining=_remaining(state, now=now, cooldowns=cooldowns),
         daily_count=state.daily_count,
         daily_cap=daily_cap,
     )
 
 
-def _remaining(last_escalated_at: str | None, *, now: datetime, cooldown_seconds: float) -> float:
-    """Return the seconds of cooldown left on a channel, for the debug trail only.
+def _remaining_after(
+    last_escalated_at: str | None, *, now: datetime, cooldown_seconds: float
+) -> float:
+    """Return the seconds of one cooldown left after one escalation, for the debug trail only.
 
     Parameters
     ----------
@@ -620,3 +671,170 @@ def _remaining(last_escalated_at: str | None, *, now: datetime, cooldown_seconds
     if last.tzinfo is None:
         return cooldown_seconds
     return max(0.0, cooldown_seconds - (now - last).total_seconds())
+
+
+def _remaining(state: _LedgerState, *, now: datetime, cooldowns: _Cooldowns) -> float:
+    """Return the seconds of cooldown left on a channel, for the debug trail only.
+
+    Parameters
+    ----------
+    state
+        One reading of the ledger, from `_read_state`.
+    now
+        The moment to measure from.
+    cooldowns
+        The configured cooldown lengths.
+
+    Returns
+    -------
+    float
+        The longer of the two remainders -- after the last slot that posted
+        or is still open, and after the last slot that ended silently --
+        never negative. See `_remaining_after`.
+    """
+    return max(
+        _remaining_after(state.last_escalated_at, now=now, cooldown_seconds=cooldowns.cooldown),
+        _remaining_after(state.last_silent_at, now=now, cooldown_seconds=cooldowns.silent),
+    )
+
+
+async def mark_escalation_stood_down(
+    conn: aiosqlite.Connection, *, channel_id: int, message_id: int, now: datetime
+) -> None:
+    """Record that an escalation ended without a post, shortening its cooldown.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    channel_id
+        The channel the slot was granted in (the governing channel, as passed
+        to `try_acquire_escalation_slot`).
+    message_id
+        The escalated message.
+    now
+        Timezone-aware moment the escalation ended.
+
+    Raises
+    ------
+    ValueError
+        If `now` is naive.
+
+    Notes
+    -----
+    Idempotent: only an unmarked row is marked, so a second call keeps the
+    first moment. A row that does not exist is left alone (nothing to
+    shorten). Never called for a posted answer, and never reached when the
+    process dies mid-way, so both keep the full cooldown -- the conservative
+    direction. Does not touch the daily count: a silent slot is still spent.
+    """
+    if now.tzinfo is None:
+        raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
+    async with connection_lock(conn):
+        try:
+            await conn.execute(
+                "UPDATE proactive_escalations SET stood_down_at = ? "
+                "WHERE channel_id = ? AND message_id = ? AND stood_down_at IS NULL",
+                (utc_iso(now), channel_id, message_id),
+            )
+            await conn.commit()
+        except BaseException:
+            await conn.rollback()
+            raise
+
+
+async def record_extra_answer_call(
+    conn: aiosqlite.Connection, *, channel_id: int, message_id: int
+) -> bool:
+    """Count one answer call beyond the first against an escalation's slot.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    channel_id
+        The channel the slot was granted in.
+    message_id
+        The escalated message.
+
+    Returns
+    -------
+    bool
+        True when the call was counted; False when the slot does not exist,
+        in which case the caller must not make the call.
+
+    Notes
+    -----
+    Written before the call it pays for, like the slot itself, so a crash
+    during the retry has already counted it. The cross-guild budget and the
+    plan cost brake add this column to their slot counts.
+    """
+    async with connection_lock(conn):
+        try:
+            cursor = await conn.execute(
+                "UPDATE proactive_escalations SET extra_answer_calls = extra_answer_calls + 1 "
+                "WHERE channel_id = ? AND message_id = ?",
+                (channel_id, message_id),
+            )
+            await conn.commit()
+        except BaseException:
+            await conn.rollback()
+            raise
+    return cursor.rowcount == 1
+
+
+async def extra_answer_calls(
+    conn: aiosqlite.Connection, *, channel_id: int, message_id: int
+) -> int:
+    """Return how many answer calls beyond the first ran under one escalation's slot.
+
+    Returns
+    -------
+    int
+        0 when there were none or the slot does not exist.
+    """
+    async with connection_lock(conn):
+        async with conn.execute(
+            "SELECT extra_answer_calls FROM proactive_escalations "
+            "WHERE channel_id = ? AND message_id = ?",
+            (channel_id, message_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return int(row[0]) if row else 0
+
+
+_ESCALATION_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
+    ("stood_down_at", "TEXT"),
+    ("extra_answer_calls", "INTEGER NOT NULL DEFAULT 0 CHECK (extra_answer_calls >= 0)"),
+)
+
+
+async def verify_escalation_schema(conn: aiosqlite.Connection) -> None:
+    """Add Stufe 6g's two columns to an older proactive_escalations table.
+
+    Parameters
+    ----------
+    conn
+        Open database connection, after `init_schema`.
+
+    Notes
+    -----
+    Additive and idempotent: each ADD COLUMN runs only when the column is
+    missing, so a current table is untouched and a half-migrated one is
+    completed. Existing rows read as "not stood down" (full cooldown, as
+    before) and "no extra calls" -- exactly what they were.
+    """
+    async with conn.execute("PRAGMA table_info(proactive_escalations)") as cursor:
+        columns = {row[1] for row in await cursor.fetchall()}
+    if not columns:
+        return
+    async with connection_lock(conn):
+        migrated = False
+        for name, declaration in _ESCALATION_COLUMNS:
+            if name not in columns:
+                await conn.execute(
+                    f"ALTER TABLE proactive_escalations ADD COLUMN {name} {declaration}"
+                )
+                migrated = True
+        if migrated:
+            await conn.commit()

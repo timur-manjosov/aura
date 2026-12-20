@@ -392,9 +392,14 @@ class FailureTrace:
     ----------
     label
         None when no failure was noted; otherwise the label of the latest one.
+    cut_off
+        Whether the latest failure was a reply cut off at its output ceiling
+        (label UNUSABLE_REPLY): the one unusable reply a second attempt can
+        reasonably fix.
     """
 
     label: FailureLabel | None = None
+    cut_off: bool = False
 
 
 _ACTIVE_TRACE: Final[ContextVar[FailureTrace | None]] = ContextVar(
@@ -430,11 +435,20 @@ def _note(label: FailureLabel) -> None:
     trace = _ACTIVE_TRACE.get()
     if trace is not None:
         trace.label = label
+        trace.cut_off = False
 
 
 def note_unusable_reply() -> None:
     """Note on the active trace that a call returned an unusable reply."""
     _note(FailureLabel.UNUSABLE_REPLY)
+
+
+def note_cut_off_reply() -> None:
+    """Note on the active trace that a call's reply was cut off at its output ceiling."""
+    _note(FailureLabel.UNUSABLE_REPLY)
+    trace = _ACTIVE_TRACE.get()
+    if trace is not None:
+        trace.cut_off = True
 
 
 def note_call_timeout() -> None:

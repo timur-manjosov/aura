@@ -144,6 +144,32 @@ def cost_per_call_usd(ledger: Ledger) -> float:
     return _COST_PER_CALL_USD[ledger]
 
 
+# What one ledger row counts as, in calls. A row is one call everywhere except
+# proactive relief since Stufe 6g, whose slot may carry one more answer call
+# (the bounded retry, proactive_escalations.extra_answer_calls) -- priced at a
+# whole row, which overstates the retry (no second check) on purpose.
+_CALLS_EXPRESSION: dict[Ledger, str] = {
+    Ledger.PROACTIVE: "COUNT(*) + COALESCE(SUM(extra_answer_calls), 0)",
+}
+
+
+def ledger_calls_expression(ledger: Ledger) -> str:
+    """Return the SQL aggregate that counts a ledger's calls over its matching rows.
+
+    Parameters
+    ----------
+    ledger
+        Which ledger.
+
+    Returns
+    -------
+    str
+        A fixed aggregate expression from this module: "COUNT(*)" for every
+        ledger except PROACTIVE, which adds its rows' extra answer calls.
+    """
+    return _CALLS_EXPRESSION.get(ledger, "COUNT(*)")
+
+
 def ledger_table(ledger: Ledger) -> tuple[str, str]:
     """Return a ledger's table and its UTC-day column.
 
@@ -275,7 +301,7 @@ async def get_cross_guild_status(
             # above -- never from a caller or from user input -- so building
             # this SQL string is safe despite not being parameterized itself;
             # `day` is still bound as a real parameter.
-            query = f"SELECT COUNT(*) FROM {table} WHERE {day_column} = ?"
+            query = f"SELECT {ledger_calls_expression(ledger)} FROM {table} WHERE {day_column} = ?"
             async with conn.execute(query, (day,)) as cursor:
                 row = await cursor.fetchone()
             count = int(row[0]) if row else 0

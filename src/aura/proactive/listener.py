@@ -53,7 +53,11 @@ from aura.db.proactive_signals import (
     update_grace_outcome,
     update_synthesis_outcome,
 )
-from aura.db.proactive_state import is_still_freshest_escalation
+from aura.db.proactive_state import (
+    extra_answer_calls,
+    is_still_freshest_escalation,
+    mark_escalation_stood_down,
+)
 from aura.plans.answers import ProactiveAllowance, proactive_allowance, proactive_answer_allowed
 from aura.proactive.channels import governing_channel_id, thread_parent_id
 from aura.proactive.gate import ProactiveGateConfig, evaluate_message
@@ -307,6 +311,13 @@ async def handle_message(
                 plan_gate=plan_gate,
                 config_channel_id=config_channel_id,
             )
+            if not outcome.posted:
+                # Stufe 6g: a silence interrupts nobody, so it holds the
+                # channel only for the silent cooldown. Marked before the
+                # diagnostic update, and never for a post.
+                await mark_escalation_stood_down(
+                    db, channel_id=config_channel_id, message_id=message.id, now=utc_now()
+                )
             if outcome.posted and tiers_on(plan_gate):
                 # Stufe 6a: the monthly quota counts a proactive answer once
                 # it is posted, and only then. Written before the diagnostic
@@ -321,6 +332,11 @@ async def handle_message(
                 posted=outcome.posted,
                 outcome=outcome.outcome,
                 call_failure_kind=outcome.call_failure_kind,
+                call_cut_off=outcome.call_cut_off,
+                answer_retried=await extra_answer_calls(
+                    db, channel_id=config_channel_id, message_id=message.id
+                )
+                > 0,
             )
             if outcome.posted:
                 logger.info("Aura posted a proactive answer to message %s", _log_reference(message))

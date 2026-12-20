@@ -835,6 +835,8 @@ class TestKnowledgeModelIsolation:
             "grace_period_outcome",
             "synthesis_outcome",
             "call_failure_kind",
+            "call_cut_off",
+            "answer_retried",
             "verdict",
             "created_at",
         }

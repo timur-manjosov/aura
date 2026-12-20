@@ -559,6 +559,24 @@ class Settings(BaseSettings):
         default=900.0, ge=0.0, le=30 * 24 * 60 * 60.0, allow_inf_nan=False
     )
 
+    # Stufe 6g: how long an escalation that ended WITHOUT a post (banter, a
+    # human answered first, nothing to say) silences its channel. The cooldown
+    # above exists against interruptions, and a silence interrupts nobody;
+    # but Stage 1 scores chatter and questions in one band, so in a lively
+    # channel the first "lol" after a quiet spell used to take the slot and
+    # keep the next question unanswered for fifteen minutes -- the Stufe 6g
+    # funnel (scripts/proactive_funnel.py) measured that as the largest loss
+    # of answerable questions: over an invented week of four lively channels,
+    # 2 % of the unanswered questions got an answer at 900 s, 7 % at 120 s,
+    # 15 % at 60 s, 17 % at 30 s -- 60 s takes most of the gain for about 30 %
+    # fewer slots than 30 s. Setting it to PROACTIVE_COOLDOWN_SECONDS restores
+    # the old behaviour. Set explicitly above the cooldown it is refused at
+    # start; the default is lowered to a shorter cooldown. The daily cap still
+    # counts every slot, so the worst-case spend does not move.
+    proactive_silent_cooldown_seconds: float = Field(
+        default=60.0, ge=0.0, le=30 * 24 * 60 * 60.0, allow_inf_nan=False
+    )
+
     # Per-guild, per-UTC-day ceiling on how many messages may become eligible
     # for paid synthesis. The inner safety net; the OpenRouter account's own
     # spending cap is the outer one. Counts eligibility rather than answers on
@@ -1252,6 +1270,24 @@ class Settings(BaseSettings):
         default=None, ge=5.0, le=300.0, allow_inf_nan=False
     )
 
+    # Stufe 6g: one more answer call, under the same escalation slot, when the
+    # first one's reply was cut off at PROACTIVE_MAX_OUTPUT_TOKENS or failed
+    # outside the request (a provider or network error, aura.llm_failures).
+    # Never after a timeout, a refused key or a refused request, never when
+    # the conversation has moved on or a second call could not finish before
+    # the posting deadline, and never more than once: 0 turns it off. The
+    # extra call is written to the slot's row before it is made
+    # (proactive_escalations.extra_answer_calls), so the cross-guild budget
+    # and the plan cost brake count it. Measured on the production route
+    # (Stufe 6g acceptance, 411 calls): about one reply in twenty stopped at
+    # the 4,000-token ceiling with reasoning tokens alone, and every such
+    # message was silent with no visible reason.
+    proactive_answer_retries: int = Field(default=1, ge=0, le=1)
+    # The reasoning level of that second call ("" = PROACTIVE_REASONING's).
+    # A cut-off reply spent its ceiling reasoning, so a lower level on the
+    # retry makes a second cut-off less likely.
+    proactive_retry_reasoning: Literal["", "off", "low", "medium", "high"] = ""
+
     # The model of the extraction verification (aura.extraction.verifier): a
     # second call that reads every distilled candidate against the batch it
     # came from and drops any the messages do not support -- a joke stored as
@@ -1938,6 +1974,34 @@ class Settings(BaseSettings):
         if self.database_encryption_key is None:
             return None
         return self.database_encryption_key.get_secret_value()
+
+    @model_validator(mode="after")
+    def _silent_cooldown_within_cooldown(self) -> Settings:
+        """Refuse a silent cooldown longer than the cooldown it shortens.
+
+        Returns
+        -------
+        Settings
+            Unchanged when PROACTIVE_SILENT_COOLDOWN_SECONDS is at most
+            PROACTIVE_COOLDOWN_SECONDS; with the silent cooldown lowered to the
+            cooldown when it was NOT set and the default is longer (an
+            existing deployment with a short cooldown keeps starting).
+
+        Raises
+        ------
+        ValueError
+            When it was set explicitly and is longer: a silence would then
+            block a channel longer than an answer does, the opposite of what
+            the setting is for.
+        """
+        if self.proactive_silent_cooldown_seconds <= self.proactive_cooldown_seconds:
+            return self
+        if "proactive_silent_cooldown_seconds" in self.model_fields_set:
+            raise ValueError(
+                "PROACTIVE_SILENT_COOLDOWN_SECONDS must not exceed PROACTIVE_COOLDOWN_SECONDS"
+            )
+        self.proactive_silent_cooldown_seconds = self.proactive_cooldown_seconds
+        return self
 
     @model_validator(mode="after")
     def _enforced_billing_needs_the_internal_api(self) -> Settings:

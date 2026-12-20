@@ -75,7 +75,12 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from aura.config import Settings
 from aura.db.models import Fact
-from aura.llm_failures import describe_call_failure, note_unusable_reply, record_call_failure
+from aura.llm_failures import (
+    describe_call_failure,
+    note_cut_off_reply,
+    note_unusable_reply,
+    record_call_failure,
+)
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
@@ -853,6 +858,10 @@ def _failure_reason(exc: Exception) -> str:
     return str(exc)[:300]
 
 
+class _CutOffReplyError(ContractViolationError):
+    """The reply stopped at the output ceiling (`finish_reason` "length")."""
+
+
 async def synthesize_contract_answer(
     facts: list[Fact],
     question: str,
@@ -975,7 +984,7 @@ async def synthesize_contract_answer(
             model=model,
         )
         if was_cut_off(response):
-            raise ContractViolationError("response was cut off at the output token limit")
+            raise _CutOffReplyError("response was cut off at the output token limit")
 
         raw_content = response.choices[0].message.content
         if not raw_content or not raw_content.strip():
@@ -986,7 +995,10 @@ async def synthesize_contract_answer(
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError and ContractViolationError are ValueErrors.
         logger.error("Answer contract reply was unusable: %s", _failure_reason(exc))
-        note_unusable_reply()
+        if isinstance(exc, _CutOffReplyError):
+            note_cut_off_reply()
+        else:
+            note_unusable_reply()
         return None
     except Exception as exc:
         # P5c: a refused key raises the operator's alarm (aura.llm_failures).

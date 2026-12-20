@@ -70,7 +70,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Final, Protocol
 
 import aiosqlite
@@ -99,6 +100,7 @@ from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Se
 from aura.db.models import Fact
 from aura.db.proactive_channel_config import is_channel_enabled
 from aura.db.proactive_signals import SynthesisOutcome
+from aura.db.proactive_state import record_extra_answer_call
 from aura.discord_context import channel_display_name, fact_channel_names
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
 from aura.grounding import (
@@ -109,7 +111,11 @@ from aura.grounding import (
 from aura.i18n import DEFAULT_LOCALE, t
 from aura.links_service import expand_with_linked_facts
 from aura.llm_failures import FailureLabel, FailureTrace, capture_call_failure
-from aura.llm_request_options import openrouter_extra_body, parse_provider_list
+from aura.llm_request_options import (
+    ReasoningSetting,
+    openrouter_extra_body,
+    parse_provider_list,
+)
 from aura.plans.text_limit import cut_message
 from aura.rendering import source_link
 from aura.synthesis import SynthesisResult, synthesize_answer
@@ -217,13 +223,16 @@ class ProactiveResponseOutcome(BaseModel):
     True only if a message was genuinely sent. outcome (6c) names where the
     paid stage ended -- None only when it never started (the grace period
     stood the message down) -- and call_failure_kind why a model call
-    produced nothing (aura.llm_failures.FailureLabel's value), else None.
+    produced nothing (aura.llm_failures.FailureLabel's value), else None;
+    call_cut_off (Stufe 6g) whether that failure was a reply cut off at the
+    output ceiling.
     """
 
     answers_question: bool | None
     posted: bool
     outcome: SynthesisOutcome | None = None
     call_failure_kind: str | None = None
+    call_cut_off: bool = False
 
 
 def _ended(
@@ -239,6 +248,7 @@ def _ended(
         posted=outcome is SynthesisOutcome.POSTED,
         outcome=outcome,
         call_failure_kind=label,
+        call_cut_off=trace is not None and trace.cut_off,
     )
 
 
@@ -256,7 +266,9 @@ def _proactive_locale(guild: discord.Guild) -> str:
     return str(preferred) if preferred else DEFAULT_LOCALE
 
 
-def _proactive_route(settings: Settings, model: str) -> dict[str, object] | None:
+def _proactive_route(
+    settings: Settings, model: str, *, reasoning: ReasoningSetting | None = None
+) -> dict[str, object] | None:
     """Return PROACTIVE_MODEL's OpenRouter request options, or None when none are set.
 
     Parameters
@@ -266,6 +278,9 @@ def _proactive_route(settings: Settings, model: str) -> dict[str, object] | None
         PROACTIVE_DENY_DATA_COLLECTION.
     model
         The resolved proactive model.
+    reasoning
+        A reasoning level for this call instead of PROACTIVE_REASONING (the
+        retry's PROACTIVE_RETRY_REASONING); None or "" keeps the configured one.
 
     Returns
     -------
@@ -277,8 +292,128 @@ def _proactive_route(settings: Settings, model: str) -> dict[str, object] | None
         model,
         providers=parse_provider_list(settings.proactive_providers),
         deny_data_collection=settings.proactive_deny_data_collection,
-        reasoning=settings.proactive_reasoning,
+        reasoning=reasoning or settings.proactive_reasoning,
     )
+
+
+@dataclass(frozen=True)
+class _AnswerAttempts[T]:
+    """What the answer call (and its one retry, if any) produced.
+
+    Attributes
+    ----------
+    result
+        The usable answer, or None.
+    trace
+        The failure trace of the LAST call made.
+    retried
+        Whether a second call was made.
+    """
+
+    result: T | None
+    trace: FailureTrace
+    retried: bool
+
+
+def _worth_a_retry(trace: FailureTrace) -> bool:
+    """Report whether a second answer call could plausibly succeed.
+
+    Returns
+    -------
+    bool
+        True for a reply cut off at the output ceiling and for a failure
+        outside the request (TRANSPORT); False for everything else -- a
+        timeout (already slow), a refused key or request (would fail again),
+        and any other unusable reply (the model's answer, not chance).
+    """
+    return trace.cut_off or trace.label is FailureLabel.TRANSPORT
+
+
+def _answer_call_seconds(settings: Settings) -> float:
+    """Return the longest one answer call may take (its timeout, or the 30 s default)."""
+    timeout = settings.proactive_request_timeout_seconds
+    return timeout if timeout is not None else DEFAULT_ANSWER_TIMEOUT_SECONDS
+
+
+async def _answer_with_one_retry[T](
+    call: Callable[[ReasoningSetting | None], Awaitable[T | None]],
+    *,
+    db: aiosqlite.Connection,
+    settings: Settings,
+    config_channel_id: int,
+    message_id: int,
+    freshness: AnswerFreshness | None,
+) -> _AnswerAttempts[T]:
+    """Make the answer call, and once more if the first failed in a retryable way.
+
+    Parameters
+    ----------
+    call
+        Makes one answer call, already wrapped in the posting deadline; its
+        argument is the reasoning level to send (None = the configured one).
+    db
+        Open database connection: the retry is counted on the slot first.
+    settings
+        Loaded configuration: PROACTIVE_ANSWER_RETRIES,
+        PROACTIVE_RETRY_REASONING, the deadlines.
+    config_channel_id, message_id
+        The slot the calls run under.
+    freshness
+        The conversation's watch; a stale answer is not retried.
+
+    Returns
+    -------
+    _AnswerAttempts
+        The result and the last call's trace. A call past its deadline is a
+        None result with the TIMEOUT label (silence), never an exception.
+
+    Notes
+    -----
+    At most two calls, never a loop. The retry runs only when (1) retries are
+    on, (2) the first failure was a cut-off or a transport error, (3) the
+    conversation has not moved on and a whole second call still fits before
+    the posting deadline, and (4) the retry was counted on the slot's row
+    (`record_extra_answer_call`), so the spend is recorded before it happens.
+    """
+    result, first_trace = await _one_answer_call(call, None)
+    if result is not None or settings.proactive_answer_retries < 1:
+        return _AnswerAttempts(result=result, trace=first_trace, retried=False)
+    if not _worth_a_retry(first_trace):
+        return _AnswerAttempts(result=None, trace=first_trace, retried=False)
+    if freshness is not None:
+        room = answer_deadline_seconds(settings) - _answer_call_seconds(settings)
+        if freshness.stale_reason(deadline_seconds=room) is not None:
+            return _AnswerAttempts(result=None, trace=first_trace, retried=False)
+    if not await record_extra_answer_call(db, channel_id=config_channel_id, message_id=message_id):
+        return _AnswerAttempts(result=None, trace=first_trace, retried=False)
+    logger.info(
+        "Retrying a proactive answer call once (%s)",
+        "cut off" if first_trace.cut_off else "transport failure",
+    )
+    result, second_trace = await _one_answer_call(call, settings.proactive_retry_reasoning or None)
+    return _AnswerAttempts(result=result, trace=second_trace, retried=True)
+
+
+async def _one_answer_call[T](
+    call: Callable[[ReasoningSetting | None], Awaitable[T | None]],
+    reasoning: ReasoningSetting | None,
+) -> tuple[T | None, FailureTrace]:
+    """Make one answer call and return its result with its own failure trace.
+
+    Returns
+    -------
+    tuple
+        The result (None on any failure) and the trace; a call past its
+        deadline is (None, a TIMEOUT trace).
+    """
+    with capture_call_failure() as trace:
+        try:
+            result = await call(reasoning)
+        except TimeoutError:
+            trace.label = FailureLabel.TIMEOUT
+            trace.cut_off = False
+            result = None
+    return result, trace
 
 
 def _log_deadline_passed(channel: object, settings: Settings) -> None:
@@ -371,33 +506,41 @@ async def _respond_in_v2(
     past its deadline is silence and a WARNING. Every post disables mentions.
     """
     channel = message.channel
-    try:
-        with capture_call_failure() as call_trace:
-            answer = await _within_deadline(
-                synthesize_contract_answer(
-                    synthesis_facts,
-                    question,
-                    locale,
-                    model=proactive_model,
-                    settings=settings,
-                    extra_body=_proactive_route(settings, proactive_model),
-                    # P5: the proactive variant of the contract -- the model first
-                    # says what the message is, and only a sincere request may be
-                    # answered (ContractAnswer.answers_unprompted); it is told the
-                    # posting date so a fact about a date already past is not
-                    # offered as current.
-                    proactive_posted_at=message.created_at,
-                    max_output_tokens=settings.proactive_max_output_tokens,
-                    timeout_seconds=settings.proactive_request_timeout_seconds,
-                ),
-                settings,
-            )
-    except TimeoutError:
-        _log_deadline_passed(channel, settings)
-        call_trace.label = FailureLabel.TIMEOUT
-        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
+
+    def answer_call(reasoning: ReasoningSetting | None) -> Awaitable[ContractAnswer | None]:
+        return _within_deadline(
+            synthesize_contract_answer(
+                synthesis_facts,
+                question,
+                locale,
+                model=proactive_model,
+                settings=settings,
+                extra_body=_proactive_route(settings, proactive_model, reasoning=reasoning),
+                # P5: the proactive variant of the contract -- the model first
+                # says what the message is, and only a sincere request may be
+                # answered (ContractAnswer.answers_unprompted); it is told the
+                # posting date so a fact about a date already past is not
+                # offered as current.
+                proactive_posted_at=message.created_at,
+                max_output_tokens=settings.proactive_max_output_tokens,
+                timeout_seconds=settings.proactive_request_timeout_seconds,
+            ),
+            settings,
+        )
+
+    attempts = await _answer_with_one_retry(
+        answer_call,
+        db=db,
+        settings=settings,
+        config_channel_id=config_channel_id,
+        message_id=message.id,
+        freshness=freshness,
+    )
+    answer = attempts.result
     if answer is None:
-        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
+        if attempts.trace.label is FailureLabel.TIMEOUT:
+            _log_deadline_passed(channel, settings)
+        return _ended(SynthesisOutcome.CALL_FAILED, trace=attempts.trace)
     if not answer.answers_unprompted:
         return _ended(_v2_refusal(answer), answers_question=answer.answers_question)
 
@@ -675,31 +818,38 @@ async def respond_with_synthesis(
             question=question,
             config_channel_id=config_channel_id,
         )
-    try:
-        with capture_call_failure() as call_trace:
-            result = await _within_deadline(
-                synthesize_answer(
-                    synthesis_facts,
-                    question,
-                    locale,
-                    model=proactive_model,
-                    question_channel_name=channel_display_name(channel, channel.id),
-                    question_asked_at=message.created_at,
-                    fact_channel_names=fact_channel_names(
-                        guild, {fact.channel_id for fact in synthesis_facts}
-                    ),
-                    extra_body=_proactive_route(settings, proactive_model),
-                    timeout_seconds=settings.proactive_request_timeout_seconds,
-                ),
-                settings,
-            )
-    except TimeoutError:
-        _log_deadline_passed(channel, settings)
-        call_trace.label = FailureLabel.TIMEOUT
-        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
 
+    def answer_call(reasoning: ReasoningSetting | None) -> Awaitable[SynthesisResult | None]:
+        return _within_deadline(
+            synthesize_answer(
+                synthesis_facts,
+                question,
+                locale,
+                model=proactive_model,
+                question_channel_name=channel_display_name(channel, channel.id),
+                question_asked_at=message.created_at,
+                fact_channel_names=fact_channel_names(
+                    guild, {fact.channel_id for fact in synthesis_facts}
+                ),
+                extra_body=_proactive_route(settings, proactive_model, reasoning=reasoning),
+                timeout_seconds=settings.proactive_request_timeout_seconds,
+            ),
+            settings,
+        )
+
+    attempts = await _answer_with_one_retry(
+        answer_call,
+        db=db,
+        settings=settings,
+        config_channel_id=config_channel_id,
+        message_id=message.id,
+        freshness=freshness,
+    )
+    result = attempts.result
     if result is None:
-        return _ended(SynthesisOutcome.CALL_FAILED, trace=call_trace)
+        if attempts.trace.label is FailureLabel.TIMEOUT:
+            _log_deadline_passed(channel, settings)
+        return _ended(SynthesisOutcome.CALL_FAILED, trace=attempts.trace)
 
     # The hard code-gate. answers_question is an additional requirement on top
     # of the numeric gates, never a substitute -- and a claim to answer with no
