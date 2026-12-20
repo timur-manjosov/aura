@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import logging
 from typing import TYPE_CHECKING
@@ -11,7 +12,7 @@ import discord
 from discord import app_commands
 from fastembed import TextEmbedding
 
-from aura.commands.fact_lookup import any_fact_autocomplete, matches
+from aura.commands.fact_lookup import any_fact_autocomplete, matching_facts
 from aura.commands.notices import send_confirmation
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
@@ -352,7 +353,12 @@ async def _respond_with_search_results(
     raw debug view this always was.
     """
     texts = await get_fact_texts(db, guild_id=guild_id)
-    word_hits = [(fact_id, content) for fact_id, content, _ in texts if matches(content, query)]
+    word_hits = [
+        (fact_id, content)
+        for fact_id, content, _ in await asyncio.to_thread(
+            matching_facts, texts, query, limit=_LIST_DISPLAY_LIMIT
+        )
+    ]
     results = await find_similar_facts(db, model, guild_id=guild_id, query=query)
     display_query = _truncate(query, _QUERY_DISPLAY_LIMIT)
 

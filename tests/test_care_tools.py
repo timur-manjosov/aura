@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
@@ -19,6 +20,8 @@ from aura.commands.fact_lookup import (
     find_fact_choices,
     fold,
     matches,
+    matching_facts,
+    rank_fact_choices,
 )
 from aura.commands.facts import ReactivateView, list_facts_command
 from aura.commands.links import link_command, unlink_command
@@ -381,3 +384,32 @@ class TestTheNextAnswerChangesAtOnce:
         await forget_fact(conn, guild_id=GUILD, fact_id=moved)
         assert await self._selected(conn, embedding_model, question) == []
         assert await open_suggestions(conn, guild_id=GUILD) == []
+
+
+class TestRankingStaysCheap:
+    def test_a_common_digit_prefix_fills_the_list_and_stops(self) -> None:
+        facts = [(index, f"fact {index}", FactStatus.ACTIVE) for index in range(1, 50_001)]
+        started = time.monotonic()
+        ranked = rank_fact_choices(facts, "1")
+        assert time.monotonic() - started < 1.0
+        assert len(ranked) == MAX_CHOICES and ranked[0][0] == 1
+        assert len({fact[0] for fact in ranked}) == MAX_CHOICES
+
+    def test_a_number_inside_a_text_comes_after_matching_ids(self) -> None:
+        facts = [
+            (500, "Treffen um 7 Uhr", FactStatus.ACTIVE),
+            (7, "anderes", FactStatus.ACTIVE),
+            (70, "noch etwas", FactStatus.ACTIVE),
+        ]
+        assert [fact[0] for fact in rank_fact_choices(facts, "7")] == [7, 70, 500]
+
+    def test_huge_rows_do_not_stall_word_matching(self) -> None:
+        huge = "Brettspielabend " * 500_000
+        facts = [(index, huge, FactStatus.ACTIVE) for index in range(1, 30)]
+        started = time.monotonic()
+        assert matching_facts(facts, "zzz", limit=25) == []
+        assert time.monotonic() - started < 2.0
+
+    def test_word_matching_stops_at_its_limit(self) -> None:
+        facts = [(index, "Mentoriat am Montag", FactStatus.ACTIVE) for index in range(1, 100)]
+        assert len(matching_facts(facts, "mentoriat", limit=3)) == 3

@@ -19,7 +19,9 @@ look at; it never decides what an answer says.
 
 from __future__ import annotations
 
+import asyncio
 import unicodedata
+from collections.abc import Sequence
 from typing import Final
 
 import aiosqlite
@@ -33,6 +35,10 @@ from aura.db.repository import get_fact_texts
 MAX_CHOICES: Final = 25
 _CHOICE_NAME_LIMIT: Final = 100
 _TYPED_LIMIT: Final = 100
+# The part of a fact's text that matching reads: a fact added by hand holds at
+# most one Discord message (4,000 characters); a longer hand-edited row is
+# matched on its start, so one row cannot stall a keystroke.
+MAX_MATCHED_CHARS: Final = 4000
 
 
 def fold(text: str) -> str:
@@ -127,17 +133,86 @@ async def find_fact_choices(
     """
     query = typed.strip()[:_TYPED_LIMIT].lstrip("#").strip()
     facts = await get_fact_texts(db, guild_id=guild_id, include_superseded=include_superseded)
-    if query.isdigit() and query.isascii():
-        exact = [fact for fact in facts if str(fact[0]) == query]
-        prefix = [fact for fact in facts if str(fact[0]).startswith(query) and fact not in exact]
-        by_text = [fact for fact in facts if query in fact[1] and fact not in exact + prefix]
-        ordered = exact + prefix + by_text
-    else:
-        ordered = [fact for fact in facts if matches(fact[1], query)]
+    ordered = await asyncio.to_thread(rank_fact_choices, facts, query)
     return [
         app_commands.Choice(name=choice_name(fact_id, content, status), value=fact_id)
-        for fact_id, content, status in ordered[:MAX_CHOICES]
+        for fact_id, content, status in ordered
     ]
+
+
+FactText = tuple[int, str, FactStatus]
+
+
+def rank_fact_choices(facts: Sequence[FactText], query: str) -> list[FactText]:
+    """Return at most `MAX_CHOICES` facts for an autocomplete query, best first.
+
+    Parameters
+    ----------
+    facts
+        The server's facts as `get_fact_texts` returns them.
+    query
+        The cleaned query.
+
+    Returns
+    -------
+    list[FactText]
+        Digits only: the fact with exactly that number, then numbers starting
+        with them, then facts whose text contains them. Otherwise facts
+        containing every typed word, in the given order.
+
+    Notes
+    -----
+    CPU-bound over every fact of a server: call it in a worker thread. It
+    stops as soon as the list is full, so a busy server's common prefix
+    costs no more than a rare one.
+    """
+    if query.isdigit() and query.isascii():
+        chosen: list[FactText] = [fact for fact in facts if str(fact[0]) == query]
+        seen = {fact[0] for fact in chosen}
+        for rule in (
+            lambda fact: str(fact[0]).startswith(query),
+            lambda fact: query in fact[1][:MAX_MATCHED_CHARS],
+        ):
+            for fact in facts:
+                if len(chosen) >= MAX_CHOICES:
+                    return chosen
+                if fact[0] not in seen and rule(fact):
+                    chosen.append(fact)
+                    seen.add(fact[0])
+        return chosen[:MAX_CHOICES]
+    return matching_facts(facts, query, limit=MAX_CHOICES)
+
+
+def matching_facts(facts: Sequence[FactText], query: str, *, limit: int) -> list[FactText]:
+    """Return up to `limit` facts that contain every word of `query`, in the given order.
+
+    Parameters
+    ----------
+    facts
+        Facts as `get_fact_texts` returns them.
+    query
+        What was typed.
+    limit
+        At most this many (at least 1).
+
+    Returns
+    -------
+    list[FactText]
+        Folded word containment, `matches`' rule.
+
+    Notes
+    -----
+    CPU-bound: call it in a worker thread.
+    """
+    words = fold(query).split()
+    found: list[FactText] = []
+    for fact in facts:
+        haystack = fold(fact[1][:MAX_MATCHED_CHARS])
+        if all(word in haystack for word in words):
+            found.append(fact)
+            if len(found) >= limit:
+                break
+    return found
 
 
 def may_look_up(interaction: discord.Interaction) -> bool:
