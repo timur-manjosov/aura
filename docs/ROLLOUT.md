@@ -302,3 +302,50 @@ switch and its parent's cooldown; private threads are never followed. Switch
 it on only after the diagnosis shows `thread_not_followed` counts, then
 watch `/aura-debug-signals` and the diagnosis for a day. Rollback: set it back
 to `false` and restart the bot; nothing is stored differently.
+
+## Proactive relief answers more often (Stufe 6g)
+
+Unlike the earlier stages, Stufe 6g changes live behaviour with its defaults,
+because each change was measured better on the invented acceptance cases
+(docs/QUALITY_STANDARD.md) and none of them can post anything the answer check
+would not pass. Only the bot is redeployed. At start it adds, by
+`ALTER TABLE`, two columns to `proactive_escalations` (`stood_down_at`,
+`extra_answer_calls`) and two to `proactive_signals` (`call_cut_off`,
+`answer_retried`); existing rows read as "not stood down", "no extra call",
+"not recorded". Nothing is rewritten and the encrypted database is altered the
+same way.
+
+What changes with the defaults:
+
+- **A silent escalation holds its channel for `PROACTIVE_SILENT_COOLDOWN_SECONDS`
+  (60), not for the whole `PROACTIVE_COOLDOWN_SECONDS`.** An escalation that
+  ended without a post (declined, refused by the check, a failed call, the
+  conversation moved on) used to block the channel as if Aura had answered.
+  A post still holds it for the full cooldown, and the daily cap still counts
+  every escalation. The setting may not exceed the cooldown; the bot refuses
+  to start otherwise.
+- **A cut-off or transport-failed answer call is retried once**
+  (`PROACTIVE_ANSWER_RETRIES`, 0 or 1), only while the question is still
+  fresh, and the extra call is counted in the cross-guild budget and the cost
+  brakes. `PROACTIVE_RETRY_REASONING` (empty = the route's own setting) sets
+  the retry's reasoning effort; `off` is recommended for a reasoning model
+  whose first reply ran out of output tokens.
+- **The proactive v2 prompt reads values with a named period as
+  complementary** (a summer place next to the usual place) and leaves a
+  conflict about an unasked detail out of the answer. `/aura-ask`'s contract
+  is byte for byte unchanged.
+
+**Checking it.** `/aura-debug-signals` now ends every paid attempt that did not
+post with its reason, in the server's language (for example "reason: answer
+cut off", "reason: check refused (after a retry)"). The
+diagnosis counts cut-offs and retried calls:
+
+```
+docker compose exec aura python -m aura.db.proactive_diagnosis data/aura.db --days 14
+```
+
+**Rollback**, each on its own, then restart the bot:
+`PROACTIVE_SILENT_COOLDOWN_SECONDS` = the value of `PROACTIVE_COOLDOWN_SECONDS`
+restores the old cooldown; `PROACTIVE_ANSWER_RETRIES=0` turns the retry off.
+The prompt change is rolled back only with the code. The added columns stay
+and are harmless to older code.

@@ -107,6 +107,7 @@ known-first-party = [
     "proactive_decision_cases",
     "proactive_funnel",
     "simulate_guild_day",
+    "answer_rubric",
     "prompt_variants",
     "supersession_bakeoff_cases",
     "synthetic_corpus",
