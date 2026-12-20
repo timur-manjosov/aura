@@ -217,6 +217,14 @@ def _numbers(text: str) -> frozenset[str]:
     return frozenset(number.lstrip("0") or "0" for number in _DIGITS.findall(folded))
 
 
+# The longest fact text the code compares word by word. Extraction writes one
+# sentence; a fact added by hand holds at most one Discord message (4,000
+# characters). Anything longer is left to the judge (which reads the first
+# 1,000 characters), so a hand-edited row cannot make the scan's worker
+# thread tokenize megabytes.
+MAX_COMPARED_CHARS: Final = 4000
+
+
 def is_duplicate(first: str, second: str, similarity: float) -> bool:
     """Report whether one fact is the other with an introduction or a closing added.
 
@@ -230,7 +238,8 @@ def is_duplicate(first: str, second: str, similarity: float) -> bool:
     Returns
     -------
     bool
-        True when every word of the shorter fact occurs, as one run in the
+        False for a fact longer than `MAX_COMPARED_CHARS`. Otherwise True
+        when every word of the shorter fact occurs, as one run in the
         same order, in the longer; the words the longer adds hold no negation,
         cancellation, move or limit ("nicht", "fällt aus", "only", "中止");
         both name the same numbers; their lengths are similar; and their
@@ -246,6 +255,8 @@ def is_duplicate(first: str, second: str, similarity: float) -> bool:
     same share. Two facts worded differently are left to the judge.
     """
     if not math.isfinite(similarity) or similarity < DUPLICATE_MIN_SIMILARITY:
+        return False
+    if len(first) > MAX_COMPARED_CHARS or len(second) > MAX_COMPARED_CHARS:
         return False
     if _numbers(first) != _numbers(second):
         return False
@@ -336,9 +347,9 @@ class FactPair:
 
 
 def _subject_keys(text: str) -> frozenset[str]:
-    """Return the prefix keys of a fact's words (see the module notes)."""
+    """Return the prefix keys of a fact's words (see the module notes), its first part only."""
     keys: set[str] = set()
-    for token in tokenize(text):
+    for token in tokenize(text[:MAX_COMPARED_CHARS]):
         if is_spaceless_script(token):
             if len(token) >= 2:
                 keys.update(token[index : index + 2] for index in range(len(token) - 1))

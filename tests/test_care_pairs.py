@@ -10,6 +10,7 @@ import pytest
 
 from aura.care.pairs import (
     DUPLICATE_MIN_SIMILARITY,
+    MAX_COMPARED_CHARS,
     CareFact,
     added_words,
     choose_pairs,
@@ -172,3 +173,23 @@ class TestChoosePairs:
         ]
         facts = [_fact(i + 1, text, [1.0, 0.01 * i]) for i, text in enumerate(texts)]
         choose_pairs(facts)
+
+
+class TestOversizedText:
+    def test_a_fact_past_the_compared_length_is_never_a_duplicate(self) -> None:
+        long = "Spenden gehen an das Orga-Team. " * 200
+        assert len(long) > MAX_COMPARED_CHARS
+        assert not is_duplicate(long, "Hinweis: " + long, 0.99)
+
+    def test_huge_facts_are_chosen_quickly(self) -> None:
+        rng = np.random.default_rng(3)
+        base = rng.normal(size=16).astype(np.float32)
+        huge = "Der Brettspielabend am 15. Januar fällt aus und wird verschoben. " * 3000
+        facts = [
+            CareFact(index, huge + str(index), base + rng.normal(scale=0.01, size=16))
+            for index in range(40)
+        ]
+        started = time.monotonic()
+        choice = choose_pairs(facts)
+        assert time.monotonic() - started < 5.0
+        assert choice.candidates and not choice.duplicates
