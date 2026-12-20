@@ -295,6 +295,27 @@ class TestEveryStopHasACause:
         assert report.failure_kind == label
         assert CANCELLED not in caplog.text and MOVED not in caplog.text
 
+    async def test_a_judge_that_raises_ends_the_scan_like_a_failed_call(
+        self,
+        conn: aiosqlite.Connection,
+        embedding_model: TextEmbedding,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        await self._two_facts(conn, embedding_model)
+
+        async def judge(*, predecessor: str, candidate: str, model: str) -> None:
+            raise ValueError(f"broken on {predecessor}")
+
+        with caplog.at_level(logging.WARNING):
+            report = await scan_guild(
+                conn, guild_id=GUILD, settings=_settings(), plan_gate=None, now=NOW, judge=judge
+            )
+        assert report.outcome is ScanOutcome.JUDGE_FAILED
+        state = await read_scan_state(conn, guild_id=GUILD)
+        assert state is not None and state.outcome is ScanOutcome.JUDGE_FAILED
+        assert not needs_scan(state, state.facts_digest, NOW + timedelta(minutes=30))
+        assert "ValueError" in caplog.text and CANCELLED not in caplog.text
+
     async def test_a_scan_that_failed_is_retried_after_an_hour_not_before(self) -> None:
         from aura.db.care import ScanState
 

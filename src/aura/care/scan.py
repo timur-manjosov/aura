@@ -564,6 +564,17 @@ async def _judge_pairs(
             except TimeoutError:
                 note_call_timeout()
                 judgement = None
+            except Exception as exc:
+                # The shipped judge never raises; anything that does is a bug
+                # in it, and must end this scan like a failed call -- with its
+                # state written, so the next try waits FAILED_SCAN_RETRY
+                # instead of spending a slot on every sweep.
+                logger.error(
+                    "The care judge raised %s for guild %s; treated as a failed call",
+                    type(exc).__name__,
+                    older.guild_id,
+                )
+                judgement = None
         if judgement is None:
             label = trace.label or FailureLabel.UNUSABLE_REPLY
             stop(ScanOutcome.JUDGE_FAILED, index, label.value)
