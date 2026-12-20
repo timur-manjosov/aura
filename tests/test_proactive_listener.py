@@ -687,6 +687,23 @@ class TestProactivePostingIntegration:
         ) as cursor:
             assert await cursor.fetchall() == [(21, 1), (22, 0)]
 
+    async def test_a_crash_in_the_paid_stage_keeps_the_full_cooldown(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        # A slot whose journey ended in an exception is never marked silent:
+        # the conservative direction, like a process that died mid-way.
+        await _seed_matching_fact(conn)
+        message = _make_postable_message(channel_id=13, message_id=23)
+
+        with patch(
+            "aura.proactive.responder.synthesize_answer",
+            AsyncMock(side_effect=RuntimeError("boom")),
+        ):
+            await _handle(message, db=conn, settings=_configured_settings())
+
+        async with conn.execute("SELECT stood_down_at FROM proactive_escalations") as cursor:
+            assert await cursor.fetchall() == [(None,)]
+
     async def test_toggling_the_channel_off_mid_synthesis_cancels_the_post(
         self, conn: aiosqlite.Connection
     ) -> None:
