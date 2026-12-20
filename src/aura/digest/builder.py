@@ -42,6 +42,7 @@ from datetime import datetime
 import aiosqlite
 from pydantic import BaseModel
 
+from aura.db.care import count_open_suggestions
 from aura.db.connection import utc_iso
 from aura.db.models import Fact, FactStatus
 from aura.db.pending_facts import get_milestone_fact_ids
@@ -101,6 +102,10 @@ class DigestContent(BaseModel):
     new_facts: list[Fact]
     milestones: list[Fact]
     changes: list[DigestChange]
+    # Stufe 6h: knowledge checks waiting in /aura-pending, counted when the
+    # digest is built (a stored number, never a fact and never a model call).
+    # Not content: a digest with only this is still empty.
+    care_open: int = 0
 
     @property
     def is_empty(self) -> bool:
@@ -135,7 +140,12 @@ class DigestContent(BaseModel):
 
 
 async def build_digest(
-    conn: aiosqlite.Connection, *, guild_id: int, since: str, until: str
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    since: str,
+    until: str,
+    include_care_count: bool = False,
 ) -> DigestContent:
     """Assemble one guild's digest for the half-open window (since, until].
 
@@ -150,6 +160,8 @@ async def build_digest(
         that is what the ledger stores and what SQL compares against; converting
         here and back at every query would add a parsing failure mode to a path
         that has none. Half-open: `since` exclusive, `until` inclusive.
+    include_care_count
+        DIGEST_CARE_LINE: also count the open knowledge-care suggestions.
 
     Returns
     -------
@@ -178,6 +190,9 @@ async def build_digest(
         new_facts=[fact for fact in created if fact.id not in milestone_ids],
         milestones=[fact for fact in created if fact.id in milestone_ids],
         changes=changes,
+        care_open=await count_open_suggestions(conn, guild_id=guild_id)
+        if include_care_count
+        else 0,
     )
 
 
@@ -195,8 +210,9 @@ async def _collapse_chains(
       2. A chain whose starting fact was created inside the window is not a
          change the reader can recognise (see this module's docstring).
       3. A chain with no successor at all -- a row marked superseded with a NULL
-         superseded_by_id, which no code path in this project can produce -- is
-         skipped with a warning rather than rendered as "X -> X".
+         superseded_by_id: a dated event a moderator retired as over (Stufe 6h)
+         or a replacement deleted on request -- is left out rather than
+         rendered as "X -> X"; retiring an event that is over is not news.
 
     The successor lookups are batched round by round rather than issued per
     chain, per CLAUDE.md's Performance rule: in practice one round resolves
@@ -224,9 +240,8 @@ async def _collapse_chains(
     for root in roots:
         head, steps = _walk_to_head(root, known)
         if head.id == root.id:
-            logger.warning(
-                "Fact %s in guild %s is marked superseded but points at no successor; "
-                "leaving it out of the digest",
+            logger.info(
+                "Fact %s in guild %s was retired without a successor; leaving it out of the digest",
                 root.id,
                 guild_id,
             )

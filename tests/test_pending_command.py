@@ -435,15 +435,17 @@ class TestRelationshipDisplay:
         )
         assert "/aura-supersede" not in self._rendered(contradiction)
 
-    async def test_a_supersession_still_points_at_the_supersede_command(
+    async def test_a_supersession_points_at_the_one_step_replace_button(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
+        # Stufe 6h: the hint names the button that confirms and retires in one
+        # step, instead of a second command with two IDs.
         embed = await self._render(
             conn,
             relationship=SupersessionRelationship.SUPERSESSION,
             embedding_model=embedding_model,
         )
-        assert "/aura-supersede" in self._rendered(embed)
+        assert "Confirm and replace #1" in self._rendered(embed)
 
     async def test_an_unjudged_candidate_keeps_the_phase_3a2_hint(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
@@ -453,7 +455,8 @@ class TestRelationshipDisplay:
         # yourself", never as "judged, and found nothing".
         embed = await self._render(conn, relationship=None, embedding_model=embedding_model)
         rendered = self._rendered(embed)
-        assert "/aura-supersede" in rendered
+        assert "If it replaces that fact rather than adding to it" in rendered
+        assert "Confirm and replace #1" in rendered
         assert embed.colour is None
         assert not any("⚠" in str(field.name) for field in embed.fields)
 
