@@ -67,16 +67,16 @@ FREE_GUILD = 62_000
 
 def _settings() -> Settings:
     """Production defaults with billing enforced and the plan tiers on; no real key used."""
-    return Settings(  # type: ignore[call-arg]
-        _env_file=None,
-        discord_token="simulation",
-        llm_api_key="simulation-not-a-key",
-        synthesis_model="openrouter/simulated",
-        proactive_model="openrouter/simulated",
-        billing_mode="enforced",
-        plan_tiers_enabled=True,
-        internal_api_secret="s" * 48,
-    )
+    fields: dict[str, Any] = {
+        "discord_token": "simulation",
+        "llm_api_key": "simulation-not-a-key",
+        "synthesis_model": "openrouter/simulated",
+        "proactive_model": "openrouter/simulated",
+        "billing_mode": "enforced",
+        "plan_tiers_enabled": True,
+        "internal_api_secret": "s" * 48,
+    }
+    return Settings(_env_file=None, **fields)  # type: ignore[call-arg]
 
 
 def _pro_record(now: datetime) -> SubscriptionRecord:
@@ -240,7 +240,7 @@ async def _one_server(
             ),
             patch("aura.commands.ask.utc_now", return_value=moment),
         ):
-            await ask_command.callback(interaction, question.text)  # type: ignore[call-arg]
+            await ask_command.callback(interaction, question.text)  # type: ignore[call-arg,arg-type]
         if synth.await_count:
             asked["/aura-ask: paid answer"] += 1
         elif replies:

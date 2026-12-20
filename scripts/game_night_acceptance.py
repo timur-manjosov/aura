@@ -184,7 +184,7 @@ def build_settings(arm: dict[str, str], *, configured: bool) -> Settings:
             if not name.endswith("_model") and name != "proactive_answer_format"
         }
         fields["llm_api_key"] = None
-    return Settings(_env_file=None, discord_token="harness", **fields)  # type: ignore[call-arg]
+    return Settings(_env_file=None, discord_token="harness", **fields)  # type: ignore[call-arg,arg-type]
 
 
 async def build_world(
@@ -448,7 +448,7 @@ async def run_ask_case(
     )
     token = CURRENT_TAG.set(tag)
     try:
-        await ask_command.callback(interaction, question.text)  # type: ignore[call-arg]
+        await ask_command.callback(interaction, question.text)  # type: ignore[call-arg,arg-type]
     finally:
         CURRENT_TAG.reset(token)
     capture = _CAPTURES.pop(tag, Capture())
