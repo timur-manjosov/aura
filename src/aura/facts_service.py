@@ -25,6 +25,7 @@ import logging
 import aiosqlite
 from fastembed import TextEmbedding
 
+from aura.care.wake import wake_care_scan
 from aura.db.fact_variants import FactVariant
 from aura.db.models import Fact
 from aura.db.pending_facts import confirm_pending_fact
@@ -80,6 +81,9 @@ def _schedule_variant_generation(
     task = asyncio.create_task(generate_variants_for_fact(conn, model, fact))
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
+    # Stufe 6h: the same moment is when the care scan should compare the new
+    # fact with the server's others; it only wakes the sweeper.
+    wake_care_scan()
 
 
 async def add_fact(

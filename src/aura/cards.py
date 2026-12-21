@@ -226,7 +226,12 @@ def build_digest_card(
                 end=discord_timestamp(content.covered_until),
             ),
         ),
-        footer=t("digest_card_footer", locale, interval=interval_label),
+        footer=t("digest_card_footer", locale, interval=interval_label)
+        + (
+            f"\n{t('digest_care_line', locale, count=content.care_open)}"
+            if content.care_open > 0
+            else ""
+        ),
         sections=tuple(sections),
     )
 

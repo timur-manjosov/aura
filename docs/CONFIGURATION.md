@@ -122,6 +122,25 @@ Every model setting is a litellm model string. `Settings.resolve_model` applies 
 | `SUPERSESSION_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`off`) | OpenRouter reasoning effort for the supersession judge. |
 | `SUPERSESSION_DENY_DATA_COLLECTION` | bool | `false` | — | `false` | Data policy for the supersession judge. |
 
+### Knowledge care (Stufe 6h)
+
+The care scan compares a server's active facts with each other and stores suggestions for `/aura-pending`; it never retires a fact itself. Judge calls share the guild's supersession number (`SUPERSESSION_DAILY_CAP`, or the plan's `PLAN_*_SUPERSESSION_DAILY_HINTS`) with extraction.
+
+| Variable | Type | Default | Bounds | `.env.example` | Meaning |
+|---|---|---|---|---|---|
+| `CARE_SCAN_ENABLED` | bool | `true` | — | `true` | The scan runs. Off: no new suggestion, no call; stored suggestions stay decidable. |
+| `CARE_DAILY_JUDGEMENTS` | int | `20` | ≥ 0, ≤ 1000000 | `20` | The scan's share of the guild's daily supersession number. 0 = only code suggestions (duplicates, past dates) and stored judgements. |
+| `CARE_DAILY_SUGGESTIONS` | int | `10` | ≥ 0, ≤ 1000 | `10` | New suggestions per guild per UTC day. |
+| `CARE_MAX_OPEN_SUGGESTIONS` | int | `30` | ≥ 1, ≤ 1000 | `30` | Open suggestions a guild may have waiting; the scan makes no more at this number. |
+| `CARE_PAIR_SIMILARITY` | float | `0.53` | > 0.0, ≤ 1.0 | `0.53` | Embedding similarity that makes a pair a judge candidate on its own. |
+| `CARE_SUBJECT_OVERLAP` | float | `0.15` | > 0.0, ≤ 1.0 | `0.15` | IDF-weighted subject overlap that makes a pair a candidate below that similarity. |
+| `CARE_SUBJECT_SIMILARITY_FLOOR` | float | `0.30` | ≥ 0.0, ≤ 1.0, below `CARE_PAIR_SIMILARITY` | `0.30` | The similarity a subject-overlap pair still needs. |
+| `CARE_NEIGHBOURS_PER_FACT` | int | `3` | ≥ 1, ≤ 20 | `3` | Partners each fact may contribute; candidates are at most facts × K / 2. |
+| `CARE_SCAN_INTERVAL_SECONDS` | float | `900.0` | ≥ 60.0, ≤ 86400.0 | `900` | How often the sweeper looks for servers whose facts changed. A fact becoming active wakes it sooner (30 s debounce). |
+| `CARE_JUDGE_TIMEOUT_SECONDS` | float | `90.0` | ≥ 5.0, ≤ 600.0 | `90` | Hard deadline on one judge call (`asyncio.wait_for`). |
+| `CARE_MAX_FACTS` | int | `5000` | ≥ 10, ≤ 50000 | `5000` | The newest this many active facts are scanned. |
+| `DIGEST_CARE_LINE` | bool | `true` | — | `true` | The digest shows how many suggestions wait (a number and `/aura-pending`, never a fact). |
+
 ### Backfill
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |

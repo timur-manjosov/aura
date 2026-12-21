@@ -116,6 +116,7 @@ async def send_due_digests(
     plan_gate: PlanGate,
     look: MessageLook = MessageLook.CLASSIC,
     card_style: CardStyle = CardStyle.EMBED,
+    care_line: bool = False,
 ) -> int:
     """Post a digest for every guild whose interval has elapsed.
 
@@ -133,6 +134,9 @@ async def send_due_digests(
         DIGEST_LOOK: the classic embed (the default) or the card (P5).
     card_style
         ANSWER_CARD_STYLE, which draws the card; unused for the classic look.
+    care_line
+        DIGEST_CARE_LINE: name how many knowledge checks wait in /aura-pending
+        (a count only; it never makes an empty digest worth posting).
 
     Returns
     -------
@@ -179,7 +183,13 @@ async def send_due_digests(
             continue
         try:
             if await _post_guild_digest(
-                db, gateway, config=config, now=now, look=look, card_style=card_style
+                db,
+                gateway,
+                config=config,
+                now=now,
+                look=look,
+                card_style=card_style,
+                care_line=care_line,
             ):
                 posted += 1
         except Exception:
@@ -195,6 +205,7 @@ async def _post_guild_digest(
     now: datetime,
     look: MessageLook = MessageLook.CLASSIC,
     card_style: CardStyle = CardStyle.EMBED,
+    care_line: bool = False,
 ) -> bool:
     """Evaluate and, if it is due and has content, post one guild's digest.
 
@@ -258,7 +269,13 @@ async def _post_guild_digest(
         # tick and nothing else.
         return False
 
-    content = await build_digest(db, guild_id=config.guild_id, since=since, until=until)
+    content = await build_digest(
+        db,
+        guild_id=config.guild_id,
+        since=since,
+        until=until,
+        include_care_count=care_line,
+    )
 
     if content.is_empty:
         claimed = await try_claim_digest_run(
@@ -486,6 +503,7 @@ async def run_digest_scheduler(
                 plan_gate=plan_gate,
                 look=settings.digest_look,
                 card_style=settings.answer_card_style,
+                care_line=settings.digest_care_line,
             )
         except Exception:
             logger.exception("Digest sweep failed; continuing")

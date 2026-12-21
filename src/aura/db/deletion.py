@@ -83,6 +83,12 @@ _GUILD_TABLES: Final[tuple[tuple[str, str, bool], ...]] = (
     ("onboarding_sends", "sent_at", False),
     ("proactive_channel_config", "updated_at", False),
     ("extraction_channel_config", "updated_at", False),
+    # Stufe 6h: knowledge care. Suggestions and verdicts naming a deleted fact
+    # go with that fact (_delete_facts); these rows cover the rest of a purge.
+    ("care_suggestions", "created_at", False),
+    ("care_pair_verdicts", "judged_at", False),
+    ("care_calls", "called_at", False),
+    ("care_scan_state", "scanned_at", False),
     ("guild_departures", "left_at", False),
 )
 
@@ -94,6 +100,7 @@ _MODERATOR_COLUMNS: Final[tuple[tuple[str, str, str], ...]] = (
     ("onboarding_config", "updated_by_id", "updated_at"),
     ("backfill_runs", "requested_by_id", "started_at"),
     ("pending_facts", "resolved_by_id", "resolved_at"),
+    ("care_suggestions", "resolved_by_id", "resolved_at"),
 )
 
 # Every table that marks a server as having data with Aura (billing excluded).
@@ -289,7 +296,8 @@ async def _delete_facts(
     Links and variants of a deleted fact go with it; a candidate that proposed
     it as "possibly the same" loses that hint (and the model's reasoning,
     which may quote it); the candidate a deleted fact was confirmed from holds
-    the same sentence and is deleted.
+    the same sentence and is deleted. Knowledge-care suggestions and pair
+    verdicts naming a deleted fact are deleted with it.
     """
     if not fact_ids:
         return
@@ -342,6 +350,19 @@ async def _delete_facts(
         "fact_variants",
         "DELETE FROM fact_variants WHERE fact_id IN (SELECT id FROM doomed_facts)",
     )
+    # Stufe 6h: a care suggestion or verdict about a deleted fact goes with it
+    # (its reasoning may quote the fact; its question no longer exists).
+    for care_table in ("care_suggestions", "care_pair_verdicts"):
+        await _run(
+            conn,
+            counts,
+            care_table,
+            f"""
+            DELETE FROM {care_table}
+            WHERE older_fact_id IN (SELECT id FROM doomed_facts)
+               OR newer_fact_id IN (SELECT id FROM doomed_facts)
+            """,
+        )
     origin_candidates = await _ids(
         conn,
         "SELECT id FROM pending_facts WHERE confirmed_fact_id IN (SELECT id FROM doomed_facts)",

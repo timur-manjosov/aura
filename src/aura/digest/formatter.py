@@ -177,7 +177,10 @@ def build_digest_embed(
             inline=False,
         )
 
-    embed.set_footer(
-        text=t("digest_footer", locale, interval=describe_interval(interval_seconds, locale))
-    )
+    footer = t("digest_footer", locale, interval=describe_interval(interval_seconds, locale))
+    if content.care_open > 0:
+        # Stufe 6h: a count and the command, never a fact -- this embed is
+        # posted in a public channel and the suggestions are moderators' work.
+        footer = f"{footer}\n{t('digest_care_line', locale, count=content.care_open)}"
+    embed.set_footer(text=footer)
     return embed

@@ -147,6 +147,8 @@ def _typical_costs(settings: Settings) -> dict[Ledger, float]:
         Ledger.PROACTIVE: settings.plan_typical_cost_proactive_eur,
         Ledger.EXTRACTION: settings.plan_typical_cost_extraction_eur,
         Ledger.SUPERSESSION: settings.plan_typical_cost_supersession_eur,
+        # The care scan's judge is the supersession call (Stufe 6h).
+        Ledger.CARE: settings.plan_typical_cost_supersession_eur,
         Ledger.BACKFILL: settings.plan_typical_cost_import_eur,
     }
 
@@ -171,7 +173,7 @@ async def guild_month_cost_eur(
     -------
     float
         Sum of this month's rows in the answer, proactive, extraction,
-        supersession and import ledgers, each times its typical cost. Fact
+        supersession, care and import ledgers, each times its typical cost. Fact
         variants are not part of any plan's model and are left out.
     """
     window = month_window(now)

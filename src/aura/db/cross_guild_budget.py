@@ -73,6 +73,10 @@ class Ledger(StrEnum):
     # aura.db.ask_state). The brake's design did not change; it simply has one
     # more table to count.
     ASK = "ask"
+    # Stufe 6h: the knowledge-care scan's judge calls (aura.care.scan). The
+    # same call as SUPERSESSION, sharing its per-guild daily number, but its
+    # own table, so an operator can see which of the two spent it.
+    CARE = "care"
 
 
 # (table, UTC-day column) for each ledger. Copied from the INSERT statements in
@@ -87,6 +91,7 @@ _LEDGER_TABLES: dict[Ledger, tuple[str, str]] = {
     Ledger.VARIANT: ("variant_calls", "call_day"),
     Ledger.BACKFILL: ("backfill_calls", "call_day"),
     Ledger.ASK: ("ask_calls", "call_day"),
+    Ledger.CARE: ("care_calls", "call_day"),
 }
 
 # Rough, conservative worst-case USD cost per row -- copied as numbers from the
@@ -125,6 +130,9 @@ _COST_PER_CALL_USD: dict[Ledger, float] = {
     # One /aura-ask row: the answer call plus its check, with every fact at
     # the 1,000-character cut and the question at its cut.
     Ledger.ASK: 0.0158,
+    # The care scan asks the same supersession judge, with the same prompt and
+    # output bound, about two facts instead of a fact and a candidate.
+    Ledger.CARE: 0.0095,
 }
 
 

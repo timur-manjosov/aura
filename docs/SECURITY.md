@@ -58,6 +58,19 @@ with Manage Server, and that the assistant is still open:
   record (the assistant's state, the welcomed servers, the opening cooldown)
   has a size ceiling or an expiry.
 
+**Knowledge care proposes; a moderator decides** (Stufe 6h). The scan never
+changes a fact. Every button on a suggestion checks again, on every press,
+that it is the member who opened the review, in the same server, still with
+Manage Server; the decision is one transaction that refuses when either fact
+changed since the suggestion was made, and Undo puts back exactly what the
+decision retired. Fact texts and the judge's reason are shown through
+`aura.display_safety`, so a fact cannot ping, link or format. The fact-number
+autocomplete of the moderator commands answers only a member with Manage
+Server (Discord runs autocomplete without the command's own checks), and
+matching runs in a worker thread with bounded work per keystroke. An
+instruction written into a fact reaches the judge only as quoted data, and
+at worst produces a suggestion a moderator can decline.
+
 **`/aura-ask` has a hard deadline** on its answer call
 (`ASK_REQUEST_TIMEOUT_SECONDS`), so a hanging model call cannot hold the
 member's request open.

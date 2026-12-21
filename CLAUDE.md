@@ -144,7 +144,7 @@ Qualifying facts are ranked by similarity + `ASK_LEXICAL_RANKING_WEIGHT` (0.5) �
 **Why.** The embedding model scores a bare keyword, an inflected form or a compound near its noise floor (about 0.20 against *any* fact), so "Mentoriate" never reached two facts about a "Mentoriat". On the quality diagnosis' 77 hand-written questions over a real guild's facts, hybrid retrieval found the facts for 73 instead of 47, with the same 6 of 24 unrelated questions selecting anything and precision 0.90 instead of 0.83; on an invented guild of 2,000 facts, 197 of 200 instead of 140 (`scripts/evaluate_ask_retrieval.py`; the private numbers are in the gitignored P2 report). The model is still paid only for judgment over facts it is handed — the words decide which facts it sees, never what it says.
 
 **Invariants.**
-- Proactive relief and extraction dedup are **not** hybrid: they call `find_similar_facts` / `score_facts` (the vectorized form of `best_similarity`, proven equal by `tests/test_similarity_equivalence.py`) with their own calibrated thresholds, and `tests/test_structural_boundaries.py` keeps every module except `aura.commands.ask` and `aura.main` from importing `aura.retrieval`.
+- Proactive relief and extraction dedup are **not** hybrid: they call `find_similar_facts` / `score_facts` (the vectorized form of `best_similarity`, proven equal by `tests/test_similarity_equivalence.py`) with their own calibrated thresholds, and `tests/test_structural_boundaries.py` keeps every module except `aura.commands.ask` and `aura.main` from importing `aura.retrieval` -- and `aura.care.pairs`, which borrows only its tokenizer (`tokenize`, `is_spaceless_script`) to compare fact texts with each other, never its scoring.
 - Word matching never makes `/aura-ask` fail: if it cannot run (stopword files missing, a scorer bug), the selection is exactly the previous similarity-only one and one WARNING is logged. Setting `ASK_LEXICAL_SIMILARITY_FLOOR` to `SIMILARITY_THRESHOLD` and `ASK_LEXICAL_RANKING_WEIGHT=0` reproduces that selection deliberately (asserted by a test).
 - All of it — hashing the guild's facts, building or reusing its index, scoring, ranking — runs in a worker thread. The per-guild index is cached under a digest of the exact (fact ID, content) pairs it was built from, so any change to a guild's facts, including a hand edit in the database, rebuilds it; the cache is bounded (64 MB, 256 guilds).
 
@@ -346,6 +346,49 @@ through a subscription schedule). Four rules hold it together:
   raises a rate-limited operator alarm instead (DEPLOYMENT.md, "Two payers
   for one server").
 
+## Knowledge Care (Stufe 6h): Suggest, Never Decide
+
+Two active facts that describe one event differently (cancelled and moved,
+the successor never recorded as one) made proactive relief stay silent and
+`/aura-ask` hedge. Knowledge care keeps the active facts consistent with each
+other. It is a **maintenance aid of the knowledge model, not a fifth trigger**:
+it answers nobody, and its only output is a suggestion in `/aura-pending`.
+
+**What it finds** (`aura.care`, one scan per server after a fact becomes
+active and once per UTC day): pairs where the newer fact replaces the older
+one or contradicts it on the same detail (the supersession judge, its prompt
+unchanged, now also on two facts that are both active); the same sentence
+stored twice with an introduction (code, `aura.care.pairs.is_duplicate`); and
+one-off events whose date is over (code, `aura.care.dates`, nine languages,
+relative words read against the message's own time). Complementary facts,
+different events and values with a named period are left alone; the judge
+is measured on them.
+
+**Invariants.**
+- The scan never changes a fact. A fact is retired only by a moderator's
+  press (`aura.db.care.accept_suggestion`, one transaction that refuses when
+  either fact changed since), and Undo restores exactly what it retired.
+  `aura.db.deletion` stays the only module that deletes knowledge-model rows;
+  it also removes the care rows of a deleted fact, member or server.
+- Nothing new is stored about a fact: a past date is read from the fact's
+  text at every scan, and the care tables (`care_suggestions`,
+  `care_pair_verdicts`, `care_calls`, `care_scan_state`) are bookkeeping
+  derived from the four components. A durable expiry field was deliberately
+  not added (an operator decision, see Open Items).
+- Paid calls come out of the guild's daily supersession budget (shared with
+  extraction), at most `CARE_DAILY_JUDGEMENTS`, through the cross-guild
+  budget as their own ledger; a pair of fact texts is judged once, ever, and
+  a decided suggestion is never shown again for the same texts.
+- Every stop of a scan has a cause a moderator can read (`ScanOutcome`); a
+  failed call stops the scan and retries within the hour, never silently.
+- The digest only counts stored open suggestions (`DIGEST_CARE_LINE`); digest
+  and onboarding still make no model call. The web reads, confirms and
+  discards candidates as before and does nothing with care suggestions.
+
+Measurements and the acceptance (`scripts/knowledge_care_acceptance.py`,
+`scripts/knowledge_care_judge.py`) are in the private report
+`reports/p6h-knowledge-care-<date>.md`.
+
 ## Core Principles
 
 ### Performance
@@ -546,6 +589,20 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   (4) Fact selection for proactive relief stays the top `SYNTHESIS_FACT_LIMIT`
   (5) by embedding: eight facts measured worse (more conflicts, more cut-off
   replies), so a needed fact ranked sixth is still missed.
+
+- **Open from Stufe 6h (knowledge care).** (1) No durable expiry date on a
+  fact: past dates are re-read from the text; a stored field would be a fifth
+  component -- Timur's decision. (2) No automatic supersession: every
+  retirement is a moderator's press. (3) The web does nothing with care
+  suggestions; confirming them there would be the web's first supersede --
+  Timur's decision. (4) With plans on, the judge is bound by the plan's
+  supersession hints (Free 2, Pro 3, Pro Plus 8 per day, shared with
+  extraction), so an existing server's backlog of about 1.5 candidate pairs
+  per fact takes months to judge; new facts are judged first. (5) A duplicate
+  that is reworded rather than prefixed is left to the judge, which may call
+  it complementary. (6) No native-speaker review of the eight non-German care
+  texts. (7) `care_calls`, like `supersession_calls`, has no retention rule;
+  it holds no member data.
 
 - **Cross-guild shared budget — RESOLVED in Phase 4a-2.** The note that used to
   stand here said the five per-guild daily caps bound one guild's worst case

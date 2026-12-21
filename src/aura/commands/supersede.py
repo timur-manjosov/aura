@@ -23,6 +23,7 @@ import aiosqlite
 import discord
 from discord import app_commands
 
+from aura.commands.fact_lookup import active_fact_autocomplete
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
     FactAlreadySupersededError,
@@ -351,6 +352,10 @@ async def supersede_command(
 
 
 supersede_command.error(_handle_supersede_command_error)
+
+# Stufe 6h: find a fact by its number or a few words of its text.
+supersede_command.autocomplete("old_fact_id")(active_fact_autocomplete)
+supersede_command.autocomplete("new_fact_id")(active_fact_autocomplete)
 
 
 def register_supersede_command(tree: app_commands.CommandTree) -> None:

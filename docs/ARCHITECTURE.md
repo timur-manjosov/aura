@@ -50,9 +50,10 @@ flowchart LR
 | `AuraClient` | `aura.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
 | Commands | `aura.commands` | One module per command or group; every module exposes one `register_*` function. |
 | Setup | `aura.setup_flow` (pure), `aura.commands.setup`, `aura.commands.welcome`, `aura.commands.help` | The setup assistant's logic as a unit with no Discord import (current state, diff, channel checks, the plan decision, apply through the existing writers), the screens that drive it, the welcome message posted on a first join with its persistent "Set up Aura" button, and `/aura-help`. |
-| Background tasks | created in `setup_hook` with `asyncio.create_task` | Extraction sweeper, digest scheduler, backfill worker, purge sweeper, and (with `DATA_DELETION_ENABLED`) the one-time author lookup. Each loops until cancelled in `close()`. |
+| Background tasks | created in `setup_hook` with `asyncio.create_task` | Extraction sweeper, knowledge-care sweeper, digest scheduler, backfill worker, purge sweeper, and (with `DATA_DELETION_ENABLED`) the one-time author lookup. Each loops until cancelled in `close()`. |
+| Knowledge care | `aura.care` (`dates`, `pairs`, `scan`, `wake`), `aura.db.care`, `aura.commands.care_review`, `aura.commands.fact_lookup` | Finds active facts that replace, contradict or repeat each other, and one-off events that are over, and stores them as suggestions for `/aura-pending` (Stufe 6h). Dates and duplicates are code; only the supersession judge is a model call. Nothing changes until a moderator presses a button. |
 | Knowledge model | `aura.db.repository`, `aura.db.models`, `schema.sql` | Facts, supersession and links. |
-| Ledgers | `aura.db.*_state`, `aura.db.cross_guild_budget` | One durable daily cap per paid call type (proactive, extraction, supersession, variants, backfill, `/aura-ask`) and the cross-guild budget over all six. |
+| Ledgers | `aura.db.*_state`, `aura.db.care`, `aura.db.cross_guild_budget` | One durable daily cap per paid call type (proactive, extraction, supersession, variants, backfill, `/aura-ask`, knowledge care) and the cross-guild budget over all seven. Knowledge care shares the guild's daily supersession budget with extraction. |
 | Retrieval | `aura.embeddings`, `aura.retrieval`, `aura.links_service` | Similarity search (all triggers) and hybrid word matching (`/aura-ask` only). |
 | Answering | `aura.synthesis`, `aura.grounding` (legacy); `aura.answer_contract`, `aura.answer_check`, `aura.answer_card` (v2) | The model call that writes an answer and the second model that checks it. |
 | Rendering | `aura.rendering`, `aura.theme`, `aura.cards`, `aura.card_delivery`, `aura.display_safety`, `aura.glyphs` | Every fact line, embed and card. Since Stufe 6d every member-written text in a new look passes `aura.display_safety` exactly once (no markup, mention or clickable address survives), and every symbol Aura draws is on `aura.glyphs`' list of characters no client turns into a colour emoji. |
@@ -103,7 +104,8 @@ tables are bookkeeping:
 | `fact_variants` | Audited paraphrases of a fact, used only to score it. |
 | `pending_facts`, `extraction_queue` | Extraction candidates awaiting review; messages waiting for their batch. |
 | `proactive_channel_config`, `extraction_channel_config`, `digest_config`, `onboarding_config` | Per-channel and per-guild switches set by moderators. |
-| `proactive_escalations`, `extraction_calls`, `supersession_calls`, `variant_calls`, `ask_calls`, `backfill_calls` | The daily-cap ledgers. |
+| `proactive_escalations`, `extraction_calls`, `supersession_calls`, `variant_calls`, `ask_calls`, `backfill_calls`, `care_calls` | The daily-cap ledgers. |
+| `care_suggestions`, `care_pair_verdicts`, `care_scan_state` | Knowledge care: open and decided suggestions (a decided one is never shown again for the same texts), the judge's verdict per pair of fact texts (never paid for twice), and how each server's last scan ended. Derived from facts; none of it is a fifth part of the knowledge model. |
 | `proactive_signals` | Diagnostic trail behind `/aura-debug-signals`. |
 | `digest_runs`, `onboarding_sends`, `backfill_runs` | What has been posted or read, so a restart repeats nothing. |
 | `guild_subscriptions`, `stripe_processed_events` | Stripe subscription snapshots and applied events. Never deleted by any rule. |
@@ -157,9 +159,28 @@ flowchart LR
     DD --> P[(pending_facts)]
     DD -->|similar fact found| SJ[Supersession judge:<br/>a proposal only]
     SJ --> P
-    P --> MOD["/aura-pending: Confirm or Discard"]
+    P --> MOD["/aura-pending: Confirm, Confirm and replace, or Discard"]
     MOD -->|Confirm| FACT[(facts)]
     FACT --> VAR[Variants, if configured]
+    FACT -->|wakes| CS[Knowledge-care scan]
+```
+
+Knowledge care (Stufe 6h) keeps the active facts consistent with each other.
+It runs after a fact becomes active (debounced) and once per UTC day, and it
+proposes; a moderator decides:
+
+```mermaid
+flowchart LR
+    A[(Active facts)] --> CH[Pair choice: top neighbours,<br/>similarity or shared subject]
+    CH --> DU{Same text<br/>with an intro?}
+    DU -->|yes| SG[(care_suggestions)]
+    CH --> SJ2{Judge budget:<br/>cross-guild, daily}
+    SJ2 --> JU[Supersession judge<br/>on two active facts]
+    JU -->|replaces or conflicts| SG
+    A --> PD{One-off event<br/>over?}
+    PD -->|yes| SG
+    SG --> PEN["/aura-pending: one button<br/>retires the chosen fact; Undo"]
+    PEN --> A
 ```
 
 ## The web service and the bot

@@ -612,19 +612,24 @@ class TestAgainstTheRealConfirmationPath:
 class TestBrokenChains:
     """Hand-edited or impossible chain data must degrade, never hang or crash."""
 
-    async def test_a_superseded_fact_with_no_successor_is_left_out_with_a_warning(
+    async def test_a_fact_retired_without_a_successor_is_left_out_quietly(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
+        # Stufe 6h made this an ordinary state (a moderator retiring an event
+        # that is over), so it is logged at INFO, not as a warning.
         orphan_id = await add_fact(
             conn, content="Retired into nothing.", created_at=BEFORE_EVERYTHING
         )
         await supersede(conn, old_id=orphan_id, new_id=None, at=NOW - timedelta(days=1))
 
-        with caplog.at_level(logging.WARNING):
+        with caplog.at_level(logging.INFO):
             content = await build(conn)
 
         assert content.changes == []
-        assert any("no successor" in record.getMessage() for record in caplog.records)
+        assert any(
+            "without a successor" in record.getMessage() and record.levelno == logging.INFO
+            for record in caplog.records
+        )
 
     async def test_a_dangling_successor_pointer_reports_the_chain_as_ending_there(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture

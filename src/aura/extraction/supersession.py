@@ -114,7 +114,12 @@ from pydantic import BaseModel, ValidationError
 
 from aura.config import load_settings
 from aura.db.pending_facts import SupersessionRelationship
-from aura.llm_failures import describe_call_failure, record_call_failure
+from aura.llm_failures import (
+    describe_call_failure,
+    note_cut_off_reply,
+    note_unusable_reply,
+    record_call_failure,
+)
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
 from aura.log_safety import content_free_reason
@@ -500,6 +505,7 @@ async def judge_relationship(
         reasoning=settings.supersession_reasoning,
     )
 
+    cut_off = False
     try:
         response = await litellm.acompletion(
             model=model,
@@ -528,6 +534,7 @@ async def judge_relationship(
 
         log_llm_usage(response, purpose=USAGE_PURPOSE, model=model)
         if was_cut_off(response):
+            cut_off = True
             raise ValueError("response was cut off at the output token limit")
 
         raw_content = response.choices[0].message.content
@@ -555,6 +562,12 @@ async def judge_relationship(
 
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError is a ValueError subclass, so it is covered here.
+        # Stufe 6h: the care scan reads the cause off the trace, so a cut-off
+        # or unusable reply is a named failure there, not a silent None.
+        if cut_off:
+            note_cut_off_reply()
+        else:
+            note_unusable_reply()
         logger.error("Supersession judgement response was malformed: %s", content_free_reason(exc))
         return None
     except Exception as exc:

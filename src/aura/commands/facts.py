@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 from typing import TYPE_CHECKING
 
@@ -10,8 +12,18 @@ import discord
 from discord import app_commands
 from fastembed import TextEmbedding
 
+from aura.commands.fact_lookup import any_fact_autocomplete, matching_facts
 from aura.commands.notices import send_confirmation
-from aura.db.repository import get_active_facts
+from aura.db.models import Fact, FactStatus
+from aura.db.repository import (
+    RepositoryError,
+    get_fact_by_id,
+    get_fact_texts,
+    get_facts_by_ids,
+    get_linked_fact_ids,
+    get_predecessor_ids,
+    reinstate_fact,
+)
 from aura.display_safety import safe_inline
 from aura.embeddings import find_similar_facts
 from aura.facts_service import add_fact
@@ -215,18 +227,31 @@ async def add_fact_context_menu(
     await interaction.response.send_modal(modal)
 
 
+_FactNumber = app_commands.Range[int, 1, 9007199254740991]
+_PageNumber = app_commands.Range[int, 1, 1_000_000]
+
+# How many earlier facts a fact's own view lists, and how many links.
+_DETAIL_LIST_LIMIT = 5
+_DETAIL_FACT_LIMIT = 900
+
+
 @app_commands.command(
     name="aura-facts", description="List Aura's current active facts for this server."
 )
 @app_commands.describe(
-    query="Optional: find facts similar to this text instead of listing all of them."
+    query="Optional: find facts containing these words or similar to this text.",
+    page="Optional: which page of the list to show (20 facts per page).",
+    fact="Optional: open one fact -- its source, history and links (type its number or words).",
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
 async def list_facts_command(
-    interaction: discord.Interaction[AuraClient], query: str | None = None
+    interaction: discord.Interaction[AuraClient],
+    query: str | None = None,
+    page: _PageNumber | None = None,
+    fact: _FactNumber | None = None,
 ) -> None:
-    """List the guild's active facts, or -- if query is given -- rank them by similarity to it.
+    """List the guild's active facts, search them, or open one.
 
     Parameters
     ----------
@@ -234,8 +259,13 @@ async def list_facts_command(
         The command invocation. Carries the invoker's locale, the guild it was
         run in, and the client the database, models and plan gate hang off.
     query
-        Optional text to rank the guild's facts against; None lists the most
-        recent ones instead.
+        Optional text: facts containing every word come first, then facts
+        ranked by similarity; None lists the newest instead.
+    page
+        Optional page of the newest-first list (Stufe 6h).
+    fact
+        Optional fact to open: text, source, status, what it replaced, what
+        replaced it, links; a retired fact can be reactivated (Stufe 6h).
 
     Returns
     -------
@@ -243,17 +273,21 @@ async def list_facts_command(
 
     Notes
     -----
-    query omitted or blank: unchanged Phase 1c behavior, newest-first,
-    capped at _LIST_DISPLAY_LIMIT. query given: a raw debug view over
-    find_similar_facts's ranking (fact content alongside its similarity
-    score) -- not the synthesized, cited answer a later phase builds on top
-    of this, on purpose.
+    `fact` wins over `query`, which wins over `page`. Without any: the newest
+    `_LIST_DISPLAY_LIMIT` active facts, the Phase 1c view, now with a page
+    hint when there are more.
     """
     assert interaction.guild_id is not None  # guaranteed by guild_only()
     locale = str(interaction.locale)
 
     db = interaction.client.db
     assert db is not None  # setup_hook always finishes before commands go live
+
+    if fact is not None:
+        await _respond_with_fact_detail(
+            interaction, db, guild_id=interaction.guild_id, fact_id=fact, locale=locale
+        )
+        return
 
     stripped_query = query.strip() if query else ""
     if stripped_query:
@@ -269,25 +303,32 @@ async def list_facts_command(
         )
         return
 
-    facts = await get_active_facts(db, interaction.guild_id)
+    facts = await get_fact_texts(db, guild_id=interaction.guild_id)
 
     if not facts:
         await interaction.response.send_message(t("fact_list_empty", locale), ephemeral=True)
         return
 
-    ordered = sorted(facts, key=lambda fact: fact.created_at, reverse=True)
-    shown = ordered[:_LIST_DISPLAY_LIMIT]
-    remaining = len(ordered) - len(shown)
+    pages = max(1, -(-len(facts) // _LIST_DISPLAY_LIMIT))
+    current = min(page or 1, pages)
+    start = (current - 1) * _LIST_DISPLAY_LIMIT
+    shown = facts[start : start + _LIST_DISPLAY_LIMIT]
+    remaining = len(facts) - start - len(shown)
 
     embed = discord.Embed(title=t("fact_list_title", locale))
-    for fact in shown:
+    for fact_id, content, _status in shown:
         embed.add_field(
-            name=f"#{fact.id}",
-            value=safe_inline(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
+            name=f"#{fact_id}",
+            value=safe_inline(content, _FIELD_VALUE_DISPLAY_LIMIT),
             inline=False,
         )
+    footer: list[str] = []
     if remaining > 0:
-        embed.set_footer(text=t("fact_list_truncated_note", locale, count=remaining))
+        footer.append(t("fact_list_truncated_note", locale, count=remaining))
+    if pages > 1:
+        footer.append(t("fact_list_page_hint", locale, page=current, pages=pages))
+    if footer:
+        embed.set_footer(text=" ".join(footer))
 
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
@@ -301,29 +342,212 @@ async def _respond_with_search_results(
     query: str,
     locale: str,
 ) -> None:
-    """Run find_similar_facts and render a raw debug view: content plus score, per result."""
+    """Show facts containing every word of the query, then the most similar others.
+
+    Notes
+    -----
+    Stufe 6h: similarity alone scores a bare keyword, an inflected form or a
+    compound near its noise floor, so a moderator searching "Mentoriat" never
+    saw the facts that contain it. Word containment (case- and accent-folded)
+    comes first now; the similarity scores stay shown for the rest, as the
+    raw debug view this always was.
+    """
+    texts = await get_fact_texts(db, guild_id=guild_id)
+    word_hits = [
+        (fact_id, content)
+        for fact_id, content, _ in await asyncio.to_thread(
+            matching_facts, texts, query, limit=_LIST_DISPLAY_LIMIT
+        )
+    ]
     results = await find_similar_facts(db, model, guild_id=guild_id, query=query)
     display_query = _truncate(query, _QUERY_DISPLAY_LIMIT)
 
-    if not results:
+    if not results and not word_hits:
         await interaction.response.send_message(
             t("fact_search_no_matches", locale, query=display_query), ephemeral=True
         )
         return
 
     embed = discord.Embed(title=t("fact_search_results_header", locale, query=display_query))
-    for fact, score in results:
+    listed: set[int] = set()
+    for fact_id, content in word_hits[:_LIST_DISPLAY_LIMIT]:
+        listed.add(fact_id)
         embed.add_field(
-            name=f"#{fact.id} ({score:.3f})",
-            value=safe_inline(fact.content, _FIELD_VALUE_DISPLAY_LIMIT),
+            name=f"#{fact_id}",
+            value=safe_inline(content, _FIELD_VALUE_DISPLAY_LIMIT),
+            inline=False,
+        )
+    for found, score in results:
+        if len(listed) >= _LIST_DISPLAY_LIMIT:
+            break
+        if found.id in listed:
+            continue
+        listed.add(found.id)
+        embed.add_field(
+            name=f"#{found.id} ({score:.3f})",
+            value=safe_inline(found.content, _FIELD_VALUE_DISPLAY_LIMIT),
             inline=False,
         )
 
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
+def _fact_line(fact: Fact) -> str:
+    return f"#{fact.id} · {safe_inline(fact.content, _FIELD_VALUE_DISPLAY_LIMIT)}"
+
+
+async def _respond_with_fact_detail(
+    interaction: discord.Interaction[AuraClient],
+    db: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    fact_id: int,
+    locale: str,
+) -> None:
+    """Show one fact: its text, source, status, history and links."""
+    found = await get_fact_by_id(db, guild_id=guild_id, fact_id=fact_id)
+    if found is None:
+        await interaction.response.send_message(
+            t("fact_detail_not_found", locale, fact_id=fact_id), ephemeral=True
+        )
+        return
+    embed = discord.Embed(
+        title=t("fact_detail_title", locale, fact_id=found.id),
+        description=safe_inline(found.content, _DETAIL_FACT_LIMIT),
+    )
+    recorded = f"<t:{int(found.created_at.timestamp())}:d>"
+    if found.status is FactStatus.ACTIVE:
+        status = t("fact_detail_active", locale, date=recorded)
+    else:
+        retired = f"<t:{int(found.superseded_at.timestamp())}:d>" if found.superseded_at else "?"
+        status = t("fact_detail_superseded", locale, date=retired)
+    embed.add_field(name=t("fact_detail_status_label", locale), value=status, inline=False)
+    if found.message_id > 0 and found.channel_id > 0:
+        link = f"https://discord.com/channels/{guild_id}/{found.channel_id}/{found.message_id}"
+        embed.add_field(name=t("fact_detail_source_label", locale), value=link, inline=False)
+
+    related_ids: list[int] = []
+    if found.superseded_by_id is not None:
+        related_ids.append(found.superseded_by_id)
+    predecessors = (await get_predecessor_ids(db, guild_id=guild_id, fact_ids=[found.id])).get(
+        found.id, []
+    )[:_DETAIL_LIST_LIMIT]
+    linked = (await get_linked_fact_ids(db, guild_id=guild_id, fact_ids=[found.id])).get(
+        found.id, []
+    )[:_DETAIL_LIST_LIMIT]
+    related = await get_facts_by_ids(
+        db, guild_id=guild_id, fact_ids=[*related_ids, *predecessors, *linked]
+    )
+    if found.superseded_by_id is not None and found.superseded_by_id in related:
+        embed.add_field(
+            name=t("fact_detail_replaced_by_label", locale),
+            value=_fact_line(related[found.superseded_by_id]),
+            inline=False,
+        )
+    for label, ids in (
+        ("fact_detail_replaces_label", predecessors),
+        ("fact_detail_links_label", linked),
+    ):
+        lines = [_fact_line(related[i]) for i in ids if i in related]
+        if lines:
+            embed.add_field(name=t(label, locale), value="\n".join(lines)[:1024], inline=False)
+
+    view: ReactivateView | None = None
+    if found.status is FactStatus.SUPERSEDED:
+        view = ReactivateView(
+            db=db,
+            guild_id=guild_id,
+            fact_id=found.id,
+            locale=locale,
+            invoker_id=interaction.user.id,
+        )
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        view.message = await interaction.original_response()
+        return
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+class ReactivateView(discord.ui.View):
+    """ "Reactivate" on a retired fact's own view: the undo of a supersession.
+
+    Every press is re-authorised (the invoker, the same server, Manage Server
+    now). The fact becomes active again with no successor; facts it had
+    replaced stay retired and still point at it, so the chain stays sound.
+    """
+
+    def __init__(
+        self,
+        *,
+        db: aiosqlite.Connection,
+        guild_id: int,
+        fact_id: int,
+        locale: str,
+        invoker_id: int,
+    ) -> None:
+        super().__init__(timeout=120.0)
+        self._db = db
+        self._guild_id = guild_id
+        self._fact_id = fact_id
+        self._locale = locale
+        self._invoker_id = invoker_id
+        self._done = False
+        self.message: discord.Message | None = None
+        button: discord.ui.Button[ReactivateView] = discord.ui.Button(
+            label=t("fact_reactivate_button", locale), style=discord.ButtonStyle.primary
+        )
+        button.callback = self._reactivate  # type: ignore[method-assign,assignment]
+        self.add_item(button)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        """Let only the invoker, in the same server, still holding Manage Server, press.
+
+        Parameters
+        ----------
+        interaction
+            The press.
+
+        Returns
+        -------
+        bool
+        """
+        if interaction.user.id != self._invoker_id or interaction.guild_id != self._guild_id:
+            await interaction.response.send_message(
+                t("pending_wrong_user_error", self._locale), ephemeral=True
+            )
+            return False
+        permissions = getattr(interaction, "permissions", None)
+        if permissions is None or not permissions.manage_guild:
+            await interaction.response.send_message(
+                t("fact_permission_error", self._locale), ephemeral=True
+            )
+            return False
+        return True
+
+    async def _reactivate(self, interaction: discord.Interaction) -> None:
+        if self._done:
+            if not interaction.response.is_done():
+                await interaction.response.defer()
+            return
+        self._done = True
+        self.stop()
+        try:
+            await reinstate_fact(self._db, guild_id=self._guild_id, fact_id=self._fact_id)
+            text = t("fact_reactivated", self._locale, fact_id=self._fact_id)
+        except RepositoryError:
+            text = t("fact_reactivate_failed", self._locale, fact_id=self._fact_id)
+        await interaction.response.edit_message(content=text, embed=None, view=None)
+
+    async def on_timeout(self) -> None:
+        """Take the button away once it no longer answers."""
+        if self._done or self.message is None:
+            return
+        with contextlib.suppress(discord.HTTPException):
+            await self.message.edit(view=None)
+
+
 add_fact_context_menu.error(_handle_fact_command_error)
 list_facts_command.error(_handle_fact_command_error)
+list_facts_command.autocomplete("fact")(any_fact_autocomplete)
 
 
 def register_fact_commands(tree: app_commands.CommandTree) -> None:

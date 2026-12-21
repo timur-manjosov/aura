@@ -89,8 +89,9 @@ class SupersessionRelationship(StrEnum):
 
     Every value is a PROPOSAL shown to a moderator, and none of them causes
     anything to happen on its own -- SUPERSESSION in particular does not
-    supersede. The only code path that retires a fact is /aura-supersede, run by
-    a human, and that stays true no matter what this field says.
+    supersede. A fact is retired only by a moderator's press -- /aura-supersede,
+    "Confirm and replace" in /aura-pending, or a knowledge-care decision
+    (Stufe 6h) -- and that stays true no matter what this field says.
 
       SUPERSESSION   the candidate is a genuine, later successor on the same
                      specific detail, and the moderator may want to retire the

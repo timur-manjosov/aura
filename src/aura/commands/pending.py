@@ -45,7 +45,15 @@ import discord
 from discord import app_commands
 from fastembed import TextEmbedding
 
+from aura.commands.care_review import (
+    CareReviewView,
+    build_suggestion_embed,
+    load_suggestion_facts,
+    scan_status_line,
+)
 from aura.commands.notices import edit_into_confirmation
+from aura.db.care import count_open_suggestions, open_suggestions, read_scan_state
+from aura.db.models import FactStatus
 from aura.db.pending_facts import (
     PendingFact,
     PendingFactAlreadyResolvedError,
@@ -55,7 +63,11 @@ from aura.db.pending_facts import (
     discard_pending_fact,
     get_pending_facts,
 )
-from aura.db.repository import get_fact_by_id
+from aura.db.repository import (
+    RepositoryError,
+    get_fact_by_id,
+    supersede_fact_with_existing_successor,
+)
 from aura.display_safety import safe_inline
 from aura.facts_service import confirm_fact
 from aura.i18n import t
@@ -255,6 +267,7 @@ class PendingReviewView(discord.ui.View):
         candidate: PendingFact,
         locale: str,
         invoker_id: int,
+        replaces_fact_id: int | None = None,
     ) -> None:
         super().__init__(timeout=_CONFIRMATION_TIMEOUT_SECONDS)
         self._db = db
@@ -268,6 +281,17 @@ class PendingReviewView(discord.ui.View):
         # than the plain decorated functions, so labels can be localized here.
         self.confirm.label = t("pending_confirm_button", locale)
         self.discard.label = t("pending_discard_button", locale)
+        # Stufe 6h: one step for "this candidate replaces fact #N" -- offered
+        # where the judge said replacement or conflict, or did not judge; never
+        # for "complementary" or "unrelated", where it would mislead.
+        self._replaces_fact_id = replaces_fact_id
+        if replaces_fact_id is not None:
+            replace: discord.ui.Button[PendingReviewView] = discord.ui.Button(
+                label=t("pending_confirm_replace_button", locale, fact_id=replaces_fact_id),
+                style=discord.ButtonStyle.primary,
+            )
+            replace.callback = self._confirm_and_replace  # type: ignore[method-assign,assignment]
+            self.add_item(replace)
         self.message: discord.Message | None = None
         # Checked and set synchronously with no `await` in between, so two
         # concurrently dispatched callbacks on this same view cannot both pass.
@@ -284,12 +308,26 @@ class PendingReviewView(discord.ui.View):
         Returns
         -------
         bool
-            True only for the moderator who ran the command. Anyone else gets an
-            ephemeral refusal and False, so discord.py never dispatches the callback.
+            True only for the moderator who ran the command, in the same
+            server, still holding Manage Server. Anyone else gets an ephemeral
+            refusal and False, so discord.py never dispatches the callback.
+
+        Notes
+        -----
+        Stufe 6h: the permission is checked again on every press (Discord
+        resolves `interaction.permissions` per interaction), so a moderator
+        whose role was removed after running the command can no longer decide
+        with the buttons still on their screen.
         """
-        if interaction.user.id != self._invoker_id:
+        if interaction.user.id != self._invoker_id or interaction.guild_id != self._guild_id:
             await interaction.response.send_message(
                 t("pending_wrong_user_error", self._locale), ephemeral=True
+            )
+            return False
+        permissions = getattr(interaction, "permissions", None)
+        if permissions is None or not permissions.manage_guild:
+            await interaction.response.send_message(
+                t("pending_permission_error", self._locale), ephemeral=True
             )
             return False
         return True
@@ -395,18 +433,69 @@ class PendingReviewView(discord.ui.View):
             next_view.message = interaction.message
         self.stop()
 
+    async def _confirm_and_replace(self, interaction: discord.Interaction) -> None:
+        """Confirm the candidate and retire the fact it replaces, as one decision.
+
+        The candidate is confirmed first (its own guarded UPDATE decides a race
+        with another moderator); the old fact is then retired with the new one
+        as its successor. If the old fact changed in between (retired or
+        deleted by someone else), the confirmation stands and the moderator is
+        told the old fact was left alone -- nothing is half-written.
+        """
+        if self._resolved:
+            if not interaction.response.is_done():
+                await interaction.response.defer()
+            return
+        self._resolved = True
+        old_fact_id = self._replaces_fact_id
+        assert old_fact_id is not None  # the button exists only with one
+        try:
+            fact = await confirm_fact(
+                self._db,
+                self._model,
+                guild_id=self._guild_id,
+                pending_id=self._candidate.id,
+                resolved_by_id=interaction.user.id,
+            )
+        except (PendingFactAlreadyResolvedError, PendingFactNotFoundError):
+            await interaction.response.edit_message(
+                content=t("pending_race_error", self._locale, pending_id=self._candidate.id),
+                embed=None,
+                view=None,
+            )
+            self.stop()
+            return
+        try:
+            await supersede_fact_with_existing_successor(
+                self._db, guild_id=self._guild_id, old_fact_id=old_fact_id, new_fact_id=fact.id
+            )
+            key = "pending_confirmed_replaced"
+        except RepositoryError:
+            key = "pending_confirmed_not_replaced"
+        next_view = await self._next_view()
+        await edit_into_confirmation(
+            interaction,
+            t(
+                key,
+                self._locale,
+                pending_id=self._candidate.id,
+                fact_id=fact.id,
+                old_fact_id=old_fact_id,
+            ),
+            view=next_view,
+        )
+        if next_view is not None:
+            next_view.message = interaction.message
+        self.stop()
+
     async def _next_view(self) -> PendingNextView | None:
-        """Return the "next suggestion" button when more candidates wait, else None."""
-        remaining = await count_pending_facts(self._db, guild_id=self._guild_id)
-        if remaining <= 0:
-            return None
-        return PendingNextView(
-            db=self._db,
-            model=self._model,
+        """Return the "next suggestion" button when more waits, else None."""
+        return await _next_view_for(
+            self._db,
+            self._model,
             guild_id=self._guild_id,
             locale=self._locale,
             invoker_id=self._invoker_id,
-            remaining=remaining,
         )
 
     async def on_timeout(self) -> None:
@@ -423,6 +512,47 @@ class PendingReviewView(discord.ui.View):
             )
 
 
+async def _remaining(db: aiosqlite.Connection, *, guild_id: int) -> int:
+    """Count everything /aura-pending still has: candidates and knowledge checks."""
+    candidates = await count_pending_facts(db, guild_id=guild_id)
+    return candidates + await count_open_suggestions(db, guild_id=guild_id)
+
+
+async def _next_view_for(
+    db: aiosqlite.Connection,
+    model: TextEmbedding,
+    *,
+    guild_id: int,
+    locale: str,
+    invoker_id: int,
+) -> PendingNextView | None:
+    """Return the "next suggestion" button when anything waits, else None."""
+    remaining = await _remaining(db, guild_id=guild_id)
+    if remaining <= 0:
+        return None
+    return PendingNextView(
+        db=db,
+        model=model,
+        guild_id=guild_id,
+        locale=locale,
+        invoker_id=invoker_id,
+        remaining=remaining,
+    )
+
+
+def _replaceable_fact_id(candidate: PendingFact, similar_active: bool) -> int | None:
+    """The fact a candidate may replace in one step, or None."""
+    if candidate.similar_fact_id is None or not similar_active:
+        return None
+    if candidate.relationship in (
+        None,
+        SupersessionRelationship.SUPERSESSION,
+        SupersessionRelationship.CONTRADICTION,
+    ):
+        return candidate.similar_fact_id
+    return None
+
+
 async def _next_review(
     db: aiosqlite.Connection,
     model: TextEmbedding,
@@ -430,8 +560,8 @@ async def _next_review(
     guild_id: int,
     locale: str,
     invoker_id: int,
-) -> tuple[discord.Embed, PendingReviewView] | None:
-    """Return the oldest open candidate's review screen, or None when none is open.
+) -> tuple[discord.Embed, discord.ui.View] | None:
+    """Return the next item's review screen, or None when nothing is open.
 
     Parameters
     ----------
@@ -448,24 +578,100 @@ async def _next_review(
 
     Returns
     -------
-    tuple[discord.Embed, PendingReviewView] or None
-        The embed and its buttons, exactly what /aura-pending shows.
+    tuple[discord.Embed, discord.ui.View] or None
+        The oldest open candidate first; when none is open, the oldest open
+        knowledge-care suggestion (Stufe 6h) whose facts are all still active.
     """
     candidates = await get_pending_facts(db, guild_id=guild_id, limit=1)
-    if not candidates:
-        return None
-    candidate = candidates[0]
-    remaining = await count_pending_facts(db, guild_id=guild_id)
-    embed = await _build_candidate_embed(db, candidate, remaining=remaining, locale=locale)
-    view = PendingReviewView(
-        db=db,
-        model=model,
-        guild_id=guild_id,
-        candidate=candidate,
-        locale=locale,
-        invoker_id=invoker_id,
-    )
-    return embed, view
+    if candidates:
+        candidate = candidates[0]
+        remaining = await count_pending_facts(db, guild_id=guild_id)
+        embed = await _build_candidate_embed(db, candidate, remaining=remaining, locale=locale)
+        similar_active = False
+        if candidate.similar_fact_id is not None:
+            similar = await get_fact_by_id(db, guild_id=guild_id, fact_id=candidate.similar_fact_id)
+            similar_active = similar is not None and similar.status is FactStatus.ACTIVE
+        view: discord.ui.View = PendingReviewView(
+            db=db,
+            model=model,
+            guild_id=guild_id,
+            candidate=candidate,
+            locale=locale,
+            invoker_id=invoker_id,
+            replaces_fact_id=_replaceable_fact_id(candidate, similar_active),
+        )
+        return embed, view
+    for suggestion in await open_suggestions(db, guild_id=guild_id, limit=5):
+        facts = await load_suggestion_facts(db, suggestion)
+        if facts is None:
+            continue
+        older, newer = facts
+        status = scan_status_line(await read_scan_state(db, guild_id=guild_id), locale)
+        embed = build_suggestion_embed(
+            suggestion,
+            older,
+            newer,
+            remaining=await _remaining(db, guild_id=guild_id),
+            status_line=status,
+            locale=locale,
+        )
+
+        async def next_view() -> PendingNextView | None:
+            return await _next_view_for(
+                db, model, guild_id=guild_id, locale=locale, invoker_id=invoker_id
+            )
+
+        async def show_next(interaction: discord.Interaction) -> None:
+            await _render_next(
+                interaction, db, model, guild_id=guild_id, locale=locale, invoker_id=invoker_id
+            )
+
+        async def count_remaining() -> int:
+            return await _remaining(db, guild_id=guild_id)
+
+        view = CareReviewView(
+            db=db,
+            guild_id=guild_id,
+            suggestion=suggestion,
+            locale=locale,
+            invoker_id=invoker_id,
+            next_view=next_view,
+            show_next=show_next,
+            count_remaining=count_remaining,
+        )
+        return embed, view
+    return None
+
+
+async def _nothing_open_text(db: aiosqlite.Connection, *, guild_id: int, locale: str) -> str:
+    """The "nothing to review" text, with the last knowledge check's stop cause when it has one."""
+    text = t("pending_none", locale)
+    status = scan_status_line(await read_scan_state(db, guild_id=guild_id), locale)
+    return f"{text}\n{status}" if status else text
+
+
+async def _render_next(
+    interaction: discord.Interaction,
+    db: aiosqlite.Connection,
+    model: TextEmbedding,
+    *,
+    guild_id: int,
+    locale: str,
+    invoker_id: int,
+) -> None:
+    """Edit the pressed message into the next item's review, or "nothing to review"."""
+    review = await _next_review(db, model, guild_id=guild_id, locale=locale, invoker_id=invoker_id)
+    if review is None:
+        await interaction.response.edit_message(
+            content=await _nothing_open_text(db, guild_id=guild_id, locale=locale),
+            embed=None,
+            view=None,
+        )
+        return
+    embed, view = review
+    await interaction.response.edit_message(content=None, embed=embed, view=view)
+    if hasattr(view, "message"):
+        view.message = interaction.message
 
 
 class PendingNextView(discord.ui.View):
@@ -548,21 +754,14 @@ class PendingNextView(discord.ui.View):
             return
         self._pressed = True
         self.stop()
-        review = await _next_review(
+        await _render_next(
+            interaction,
             self._db,
             self._model,
             guild_id=self._guild_id,
             locale=self._locale,
             invoker_id=self._invoker_id,
         )
-        if review is None:
-            await interaction.response.edit_message(
-                content=t("pending_none", self._locale), embed=None, view=None
-            )
-            return
-        embed, view = review
-        await interaction.response.edit_message(content=None, embed=embed, view=view)
-        view.message = interaction.message
 
     async def on_error(
         self,
@@ -654,13 +853,17 @@ async def pending_command(interaction: discord.Interaction[AuraClient]) -> None:
         db, model, guild_id=interaction.guild_id, locale=locale, invoker_id=interaction.user.id
     )
     if review is None:
-        await interaction.response.send_message(t("pending_none", locale), ephemeral=True)
+        await interaction.response.send_message(
+            await _nothing_open_text(db, guild_id=interaction.guild_id, locale=locale),
+            ephemeral=True,
+        )
         return
     embed, view = review
     # Ephemeral: reviewing a candidate is the moderator's work, not an
     # announcement to the channel they happen to run it in.
     await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
-    view.message = await interaction.original_response()
+    if hasattr(view, "message"):
+        view.message = await interaction.original_response()
 
 
 pending_command.error(_handle_pending_command_error)

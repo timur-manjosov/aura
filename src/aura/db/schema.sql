@@ -1059,3 +1059,95 @@ CREATE INDEX IF NOT EXISTS idx_supersession_calls_day ON supersession_calls(call
 CREATE INDEX IF NOT EXISTS idx_variant_calls_day ON variant_calls(call_day);
 CREATE INDEX IF NOT EXISTS idx_backfill_calls_day ON backfill_calls(call_day);
 CREATE INDEX IF NOT EXISTS idx_ask_calls_day ON ask_calls(call_day);
+
+-- ---------------------------------------------------------------------------
+-- Stufe 6h: knowledge care (aura.care, aura.db.care). NOT part of the
+-- knowledge model: every row here is a derivation of facts' own text --
+-- a suggestion to a moderator, the judge's verdict on a pair, a spend slot,
+-- the state of the last scan -- and could be recomputed from the facts.
+-- Nothing here holds knowledge the facts do not.
+-- ---------------------------------------------------------------------------
+
+-- One suggestion to the moderators about one fact (a date that has passed)
+-- or one pair of facts (a replacement nobody recorded, a duplicate, two values
+-- for one detail). `pair_digest` is a hash of the fact text(s) the suggestion
+-- was made from: a decision (accepted, dismissed) is remembered for exactly
+-- that text, so the same suggestion is never made twice -- unless a fact's
+-- text changes. `reasoning` is the judge's one sentence (replace and conflict
+-- only); it may quote the facts, so it goes with them on every deletion.
+CREATE TABLE IF NOT EXISTS care_suggestions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('replace', 'conflict', 'duplicate', 'past')),
+    older_fact_id INTEGER NOT NULL REFERENCES facts(id),
+    newer_fact_id INTEGER REFERENCES facts(id),
+    pair_digest TEXT NOT NULL,
+    reasoning TEXT,
+    source TEXT NOT NULL CHECK (source IN ('judge', 'candidate', 'code')),
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'accepted', 'dismissed', 'obsolete')),
+    resolution TEXT CHECK (resolution IN ('retire_older', 'retire_newer', 'keep')),
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    resolved_by_id INTEGER,
+    CHECK ((kind = 'past') = (newer_fact_id IS NULL)),
+    CHECK (newer_fact_id IS NULL OR older_fact_id < newer_fact_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_care_suggestions_identity
+    ON care_suggestions(guild_id, kind, older_fact_id, COALESCE(newer_fact_id, 0), pair_digest);
+CREATE INDEX IF NOT EXISTS idx_care_suggestions_status
+    ON care_suggestions(guild_id, status);
+
+-- What the supersession judge said about one pair of active facts, so a pair
+-- is paid for once: re-judged only when either text changes (pair_digest).
+CREATE TABLE IF NOT EXISTS care_pair_verdicts (
+    guild_id INTEGER NOT NULL,
+    older_fact_id INTEGER NOT NULL REFERENCES facts(id),
+    newer_fact_id INTEGER NOT NULL REFERENCES facts(id),
+    pair_digest TEXT NOT NULL,
+    verdict TEXT NOT NULL
+        CHECK (verdict IN ('supersession', 'complementary', 'contradiction', 'independent')),
+    source TEXT NOT NULL CHECK (source IN ('judge', 'candidate')),
+    judged_at TEXT NOT NULL,
+    PRIMARY KEY (older_fact_id, newer_fact_id),
+    CHECK (older_fact_id < newer_fact_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_care_pair_verdicts_guild ON care_pair_verdicts(guild_id);
+
+-- The spend ledger of the scan's judge calls: one row per call, claimed before
+-- it, never refunded. Its count is added to supersession_calls' for the plan's
+-- daily supersession hints (one kind of call, one budget).
+CREATE TABLE IF NOT EXISTS care_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL,
+    called_at TEXT NOT NULL,
+    call_day TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_care_calls_guild_day ON care_calls(guild_id, call_day);
+CREATE INDEX IF NOT EXISTS idx_care_calls_day ON care_calls(call_day);
+
+-- How the last scan of a server ended, content-free: what it saw (a digest of
+-- the active facts' IDs and texts, so an unchanged server is not rescanned
+-- within a day) and why it stopped, so a moderator can be told.
+CREATE TABLE IF NOT EXISTS care_scan_state (
+    guild_id INTEGER PRIMARY KEY,
+    facts_digest TEXT NOT NULL,
+    scanned_day TEXT NOT NULL,
+    scanned_at TEXT NOT NULL,
+    max_fact_id INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (
+        outcome IN (
+            'complete', 'cap_reached', 'budget_refused', 'judge_failed', 'no_model',
+            'suggestion_limit', 'not_allowed'
+        )
+    ),
+    failure_kind TEXT CHECK (
+        failure_kind IN (
+            'key_limit', 'key_invalid', 'transport', 'request', 'unusable_reply', 'timeout'
+        )
+    ),
+    pairs_waiting INTEGER NOT NULL DEFAULT 0 CHECK (pairs_waiting >= 0)
+);

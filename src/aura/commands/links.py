@@ -34,6 +34,7 @@ import aiosqlite
 import discord
 from discord import app_commands
 
+from aura.commands.fact_lookup import active_fact_autocomplete, any_fact_autocomplete
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
     FactNotActiveError,
@@ -296,6 +297,12 @@ async def unlink_command(
 
 link_command.error(_handle_link_command_error)
 unlink_command.error(_handle_link_command_error)
+
+# Stufe 6h: find a fact by its number or a few words of its text.
+link_command.autocomplete("fact_a_id")(active_fact_autocomplete)
+link_command.autocomplete("fact_b_id")(active_fact_autocomplete)
+unlink_command.autocomplete("fact_a_id")(any_fact_autocomplete)
+unlink_command.autocomplete("fact_b_id")(any_fact_autocomplete)
 
 
 def register_link_commands(tree: app_commands.CommandTree) -> None:
