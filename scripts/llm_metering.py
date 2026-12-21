@@ -53,8 +53,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-import litellm
-
 RUN_REAL_LLM_ENV: Final = "AURA_RUN_REAL_LLM"
 
 _SAFETY_TOKENS_PER_PROMPT_CHAR: Final = 1.0
@@ -497,6 +495,9 @@ def install_metering(
     call the shipped code sends without an output ceiling gets
     `HARNESS_MAX_TOKENS` (or the arm's own ceiling), so its worst case exists.
     """
+    # Ledger workers reserve and settle costs without loading the model SDK.
+    import litellm
+
     original: Callable[..., Awaitable[Any]] = litellm.acompletion
     arm_routing = dict(routing or {})
 

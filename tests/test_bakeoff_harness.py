@@ -99,6 +99,22 @@ async def _call(max_tokens: int | None = 100, **extra: Any) -> Any:
 
 
 class TestTheLedger:
+    def test_ledger_workers_run_without_a_model_client(self, tmp_path: Path) -> None:
+        """A budget-only process must work with just the standard library."""
+        script = (
+            "from pathlib import Path\n"
+            "import sys\n"
+            "from llm_metering import Ledger\n"
+            "ledger = Ledger(Path(sys.argv[1]), {'dev': 1.0}, 1.0)\n"
+            "assert ledger.snapshot().spent() == 0\n"
+        )
+        subprocess.run(
+            [sys.executable, "-E", "-B", "-S", "-c", script, str(tmp_path / "ledger.json")],
+            cwd=Path(__file__).resolve().parents[1] / "scripts",
+            check=True,
+            timeout=60,
+        )
+
     async def test_a_call_is_recorded_with_the_providers_own_cost(
         self, tmp_path: Path, fake_completion: list[dict[str, Any]]
     ) -> None:
