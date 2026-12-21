@@ -86,6 +86,7 @@ from pydantic import BaseModel
 # where it was first defined and where the reasoning for choosing UTC lives, so
 # existing importers keep working and keep landing next to that reasoning.
 from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
 
 logger = logging.getLogger(__name__)
 
@@ -317,6 +318,7 @@ async def try_acquire_escalation_slot(
     daily_cap: int,
     now: datetime,
     silent_cooldown_seconds: float | None = None,
+    budget: BudgetPolicy | None = None,
 ) -> EscalationAttempt:
     """Atomically take one slot from the channel cooldown and the guild's daily cap.
 
@@ -344,6 +346,9 @@ async def try_acquire_escalation_slot(
         (`mark_escalation_stood_down`) silences it. None (the default) means
         `cooldown_seconds`: every slot silences the channel equally, the
         behaviour before Stufe 6g. Must lie in [0, cooldown_seconds].
+    budget
+        Operator policy for the same transaction. Production passes its
+        settings. A refusal raises `BudgetExhausted` before any mutation.
 
     Returns
     -------
@@ -409,64 +414,55 @@ async def try_acquire_escalation_slot(
     cutoffs = _Cutoffs(cooldown=cooldown_cutoff, silent=silent_cutoff)
     durations = _Cooldowns(cooldown=cooldown_seconds, silent=silent_cooldown_seconds)
 
-    async with connection_lock(conn):
-        try:
-            state = await _read_state(
-                conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
-            )
-            blocked = _classify_block(state, cutoffs=cutoffs, daily_cap=daily_cap)
-            if blocked is not None:
-                return _refusal(blocked, state, now=now, cooldowns=durations, daily_cap=daily_cap)
-
-            cursor = await conn.execute(
-                _ACQUIRE_SLOT_SQL,
-                (
-                    guild_id,
-                    channel_id,
-                    message_id,
-                    escalated_at,
-                    day,
-                    channel_id,
-                    cooldown_cutoff,
-                    silent_cutoff,
-                    guild_id,
-                    day,
-                    daily_cap,
-                ),
-            )
-
-            if cursor.rowcount == 1:
-                await conn.commit()
-                return EscalationAttempt(
-                    outcome=EscalationOutcome.GRANTED,
-                    cooldown_seconds_remaining=_remaining(state, now=now, cooldowns=durations),
-                    daily_count=state.daily_count + 1,
-                    daily_cap=daily_cap,
-                )
-
-            # Unreachable from a single process: the read above happened under
-            # this connection's lock, so nothing local could have taken the
-            # slot in between. Reachable if a second process shares the
-            # database file, which is exactly why the guards live inside the
-            # INSERT and not in the Python above it.
-            await conn.rollback()
-            logger.warning(
-                "Escalation slot for message %s/%s was taken between check and write; "
-                "another process is writing to this database",
+    async with budgeted_write(conn, day=day, ledger=Ledger.PROACTIVE, budget=budget):
+        state = await _read_state(
+            conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
+        )
+        blocked = _classify_block(state, cutoffs=cutoffs, daily_cap=daily_cap)
+        if blocked is not None:
+            return _refusal(blocked, state, now=now, cooldowns=durations, daily_cap=daily_cap)
+        cursor = await conn.execute(
+            _ACQUIRE_SLOT_SQL,
+            (
+                guild_id,
                 channel_id,
                 message_id,
+                escalated_at,
+                day,
+                channel_id,
+                cooldown_cutoff,
+                silent_cutoff,
+                guild_id,
+                day,
+                daily_cap,
+            ),
+        )
+        if cursor.rowcount == 1:
+            return EscalationAttempt(
+                outcome=EscalationOutcome.GRANTED,
+                cooldown_seconds_remaining=_remaining(state, now=now, cooldowns=durations),
+                daily_count=state.daily_count + 1,
+                daily_cap=daily_cap,
             )
-            recheck = await _read_state(
-                conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
-            )
-            lost_race = (
-                _classify_block(recheck, cutoffs=cutoffs, daily_cap=daily_cap)
-                or EscalationOutcome.COOLDOWN_ACTIVE
-            )
-            return _refusal(lost_race, recheck, now=now, cooldowns=durations, daily_cap=daily_cap)
-        except BaseException:
-            await conn.rollback()
-            raise
+        # Unreachable from a single process: the read above happened under
+        # this connection's lock, so nothing local could have taken the
+        # slot in between. Reachable if a second process shares the
+        # database file, which is exactly why the guards live inside the
+        # INSERT and not in the Python above it.
+        logger.warning(
+            "Escalation slot for message %s/%s was taken between check and write; "
+            "another process is writing to this database",
+            channel_id,
+            message_id,
+        )
+        recheck = await _read_state(
+            conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
+        )
+        lost_race = (
+            _classify_block(recheck, cutoffs=cutoffs, daily_cap=daily_cap)
+            or EscalationOutcome.COOLDOWN_ACTIVE
+        )
+        return _refusal(lost_race, recheck, now=now, cooldowns=durations, daily_cap=daily_cap)
 
 
 async def _read_state(
@@ -744,43 +740,35 @@ async def mark_escalation_stood_down(
 
 
 async def record_extra_answer_call(
-    conn: aiosqlite.Connection, *, channel_id: int, message_id: int
+    conn: aiosqlite.Connection,
+    *,
+    channel_id: int,
+    message_id: int,
+    now: datetime,
+    budget: BudgetPolicy,
 ) -> bool:
-    """Count one answer call beyond the first against an escalation's slot.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    channel_id
-        The channel the slot was granted in.
-    message_id
-        The escalated message.
+    """Reserve at most one retry on a live escalation of this UTC day.
 
     Returns
     -------
     bool
-        True when the call was counted; False when the slot does not exist,
-        in which case the caller must not make the call.
+        True only after committing the charge. Never attach a new day's
+        call to yesterday's estimate, or retry a withdrawn escalation.
 
-    Notes
-    -----
-    Written before the call it pays for, like the slot itself, so a crash
-    during the retry has already counted it. The cross-guild budget and the
-    plan cost brake add this column to their slot counts.
+    Raises
+    ------
+    BudgetExhausted
+        The operator's HARD limit cannot accommodate another call.
     """
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                "UPDATE proactive_escalations SET extra_answer_calls = extra_answer_calls + 1 "
-                "WHERE channel_id = ? AND message_id = ?",
-                (channel_id, message_id),
-            )
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
-    return cursor.rowcount == 1
+    day = utc_day(now)
+    async with budgeted_write(conn, day=day, ledger=Ledger.PROACTIVE, budget=budget):
+        cursor = await conn.execute(
+            "UPDATE proactive_escalations SET extra_answer_calls = 1 "
+            "WHERE channel_id = ? AND message_id = ? AND escalation_day = ? "
+            "AND extra_answer_calls = 0 AND stood_down_at IS NULL",
+            (channel_id, message_id, day),
+        )
+        return cursor.rowcount == 1
 
 
 async def extra_answer_calls(

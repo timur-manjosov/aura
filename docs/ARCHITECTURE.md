@@ -47,7 +47,7 @@ flowchart LR
 
 | Component | Where | What it does |
 |---|---|---|
-| `AuraClient` | `aura.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
+| `AuraClient` | `aura.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_raw_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_raw_bulk_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
 | Commands | `aura.commands` | One module per command or group; every module exposes one `register_*` function. |
 | Setup | `aura.setup_flow` (pure), `aura.commands.setup`, `aura.commands.welcome`, `aura.commands.help` | The setup assistant's logic as a unit with no Discord import (current state, diff, channel checks, the plan decision, apply through the existing writers), the screens that drive it, the welcome message posted on a first join with its persistent "Set up Aura" button, and `/aura-help`. |
 | Background tasks | created in `setup_hook` with `asyncio.create_task` | Extraction sweeper, knowledge-care sweeper, digest scheduler, backfill worker, purge sweeper, and (with `DATA_DELETION_ENABLED`) the one-time author lookup. Each loops until cancelled in `close()`. |
@@ -254,19 +254,18 @@ meet at two points:
 
 ## Design decisions
 
-- **Linear cosine search, no vector database.** `find_similar_facts` scores
-  every active fact of one guild (each against its canonical embedding and up
-  to `VARIANT_COUNT` variants) and sorts. A guild holds hundreds of facts, so
-  an index would be infrastructure for a scale problem Aura does not have.
-  Since Stufe 6c the scoring is one float64 matrix product over every
-  representation (`aura.embeddings.score_facts`), run in a worker thread like
-  the query embedding; the row-to-model conversion of the fact and variant
-  reads is offloaded too. Measured with `scripts/benchmark_similarity.py`: the
-  event loop is held about 1 ms per search at 200 facts x 6 representations
-  and about 7 ms at 2,000 x 6 (before: about 14 ms and 158 ms). A stored
-  vector of another length (an `EMBEDDING_MODEL` change) is skipped with a
-  WARNING instead of failing every search; a model change at the SAME length
-  is not detectable this way. NaN scores rank last.
+- **Linear cosine search.** `aura.vector_index` groups each fact with its
+  variants. Building the matrix and its norms costs O(VD) time and space
+  for V representations of dimension D. A warm search uses one SQLite
+  version read, O(VD) scoring and O(F log F) sorting of F facts in a
+  worker. Different vector lengths are skipped. Same-length model
+  changes still require re-embedding. Invalid scores rank last.
+  `aura.db.vector_sources` invalidates the bounded, connection-local cache
+  on changes. No index file or message history is stored.
+- **Message dispatch.** Classification, proactive search and extraction
+  intake reuse only identical embedding inputs within one dispatch.
+  Retrieval consults the current index again after grace. A separate
+  guild-scoped read validates the cited facts at the point of dispatch.
 - **Hybrid retrieval for `/aura-ask` only.** Proactive relief and extraction
   dedup are calibrated on similarity alone (CLAUDE.md).
 - **No APScheduler.** The digest scheduler is a plain asyncio loop; the

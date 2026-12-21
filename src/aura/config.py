@@ -117,14 +117,9 @@ class CrossGuildBudgetMode(StrEnum):
     cross_guild_daily_budget_usd's own comment for why this, not HARD, is the
     safer default for a single self-funded operator.
 
-    HARD: refuse new calls at all five ledgers (proactive escalation,
-    extraction, supersession judgment, variant generation, backfill
-    distillation) once today's combined estimate is already at or above
-    budget, until the next UTC day resets it. Each refusal is handled exactly
-    like that ledger's own existing DAILY_CAP_REACHED case -- dropped, paused,
-    or skipped per that call site's own established behavior -- so choosing
-    HARD changes nothing structurally, only whether the operator-wide ceiling
-    can ever actually bind.
+    HARD counts the proposed call, including an answer retry, against the
+    combined UTC-day estimate. An exact fit is allowed. A zero limit refuses
+    even the first paid call. Each path keeps its existing fallback.
     """
 
     WARN = "warn"
@@ -1426,31 +1421,8 @@ class Settings(BaseSettings):
     # carries its own safety net" principle asks them to.
     cross_guild_budget_mode: CrossGuildBudgetMode = CrossGuildBudgetMode.WARN
 
-    # A rough, conservative dollar ceiling on TODAY's combined estimated spend
-    # across all five ledgers and every guild sharing this deployment's key --
-    # not a real-time cost meter (see aura.db.cross_guild_budget for the fixed,
-    # documented worst-case per-call figures this reuses from each cap's own
-    # comment rather than measuring real tokens or dollars).
-    #
-    # 15.00 is sized against the same worst-case-at-full-cap-utilization math
-    # every per-guild cap above already uses, summed per guild and then scaled
-    # to the "handful of test and community servers" CLAUDE.md's Proactive
-    # Relief section names as Aura's realistic near-term footprint: roughly
-    # $0.18/day proactive (60 * $0.003) + $0.55/day extraction (50 * $0.011) +
-    # $0.05/day supersession (50 * $0.001) + $0.40/day variant (200 * $0.002)
-    # + $0.33/day backfill (30 * $0.011) = ~$1.51/guild/day if every ledger's
-    # cap were fully saturated every single day, which the individual caps'
-    # own comments already call an extreme rather than a realistic case. (The
-    # sixth ledger, /aura-ask, joined later and adds at most $0.10/day per Pro
-    # guild, 25 * $0.004 -- not enough to move this default.) $15
-    # covers roughly ten such guilds at that extreme simultaneously -- a
-    # deliberately generous multiple of "a handful" rather than a tight fit,
-    # since this ceiling's job is catching a genuine runaway (a bug, or far
-    # more paying guilds than expected), not policing normal variance.
-    #
-    # MUST be revisited before any rollout past a handful of guilds: this
-    # default does not scale itself, and CLAUDE.md's Open Items note on this
-    # exact gap already said so before this field existed.
+    # Estimated UTC-day spend across all seven ledgers. Fixed charges live
+    # in aura.db.cross_guild_budget. Review capacity before a wider rollout.
     cross_guild_daily_budget_usd: float = Field(default=15.0, ge=0.0, allow_inf_nan=False)
 
     # The Discord user ID allowed to run /aura-operator-budget (see

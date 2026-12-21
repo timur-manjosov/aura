@@ -35,6 +35,8 @@ in-memory database) gets its own lock tied to whichever loop actually uses it.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from weakref import WeakKeyDictionary
 
@@ -76,6 +78,42 @@ def connection_lock(conn: aiosqlite.Connection) -> asyncio.Lock:
         lock = asyncio.Lock()
         _connection_locks[conn] = lock
     return lock
+
+
+@asynccontextmanager
+async def write_transaction(
+    conn: aiosqlite.Connection, *, immediate: bool = False
+) -> AsyncIterator[None]:
+    """Own an idle connection through the write and its commit or rollback.
+
+    Parameters
+    ----------
+    conn
+        One bot connection. Do not nest or commit inside the block.
+    immediate
+        Exclude independent writers before a read used to decide a write.
+        For a guarded first write SQLite already serializes that decision.
+
+    Notes
+    -----
+    Keep the lock through cleanup. A cancelled statement can still be in
+    the worker queue. Always queue rollback on failure, including failures
+    during BEGIN or COMMIT. Never await external services in this block.
+    """
+    async with connection_lock(conn):
+        if conn.in_transaction:
+            raise RuntimeError("A write requires an idle connection")
+        try:
+            if immediate:
+                await conn.execute("BEGIN IMMEDIATE")
+            elif conn.isolation_level is None:
+                # This driver mode never opens a transaction on first DML.
+                await conn.execute("BEGIN")
+            yield
+            await conn.commit()
+        except BaseException:
+            await conn.rollback()
+            raise
 
 
 def utc_iso(moment: datetime) -> str:

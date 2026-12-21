@@ -286,3 +286,25 @@ class TestCutOffsAndRetries:
         assert main.extra_calls == 1
         assert any("PROACTIVE_MAX_OUTPUT_TOKENS" in hint for hint in main.hints)
         assert "retried answer calls: 1" in format_text([main], days=14)
+
+
+def test_recovered_cutoff_and_changed_facts_are_distinct_from_terminal_failures(
+    database: Path,
+) -> None:
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE proactive_signals SET first_failure_kind='cut_off', answer_retried=1 "
+            "WHERE guild_id=? AND synthesis_posted=1",
+            (GUILD_QUIET,),
+        )
+        db.execute(
+            "UPDATE proactive_signals SET delivery_stop='facts_changed', synthesis_outcome='no_facts', "
+            "call_failure_kind=NULL WHERE guild_id=? AND message_id=?",
+            (GUILD_MAIN, MEMBER_LIKE_ID + 3),
+        )
+        main, recovered = diagnose(db, now=NOW, days=14)
+    assert main.outcomes["facts_changed"] == 1
+    assert recovered.first_failures == {"cut_off": 1}
+    assert recovered.retried == recovered.posted == 1
+    assert recovered.failures == {}
+    assert "cut_off 1" in format_text([recovered], days=14)

@@ -26,6 +26,7 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
 
 # One statement that checks the cap and writes the row, so the check cannot be
 # separated from the write even by a second process sharing the database file.
@@ -118,6 +119,7 @@ async def try_acquire_variant_call_slot(
     fact_id: int,
     daily_cap: int,
     now: datetime,
+    budget: BudgetPolicy | None = None,
 ) -> VariantCallAttempt:
     """Atomically take one slot from the guild's daily variant-generation budget.
 
@@ -134,6 +136,9 @@ async def try_acquire_variant_call_slot(
     now
         Timezone-aware moment; supplies both the timestamp and the UTC day
         key, so the two can never straddle midnight in opposite directions.
+    budget
+        Operator policy for the same transaction. Production passes its
+        settings. A refusal raises `BudgetExhausted` before any mutation.
 
     Returns
     -------
@@ -177,39 +182,19 @@ async def try_acquire_variant_call_slot(
     day = utc_day(now)
     called_at = utc_iso(now)
 
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                _ACQUIRE_VARIANT_SLOT_SQL,
-                (guild_id, fact_id, called_at, day, guild_id, day, daily_cap),
-            )
-            if cursor.rowcount == 1:
-                await conn.commit()
-                async with conn.execute(
-                    "SELECT COUNT(*) FROM variant_calls WHERE guild_id = ? AND call_day = ?",
-                    (guild_id, day),
-                ) as count_cursor:
-                    row = await count_cursor.fetchone()
-                return VariantCallAttempt(
-                    outcome=VariantCallOutcome.GRANTED,
-                    daily_count=int(row[0]) if row else 1,
-                    daily_cap=daily_cap,
-                )
-
-            # The INSERT's own WHERE clause refused it: the cap is full. Read
-            # the count back for the trail, from the same transaction that just
-            # declined to add to it.
-            await conn.rollback()
-            async with conn.execute(
-                "SELECT COUNT(*) FROM variant_calls WHERE guild_id = ? AND call_day = ?",
-                (guild_id, day),
-            ) as count_cursor:
-                row = await count_cursor.fetchone()
-            return VariantCallAttempt(
-                outcome=VariantCallOutcome.DAILY_CAP_REACHED,
-                daily_count=int(row[0]) if row else 0,
-                daily_cap=daily_cap,
-            )
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with budgeted_write(conn, day=day, ledger=Ledger.VARIANT, budget=budget):
+        cursor = await conn.execute(
+            _ACQUIRE_VARIANT_SLOT_SQL,
+            (guild_id, fact_id, called_at, day, guild_id, day, daily_cap),
+        )
+        granted = cursor.rowcount == 1
+        async with conn.execute(
+            "SELECT COUNT(*) FROM variant_calls WHERE guild_id = ? AND call_day = ?",
+            (guild_id, day),
+        ) as count_cursor:
+            row = await count_cursor.fetchone()
+        return VariantCallAttempt(
+            outcome=VariantCallOutcome.GRANTED if granted else VariantCallOutcome.DAILY_CAP_REACHED,
+            daily_count=int(row[0]) if row else 0,
+            daily_cap=daily_cap,
+        )

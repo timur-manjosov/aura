@@ -783,9 +783,7 @@ class TestExtractionCrossGuildBudget:
     async def test_hard_mode_refuses_once_a_prior_call_already_cleared_the_budget(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        # First batch spends $0.011 on this guild's own extraction ledger --
-        # a real per-guild row, exactly like any other day. It is allowed
-        # because the combined cross-guild total was $0 *before* it.
+        # Establish prior spend in the default WARN mode.
         await _queue(conn, message_id=1, content="first batch")
         with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
             await flush_due_batches(
@@ -797,9 +795,7 @@ class TestExtractionCrossGuildBudget:
             )
         assert await count_extraction_calls_on(conn, guild_id=GUILD_A, day=utc_day(NOW)) == 1
 
-        # Second batch: the combined total is now $0.011, already over a
-        # $0.005 operator budget, so this call is refused before distill_facts
-        # ever runs and before a second per-guild row is ever claimed.
+        # The second batch would exceed the new HARD limit.
         await _queue(conn, message_id=2, content="second batch")
         with patch("aura.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
             await flush_due_batches(
@@ -1780,14 +1776,12 @@ class TestSupersessionCrossGuildBudget:
             change_signal="wurde verschoben",
         )
 
-    async def test_hard_mode_refuses_once_this_batchs_own_extraction_call_cleared_the_budget(
+    async def test_two_extractions_fit_exactly_but_the_judgement_cannot_spend_more(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         await self._maintenance_fact(conn, embedding_model)
 
-        # An unrelated batch first, spending $0.011 on this guild's own
-        # extraction ledger -- allowed, since the combined total was $0
-        # before it, and $0.011 alone does not yet clear a $0.015 budget.
+        # Reserve one unrelated extraction in advance.
         await _queue(conn, message_id=1, content="unrelated batch")
         with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
             await flush_due_batches(
@@ -1798,13 +1792,8 @@ class TestSupersessionCrossGuildBudget:
                 plan_gate=PlanGate.unenforced(),
             )
 
-        # The maintenance-duplicate batch: its OWN extraction call is still
-        # allowed (total-so-far is $0.011, under the $0.015 budget), but that
-        # call itself pushes the combined total to $0.022 -- so by the time
-        # _judge_staged_candidate runs its own cross-guild check a few lines
-        # later in the same flush, the judgment call is the one refused.
-        # Exactly like this class's own daily-cap test one section up, the
-        # candidate still stages with the plain similarity hint.
+        # The two extraction rows exactly fit the shared limit. The next
+        # judgement must be refused without losing the candidate or its hint.
         await _queue(conn, message_id=2, content="wartung heute")
         distilled = [
             DistilledFact(
@@ -1823,7 +1812,7 @@ class TestSupersessionCrossGuildBudget:
                 embedding_model,
                 settings=_settings(
                     cross_guild_budget_mode=CrossGuildBudgetMode.HARD,
-                    cross_guild_daily_budget_usd=0.015,
+                    cross_guild_daily_budget_usd=0.0156,
                 ),
                 now=NOW,
                 plan_gate=PlanGate.unenforced(),

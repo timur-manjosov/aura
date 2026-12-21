@@ -277,11 +277,8 @@ def _build_messages(*, answer: str, cited_facts: list[Fact]) -> list[dict[str, s
         )
         facts_block = f"<<<FACTS\n{numbered_facts}\nFACTS"
     else:
-        # A real state on Trigger 1, which answers whether or not the model
-        # cited anything (Trigger 2 refuses to post an uncited answer at all).
-        # It is also the single most dangerous state there is -- an answer with
-        # no sources behind it -- so it is checked rather than waved through,
-        # against an explicitly empty fact set.
+        # Both delivery paths now withhold uncited model text. Keep this
+        # lower-level check well-defined for callers evaluating an empty set.
         facts_block = "<<<FACTS\n(no facts were cited for this answer)\nFACTS"
 
     system_prompt = (

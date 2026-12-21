@@ -70,7 +70,7 @@ from aura.db.care import (
     write_scan_state,
 )
 from aura.db.connection import utc_day, utc_iso, utc_now
-from aura.db.cross_guild_budget import enforce_cross_guild_budget
+from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.models import Fact
 from aura.db.pending_facts import get_milestone_fact_ids
 from aura.db.repository import get_active_facts
@@ -568,21 +568,18 @@ async def _judge_pairs(
             stop(ScanOutcome.SUGGESTION_LIMIT, index)
             return
         older, newer = by_id[pair.older_id], by_id[pair.newer_id]
-        if not await enforce_cross_guild_budget(
-            db,
-            day=utc_day(now),
-            budget_usd=settings.cross_guild_daily_budget_usd,
-            mode=settings.cross_guild_budget_mode,
-        ):
+        try:
+            granted = await try_acquire_care_call_slot(
+                db,
+                guild_id=older.guild_id,
+                daily_cap=daily_cap,
+                care_daily_cap=settings.care_daily_judgements,
+                now=now,
+                budget=settings,
+            )
+        except BudgetExhausted:
             stop(ScanOutcome.BUDGET_REFUSED, index)
             return
-        granted = await try_acquire_care_call_slot(
-            db,
-            guild_id=older.guild_id,
-            daily_cap=daily_cap,
-            care_daily_cap=settings.care_daily_judgements,
-            now=now,
-        )
         if not granted:
             stop(ScanOutcome.CAP_REACHED, index)
             return

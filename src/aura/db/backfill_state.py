@@ -50,6 +50,8 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
+from aura.db.import_allowance import record_import_within_transaction
 
 # One statement that checks the cap and writes the row, for the reason this
 # module's docstring gives. ON CONFLICT is absent rather than forgotten: this
@@ -149,6 +151,8 @@ async def try_acquire_backfill_call_slot(
     message_count: int,
     daily_cap: int,
     now: datetime,
+    budget: BudgetPolicy | None = None,
+    count_import: bool = False,
 ) -> BackfillCallAttempt:
     """Atomically take one slot from the guild's daily backfill budget.
 
@@ -167,6 +171,11 @@ async def try_acquire_backfill_call_slot(
     now
         Timezone-aware moment; supplies both the timestamp and the UTC day
         key, so the two can never straddle midnight in opposite directions.
+    budget
+        Operator policy for the same transaction. Production passes its
+        settings. A refusal raises `BudgetExhausted` before any mutation.
+    count_import
+        Debit lifetime allowance in this transaction only for a granted slot.
 
     Returns
     -------
@@ -213,39 +222,23 @@ async def try_acquire_backfill_call_slot(
     day = utc_day(now)
     called_at = utc_iso(now)
 
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                _ACQUIRE_CALL_SLOT_SQL,
-                (guild_id, run_id, message_count, called_at, day, guild_id, day, daily_cap),
-            )
-            if cursor.rowcount == 1:
-                await conn.commit()
-                async with conn.execute(
-                    "SELECT COUNT(*) FROM backfill_calls WHERE guild_id = ? AND call_day = ?",
-                    (guild_id, day),
-                ) as count_cursor:
-                    row = await count_cursor.fetchone()
-                return BackfillCallAttempt(
-                    outcome=BackfillCallOutcome.GRANTED,
-                    daily_count=int(row[0]) if row else 1,
-                    daily_cap=daily_cap,
-                )
-
-            # The INSERT's own WHERE clause refused it: the cap is full. Read
-            # the count back for the trail, from the same transaction that just
-            # declined to add to it.
-            await conn.rollback()
-            async with conn.execute(
-                "SELECT COUNT(*) FROM backfill_calls WHERE guild_id = ? AND call_day = ?",
-                (guild_id, day),
-            ) as count_cursor:
-                row = await count_cursor.fetchone()
-            return BackfillCallAttempt(
-                outcome=BackfillCallOutcome.DAILY_CAP_REACHED,
-                daily_count=int(row[0]) if row else 0,
-                daily_cap=daily_cap,
-            )
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with budgeted_write(conn, day=day, ledger=Ledger.BACKFILL, budget=budget):
+        cursor = await conn.execute(
+            _ACQUIRE_CALL_SLOT_SQL,
+            (guild_id, run_id, message_count, called_at, day, guild_id, day, daily_cap),
+        )
+        granted = cursor.rowcount == 1
+        if granted and count_import:
+            await record_import_within_transaction(conn, guild_id=guild_id, moment=called_at)
+        async with conn.execute(
+            "SELECT COUNT(*) FROM backfill_calls WHERE guild_id = ? AND call_day = ?",
+            (guild_id, day),
+        ) as count_cursor:
+            row = await count_cursor.fetchone()
+        return BackfillCallAttempt(
+            outcome=BackfillCallOutcome.GRANTED
+            if granted
+            else BackfillCallOutcome.DAILY_CAP_REACHED,
+            daily_count=int(row[0]) if row else 0,
+            daily_cap=daily_cap,
+        )

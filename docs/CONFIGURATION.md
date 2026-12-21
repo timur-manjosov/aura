@@ -91,7 +91,7 @@ Every model setting is a litellm model string. `Settings.resolve_model` applies 
 | `PROACTIVE_GRACE_PERIOD_SECONDS` | float | `13.0` | ≥ 0.0, ≤ 86400.0 | `13` | Wait between eligibility and the paid call; another member writing in the channel cancels the answer. |
 | `PROACTIVE_FOLLOW_THREADS` | bool | `false` | — | `false` | A message in a public thread is governed by its parent channel's switch; answers go into the thread, the cooldown is the parent channel's (shared by all its threads), the grace period watches the thread. Private threads are never followed. Off: thread messages are ignored (counted as `thread_not_followed`). |
 | `PROACTIVE_MAX_OUTPUT_TOKENS` | int (optional) | unset | ≥ 256, ≤ 16384 | commented out (`4000`) | Output ceiling of the proactive v2 answer. Unset = `ANSWER_V2_MAX_OUTPUT_TOKENS`. |
-| `PROACTIVE_ANSWER_RETRIES` | int | `1` | ≥ 0, ≤ 1 | `1` | Stufe 6g: one more answer call under the same slot after a reply cut off at the output ceiling or a transport failure; never after a timeout, a refused key or request, a moved-on conversation, or when a second call could not finish before the posting deadline. Written to `proactive_escalations.extra_answer_calls` first; counted by the cross-guild budget and the plan cost brake. `0` = off. |
+| `PROACTIVE_ANSWER_RETRIES` | int | `1` | ≥ 0, ≤ 1 | `1` | One extra answer call for truncation or transport failure on the same UTC-day escalation. Requires time, a current conversation and budget. Reserve in `proactive_escalations.extra_answer_calls` before calling. The daily and plan brakes count reservations even if a human answers during admission. `0` disables retries. |
 | `PROACTIVE_RETRY_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`off`) | Reasoning level of that retry. Empty = `PROACTIVE_REASONING`'s. |
 | `PROACTIVE_REQUEST_TIMEOUT_SECONDS` | float (optional) | unset | ≥ 5.0, ≤ 300.0 | commented out (`60`) | **Dark switch.** Hard deadline (`asyncio.wait_for`) on the proactive answer call. Unset = a 30 s client timeout, which is a limit per read, not per call. |
 | `PROACTIVE_PROVIDERS` | string | empty | — | commented out (`Google`) | OpenRouter providers to pin for the proactive answer (comma-separated, no fallback). Empty = no extra field. |
@@ -202,8 +202,8 @@ Each switch is independent; `classic` sends the old message byte for byte.
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `CROSS_GUILD_BUDGET_MODE` | `warn` / `hard` | `warn` | — | `warn` | `warn` logs a crossed budget; `hard` refuses new paid calls at every call site until the next UTC day. |
-| `CROSS_GUILD_DAILY_BUDGET_USD` | float | `15.0` | ≥ 0.0 | `15.0` | Estimated daily spend across all six ledgers and all guilds. |
+| `CROSS_GUILD_BUDGET_MODE` | `warn` / `hard` | `warn` | — | `warn` | `warn` logs projected excess. `hard` atomically refuses a reservation that would exceed the remaining UTC-day estimate. An exact fit is allowed. |
+| `CROSS_GUILD_DAILY_BUDGET_USD` | float | `15.0` | ≥ 0.0 | `15.0` | Estimated daily spend across seven ledgers and all guilds, including proactive retries. Zero in hard mode blocks the first call. These are fixed estimates, independent of provider billing. |
 | `OPERATOR_DISCORD_USER_ID` | int (optional) | unset | — | empty | The one Discord user who may run the operator commands. Unset = they refuse everyone. |
 
 ### Plans and billing

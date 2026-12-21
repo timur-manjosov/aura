@@ -92,6 +92,7 @@ class GuildDiagnosis:
     grace: dict[str, int] = field(default_factory=dict)
     outcomes: dict[str, int] = field(default_factory=dict)
     failures: dict[str, int] = field(default_factory=dict)
+    first_failures: dict[str, int] = field(default_factory=dict)
     retried: int = 0
     extra_calls: int = 0
     posted: int = 0
@@ -169,18 +170,41 @@ def diagnose(
 
     if "proactive_signals" in tables:
         columns = _columns(conn, "proactive_signals")
-        has_outcome = "synthesis_outcome" in columns
-        outcome_sql = "synthesis_outcome, call_failure_kind" if has_outcome else "NULL, NULL"
-        retry_sql = "call_cut_off, answer_retried" if "call_cut_off" in columns else "NULL, NULL"
+        # Each migration is additive. A pre-upgrade snapshot keeps NULLs.
+        optional = ", ".join(
+            name if name in columns else "NULL"
+            for name in (
+                "synthesis_outcome",
+                "call_failure_kind",
+                "call_cut_off",
+                "answer_retried",
+                "first_failure_kind",
+                "delivery_stop",
+            )
+        )
         rows = conn.execute(
             "SELECT guild_id, verdict, grace_period_outcome, synthesis_posted, "
-            f"{outcome_sql}, stage1_score, stage2_top_score, daily_cap, {retry_sql} "
+            f"stage1_score, stage2_top_score, daily_cap, {optional} "
             f"FROM proactive_signals WHERE created_at >= ?{guild_filter} ORDER BY id",
             (since_iso, *guild_args),
         ).fetchall()
         stage1: dict[int, list[float]] = {}
         stage2: dict[int, list[float]] = {}
-        for gid, verdict, grace, posted, outcome, failure, score1, score2, cap, cut, re in rows:
+        for (
+            gid,
+            verdict,
+            grace,
+            posted,
+            score1,
+            score2,
+            cap,
+            outcome,
+            failure,
+            cut,
+            retried,
+            first,
+            stop,
+        ) in rows:
             diagnosis = entry(gid)
             diagnosis.verdicts[verdict] = diagnosis.verdicts.get(verdict, 0) + 1
             if score1 is not None:
@@ -194,12 +218,14 @@ def diagnose(
             grace_key = grace or "not recorded"
             diagnosis.grace[grace_key] = diagnosis.grace.get(grace_key, 0) + 1
             if grace == "expired_and_proceeded":
-                outcome_key = outcome or "not recorded"
+                outcome_key = stop or outcome or "not recorded"
                 diagnosis.outcomes[outcome_key] = diagnosis.outcomes.get(outcome_key, 0) + 1
             if failure:
                 kind = "cut_off" if cut else failure
                 diagnosis.failures[kind] = diagnosis.failures.get(kind, 0) + 1
-            if re:
+            if first:
+                diagnosis.first_failures[first] = diagnosis.first_failures.get(first, 0) + 1
+            if retried:
                 diagnosis.retried += 1
             if posted:
                 diagnosis.posted += 1
@@ -286,11 +312,11 @@ def _hints(d: GuildDiagnosis) -> list[str]:
             "credits or an invalid key): a provider setting, not the model or a threshold."
         )
     cut_offs = d.failures.get("cut_off", 0)
-    if cut_offs:
+    first_cut_offs = d.first_failures.get("cut_off", 0)
+    if cut_offs or first_cut_offs:
         hints.append(
-            f"{cut_offs} answer(s) were cut off at PROACTIVE_MAX_OUTPUT_TOKENS even after the "
-            "one retry: the model spent its ceiling reasoning. A lower PROACTIVE_REASONING or "
-            "PROACTIVE_RETRY_REASONING, or a higher ceiling, makes that rarer."
+            f"Cut off before a retry {first_cut_offs} time(s), terminal cut-offs {cut_offs}. "
+            "Check PROACTIVE_MAX_OUTPUT_TOKENS and reasoning settings against recorded usage."
         )
     other_failures = sum(d.failures.values()) - key_failures - cut_offs
     if other_failures:
@@ -335,6 +361,7 @@ def format_text(diagnoses: Sequence[GuildDiagnosis], *, days: int) -> str:
             f"  gate verdicts:        {counts(d.verdicts)}",
             f"  grace period:         {counts(d.grace)}",
             f"  paid stage:           {counts(d.outcomes)}",
+            f"  before a retry:       {counts(d.first_failures)}",
             f"  call failures:        {counts(d.failures)}",
             f"  retried answer calls: {d.retried} ({d.extra_calls} extra call(s) counted)",
             f"  posted:               {d.posted}",

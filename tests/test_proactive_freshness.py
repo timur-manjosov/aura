@@ -235,7 +235,8 @@ class TestTheResponder:
             outcome = await _respond(conn, message, _settings(**overrides), fresh)
 
         assert outcome.posted is True
-        assert fresh.deadlines == [75.0]
+        # Before synthesis, before verification, and at final handoff.
+        assert fresh.deadlines == [75.0] * 3
 
     @pytest.mark.parametrize("reason", ["the conversation moved on", "too late"])
     async def test_a_stale_answer_is_silence_and_an_info_line(
@@ -244,11 +245,16 @@ class TestTheResponder:
         overrides, patches = FORMATS[fmt]
         fact, message = await _proactive_setup(conn)
         first, second = patches(fact)
-        with first, second, caplog.at_level(logging.INFO, logger="aura.proactive.responder"):
+        with (
+            first as synth,
+            second,
+            caplog.at_level(logging.INFO, logger="aura.proactive.responder"),
+        ):
             outcome = await _respond(conn, message, _settings(**overrides), _Stale(reason))
 
         assert outcome.posted is False
-        assert outcome.answers_question is True
+        synth.assert_not_awaited()
+        assert outcome.answers_question is None
         message.channel.send.assert_not_awaited()
         assert f"Proactive answer withheld in channel {CHANNEL}: {reason}" in caplog.text
         assert "where are the rules" not in caplog.text

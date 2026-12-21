@@ -1,43 +1,12 @@
-"""Phase 2b-1: the grace period between gate ELIGIBLE and paid synthesis.
+"""Observe human replies from admission through the final Discord handoff.
 
-Aura is deliberately conservative about volunteering answers (CLAUDE.md's
-Trigger 2), but Phase 2a-3 shipped one piece of that conservatism still
-missing: nothing gave a human the chance to answer first. This module is that
-piece -- a bounded wait, inserted between "the gate says ELIGIBLE" (an
-escalation slot already spent, see aura.proactive.gate) and "call the paid
-synthesis model" (see aura.proactive.responder), which stands down the moment
-a genuinely different human posts in the same channel.
+Each channel tracks one active grace or answer watch. Other candidates may
+still be classifying. A speaker change advances a turn counter in O(1), so
+even a change away and back invalidates earlier work. Edits and deletions
+target one message. No text is retained. The last handler frees the channel.
 
-**In-memory, not durable -- an explicit, documented trade-off.** Unlike the
-escalation ledger (aura.db.proactive_state), which must survive a restart
-because bypassing the budget it enforces has a real cost, a grace-period timer
-lost on restart simply means that one message never gets a proactive
-evaluation: no bypass, no trust consequence. So GraceRegistry is a plain dict
-on the client, built fresh once in AuraClient.setup_hook exactly like the
-question detector, with no recovery step and no startup error over an empty
-one. A message whose grace period was in flight when the process died is
-simply never resumed -- there is nothing to resume, and nothing wrong with
-that.
-
-**Cancellation is a plain asyncio.Event, not asyncio.Task.cancel().** A real
-Task.cancel() would raise asyncio.CancelledError inside the waiting
-coroutine -- indistinguishable, from inside that coroutine, from the
-CancelledError a shutdown delivers to the very same task, which
-aura.proactive.listener's caller must let propagate untouched rather than
-treat as "a human answered". Racing a sleep against an Event, and cancelling
-whichever loses, keeps "someone else answered" a plain return value instead of
-hijacking asyncio's own shutdown-cancellation channel.
-
-**The watch goes on while the answer is written (P5c).** The grace period ends
-before the paid call, and the call itself takes seconds -- DeepSeek with
-reasoning, proactive relief's model since P5, took 10 s at the median and up to
-43 s in P5. Until P5c nothing watched the channel during that time, so a member
-who answered at second 20, or an asker who deleted the question, did not stop a
-post at second 40. `GraceRegistry.watch_answer` keeps the same registration --
-the same "a genuinely different human posted", "the question was edited or
-deleted" signals -- from the end of the grace period until the post, and
-reports the answer stale (`AnswerWatch.stale_reason`) when one fired or when
-the answer took longer than a stated deadline.
+A restart abandons pending answers. A human reply sets an event and leaves
+task cancellation exclusively to shutdown. Deadlines start after grace.
 """
 
 from __future__ import annotations
@@ -74,6 +43,16 @@ class _PendingGrace:
     asker_id: int
     message_id: int
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+    turn: int = 0
+
+
+@dataclass
+class _Channel:
+    """One speaker generation and O(in-flight messages) live registrations."""
+
+    speaker: int
+    turn: int = 0
+    messages: dict[int, _PendingGrace] = field(default_factory=dict)
 
 
 class AnswerWatch:
@@ -140,6 +119,39 @@ class GraceRegistry:
 
     def __init__(self) -> None:
         self._pending: dict[int, _PendingGrace] = {}
+        self._observed: dict[int, _Channel] = {}
+
+    @contextmanager
+    def observe(self, *, channel_id: int, asker_id: int, message_id: int) -> Iterator[bool]:
+        """Register before the first await. Ignore concurrent redelivery.
+
+        Yields
+        ------
+        bool
+            True if this task owns the message through the last send.
+        """
+        state = self._observed.setdefault(channel_id, _Channel(asker_id))
+        if message_id in state.messages:
+            yield False
+            return
+        self.notice_human_message(channel_id=channel_id, author_id=asker_id, message_id=message_id)
+        state.messages[message_id] = _PendingGrace(asker_id, message_id, turn=state.turn)
+        try:
+            yield True
+        finally:
+            del state.messages[message_id]
+            if not state.messages:
+                del self._observed[channel_id]
+
+    def _registration(self, channel_id: int, asker_id: int, message_id: int) -> _PendingGrace:
+        """Carry a cancellation across both gaps, including zero-length grace."""
+        state = self._observed.get(channel_id)
+        if state is None or message_id not in state.messages:
+            return _PendingGrace(asker_id, message_id)
+        pending = state.messages[message_id]
+        if pending.turn != state.turn:
+            pending.cancel_event.set()
+        return pending
 
     def notice_human_message(self, *, channel_id: int, author_id: int, message_id: int) -> None:
         """Cancel this channel's grace period if a genuinely different human posted.
@@ -159,20 +171,17 @@ class GraceRegistry:
 
         Notes
         -----
-        Idempotent and total: safe, and intended, to be called unconditionally
-        for every classifiable message Aura sees, before that message's own
-        gate evaluation begins. Cancellation must not depend on whatever this
-        message's own pipeline decides.
-
-        Three ways this is a deliberate no-op:
-
-        * no grace period is pending in this channel at all -- the common
-          case, and the only work done for it is one dict lookup;
-        * `message_id` is the very message the grace period is waiting on (its
-          own arrival, or a gateway redelivery of it) -- not a reply;
-        * `author_id` is the same person who asked -- their own follow-up
-          message is not "someone else answered", per this phase's design.
+        A different human advances the turn even while the gate is awaiting
+        I/O. Wake the current timer directly. Replays and the asker's own
+        follow-ups do not interrupt the conversation.
         """
+        state = self._observed.get(channel_id)
+        if state is not None:
+            if message_id in state.messages:
+                return
+            if state.speaker != author_id:
+                state.speaker = author_id
+                state.turn += 1
         pending = self._pending.get(channel_id)
         if pending is None:
             return
@@ -206,6 +215,9 @@ class GraceRegistry:
         than risk answering a question that isn't the one that was asked, or
         that no longer exists at all.
         """
+        state = self._observed.get(channel_id)
+        if state is not None and message_id in state.messages:
+            state.messages[message_id].cancel_event.set()
         pending = self._pending.get(channel_id)
         if pending is not None and pending.message_id == message_id:
             pending.cancel_event.set()
@@ -260,8 +272,15 @@ class GraceRegistry:
         freshness recheck (aura.db.proactive_state.is_still_freshest_escalation)
         enforces from the other direction.
         """
+        pending = self._registration(channel_id, asker_id, message_id)
+        if pending.cancel_event.is_set():
+            return GraceWaitOutcome.CANCELLED_BY_HUMAN
         superseded = self._pending.get(channel_id)
         if superseded is not None:
+            # Discord snowflakes order the messages, even when classifiers
+            # finish in reverse order. Keep the more recent registration.
+            if superseded.message_id >= message_id:
+                return GraceWaitOutcome.CANCELLED_BY_HUMAN
             logger.warning(
                 "A new grace period for channel %s (message %s) is superseding one "
                 "already pending there (message %s) -- check that "
@@ -273,7 +292,6 @@ class GraceRegistry:
             )
             superseded.cancel_event.set()
 
-        pending = _PendingGrace(asker_id=asker_id, message_id=message_id)
         self._pending[channel_id] = pending
         try:
             return await self._race_sleep_against_cancellation(pending, seconds)
@@ -326,7 +344,7 @@ class GraceRegistry:
         on. A new grace period started while this watch is registered
         supersedes it the same way (see `wait`).
         """
-        pending = _PendingGrace(asker_id=asker_id, message_id=message_id)
+        pending = self._registration(channel_id, asker_id, message_id)
         occupied = channel_id in self._pending
         if occupied:
             pending.cancel_event.set()
@@ -376,7 +394,7 @@ class GraceRegistry:
             # A human answering is the conservative outcome, so a tie (both
             # tasks completing in the same loop iteration) resolves toward
             # staying silent rather than toward proceeding.
-            if cancel_task in done:
+            if cancel_task in done or pending.cancel_event.is_set():
                 return GraceWaitOutcome.CANCELLED_BY_HUMAN
             return GraceWaitOutcome.EXPIRED
         finally:

@@ -685,6 +685,8 @@ def test_every_background_task_the_client_starts_is_given_the_plan_gate() -> Non
             started[inner.func.id] = any(keyword.arg == "plan_gate" for keyword in inner.keywords)
 
     assert started == {
+        # Intake runs alongside relief and must see the same server plan.
+        "handle_extraction_message": True,
         "run_extraction_sweeper": True,
         "run_digest_scheduler": True,
         "run_backfill_worker": True,

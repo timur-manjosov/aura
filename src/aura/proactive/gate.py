@@ -73,8 +73,7 @@ from fastembed import TextEmbedding
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from aura.config import CrossGuildBudgetMode
-from aura.db.connection import utc_day
-from aura.db.cross_guild_budget import enforce_cross_guild_budget
+from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.proactive_signals import DecisionTrail, GateVerdict
 from aura.db.proactive_state import (
     MAX_COOLDOWN_SECONDS,
@@ -267,7 +266,7 @@ async def evaluate_message(
         )
 
     top_score, runner_up_score = await _score_best_two_facts(
-        conn, model, guild_id=guild_id, query=content
+        conn, model, guild_id=guild_id, query=content.strip()
     )
     gap = None if top_score is None or runner_up_score is None else top_score - runner_up_score
 
@@ -288,18 +287,19 @@ async def evaluate_message(
             stage2_passed=False,
         )
 
-    # Phase 4a-2: the operator-wide brake, checked before this guild's own
-    # per-guild slot is claimed -- see aura.db.cross_guild_budget. In the
-    # default WARN mode this never refuses anything; in HARD mode, a message
-    # that would otherwise be ELIGIBLE is held back here, exactly like a
-    # DAILY_CAP_REACHED refusal from the per-guild ledger just below, because
-    # from this message's point of view both mean the same thing: no slot.
-    if not await enforce_cross_guild_budget(
-        conn,
-        day=utc_day(now),
-        budget_usd=config.cross_guild_daily_budget_usd,
-        mode=config.cross_guild_budget_mode,
-    ):
+    try:
+        attempt = await try_acquire_escalation_slot(
+            conn,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            message_id=message_id,
+            cooldown_seconds=config.cooldown_seconds,
+            daily_cap=config.daily_cap,
+            now=now,
+            silent_cooldown_seconds=config.silent_cooldown_seconds,
+            budget=config,
+        )
+    except BudgetExhausted:
         return DecisionTrail(
             verdict=GateVerdict.DAILY_CAP_REACHED,
             stage1_score=stage1_score,
@@ -310,17 +310,6 @@ async def evaluate_message(
             stage2_passed=True,
             daily_cap=config.daily_cap,
         )
-
-    attempt = await try_acquire_escalation_slot(
-        conn,
-        guild_id=guild_id,
-        channel_id=channel_id,
-        message_id=message_id,
-        cooldown_seconds=config.cooldown_seconds,
-        daily_cap=config.daily_cap,
-        now=now,
-        silent_cooldown_seconds=config.silent_cooldown_seconds,
-    )
 
     return DecisionTrail(
         verdict=_ESCALATION_VERDICTS[attempt.outcome],
@@ -341,15 +330,8 @@ async def _score_best_two_facts(
 ) -> tuple[float | None, float | None]:
     """Return the best and second-best active-fact similarity for query, or None where absent.
 
-    Reuses Phase 1d's find_similar_facts rather than reimplementing ranking,
-    which does mean this embeds the message a second time (Stage 1 already
-    embedded it internally). That duplicate inference is accepted knowingly:
-    it only happens for the minority of messages that pass Stage 1, it is
-    local CPU work offloaded to a worker thread, and the alternative is
-    widening two established APIs -- question_likeness would have to return
-    its embedding alongside its score, and find_similar_facts would have to
-    accept a precomputed one -- to save a few milliseconds on a path that
-    spends nothing.
+    Stage 1 and retrieval share one embedding per model and effective
+    text within the dispatch. Different truncation boundaries stay separate.
 
     Drops any result whose similarity is not finite. A fact whose stored
     embedding is degenerate cannot be meaningfully compared to anything, and

@@ -18,6 +18,9 @@ settings and launch approval require separate operator verification.
 
 ## Function quality sequence
 
+This change set covers 6h.1 and 6g.1. The next review is **6i**. No live
+model, pricing or deployment decision follows from a code milestone.
+
 Follow the [quality standard](QUALITY_STANDARD.md) for every row. The former
 6f cleanup belongs to the relevant stages. Each exit check includes limits,
 failure visibility, localization, erasure and regression tests where applicable.

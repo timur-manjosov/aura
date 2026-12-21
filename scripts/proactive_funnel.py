@@ -300,8 +300,10 @@ class TranscriptGrace:
                 return "human answer" if is_answer else "other chat"
         return None
 
-    def notice_human_message(self, **_: Any) -> None:
-        """Nothing to do: the transcript is known in advance."""
+    @contextmanager
+    def observe(self, **_: Any) -> Iterator[bool]:
+        """Replay unique messages. The transcript supplies all interruptions."""
+        yield True
 
     async def wait(
         self, *, channel_id: int, asker_id: int, message_id: int, seconds: float

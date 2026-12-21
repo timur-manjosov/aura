@@ -14,6 +14,7 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
 
 _CARE_COUNT: Final = "(SELECT COUNT(*) FROM care_calls WHERE guild_id=:guild AND call_day=:day)"
 _JUDGE_COUNT: Final = (
@@ -117,6 +118,7 @@ async def reserve_judgement(
     now: datetime,
     pending_fact_id: int | None = None,
     care_daily_cap: int | None = None,
+    budget: BudgetPolicy | None = None,
 ) -> SupersessionCallAttempt:
     """Claim a judge slot for either a candidate or the care sub-budget.
 
@@ -142,15 +144,15 @@ async def reserve_judgement(
         "care_cap": care_daily_cap,
     }
     sql = _CARE_INSERT if care_daily_cap is not None else _EXTRACTION_INSERT
-    async with connection_lock(conn):
-        try:
-            async with conn.execute(sql, params) as cursor:
-                granted = cursor.rowcount == 1
-            count = await _count(conn, guild_id, day)
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with budgeted_write(
+        conn,
+        day=day,
+        ledger=Ledger.CARE if care_daily_cap is not None else Ledger.SUPERSESSION,
+        budget=budget,
+    ):
+        async with conn.execute(sql, params) as cursor:
+            granted = cursor.rowcount == 1
+        count = await _count(conn, guild_id, day)
     return SupersessionCallAttempt(
         outcome=SupersessionCallOutcome.GRANTED
         if granted
@@ -167,6 +169,7 @@ async def try_acquire_supersession_call_slot(
     pending_fact_id: int,
     daily_cap: int,
     now: datetime,
+    budget: BudgetPolicy | None = None,
 ) -> SupersessionCallAttempt:
     """Atomically take one slot from the guild's daily judgment budget.
 
@@ -184,6 +187,9 @@ async def try_acquire_supersession_call_slot(
     now
         Timezone-aware moment; supplies both the timestamp and the UTC day
         key, so the two can never straddle midnight in opposite directions.
+    budget
+        Operator policy for the same transaction. Production passes its
+        settings. A refusal raises `BudgetExhausted` before any mutation.
 
     Returns
     -------
@@ -217,5 +223,10 @@ async def try_acquire_supersession_call_slot(
     boundary is testable at the exact moment it matters.
     """
     return await reserve_judgement(
-        conn, guild_id=guild_id, pending_fact_id=pending_fact_id, daily_cap=daily_cap, now=now
+        conn,
+        guild_id=guild_id,
+        pending_fact_id=pending_fact_id,
+        daily_cap=daily_cap,
+        budget=budget,
+        now=now,
     )

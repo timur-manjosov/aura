@@ -1,36 +1,29 @@
-"""Tests for aura.db.cross_guild_budget: Phase 4a-2's operator-wide brake.
-
-Populates each of the six real ledgers through their OWN acquire functions
-(never raw INSERTs) so this file is honest against the real schema and the
-real per-guild guards those six modules already enforce -- a raw INSERT could
-silently drift from what production actually writes. Real SQLite throughout,
-matching every other ledger test in this project (see test_proactive_state.py's
-own docstring for why): the guarantees under test are the database's.
-"""
+"""Exercise the daily brake through all seven real SQLite ledgers."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 
 import aiosqlite
 import pytest
 
-from aura.config import CrossGuildBudgetMode
+from aura.config import CrossGuildBudgetMode, Settings
 from aura.db.ask_state import try_acquire_ask_call_slot
 from aura.db.backfill_runs import start_backfill_run
 from aura.db.backfill_state import try_acquire_backfill_call_slot
 from aura.db.care import try_acquire_care_call_slot
 from aura.db.connection import utc_day
 from aura.db.cross_guild_budget import (
+    BudgetExhausted,
     Ledger,
-    enforce_cross_guild_budget,
     get_cross_guild_status,
 )
 from aura.db.extraction_state import try_acquire_extraction_call_slot
 from aura.db.pending_facts import FactCategory, stage_pending_fact
-from aura.db.proactive_state import try_acquire_escalation_slot
+from aura.db.proactive_state import record_extra_answer_call, try_acquire_escalation_slot
 from aura.db.repository import init_schema
 from aura.db.supersession_state import try_acquire_supersession_call_slot
 from aura.db.variant_state import try_acquire_variant_call_slot
@@ -173,6 +166,34 @@ async def _spend_care(conn: aiosqlite.Connection, *, guild_id: int) -> None:
     )
 
 
+def _policy(budget_usd: float, mode: CrossGuildBudgetMode = CrossGuildBudgetMode.HARD) -> Settings:
+    return Settings(
+        _env_file=None,
+        discord_token="fake-token",
+        cross_guild_daily_budget_usd=budget_usd,
+        cross_guild_budget_mode=mode,
+    )
+
+
+async def _reserve(
+    conn: aiosqlite.Connection, *, day: str, budget_usd: float, mode: CrossGuildBudgetMode
+) -> bool:
+    """An actual extraction reservation. A status read cannot grant permission."""
+    try:
+        attempt = await try_acquire_extraction_call_slot(
+            conn,
+            guild_id=GUILD_C,
+            channel_id=1,
+            message_count=1,
+            daily_cap=100,
+            now=datetime.fromisoformat(day).replace(tzinfo=UTC),
+            budget=_policy(budget_usd, mode),
+        )
+        return attempt.granted
+    except BudgetExhausted:
+        return False
+
+
 class TestGetCrossGuildStatusOnAnEmptyDatabase:
     async def test_every_ledger_reads_zero(self, conn: aiosqlite.Connection) -> None:
         status = await get_cross_guild_status(
@@ -190,11 +211,11 @@ class TestGetCrossGuildStatusOnAnEmptyDatabase:
         }
         assert not status.over_budget
 
-    async def test_enforce_allows_in_both_modes_when_nothing_has_spent(
+    async def test_both_modes_allow_a_call_with_room_for_it(
         self, conn: aiosqlite.Connection
     ) -> None:
         for mode in (CrossGuildBudgetMode.WARN, CrossGuildBudgetMode.HARD):
-            assert await enforce_cross_guild_budget(conn, day=DAY, budget_usd=0.0, mode=mode)
+            assert await _reserve(conn, day=DAY, budget_usd=1.0, mode=mode)
 
 
 class TestCrossGuildSummingIsActuallyCrossGuild:
@@ -273,9 +294,7 @@ class TestWarnModeNeverRefuses:
         for message_id in range(1, 21):
             await _spend_proactive(conn, guild_id=GUILD_A, message_id=message_id)
 
-        assert await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.0, mode=CrossGuildBudgetMode.WARN
-        )
+        assert await _reserve(conn, day=DAY, budget_usd=0.0, mode=CrossGuildBudgetMode.WARN)
 
     async def test_being_over_budget_in_warn_mode_still_logs_a_warning(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
@@ -283,9 +302,7 @@ class TestWarnModeNeverRefuses:
         await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)
 
         with caplog.at_level(logging.WARNING, logger="aura.db.cross_guild_budget"):
-            await enforce_cross_guild_budget(
-                conn, day=DAY, budget_usd=0.0, mode=CrossGuildBudgetMode.WARN
-            )
+            await _reserve(conn, day=DAY, budget_usd=0.0, mode=CrossGuildBudgetMode.WARN)
         assert any(
             "Cross-guild operator budget exceeded" in record.message for record in caplog.records
         )
@@ -294,9 +311,7 @@ class TestWarnModeNeverRefuses:
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
         with caplog.at_level(logging.WARNING, logger="aura.db.cross_guild_budget"):
-            await enforce_cross_guild_budget(
-                conn, day=DAY, budget_usd=1000.0, mode=CrossGuildBudgetMode.WARN
-            )
+            await _reserve(conn, day=DAY, budget_usd=1000.0, mode=CrossGuildBudgetMode.WARN)
         assert caplog.records == []
 
 
@@ -304,32 +319,25 @@ class TestHardModeActuallyRefuses:
     async def test_enforce_returns_false_once_over_budget(self, conn: aiosqlite.Connection) -> None:
         await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)  # $0.0173
 
-        assert not await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.002, mode=CrossGuildBudgetMode.HARD
-        )
+        assert not await _reserve(conn, day=DAY, budget_usd=0.002, mode=CrossGuildBudgetMode.HARD)
 
-    async def test_exactly_at_budget_is_still_allowed_strictly_over_is_not(
+    async def test_exact_fit_is_allowed_but_a_further_call_is_refused(
         self, conn: aiosqlite.Connection
     ) -> None:
-        await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)  # $0.0173 exactly
+        await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)
+        hard = CrossGuildBudgetMode.HARD
+        assert not await _reserve(conn, day=DAY, budget_usd=0.0250999, mode=hard)
+        assert await _reserve(conn, day=DAY, budget_usd=0.0251, mode=hard)
+        assert not await _reserve(conn, day=DAY, budget_usd=0.0251, mode=hard)
+        report = await get_cross_guild_status(conn, day=DAY, budget_usd=0.0251, mode=hard)
+        assert report.total_estimated_usd == 0.0251
+        assert not report.over_budget
 
-        assert await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.0173, mode=CrossGuildBudgetMode.HARD
-        )
-        assert not await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.0172999, mode=CrossGuildBudgetMode.HARD
-        )
-
-    async def test_a_zero_budget_with_nothing_spent_yet_is_still_allowed(
+    async def test_a_zero_hard_limit_blocks_the_first_call(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # over_budget is strictly-greater-than, so $0.00 spent against a $0.00
-        # budget is not yet "over" -- the FIRST call of the day is never
-        # refused by this brake alone (only a call that would make the running
-        # total exceed budget is).
-        assert await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.0, mode=CrossGuildBudgetMode.HARD
-        )
+        assert not await _reserve(conn, day=DAY, budget_usd=0, mode=CrossGuildBudgetMode.HARD)
+        assert not conn.in_transaction
 
     async def test_the_per_guild_cap_still_applies_independently_of_this_brake(
         self, conn: aiosqlite.Connection
@@ -348,19 +356,15 @@ class TestHardModeActuallyRefuses:
         )
         assert not attempt.granted
 
-        assert await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=1000.0, mode=CrossGuildBudgetMode.HARD
-        )
+        assert await _reserve(conn, day=DAY, budget_usd=1000.0, mode=CrossGuildBudgetMode.HARD)
 
     async def test_a_different_utc_day_resets_the_hard_refusal(
         self, conn: aiosqlite.Connection
     ) -> None:
         await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)
-        assert not await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=0.0, mode=CrossGuildBudgetMode.HARD
-        )
-        assert await enforce_cross_guild_budget(
-            conn, day=utc_day(TOMORROW), budget_usd=0.0, mode=CrossGuildBudgetMode.HARD
+        assert not await _reserve(conn, day=DAY, budget_usd=0.0078, mode=CrossGuildBudgetMode.HARD)
+        assert await _reserve(
+            conn, day=utc_day(TOMORROW), budget_usd=0.0078, mode=CrossGuildBudgetMode.HARD
         )
 
 
@@ -396,15 +400,6 @@ class TestAdversarialInput:
 
 
 class TestConcurrentAccessAcrossGuildsAndLedgers:
-    """Real asyncio.gather, matching every other ledger test's own convention.
-
-    This module itself never writes -- there is nothing here for two
-    concurrent callers to race INTO -- so what matters is that a burst of
-    concurrent spends across every ledger and several guilds, interleaved with
-    concurrent reads of the combined status, never raises and always reports a
-    total consistent with what was actually granted.
-    """
-
     async def test_concurrent_spends_across_guilds_and_ledgers_sum_correctly(
         self, conn: aiosqlite.Connection
     ) -> None:
@@ -426,42 +421,32 @@ class TestConcurrentAccessAcrossGuildsAndLedgers:
         assert counts[Ledger.EXTRACTION] == 10
         assert counts[Ledger.BACKFILL] == 10
 
-    async def test_the_hard_gate_can_be_overshot_by_genuinely_simultaneous_guilds(
+    async def test_only_one_guild_can_reserve_the_last_unit_of_budget(
         self, conn: aiosqlite.Connection
     ) -> None:
-        """Documents a real, accepted limitation rather than hiding it.
+        policy = _policy(0.0173)
+        barrier = asyncio.Barrier(20)
 
-        enforce_cross_guild_budget is a plain read, separate in time from the
-        per-guild acquire it guards -- not one atomic operation the way each
-        ledger's own guarded INSERT is. Many different guilds checking and
-        then spending at the exact same instant can all read the same
-        "before" total and all be granted, overshooting a HARD budget that
-        would have refused them one at a time. See the module docstring's own
-        "KNOWN LIMITATION" note for why this is accepted rather than fixed:
-        closing it would mean holding one lock across all five ledgers' own
-        acquire calls, which this module's design deliberately does not do.
-        """
-        budget = 0.0025  # under even a single $0.0173 proactive escalation
+        async def reserve(i: int) -> bool:
+            await barrier.wait()
+            try:
+                return (
+                    await try_acquire_escalation_slot(
+                        conn,
+                        guild_id=GUILD_A + i,
+                        channel_id=i,
+                        message_id=i,
+                        cooldown_seconds=0,
+                        daily_cap=10,
+                        now=NOON,
+                        budget=policy,
+                    )
+                ).granted
+            except BudgetExhausted:
+                return False
 
-        async def _race_one_guild(guild_id: int, message_id: int) -> bool:
-            allowed = await enforce_cross_guild_budget(
-                conn, day=DAY, budget_usd=budget, mode=CrossGuildBudgetMode.HARD
-            )
-            if allowed:
-                await _spend_proactive(conn, guild_id=guild_id, message_id=message_id)
-            return allowed
-
-        results = await asyncio.gather(*(_race_one_guild(1_000_000 + i, i) for i in range(10)))
-
-        # The bug this test exists to prove: more than one guild raced past a
-        # budget only one spend should have cleared.
-        assert sum(results) > 1
-
-        # Not unbounded, though: a later, sequential call still sees the real
-        # total and is refused, exactly as designed once the race is over.
-        assert not await enforce_cross_guild_budget(
-            conn, day=DAY, budget_usd=budget, mode=CrossGuildBudgetMode.HARD
-        )
+        assert sum(await asyncio.gather(*(reserve(i) for i in range(20)))) == 1
+        assert not conn.in_transaction
 
     async def test_concurrent_enforce_calls_never_raise_and_agree_on_over_budget(
         self, conn: aiosqlite.Connection
@@ -471,12 +456,96 @@ class TestConcurrentAccessAcrossGuildsAndLedgers:
 
         results = await asyncio.gather(
             *(
-                enforce_cross_guild_budget(
-                    conn, day=DAY, budget_usd=0.01, mode=CrossGuildBudgetMode.HARD
-                )
+                _reserve(conn, day=DAY, budget_usd=0.01, mode=CrossGuildBudgetMode.HARD)
                 for _ in range(20)
             )
         )
         # Nothing here claims a slot, so every concurrent read sees the same
         # already-committed state and must agree with itself.
         assert all(result is False for result in results)
+
+
+async def test_retry_and_ask_on_different_connections_compete_for_one_balance(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "budget.db"
+    policy = _policy(0.0346)
+    barrier = asyncio.Barrier(2)
+    async with aiosqlite.connect(path) as a, aiosqlite.connect(path) as b:
+        await init_schema(a)
+        await _spend_proactive(a, guild_id=GUILD_A, message_id=1)
+
+        async def claim(db: aiosqlite.Connection, retry: bool) -> bool:
+            await barrier.wait()
+            try:
+                if retry:
+                    return await record_extra_answer_call(
+                        db, channel_id=1, message_id=1, now=NOON, budget=policy
+                    )
+                return (
+                    await try_acquire_ask_call_slot(
+                        db,
+                        guild_id=GUILD_B,
+                        user_id=1,
+                        guild_cap=10,
+                        user_cap=None,
+                        now=NOON,
+                        budget=policy,
+                    )
+                ).granted
+            except BudgetExhausted:
+                return False
+
+        outcomes = await asyncio.gather(claim(a, True), claim(b, False))
+        assert sum(outcomes) == 1
+        report = await get_cross_guild_status(
+            b, day=DAY, budget_usd=0.0346, mode=CrossGuildBudgetMode.HARD
+        )
+        assert report.total_estimated_usd == (0.0346 if outcomes[0] else 0.0331)
+        assert not a.in_transaction and not b.in_transaction
+        assert await _reserve(
+            b, day=utc_day(TOMORROW), budget_usd=0.0078, mode=CrossGuildBudgetMode.HARD
+        )
+
+
+@pytest.mark.parametrize("mode", [CrossGuildBudgetMode.WARN, CrossGuildBudgetMode.HARD])
+async def test_cancellation_between_check_and_write_releases_the_transaction(
+    conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch, mode: CrossGuildBudgetMode
+) -> None:
+    from aura.db import cross_guild_budget
+
+    entered = asyncio.Event()
+    real = cross_guild_budget._snapshot
+
+    async def paused(db: aiosqlite.Connection, day: str):
+        result = await real(db, day)
+        entered.set()
+        await asyncio.Event().wait()
+        return result
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(cross_guild_budget, "_snapshot", paused)
+        task = asyncio.create_task(_reserve(conn, day=DAY, budget_usd=0.0078, mode=mode))
+        await entered.wait()
+        try:
+            assert conn.in_transaction
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    assert not conn.in_transaction
+    assert await _reserve(conn, day=DAY, budget_usd=0.0078, mode=CrossGuildBudgetMode.HARD)
+
+
+async def test_failed_commit_rolls_back_the_guarded_slot(
+    conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail() -> None:
+        raise aiosqlite.OperationalError("simulated commit failure")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(conn, "commit", fail)
+        with pytest.raises(aiosqlite.OperationalError):
+            await _reserve(conn, day=DAY, budget_usd=0.0078, mode=CrossGuildBudgetMode.HARD)
+    assert not conn.in_transaction
+    assert await _reserve(conn, day=DAY, budget_usd=0.0078, mode=CrossGuildBudgetMode.HARD)

@@ -26,24 +26,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Final
 
 import aiosqlite
 import numpy as np
 from fastembed import TextEmbedding
 
-from aura.db.fact_variants import FactVariant, get_active_fact_variants
+from aura.db.fact_variants import FactVariant
 from aura.db.models import Fact
-from aura.db.repository import get_active_facts
+from aura.vector_index import EMBEDDING_DTYPE as EMBEDDING_DTYPE
+from aura.vector_index import VectorIndex, active_index
 
 logger = logging.getLogger(__name__)
-
-# Fixed everywhere an embedding is produced or read, so serialization
-# (ndarray.tobytes()) and deserialization (np.frombuffer(..., dtype=...))
-# can never silently disagree about how many bytes represent one float --
-# see Fact.embedding's docstring, the other place this same dtype matters.
-EMBEDDING_DTYPE: Final = np.float32
 
 # How many facts either answering trigger may carry into one synthesis call.
 #
@@ -73,6 +71,41 @@ EMBEDDING_DTYPE: Final = np.float32
 # that only grows with deliberate moderator effort. See its comment for the
 # arithmetic.
 SYNTHESIS_FACT_LIMIT: Final = 5
+
+
+@dataclass
+class _MessageVectors:
+    """One dispatch only. Never cache retrieval results across the grace period."""
+
+    message: object
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    vectors: dict[tuple[int, str], tuple[TextEmbedding, np.ndarray]] = field(default_factory=dict)
+
+
+_MESSAGE: Final[ContextVar[_MessageVectors | None]] = ContextVar("message_vectors", default=None)
+
+
+@contextmanager
+def message_embeddings(message: object) -> Iterator[None]:
+    """Share inference across sibling handlers only for identical model inputs.
+
+    Notes
+    -----
+    The two classifiers, proactive gate and responder use at most four
+    distinct cuts. Drop all message text when the dispatch ends.
+    """
+    current = _MESSAGE.get()
+    if current is not None and current.message is message:
+        yield
+        return
+    scope = _MessageVectors(message)
+    token = _MESSAGE.set(scope)
+    try:
+        yield
+    finally:
+        scope.message = None
+        scope.vectors.clear()
+        _MESSAGE.reset(token)
 
 
 async def embed_text(model: TextEmbedding, text: str) -> np.ndarray:
@@ -111,7 +144,15 @@ async def embed_text(model: TextEmbedding, text: str) -> np.ndarray:
         (raw_embedding,) = list(model.embed([text]))
         return np.asarray(raw_embedding, dtype=EMBEDDING_DTYPE)
 
-    return await asyncio.to_thread(_run)
+    scope = _MESSAGE.get()
+    if scope is None:
+        return await asyncio.to_thread(_run)
+    # Cuts happen before lookup. Different lengths, casing and Unicode stay distinct.
+    key = (id(model), text)
+    async with scope.lock:
+        if key not in scope.vectors:
+            scope.vectors[key] = (model, await asyncio.to_thread(_run))
+        return scope.vectors[key][1].copy()
 
 
 async def embed_texts(model: TextEmbedding, texts: Sequence[str]) -> list[np.ndarray]:
@@ -286,7 +327,7 @@ def best_similarity(
     variants. The all-unusable case still yields NaN rather than a sentinel
     score, matching cosine_similarity's own passthrough, so callers that
     already guard against a non-finite score (e.g.
-    aura.extraction.pipeline._best_matching_fact) see the signal they saw
+    best_matches) see the signal they saw
     before this helper existed.
     """
     candidates = [np.frombuffer(fact.embedding, dtype=EMBEDDING_DTYPE)]
@@ -347,51 +388,21 @@ def score_facts(
     every search of the guild -- against this module's invariant that a
     corrupted vector can never make a search fail.
     """
-    if not facts:
-        return np.empty(0, dtype=np.float64)
-    query = np.asarray(query_embedding, dtype=np.float64).ravel()
-    dimension = query.shape[0]
-    row_bytes = dimension * np.dtype(EMBEDDING_DTYPE).itemsize
-
-    blobs: list[bytes] = []
-    group_starts: list[int] = []
-    for fact in facts:
-        group_starts.append(len(blobs))
-        blobs.append(fact.embedding)
-        if variants_by_fact:
-            blobs.extend(variant.embedding for variant in variants_by_fact.get(fact.id, ()))
-
-    usable = np.fromiter((len(blob) == row_bytes for blob in blobs), dtype=bool, count=len(blobs))
-    scores = np.full(len(blobs), np.nan, dtype=np.float64)
-    if usable.any():
-        matrix = np.frombuffer(
-            b"".join(blob for blob, ok in zip(blobs, usable, strict=True) if ok),
-            dtype=EMBEDDING_DTYPE,
-        ).reshape(-1, dimension)
-        matrix64 = matrix.astype(np.float64)
-        with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            row_norms = np.sqrt(np.einsum("ij,ij->i", matrix64, matrix64))
-            query_norm = float(np.linalg.norm(query))
-            products = (matrix64 @ (query / query_norm)) / row_norms
-        # cosine_similarity's rule: exactly 0.0 when either side has norm 0.
-        products = np.where((row_norms == 0.0) | (query_norm == 0.0), 0.0, products)
-        scores[usable] = products
-    scores[~np.isfinite(scores)] = np.nan
-    # fmax ignores NaN, so a fact keeps its best usable score and is NaN only
-    # when none of its vectors is usable -- best_similarity's contract.
-    return np.fmax.reduceat(scores, np.asarray(group_starts, dtype=np.intp))
+    return _prepare(facts, variants_by_fact, query_embedding.size).scores(query_embedding)
 
 
-def _ranking_key(pair: tuple[Fact, float]) -> tuple[float, int]:
-    """Sort key for (fact, score): highest score first, ties by fact ID, NaN last.
-
-    Python's sort is only correct under a consistent order, and NaN compares
-    false with everything: one NaN score could leave the finite ones out of
-    order (measured: 865 of 2,000 random lists of 30). NaN therefore sorts as
-    minus infinity, after every real score.
-    """
-    fact, score = pair
-    return (-score if np.isfinite(score) else float("inf"), fact.id)
+def _prepare(
+    facts: Sequence[Fact],
+    variants_by_fact: dict[int, list[FactVariant]] | None,
+    dimension: int,
+) -> VectorIndex:
+    """Use the same arithmetic for one-off scoring and cached snapshots."""
+    variants = (
+        (fact_id, variant.embedding)
+        for fact_id, group in (variants_by_fact or {}).items()
+        for variant in group
+    )
+    return VectorIndex.build(facts, variants, dimension)
 
 
 def rank_facts(
@@ -419,10 +430,27 @@ def rank_facts(
         Up to `top_k` (fact, score) pairs, highest score first, ties by
         ascending fact ID, non-finite scores last. Scores are Python floats.
     """
-    scores = score_facts(query_embedding, facts, variants_by_fact)
-    scored = [(fact, float(score)) for fact, score in zip(facts, scores, strict=True)]
-    scored.sort(key=_ranking_key)
-    return scored[: max(top_k, 0)]
+    return _prepare(facts, variants_by_fact, query_embedding.size).rank(query_embedding, top_k)
+
+
+async def best_matches(
+    conn: aiosqlite.Connection, guild_id: int, embeddings: Sequence[np.ndarray]
+) -> list[tuple[Fact | None, float]]:
+    """Match one extraction batch in a worker using the active vector index.
+
+    Notes
+    -----
+    A batch normally has one dimension. Keep mismatched inputs separate
+    so an unusable embedding cannot break the other candidates.
+    """
+    indexes: dict[int, VectorIndex] = {}
+    for dimension in {vector.size for vector in embeddings}:
+        indexes[dimension] = await active_index(conn, guild_id, dimension)
+
+    def match() -> list[tuple[Fact | None, float]]:
+        return [indexes[vector.size].best(vector) for vector in embeddings]
+
+    return await asyncio.to_thread(match)
 
 
 async def find_similar_facts(
@@ -459,45 +487,10 @@ async def find_similar_facts(
 
     Notes
     -----
-    A linear scan over every active fact in the guild is the correct design
-    at this project's data volume, not a placeholder for a future vector
-    database -- CLAUDE.md's Performance section already rules that out as
-    infrastructure sized for a scale problem Aura doesn't have. Each fact now
-    scores against 1 (canonical only) to ~7 (canonical + up to
-    VARIANT_COUNT audited variants) vectors instead of 1 -- see
-    reports/variant-indexing-part2.txt Section on performance for why that
-    stays negligible at this project's realistically-anticipated fact counts
-    (hundreds, not thousands) and is worth revisiting only if that changes.
-
-    Never errors on sparse data: an empty guild, or a top_k larger than the
-    number of active facts, both just return however many results actually
-    exist (possibly zero).
-
-    Ties are broken by fact id, oldest first, so the ranking is fully
-    determined by the data rather than by the order SQLite happened to return
-    rows in. This is not cosmetic. Since Phase 2b-4 the top_k cut decides which
-    facts are shown to a paid model, and near-duplicate facts -- the case that
-    produces ties -- are precisely what a guild accumulates on a topic it has
-    documented more than once. Without a tiebreak, the same question could draw
-    a different set of facts across two calls, which would make an inconsistent
-    answer impossible to reproduce and therefore impossible to diagnose. Oldest
-    first is the meaningful direction of the two: where a fact really has been
-    superseded but nobody has run /aura-supersede yet, the original is the one
-    whose Discord permalink a moderator needs in order to fix it.
+    Read the current guild version on every lookup, including after grace.
+    Warm searches issue no bulk reads. The matrix and ranking live in a
+    worker. A send still validates citations independently in SQLite.
     """
     query_embedding = await embed_text(model, query)
-    facts = await get_active_facts(conn, guild_id)
-    variants_by_fact = group_variants_by_fact(await get_active_fact_variants(conn, guild_id))
-    # 6c: scored as one matrix product, in a worker thread -- the per-pair
-    # loop ran on the event loop and held it for 126 ms at 2,000 facts with
-    # variants (measured), once for the gate and once more for the answer.
-    ranked = await asyncio.to_thread(rank_facts, query_embedding, facts, variants_by_fact, top_k)
-    expected_bytes = query_embedding.size * np.dtype(EMBEDDING_DTYPE).itemsize
-    unusable = sum(len(fact.embedding) != expected_bytes for fact in facts)
-    if unusable:
-        logger.warning(
-            "%d active fact(s) of one guild have stored vectors of another dimension than "
-            "EMBEDDING_MODEL produces and cannot be found; was EMBEDDING_MODEL changed?",
-            unusable,
-        )
-    return ranked
+    index = await active_index(conn, guild_id, query_embedding.size)
+    return await asyncio.to_thread(index.rank, query_embedding, top_k)

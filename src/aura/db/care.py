@@ -29,7 +29,8 @@ from typing import Final
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_iso
+from aura.db.connection import connection_lock, utc_iso, write_transaction
+from aura.db.cross_guild_budget import BudgetPolicy
 from aura.db.models import FactStatus
 from aura.db.repository import RepositoryError, retire_fact_within_transaction
 from aura.db.supersession_state import reserve_judgement
@@ -312,40 +313,35 @@ async def record_suggestion(
         raise ValueError("a PAST suggestion has exactly one fact; every other kind has two")
     if newer_fact_id is not None and older_fact_id >= newer_fact_id:
         raise ValueError("older_fact_id must be below newer_fact_id")
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                """
-                INSERT OR IGNORE INTO care_suggestions
-                    (guild_id, kind, older_fact_id, newer_fact_id, pair_digest, reasoning,
-                     source, status, created_at)
-                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8
-                WHERE EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?3 AND status='active')
-                  AND (?4 IS NULL OR EXISTS (
-                      SELECT 1 FROM facts WHERE guild_id=?1 AND id=?4 AND status='active'
-                  ))
-                  AND NOT EXISTS (
-                      SELECT 1 FROM care_suggestions
-                      WHERE guild_id=?1 AND status='open'
-                        AND (older_fact_id IN (?3, ?4) OR newer_fact_id IN (?3, ?4))
-                  )
-                """,
-                (
-                    guild_id,
-                    kind,
-                    older_fact_id,
-                    newer_fact_id,
-                    digest,
-                    reasoning,
-                    source,
-                    utc_iso(now),
-                ),
-            )
-            inserted = cursor.lastrowid if cursor.rowcount == 1 else None
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with write_transaction(conn):
+        cursor = await conn.execute(
+            """
+            INSERT OR IGNORE INTO care_suggestions
+                (guild_id, kind, older_fact_id, newer_fact_id, pair_digest, reasoning,
+                 source, status, created_at)
+            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8
+            WHERE EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?3 AND status='active')
+              AND (?4 IS NULL OR EXISTS (
+                  SELECT 1 FROM facts WHERE guild_id=?1 AND id=?4 AND status='active'
+              ))
+              AND NOT EXISTS (
+                  SELECT 1 FROM care_suggestions
+                  WHERE guild_id=?1 AND status='open'
+                    AND (older_fact_id IN (?3, ?4) OR newer_fact_id IN (?3, ?4))
+              )
+            """,
+            (
+                guild_id,
+                kind,
+                older_fact_id,
+                newer_fact_id,
+                digest,
+                reasoning,
+                source,
+                utc_iso(now),
+            ),
+        )
+        inserted = cursor.lastrowid if cursor.rowcount == 1 else None
     return inserted
 
 
@@ -364,26 +360,21 @@ async def mark_obsolete_suggestions(conn: aiosqlite.Connection, *, guild_id: int
     int
         How many were closed.
     """
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                """
-                UPDATE care_suggestions SET status = 'obsolete'
-                WHERE guild_id = ? AND status = 'open' AND (
-                    NOT EXISTS (SELECT 1 FROM facts f WHERE f.id = care_suggestions.older_fact_id
-                                AND f.guild_id = care_suggestions.guild_id AND f.status = ?)
-                    OR (newer_fact_id IS NOT NULL AND NOT EXISTS (
-                        SELECT 1 FROM facts f WHERE f.id = care_suggestions.newer_fact_id
-                        AND f.guild_id = care_suggestions.guild_id AND f.status = ?))
-                )
-                """,
-                (guild_id, FactStatus.ACTIVE, FactStatus.ACTIVE),
+    async with write_transaction(conn):
+        cursor = await conn.execute(
+            """
+            UPDATE care_suggestions SET status = 'obsolete'
+            WHERE guild_id = ? AND status = 'open' AND (
+                NOT EXISTS (SELECT 1 FROM facts f WHERE f.id = care_suggestions.older_fact_id
+                            AND f.guild_id = care_suggestions.guild_id AND f.status = ?)
+                OR (newer_fact_id IS NOT NULL AND NOT EXISTS (
+                    SELECT 1 FROM facts f WHERE f.id = care_suggestions.newer_fact_id
+                    AND f.guild_id = care_suggestions.guild_id AND f.status = ?))
             )
-            closed = cursor.rowcount
-        except BaseException:
-            await conn.rollback()
-            raise
-        await conn.commit()
+            """,
+            (guild_id, FactStatus.ACTIVE, FactStatus.ACTIVE),
+        )
+        closed = cursor.rowcount
     return closed
 
 
@@ -574,26 +565,21 @@ async def record_pair_verdict(
         raise ValueError("a pair verdict comes from the judge or a candidate")
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
-    async with connection_lock(conn):
-        try:
-            await conn.execute(
-                """
-                INSERT INTO care_pair_verdicts
-                    (guild_id, older_fact_id, newer_fact_id, pair_digest, verdict, source,
-                     judged_at)
-                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-                WHERE EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?2 AND status='active')
-                  AND EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?3 AND status='active')
-                ON CONFLICT (older_fact_id, newer_fact_id) DO UPDATE SET
-                    pair_digest = excluded.pair_digest, verdict = excluded.verdict,
-                    source = excluded.source, judged_at = excluded.judged_at
-                """,
-                (guild_id, older_fact_id, newer_fact_id, digest, verdict, source, utc_iso(now)),
-            )
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with write_transaction(conn):
+        await conn.execute(
+            """
+            INSERT INTO care_pair_verdicts
+                (guild_id, older_fact_id, newer_fact_id, pair_digest, verdict, source,
+                 judged_at)
+            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+            WHERE EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?2 AND status='active')
+              AND EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?3 AND status='active')
+            ON CONFLICT (older_fact_id, newer_fact_id) DO UPDATE SET
+                pair_digest = excluded.pair_digest, verdict = excluded.verdict,
+                source = excluded.source, judged_at = excluded.judged_at
+            """,
+            (guild_id, older_fact_id, newer_fact_id, digest, verdict, source, utc_iso(now)),
+        )
 
 
 async def try_acquire_care_call_slot(
@@ -603,6 +589,7 @@ async def try_acquire_care_call_slot(
     daily_cap: int,
     care_daily_cap: int,
     now: datetime,
+    budget: BudgetPolicy | None = None,
 ) -> bool:
     """Atomically take one judge slot from the guild's daily supersession budget.
 
@@ -620,6 +607,9 @@ async def try_acquire_care_call_slot(
         scan alone never spends what extraction's review needs.
     now
         Timezone-aware moment; supplies the timestamp and the UTC day.
+    budget
+        Operator policy for the same transaction. Production passes its
+        settings. A refusal raises `BudgetExhausted` before any mutation.
 
     Returns
     -------
@@ -640,7 +630,12 @@ async def try_acquire_care_call_slot(
     """
     return (
         await reserve_judgement(
-            conn, guild_id=guild_id, daily_cap=daily_cap, care_daily_cap=care_daily_cap, now=now
+            conn,
+            guild_id=guild_id,
+            daily_cap=daily_cap,
+            care_daily_cap=care_daily_cap,
+            budget=budget,
+            now=now,
         )
     ).granted
 
@@ -695,35 +690,30 @@ async def write_scan_state(conn: aiosqlite.Connection, *, guild_id: int, state: 
     -------
     None
     """
-    async with connection_lock(conn):
-        try:
-            await conn.execute(
-                """
-                INSERT INTO care_scan_state
-                    (guild_id, facts_digest, scanned_day, scanned_at, max_fact_id, outcome,
-                     failure_kind, pairs_waiting)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT (guild_id) DO UPDATE SET
-                    facts_digest = excluded.facts_digest, scanned_day = excluded.scanned_day,
-                    scanned_at = excluded.scanned_at, max_fact_id = excluded.max_fact_id,
-                    outcome = excluded.outcome, failure_kind = excluded.failure_kind,
-                    pairs_waiting = excluded.pairs_waiting
-                """,
-                (
-                    guild_id,
-                    state.facts_digest,
-                    state.scanned_day,
-                    state.scanned_at,
-                    state.max_fact_id,
-                    state.outcome,
-                    state.failure_kind,
-                    state.pairs_waiting,
-                ),
-            )
-        except BaseException:
-            await conn.rollback()
-            raise
-        await conn.commit()
+    async with write_transaction(conn):
+        await conn.execute(
+            """
+            INSERT INTO care_scan_state
+                (guild_id, facts_digest, scanned_day, scanned_at, max_fact_id, outcome,
+                 failure_kind, pairs_waiting)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (guild_id) DO UPDATE SET
+                facts_digest = excluded.facts_digest, scanned_day = excluded.scanned_day,
+                scanned_at = excluded.scanned_at, max_fact_id = excluded.max_fact_id,
+                outcome = excluded.outcome, failure_kind = excluded.failure_kind,
+                pairs_waiting = excluded.pairs_waiting
+            """,
+            (
+                guild_id,
+                state.facts_digest,
+                state.scanned_day,
+                state.scanned_at,
+                state.max_fact_id,
+                state.outcome,
+                state.failure_kind,
+                state.pairs_waiting,
+            ),
+        )
 
 
 def _fact_to_retire(suggestion: CareSuggestion, resolution: Resolution) -> tuple[int, int | None]:
@@ -791,18 +781,21 @@ async def accept_suggestion(
     if resolution is Resolution.KEEP:
         raise SuggestionDecisionError("invalid")
     moment = utc_iso(now)
-    async with connection_lock(conn):
-        try:
-            async with conn.execute(
-                f"SELECT {_COLUMNS} FROM care_suggestions WHERE id = ? AND guild_id = ? "
-                "AND status = 'open'",
-                (suggestion_id, guild_id),
-            ) as cursor:
-                row = await cursor.fetchone()
-            if row is None:
-                raise SuggestionDecisionError("missing")
-            suggestion = _row_to_suggestion(tuple(row))
-            retired, successor = _fact_to_retire(suggestion, resolution)
+    async with write_transaction(conn, immediate=True):
+        async with conn.execute(
+            f"SELECT {_COLUMNS} FROM care_suggestions WHERE id = ? AND guild_id = ? "
+            "AND status = 'open'",
+            (suggestion_id, guild_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            raise SuggestionDecisionError("missing")
+        suggestion = _row_to_suggestion(tuple(row))
+        retired, successor = _fact_to_retire(suggestion, resolution)
+        applied = await retire_fact_within_transaction(
+            conn, guild_id=guild_id, fact_id=retired, successor_id=successor, retired_at=moment
+        )
+        if applied:
             claim = await conn.execute(
                 "UPDATE care_suggestions SET status = 'accepted', resolution = ?, resolved_at = ?, "
                 "resolved_by_id = ? WHERE id = ? AND guild_id = ? AND status = 'open'",
@@ -810,24 +803,14 @@ async def accept_suggestion(
             )
             if claim.rowcount != 1:
                 raise SuggestionDecisionError("missing")
-            if not await retire_fact_within_transaction(
-                conn, guild_id=guild_id, fact_id=retired, successor_id=successor, retired_at=moment
-            ):
-                await conn.rollback()
-                await conn.execute(
-                    "UPDATE care_suggestions SET status = 'obsolete' WHERE id = ? AND status = 'open'",
-                    (suggestion_id,),
-                )
-                await conn.commit()
-                raise SuggestionDecisionError("facts_changed")
-        except SuggestionDecisionError:
-            if conn.in_transaction:
-                await conn.rollback()
-            raise
-        except BaseException:
-            await conn.rollback()
-            raise
-        await conn.commit()
+        else:
+            await conn.execute(
+                "UPDATE care_suggestions SET status = 'obsolete' WHERE id = ? AND guild_id = ? "
+                "AND status = 'open'",
+                (suggestion_id, guild_id),
+            )
+    if not applied:
+        raise SuggestionDecisionError("facts_changed")
     return suggestion.model_copy(
         update={
             "status": SuggestionStatus.ACCEPTED,
@@ -874,20 +857,15 @@ async def dismiss_suggestion(
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                "UPDATE care_suggestions SET status = 'dismissed', resolution = 'keep', "
-                "resolved_at = ?, resolved_by_id = ? WHERE id = ? AND guild_id = ? "
-                "AND status = 'open'",
-                (utc_iso(now), resolved_by_id, suggestion_id, guild_id),
-            )
-            if cursor.rowcount != 1:
-                raise SuggestionDecisionError("missing")
-        except BaseException:
-            await conn.rollback()
-            raise
-        await conn.commit()
+    async with write_transaction(conn):
+        cursor = await conn.execute(
+            "UPDATE care_suggestions SET status = 'dismissed', resolution = 'keep', "
+            "resolved_at = ?, resolved_by_id = ? WHERE id = ? AND guild_id = ? "
+            "AND status = 'open'",
+            (utc_iso(now), resolved_by_id, suggestion_id, guild_id),
+        )
+        if cursor.rowcount != 1:
+            raise SuggestionDecisionError("missing")
 
 
 async def undo_accepted_suggestion(
@@ -936,41 +914,37 @@ async def undo_accepted_suggestion(
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
-    async with connection_lock(conn):
-        try:
-            async with conn.execute(
-                f"SELECT {_COLUMNS} FROM care_suggestions WHERE id = ? AND guild_id = ? "
-                "AND status = 'accepted'",
-                (suggestion_id, guild_id),
-            ) as cursor:
-                row = await cursor.fetchone()
-            if row is None:
-                raise SuggestionDecisionError("missing")
-            suggestion = _row_to_suggestion(tuple(row))
-            assert suggestion.resolution is not None  # every accepted row has one
-            retired, successor = _fact_to_retire(suggestion, suggestion.resolution)
-            successor_condition = (
-                "superseded_by_id IS NULL" if successor is None else "superseded_by_id = ?"
-            )
-            parameters: tuple[object, ...] = (retired, guild_id) + (
-                () if successor is None else (successor,)
-            )
-            cursor = await conn.execute(
-                "UPDATE facts SET status = 'active', superseded_by_id = NULL, superseded_at = NULL "
-                f"WHERE id = ? AND guild_id = ? AND status = 'superseded' AND {successor_condition}",
-                parameters,
-            )
-            if cursor.rowcount != 1:
-                raise SuggestionDecisionError("facts_changed")
-            await conn.execute(
-                "UPDATE care_suggestions SET status = 'dismissed', resolution = 'keep', "
-                "resolved_at = ?, resolved_by_id = ? WHERE id = ?",
-                (utc_iso(now), resolved_by_id, suggestion_id),
-            )
-        except BaseException:
-            await conn.rollback()
-            raise
-        await conn.commit()
+    async with write_transaction(conn, immediate=True):
+        async with conn.execute(
+            f"SELECT {_COLUMNS} FROM care_suggestions WHERE id = ? AND guild_id = ? "
+            "AND status = 'accepted'",
+            (suggestion_id, guild_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            raise SuggestionDecisionError("missing")
+        suggestion = _row_to_suggestion(tuple(row))
+        assert suggestion.resolution is not None  # every accepted row has one
+        retired, successor = _fact_to_retire(suggestion, suggestion.resolution)
+        # Bind undo to this retirement, including when a later one chose the same successor.
+        successor_condition = (
+            "superseded_by_id IS NULL" if successor is None else "superseded_by_id = ?"
+        )
+        parameters: tuple[object, ...] = (retired, guild_id, suggestion.resolved_at) + (
+            () if successor is None else (successor,)
+        )
+        cursor = await conn.execute(
+            "UPDATE facts SET status = 'active', superseded_by_id = NULL, superseded_at = NULL "
+            f"WHERE id = ? AND guild_id = ? AND status = 'superseded' AND superseded_at = ? AND {successor_condition}",
+            parameters,
+        )
+        if cursor.rowcount != 1:
+            raise SuggestionDecisionError("facts_changed")
+        await conn.execute(
+            "UPDATE care_suggestions SET status = 'dismissed', resolution = 'keep', "
+            "resolved_at = ?, resolved_by_id = ? WHERE id = ?",
+            (utc_iso(now), resolved_by_id, suggestion_id),
+        )
     return retired
 
 

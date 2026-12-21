@@ -51,12 +51,13 @@ from aura.db.proactive_signals import OutdatedDiagnosticTableError, verify_signa
 from aura.db.proactive_state import verify_escalation_schema
 from aura.db.subscriptions import load_subscription_records, verify_subscriptions_schema
 from aura.digest import ClientDigestGateway, run_digest_scheduler
-from aura.embeddings import SYNTHESIS_FACT_LIMIT
+from aura.embeddings import SYNTHESIS_FACT_LIMIT, message_embeddings
 from aura.extraction import (
     create_fact_worthiness_detector,
     handle_extraction_message,
     run_extraction_sweeper,
     withdraw_message,
+    withdraw_messages,
 )
 from aura.i18n import DEFAULT_LOCALE, TranslationLoadError, Translator, get_translator
 from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
@@ -123,6 +124,7 @@ class AuraClient(discord.Client):
         # why a restart simply dropping whatever was pending is correct, not
         # a gap.
         self.grace_registry: GraceRegistry = GraceRegistry()
+        self._dispatches: dict[tuple[int, int], asyncio.Event] = {}
         # 6c: counts what happened to each message before the proactive gate,
         # written at most once a minute (aura.proactive.intake).
         self.proactive_intake: IntakeCounter = IntakeCounter()
@@ -533,7 +535,7 @@ class AuraClient(discord.Client):
         await super().close()
 
     async def on_message(self, message: discord.Message) -> None:
-        """Hand each message to the two passive paths: proactive relief, then extraction.
+        """Dispatch proactive relief and extraction independently.
 
         Parameters
         ----------
@@ -551,16 +553,10 @@ class AuraClient(discord.Client):
         aura.extraction.pipeline, where each is testable without a gateway
         connection.
 
-        **The two calls are siblings, not a chain.** Trigger 2 and automatic
-        extraction both observe the same raw message and neither can see or
-        affect what the other decided -- separate channel switches, separate
-        thresholds, separate spend ledgers, separate models. Extraction is
-        deliberately NOT called from inside handle_message: doing so would
-        inherit proactive relief's channel gate for a decision a moderator
-        makes independently, which reports/phase-3-pre-analysis.md Section 1c
-        identified as a real collision risk rather than a hypothetical one.
-        Each call swallows its own exceptions, so neither path can take the
-        other down.
+        The listener registers the question before yielding. Extraction can
+        run as soon as the listener awaits I/O, independently of admission,
+        grace and model calls. Each pipeline handles its own errors. A task
+        group joins both on shutdown and leaves no detached intake task.
 
         discord.py dispatches each event as its own task, so messages
         arriving together are evaluated concurrently rather than queued behind
@@ -589,25 +585,42 @@ class AuraClient(discord.Client):
             logger.warning("Skipping message evaluation: startup has not finished")
             return
 
-        await handle_message(
-            message,
-            db=self.db,
-            detector=self.question_detector,
-            model=self.embedding_model,
-            config=self.gate_config,
-            settings=self.settings,
-            grace_registry=self.grace_registry,
-            plan_gate=self.plan_gate,
-            intake=self.proactive_intake,
-        )
+        key = (message.channel.id, message.id)
+        if key in self._dispatches:
+            return
+        self._dispatches[key] = withdrawn = asyncio.Event()
+        try:
+            with message_embeddings(message):
+                async with asyncio.TaskGroup() as group:
+                    group.create_task(
+                        handle_extraction_message(
+                            message,
+                            db=self.db,
+                            detector=self.fact_worthiness_detector,
+                            settings=self.settings,
+                            plan_gate=self.plan_gate,
+                            withdrawn=withdrawn,
+                        )
+                    )
+                    await handle_message(
+                        message,
+                        db=self.db,
+                        detector=self.question_detector,
+                        model=self.embedding_model,
+                        config=self.gate_config,
+                        settings=self.settings,
+                        grace_registry=self.grace_registry,
+                        plan_gate=self.plan_gate,
+                        intake=self.proactive_intake,
+                    )
+        finally:
+            del self._dispatches[key]
 
-        await handle_extraction_message(
-            message,
-            db=self.db,
-            detector=self.fact_worthiness_detector,
-            settings=self.settings,
-            plan_gate=self.plan_gate,
-        )
+    def _mark_withdrawn(self, channel_id: int, message_id: int) -> None:
+        """Stop both dispatch paths before yielding to the database."""
+        self.grace_registry.notice_message_gone(channel_id=channel_id, message_id=message_id)
+        if (event := self._dispatches.get((channel_id, message_id))) is not None:
+            event.set()
 
     async def _notice_message_withdrawn(self, *, channel_id: int, message_id: int) -> None:
         """Tell both passive paths that a message was edited or deleted.
@@ -620,9 +633,25 @@ class AuraClient(discord.Client):
         three Discord events that mean "this message changed" each notify both
         without any of them growing a second copy of the same two calls.
         """
-        self.grace_registry.notice_message_gone(channel_id=channel_id, message_id=message_id)
+        self._mark_withdrawn(channel_id, message_id)
         if self.db is not None:
             await withdraw_message(self.db, channel_id=channel_id, message_id=message_id)
+
+    async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
+        """Invalidate the entire batch before waiting for one queue write."""
+        for message_id in payload.message_ids:
+            self._mark_withdrawn(payload.channel_id, message_id)
+        if self.db is not None:
+            await withdraw_messages(
+                self.db, channel_id=payload.channel_id, message_ids=list(payload.message_ids)
+            )
+
+    async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
+        """Cover uncached text edits. Ignore embed-only refreshes and cached events."""
+        if payload.cached_message is None and "content" in payload.data:
+            await self._notice_message_withdrawn(
+                channel_id=payload.channel_id, message_id=payload.message_id
+            )
 
     async def on_message_delete(self, message: discord.Message) -> None:
         """Withdraw a deleted message from both passive paths.

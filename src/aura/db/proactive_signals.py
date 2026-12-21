@@ -39,7 +39,8 @@ _SIGNAL_COLUMNS = (
     "stage2_top_score, stage2_runner_up_score, stage2_gap, stage2_passed, "
     "cooldown_seconds_remaining, daily_count, daily_cap, "
     "synthesis_answers_question, synthesis_posted, grace_period_outcome, verdict, created_at, "
-    "synthesis_outcome, call_failure_kind, call_cut_off, answer_retried"
+    "synthesis_outcome, call_failure_kind, call_cut_off, answer_retried, "
+    "first_failure_kind, delivery_stop"
 )
 
 # The column that proves a table is the current shape rather than Phase 2a-1's:
@@ -67,6 +68,11 @@ _FAILURE_COLUMN = "call_failure_kind"
 # The Stufe 6g columns: a cut-off reply (an unusable reply that hit the output
 # ceiling) and a retried answer call. Additive 0/1 flags like the 2a-3 pair.
 _RETRY_COLUMNS = ("call_cut_off", "answer_retried")
+
+# Preserve the existing outcome CHECK on older databases. Reasons refine
+# an outcome without rewriting historical rows or accepting free-form text.
+_FIRST_FAILURES: Final = ("cut_off", "transport")
+_DELIVERY_STOPS: Final = ("facts_changed", "retry_budget")
 
 # The labels call_failure_kind may hold. The same strings as
 # aura.llm_failures.FailureLabel (a test keeps the two equal); spelled out here
@@ -269,6 +275,8 @@ class ProactiveSignal(DecisionTrail):
     call_failure_kind: str | None = None
     call_cut_off: bool | None = None
     answer_retried: bool | None = None
+    first_failure_kind: str | None = None
+    delivery_stop: str | None = None
 
 
 async def verify_signal_schema(conn: aiosqlite.Connection) -> None:
@@ -375,6 +383,17 @@ async def verify_signal_schema(conn: aiosqlite.Connection) -> None:
                     f"CHECK ({column} IN (0, 1))"
                 )
                 migrated = True
+        for column, values in (
+            ("first_failure_kind", _FIRST_FAILURES),
+            ("delivery_stop", _DELIVERY_STOPS),
+        ):
+            if column not in columns:
+                allowed = ", ".join(f"'{label}'" for label in values)
+                await conn.execute(
+                    f"ALTER TABLE proactive_signals ADD COLUMN {column} TEXT "
+                    f"CHECK ({column} IN ({allowed}))"
+                )
+                migrated = True
         if migrated:
             await conn.commit()
 
@@ -468,6 +487,8 @@ async def update_synthesis_outcome(
     call_failure_kind: str | None = None,
     call_cut_off: bool = False,
     answer_retried: bool = False,
+    first_failure_kind: str | None = None,
+    delivery_stop: str | None = None,
 ) -> None:
     """Record what synthesis decided for an already-recorded eligible message.
 
@@ -491,6 +512,10 @@ async def update_synthesis_outcome(
         ceiling (only with `call_failure_kind` "unusable_reply").
     answer_retried
         Whether a second answer call ran under the same slot.
+    first_failure_kind
+        Cause of the retry, even after a successful recovery.
+    delivery_stop
+        Why a reviewed answer or another attempt was withheld.
 
     Returns
     -------
@@ -527,6 +552,12 @@ async def update_synthesis_outcome(
         raise ValueError(f"unknown call failure kind {call_failure_kind!r}")
     if outcome is not None and (outcome is SynthesisOutcome.POSTED) != posted:
         raise ValueError(f"outcome {outcome.value} contradicts posted={posted}")
+    if first_failure_kind is not None and (
+        first_failure_kind not in _FIRST_FAILURES or not answer_retried
+    ):
+        raise ValueError("first_failure_kind requires a retry and a known cause")
+    if delivery_stop is not None and (delivery_stop not in _DELIVERY_STOPS or posted):
+        raise ValueError("delivery_stop requires a withheld reply and a known reason")
     if call_cut_off and call_failure_kind != "unusable_reply":
         raise ValueError("call_cut_off needs call_failure_kind 'unusable_reply'")
     async with connection_lock(conn):
@@ -535,7 +566,7 @@ async def update_synthesis_outcome(
             UPDATE proactive_signals
             SET synthesis_answers_question = ?, synthesis_posted = ?,
                 synthesis_outcome = ?, call_failure_kind = ?,
-                call_cut_off = ?, answer_retried = ?
+                call_cut_off = ?, answer_retried = ?, first_failure_kind = ?, delivery_stop = ?
             WHERE channel_id = ? AND message_id = ?
             """,
             (
@@ -545,6 +576,8 @@ async def update_synthesis_outcome(
                 call_failure_kind,
                 int(call_cut_off),
                 int(answer_retried),
+                first_failure_kind,
+                delivery_stop,
                 channel_id,
                 message_id,
             ),
@@ -672,6 +705,8 @@ async def get_recent_signals(
             call_failure_kind=row[19],
             call_cut_off=None if row[20] is None else bool(row[20]),
             answer_retried=None if row[21] is None else bool(row[21]),
+            first_failure_kind=row[22],
+            delivery_stop=row[23],
         )
         for row in rows
     ]

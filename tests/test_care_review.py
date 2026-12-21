@@ -489,19 +489,22 @@ class TestConfirmAndReplace:
         assert row.confirmed_fact_id is row.resolved_by_id is row.resolved_at is None
         assert not conn.in_transaction
 
+    @pytest.mark.parametrize("isolation_level", ["", None], ids=["default", "explicit"])
     async def test_failure_retiring_old_fact_rolls_back_insert_and_claim(
-        self, conn: aiosqlite.Connection
+        self, isolation_level: str | None
     ) -> None:
-        old, candidate = await self._candidate(conn, None)
-        _, view = await _open_review(conn)
-        await conn.execute(
-            """CREATE TRIGGER stop_retirement BEFORE UPDATE OF status ON facts
-               BEGIN SELECT RAISE(ABORT, 'retire failed'); END"""
-        )
-        with pytest.raises(aiosqlite.IntegrityError, match="retire failed"):
-            await _button(view, f"Confirm and replace #{old}").callback(_interaction(conn))
-        await self._still_pending(conn, candidate)
-        assert [f.id for f in await get_active_facts(conn, GUILD)] == [old]
+        async with aiosqlite.connect(":memory:", isolation_level=isolation_level) as db:
+            await init_schema(db)
+            old, candidate = await self._candidate(db, None)
+            _, view = await _open_review(db)
+            await db.execute(
+                """CREATE TRIGGER stop_retirement BEFORE UPDATE OF status ON facts
+                   BEGIN SELECT RAISE(ABORT, 'retire failed'); END"""
+            )
+            with pytest.raises(aiosqlite.IntegrityError, match="retire failed"):
+                await _button(view, f"Confirm and replace #{old}").callback(_interaction(db))
+            await self._still_pending(db, candidate)
+            assert [f.id for f in await get_active_facts(db, GUILD)] == [old]
 
     async def test_late_complementary_judgement_cancels_the_replacement(
         self, conn: aiosqlite.Connection

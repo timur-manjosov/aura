@@ -34,7 +34,7 @@ from enum import StrEnum
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_now_iso
+from aura.db.connection import connection_lock, utc_now_iso, write_transaction
 from aura.db.models import Fact
 from aura.db.repository import (
     RepositoryError,
@@ -340,7 +340,7 @@ async def stage_pending_fact(
     rather than as a second set for a moderator to reject one by one.
     """
     created_at = utc_now_iso()
-    async with connection_lock(conn):
+    async with write_transaction(conn):
         cursor = await conn.execute(
             """
             INSERT INTO pending_facts
@@ -363,7 +363,6 @@ async def stage_pending_fact(
                 source_author_id,
             ),
         )
-        await conn.commit()
         if cursor.rowcount != 1:
             return None
         pending_id = cursor.lastrowid
@@ -439,7 +438,7 @@ async def record_relationship_judgement(
     races, not errors, and the caller has nothing to undo -- the money was
     already spent before this write.
     """
-    async with connection_lock(conn):
+    async with write_transaction(conn):
         cursor = await conn.execute(
             """
             UPDATE pending_facts
@@ -448,7 +447,6 @@ async def record_relationship_judgement(
             """,
             (relationship, reasoning, pending_id, guild_id, PendingFactStatus.PENDING),
         )
-        await conn.commit()
     return cursor.rowcount == 1
 
 
@@ -763,71 +761,66 @@ async def confirm_pending_fact(
     it first (including a concurrent caller that won this race).
     """
     now = utc_now_iso()
-    async with connection_lock(conn):
-        try:
-            claim_cursor = await conn.execute(
-                """
-                UPDATE pending_facts
-                SET status = ?, resolved_at = ?, resolved_by_id = ?
-                WHERE id = ? AND guild_id = ? AND status = ?
-                """,
-                (
-                    PendingFactStatus.CONFIRMED,
-                    now,
-                    resolved_by_id,
-                    pending_id,
-                    guild_id,
-                    PendingFactStatus.PENDING,
-                ),
+    async with write_transaction(conn):
+        claim_cursor = await conn.execute(
+            """
+            UPDATE pending_facts
+            SET status = ?, resolved_at = ?, resolved_by_id = ?
+            WHERE id = ? AND guild_id = ? AND status = ?
+            """,
+            (
+                PendingFactStatus.CONFIRMED,
+                now,
+                resolved_by_id,
+                pending_id,
+                guild_id,
+                PendingFactStatus.PENDING,
+            ),
+        )
+        # The guarded write above also serializes us with other connections.
+        async with conn.execute(
+            f"SELECT {_PENDING_COLUMNS}, source_author_id FROM pending_facts "
+            "WHERE id = ? AND guild_id = ?",
+            (pending_id, guild_id),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            raise PendingFactNotFoundError(
+                f"Candidate {pending_id} does not exist in guild {guild_id}."
             )
-            # The guarded write above also serializes us with other connections.
-            async with conn.execute(
-                f"SELECT {_PENDING_COLUMNS}, source_author_id FROM pending_facts "
-                "WHERE id = ? AND guild_id = ?",
-                (pending_id, guild_id),
-            ) as cursor:
-                row = await cursor.fetchone()
-            if row is None:
-                raise PendingFactNotFoundError(
-                    f"Candidate {pending_id} does not exist in guild {guild_id}."
-                )
-            if claim_cursor.rowcount != 1:
-                raise PendingFactAlreadyResolvedError(
-                    f"Candidate {pending_id} in guild {guild_id} was already confirmed or "
-                    "discarded (possibly by a concurrent call); nothing was changed."
-                )
-
-            candidate = _row_to_pending_fact(row)
-            if replace_fact_id is not None and candidate.replacement_target != replace_fact_id:
-                raise ReplacementChangedError("The replacement target changed")
-
-            fact = await insert_fact_within_transaction(
-                conn,
-                guild_id=candidate.guild_id,
-                channel_id=candidate.channel_id,
-                message_id=candidate.message_id,
-                content=candidate.content,
-                embedding=candidate.embedding,
-                created_at=now,
-                source_author_id=row[-1],
+        if claim_cursor.rowcount != 1:
+            raise PendingFactAlreadyResolvedError(
+                f"Candidate {pending_id} in guild {guild_id} was already confirmed or "
+                "discarded (possibly by a concurrent call); nothing was changed."
             )
-            if replace_fact_id is not None and not await retire_fact_within_transaction(
-                conn,
-                guild_id=guild_id,
-                fact_id=replace_fact_id,
-                successor_id=fact.id,
-                retired_at=now,
-            ):
-                raise ReplacementChangedError("The predecessor is no longer active")
 
-            await conn.execute(
-                "UPDATE pending_facts SET confirmed_fact_id = ? WHERE id = ?",
-                (fact.id, pending_id),
-            )
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
+        candidate = _row_to_pending_fact(row)
+        if replace_fact_id is not None and candidate.replacement_target != replace_fact_id:
+            raise ReplacementChangedError("The replacement target changed")
+
+        fact = await insert_fact_within_transaction(
+            conn,
+            guild_id=candidate.guild_id,
+            channel_id=candidate.channel_id,
+            message_id=candidate.message_id,
+            content=candidate.content,
+            embedding=candidate.embedding,
+            created_at=now,
+            source_author_id=row[-1],
+        )
+        if replace_fact_id is not None and not await retire_fact_within_transaction(
+            conn,
+            guild_id=guild_id,
+            fact_id=replace_fact_id,
+            successor_id=fact.id,
+            retired_at=now,
+        ):
+            raise ReplacementChangedError("The predecessor is no longer active")
+
+        await conn.execute(
+            "UPDATE pending_facts SET confirmed_fact_id = ? WHERE id = ?",
+            (fact.id, pending_id),
+        )
 
     return fact
 
@@ -871,44 +864,38 @@ async def discard_pending_fact(
     Raises PendingFactNotFoundError if pending_id doesn't exist in guild_id.
     """
     now = utc_now_iso()
-    async with connection_lock(conn):
-        try:
-            async with conn.execute(
-                "SELECT status FROM pending_facts WHERE id = ? AND guild_id = ?",
-                (pending_id, guild_id),
-            ) as cursor:
-                row = await cursor.fetchone()
+    async with write_transaction(conn):
+        async with conn.execute(
+            "SELECT status FROM pending_facts WHERE id = ? AND guild_id = ?",
+            (pending_id, guild_id),
+        ) as cursor:
+            row = await cursor.fetchone()
 
-            if row is None:
-                raise PendingFactNotFoundError(
-                    f"Candidate {pending_id} does not exist in guild {guild_id}."
-                )
-
-            claim_cursor = await conn.execute(
-                """
-                UPDATE pending_facts
-                SET status = ?, resolved_at = ?, resolved_by_id = ?
-                WHERE id = ? AND guild_id = ? AND status = ?
-                """,
-                (
-                    PendingFactStatus.DISCARDED,
-                    now,
-                    resolved_by_id,
-                    pending_id,
-                    guild_id,
-                    PendingFactStatus.PENDING,
-                ),
+        if row is None:
+            raise PendingFactNotFoundError(
+                f"Candidate {pending_id} does not exist in guild {guild_id}."
             )
-            if claim_cursor.rowcount != 1:
-                raise PendingFactAlreadyResolvedError(
-                    f"Candidate {pending_id} in guild {guild_id} was already confirmed or "
-                    "discarded (possibly by a concurrent call); nothing was changed."
-                )
-        except BaseException:
-            await conn.rollback()
-            raise
 
-        await conn.commit()
+        claim_cursor = await conn.execute(
+            """
+            UPDATE pending_facts
+            SET status = ?, resolved_at = ?, resolved_by_id = ?
+            WHERE id = ? AND guild_id = ? AND status = ?
+            """,
+            (
+                PendingFactStatus.DISCARDED,
+                now,
+                resolved_by_id,
+                pending_id,
+                guild_id,
+                PendingFactStatus.PENDING,
+            ),
+        )
+        if claim_cursor.rowcount != 1:
+            raise PendingFactAlreadyResolvedError(
+                f"Candidate {pending_id} in guild {guild_id} was already confirmed or "
+                "discarded (possibly by a concurrent call); nothing was changed."
+            )
 
 
 async def staged_message_ids(

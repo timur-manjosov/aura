@@ -929,6 +929,8 @@ class TestWhyNothingWasPosted:
         failure: str | None = None,
         cut_off: bool = False,
         retried: bool = False,
+        first: str | None = None,
+        stop: str | None = None,
     ) -> str:
         await record_signal(
             conn, guild_id=GUILD_A, channel_id=7, message_id=7, decision=ELIGIBLE_TRAIL
@@ -943,6 +945,8 @@ class TestWhyNothingWasPosted:
             call_failure_kind=failure,
             call_cut_off=cut_off,
             answer_retried=retried,
+            first_failure_kind=first,
+            delivery_stop=stop,
         )
         interaction = _make_interaction(db=conn)
         await _invoke(interaction)
@@ -991,6 +995,28 @@ class TestWhyNothingWasPosted:
 
         assert t("debug_signals_reason", "en-US", reason="") not in value
 
+    async def test_a_recovered_cutoff_is_visible_alongside_success(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        value = await self._seed(
+            conn, outcome=SynthesisOutcome.POSTED, retried=True, first="cut_off"
+        )
+        reason = t("debug_signals_reason_cut_off", "en-US")
+        assert t("debug_signals_first_failure", "en-US", reason=reason) in value
+
+    @pytest.mark.parametrize(
+        ("outcome", "stop"),
+        [
+            (SynthesisOutcome.NO_FACTS, "facts_changed"),
+            (SynthesisOutcome.CALL_FAILED, "retry_budget"),
+        ],
+    )
+    async def test_stop_names_the_actual_delivery_decision(
+        self, conn: aiosqlite.Connection, outcome: SynthesisOutcome, stop: str
+    ) -> None:
+        value = await self._seed(conn, outcome=outcome, stop=stop)
+        assert t(f"debug_signals_reason_{stop}", "en-US") in value
+
     @pytest.mark.parametrize(
         "locale", ["en-US", "es-ES", "pt-BR", "de", "fr", "tr", "pl", "ja", "ko"]
     )
@@ -1004,8 +1030,9 @@ class TestWhyNothingWasPosted:
         keys = json.loads(path.read_text(encoding="utf-8"))
         names = [o.value for o in SynthesisOutcome if o is not SynthesisOutcome.POSTED]
         names += ["key_limit", "key_invalid", "transport", "request", "timeout"]
-        names += ["unusable_reply", "cut_off", "call_failed"]
+        names += ["unusable_reply", "cut_off", "call_failed", "facts_changed", "retry_budget"]
         for name in names:
             assert keys.get(f"debug_signals_reason_{name}"), name
         assert "{reason}" in keys["debug_signals_reason"]
         assert "{reason}" in keys["debug_signals_reason_retried"]
+        assert "{reason}" in keys["debug_signals_first_failure"]

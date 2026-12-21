@@ -1,0 +1,245 @@
+"""Bounded semantic snapshots, shared by question matching and extraction."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import threading
+from collections import OrderedDict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Final
+from weakref import WeakKeyDictionary, WeakValueDictionary
+
+import aiosqlite
+import numpy as np
+
+from aura.db.connection import connection_lock
+from aura.db.models import Fact
+from aura.db.repository import get_active_facts
+from aura.db.vector_sources import active_variant_vectors, external_version, watch_vectors
+
+logger = logging.getLogger(__name__)
+EMBEDDING_DTYPE: Final = np.float32
+_MAX_GUILDS: Final = 64
+_MAX_BYTES: Final = 128 * 1024 * 1024
+_BUILD_ATTEMPTS: Final = 3
+_CONCURRENT_BUILDS: Final = 2
+
+
+@dataclass(frozen=True, slots=True)
+class VectorIndex:
+    """One immutable search snapshot. Only copies of ranked facts leave the cache.
+
+    Notes
+    -----
+    For F facts, R representations and dimension D, build and space are
+    O(RD + F). A query costs O(RD + F log F) and O(R + D) temporary space.
+    Keep the float64 operations in their original order for threshold ties.
+    """
+
+    facts: tuple[Fact, ...]
+    ids: np.ndarray
+    starts: np.ndarray
+    usable: np.ndarray
+    matrix: np.ndarray
+    norms: np.ndarray
+    estimated_bytes: int
+
+    @classmethod
+    def build(
+        cls,
+        facts: Sequence[Fact],
+        variants: Iterable[tuple[int, bytes]],
+        dimension: int,
+    ) -> VectorIndex:
+        """Group each canonical vector with its alternatives and precompute norms."""
+        grouped: dict[int, list[bytes]] = {}
+        for fact_id, vector in variants:
+            grouped.setdefault(fact_id, []).append(vector)
+        starts = np.empty(len(facts), dtype=np.intp)
+        ids = np.empty(len(facts), dtype=np.int64)
+        blobs: list[bytes] = []
+        size = 0
+        for i, fact in enumerate(facts):
+            ids[i] = fact.id
+            starts[i] = len(blobs)
+            blobs.append(fact.embedding)
+            blobs.extend(grouped.get(fact.id, ()))
+            # Conservative allowance for the Fact, strings and Python metadata.
+            size += 2048 + 4 * len(fact.content) + len(fact.embedding)
+
+        width = dimension * np.dtype(EMBEDDING_DTYPE).itemsize
+        usable = np.fromiter((width > 0 and len(b) == width for b in blobs), bool, len(blobs))
+        valid = b"".join(b for b, ok in zip(blobs, usable, strict=True) if ok)
+        matrix = (
+            np.frombuffer(valid, dtype=EMBEDDING_DTYPE)
+            .reshape(int(usable.sum()), dimension)
+            .astype(np.float64)
+        )
+        with np.errstate(invalid="ignore", over="ignore"):
+            norms = np.sqrt(np.einsum("ij,ij->i", matrix, matrix))
+        for array in (ids, starts, usable, matrix, norms):
+            array.flags.writeable = False
+            size += array.nbytes
+        missing = len(usable) - len(matrix)
+        if missing:
+            logger.warning(
+                "Skipping %d stored vector(s) of another dimension than EMBEDDING_MODEL", missing
+            )
+        return cls(tuple(facts), ids, starts, usable, matrix, norms, size)
+
+    def scores(self, embedding: np.ndarray) -> np.ndarray:
+        """Maximize finite cosine scores per fact. NaN means no usable representation."""
+        if not self.facts:
+            return np.empty(0, dtype=np.float64)
+        query = np.asarray(embedding, dtype=np.float64).ravel()
+        scores = np.full(len(self.usable), np.nan, dtype=np.float64)
+        if len(self.matrix):
+            with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+                norm = float(np.linalg.norm(query))
+                products = (self.matrix @ (query / norm)) / self.norms
+            scores[self.usable] = np.where((self.norms == 0) | (norm == 0), 0.0, products)
+        scores[~np.isfinite(scores)] = np.nan
+        return np.fmax.reduceat(scores, self.starts)
+
+    def best(self, embedding: np.ndarray) -> tuple[Fact | None, float]:
+        """Select one finite extraction hint in linear time, ties by fact ID."""
+        scores = self.scores(embedding)
+        finite = np.isfinite(scores)
+        if not finite.all():
+            logger.warning("Excluding non-finite similarities from the dedup check")
+        if not finite.any():
+            return None, 0.0
+        high = float(np.max(scores[finite]))
+        tied = np.flatnonzero(scores == high)
+        winner = tied[np.argmin(self.ids[tied])]
+        return self.facts[winner].model_copy(), high
+
+    def rank(self, embedding: np.ndarray, top_k: int) -> list[tuple[Fact, float]]:
+        """Sort finite scores first and break all ties by fact ID."""
+        scores = self.scores(embedding)
+        order = np.lexsort((self.ids, -scores))[: max(top_k, 0)]
+        return [(self.facts[i].model_copy(), float(scores[i])) for i in order]
+
+
+@dataclass(slots=True)
+class _Version:
+    """Identity is the version token. Invalidation removes it even during a build."""
+
+    dimension: int
+    index: VectorIndex | None = None
+
+
+class _Cache:
+    """One LRU per open database. A guild's concurrent cold readers share a build."""
+
+    def __init__(self) -> None:
+        self.builders: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+        self.cold_slots = asyncio.Semaphore(_CONCURRENT_BUILDS)
+        self.installed: bool | None = None
+        self._mutex = threading.Lock()
+        self._external: int | None = None
+        self._entries: OrderedDict[int, _Version] = OrderedDict()
+        self._building: dict[int, _Version] = {}
+        self._size = 0
+
+    def _drop(self, guild_id: int) -> None:
+        self._building.pop(guild_id, None)
+        entry = self._entries.pop(guild_id, None)
+        if entry is not None and entry.index is not None:
+            self._size -= entry.index.estimated_bytes
+
+    def invalidate(self, guild_id: int) -> None:
+        """Forget local changes immediately on SQLite's worker thread."""
+        with self._mutex:
+            self._drop(guild_id)
+
+    def version(self, guild_id: int, dimension: int, external: int) -> _Version:
+        """Other connections lack local notifications, so their commits clear all hits."""
+        with self._mutex:
+            if external != self._external:
+                self._external = external
+                self._entries.clear()
+                self._building.clear()
+                self._size = 0
+            entry = self._entries.get(guild_id)
+            if entry is None or entry.dimension != dimension:
+                self._drop(guild_id)
+                # LRU eviction must never masquerade as a write to an in-flight build.
+                self._building[guild_id] = entry = _Version(dimension)
+            else:
+                self._entries.move_to_end(guild_id)
+            return entry
+
+    def finish_build(self, guild_id: int) -> None:
+        """Release the generation token even after cancellation, under the builder lock."""
+        with self._mutex:
+            self._building.pop(guild_id, None)
+
+    def publish(self, guild_id: int, version: _Version, index: VectorIndex) -> bool:
+        """Discard obsolete builds. Oversize entries may serve this request only."""
+        with self._mutex:
+            if self._building.get(guild_id) is not version:
+                return False
+            if index.estimated_bytes <= _MAX_BYTES:
+                version.index = index
+                self._size += index.estimated_bytes
+                self._entries[guild_id] = version
+                while len(self._entries) > _MAX_GUILDS or self._size > _MAX_BYTES:
+                    self._drop(next(iter(self._entries)))
+            return True
+
+
+_CACHES: Final[WeakKeyDictionary[aiosqlite.Connection, _Cache]] = WeakKeyDictionary()
+
+
+async def _build(conn: aiosqlite.Connection, guild_id: int, dimension: int) -> VectorIndex:
+    """Read canonical facts and variant blobs, then build outside the DB lock."""
+    facts = await get_active_facts(conn, guild_id)
+    variants = await active_variant_vectors(conn, guild_id)
+    return await asyncio.to_thread(VectorIndex.build, facts, variants, dimension)
+
+
+async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int) -> VectorIndex:
+    """Get one consistent active-set version, including at the post-grace lookup.
+
+    Notes
+    -----
+    Local triggers invalidate by guild. SQLite data_version covers external
+    commits. Check both again before publishing a cold build. Uncommitted
+    reads must never seed a cache that could outlive a rollback.
+    """
+    cache = _CACHES.get(conn)
+    if cache is None:
+        _CACHES[conn] = cache = _Cache()
+    lock = cache.builders.setdefault(guild_id, asyncio.Lock())
+    async with lock:
+        for _ in range(_BUILD_ATTEMPTS):
+            async with connection_lock(conn):
+                if not conn.in_transaction and cache.installed is None:
+                    cache.installed = watch_vectors(conn, cache.invalidate)
+                if conn.in_transaction or not cache.installed:
+                    break
+                stamp = await external_version(conn)
+                version = cache.version(guild_id, dimension, stamp)
+                if version.index is not None:
+                    return version.index
+
+            try:
+                async with cache.cold_slots:
+                    index = await _build(conn, guild_id, dimension)
+                async with connection_lock(conn):
+                    if conn.in_transaction or stamp != await external_version(conn):
+                        continue
+                    if cache.publish(guild_id, version, index):
+                        return index
+            finally:
+                cache.finish_build(guild_id)
+        else:
+            logger.warning(
+                "Knowledge changed throughout vector indexing, withholding stale results"
+            )
+            return VectorIndex.build([], (), dimension)
+        async with cache.cold_slots:
+            return await _build(conn, guild_id, dimension)
