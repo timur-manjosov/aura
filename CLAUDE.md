@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+Read [AGENTS.md](AGENTS.md) first for the repository-wide engineering and review rules.
+
 This file is read automatically at the start of every session. It defines the non-negotiable principles for this project. Every implementation decision should be checked against it.
 
 ## Project Overview
