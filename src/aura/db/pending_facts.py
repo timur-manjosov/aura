@@ -36,7 +36,11 @@ from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_now_iso
 from aura.db.models import Fact
-from aura.db.repository import RepositoryError, insert_fact_within_transaction
+from aura.db.repository import (
+    RepositoryError,
+    insert_fact_within_transaction,
+    retire_fact_within_transaction,
+)
 
 _PENDING_COLUMNS = (
     "id, guild_id, channel_id, message_id, content, embedding, category, status, "
@@ -164,6 +168,21 @@ class PendingFact(BaseModel):
     created_at: datetime
     resolved_at: datetime | None = None
     resolved_by_id: int | None = None
+
+    @property
+    def replacement_target(self) -> int | None:
+        """Return the suggested predecessor eligible for moderator replacement."""
+        if self.relationship in (
+            None,
+            SupersessionRelationship.SUPERSESSION,
+            SupersessionRelationship.CONTRADICTION,
+        ):
+            return self.similar_fact_id
+        return None
+
+
+class ReplacementChangedError(RepositoryError):
+    """The reviewed predecessor or its eligibility changed. The claim rolled back."""
 
 
 class PendingFactNotFoundError(RepositoryError):
@@ -685,7 +704,12 @@ async def get_confirmed_fact_categories(
 
 
 async def confirm_pending_fact(
-    conn: aiosqlite.Connection, *, guild_id: int, pending_id: int, resolved_by_id: int
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    pending_id: int,
+    resolved_by_id: int,
+    replace_fact_id: int | None = None,
 ) -> Fact:
     """Turn one staged candidate into a real active fact, atomically.
 
@@ -699,6 +723,9 @@ async def confirm_pending_fact(
         The candidate to confirm.
     resolved_by_id
         The moderator confirming it.
+    replace_fact_id
+        Optional predecessor shown to the moderator. It must still be eligible
+        and active in this guild at the moment of retirement.
 
     Returns
     -------
@@ -709,6 +736,8 @@ async def confirm_pending_fact(
     ------
     PendingFactNotFoundError
         If this guild has no candidate with that ID.
+    ReplacementChangedError
+        If replacement is stale. No fact is created and the candidate stays pending.
     PendingFactAlreadyResolvedError
         If someone else confirmed or discarded it first. Nothing is written.
 
@@ -736,18 +765,6 @@ async def confirm_pending_fact(
     now = utc_now_iso()
     async with connection_lock(conn):
         try:
-            async with conn.execute(
-                f"SELECT {_PENDING_COLUMNS} FROM pending_facts WHERE id = ? AND guild_id = ?",
-                (pending_id, guild_id),
-            ) as cursor:
-                row = await cursor.fetchone()
-
-            if row is None:
-                raise PendingFactNotFoundError(
-                    f"Candidate {pending_id} does not exist in guild {guild_id}."
-                )
-            candidate = _row_to_pending_fact(row)
-
             claim_cursor = await conn.execute(
                 """
                 UPDATE pending_facts
@@ -763,16 +780,26 @@ async def confirm_pending_fact(
                     PendingFactStatus.PENDING,
                 ),
             )
+            # The guarded write above also serializes us with other connections.
+            async with conn.execute(
+                f"SELECT {_PENDING_COLUMNS}, source_author_id FROM pending_facts "
+                "WHERE id = ? AND guild_id = ?",
+                (pending_id, guild_id),
+            ) as cursor:
+                row = await cursor.fetchone()
+            if row is None:
+                raise PendingFactNotFoundError(
+                    f"Candidate {pending_id} does not exist in guild {guild_id}."
+                )
             if claim_cursor.rowcount != 1:
                 raise PendingFactAlreadyResolvedError(
                     f"Candidate {pending_id} in guild {guild_id} was already confirmed or "
                     "discarded (possibly by a concurrent call); nothing was changed."
                 )
 
-            async with conn.execute(
-                "SELECT source_author_id FROM pending_facts WHERE id = ?", (pending_id,)
-            ) as cursor:
-                author_row = await cursor.fetchone()
+            candidate = _row_to_pending_fact(row)
+            if replace_fact_id is not None and candidate.replacement_target != replace_fact_id:
+                raise ReplacementChangedError("The replacement target changed")
 
             fact = await insert_fact_within_transaction(
                 conn,
@@ -782,18 +809,25 @@ async def confirm_pending_fact(
                 content=candidate.content,
                 embedding=candidate.embedding,
                 created_at=now,
-                source_author_id=author_row[0] if author_row is not None else None,
+                source_author_id=row[-1],
             )
+            if replace_fact_id is not None and not await retire_fact_within_transaction(
+                conn,
+                guild_id=guild_id,
+                fact_id=replace_fact_id,
+                successor_id=fact.id,
+                retired_at=now,
+            ):
+                raise ReplacementChangedError("The predecessor is no longer active")
 
             await conn.execute(
                 "UPDATE pending_facts SET confirmed_fact_id = ? WHERE id = ?",
                 (fact.id, pending_id),
             )
+            await conn.commit()
         except BaseException:
             await conn.rollback()
             raise
-
-        await conn.commit()
 
     return fact
 

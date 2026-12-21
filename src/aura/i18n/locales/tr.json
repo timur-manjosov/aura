@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "gönderim başarısız",
     "pending_confirm_replace_button": "Onayla ve #{fact_id} yerine koy",
     "pending_confirmed_replaced": "#{pending_id} numaralı öneri #{fact_id} bilgisi olarak onaylandı; #{old_fact_id} bilgisi emekliye ayrıldı. Yanıtlar bir sonraki sorudan itibaren yeni bilgiyi kullanır.",
-    "pending_confirmed_not_replaced": "#{pending_id} numaralı öneri #{fact_id} bilgisi olarak onaylandı. #{old_fact_id} bilgisi emekliye ayrılmadı: bu arada değişti.",
+    "pending_replacement_changed": "Değiştirme koşulları değişti. #{pending_id} numaralı öneri hâlâ bekliyor. /aura-pending ile tekrar inceleyin.",
     "care_review_title_replace": "Bilgi kontrolü: eskimiş bilgi mi?",
     "care_review_title_conflict": "Bilgi kontrolü: iki bilgi çelişiyor",
     "care_review_title_duplicate": "Bilgi kontrolü: aynı bilgi iki kez",

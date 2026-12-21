@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "전송 실패",
     "pending_confirm_replace_button": "승인하고 #{fact_id} 대체",
     "pending_confirmed_replaced": "후보 #{pending_id}을(를) 팩트 #{fact_id}(으)로 승인했고, 팩트 #{old_fact_id}은(는) 정리했어요. 다음 질문부터 새 팩트가 답변에 쓰여요.",
-    "pending_confirmed_not_replaced": "후보 #{pending_id}을(를) 팩트 #{fact_id}(으)로 승인했어요. 팩트 #{old_fact_id}은(는) 그사이에 바뀌어서 정리하지 않았어요.",
+    "pending_replacement_changed": "교체 조건이 바뀌었어요. 후보 #{pending_id}은(는) 아직 대기 중이에요. /aura-pending 에서 다시 검토하세요.",
     "care_review_title_replace": "지식 점검: 오래된 팩트인가요?",
     "care_review_title_conflict": "지식 점검: 두 팩트가 서로 달라요",
     "care_review_title_duplicate": "지식 점검: 같은 팩트가 두 번 있어요",

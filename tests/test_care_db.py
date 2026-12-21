@@ -93,6 +93,27 @@ async def _status(conn: aiosqlite.Connection, fact_id: int) -> tuple[FactStatus,
 
 
 class TestRecording:
+    async def test_concurrent_overlapping_inserts_claim_a_fact_only_once(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        a, b, c = await _fact(conn, "A"), await _fact(conn, "B"), await _fact(conn, "C")
+        rows = await asyncio.gather(
+            *(
+                record_suggestion(
+                    conn,
+                    guild_id=GUILD,
+                    kind=SuggestionKind.CONFLICT,
+                    older_fact_id=older,
+                    newer_fact_id=newer,
+                    digest="d",
+                    source=SuggestionSource.JUDGE,
+                    now=NOW,
+                )
+                for older, newer in ((a, b), (b, c), (a, c))
+            )
+        )
+        assert sum(row is not None for row in rows) == 1
+
     async def test_the_same_suggestion_is_made_once_whatever_its_status(
         self, conn: aiosqlite.Connection
     ) -> None:
@@ -308,16 +329,15 @@ class TestAccepting:
     ) -> None:
         a, b = await _fact(conn, "A"), await _fact(conn, "B")
         first = await _suggest(conn, SuggestionKind.CONFLICT, a, b)
-        second = await record_suggestion(
-            conn,
-            guild_id=GUILD,
-            kind=SuggestionKind.DUPLICATE,
-            older_fact_id=a,
-            newer_fact_id=b,
-            digest="other",
-            source=SuggestionSource.CODE,
-            now=NOW,
-        )
+        # Exercise databases created before reviews became exclusive.
+        async with conn.execute(
+            """INSERT INTO care_suggestions
+               (guild_id, kind, older_fact_id, newer_fact_id, pair_digest, source, status, created_at)
+               VALUES (?, 'duplicate', ?, ?, 'other', 'code', 'open', ?)""",
+            (GUILD, a, b, NOW.isoformat()),
+        ) as cursor:
+            second = cursor.lastrowid
+        await conn.commit()
         assert second is not None
         await accept_suggestion(
             conn,

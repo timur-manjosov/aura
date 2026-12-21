@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "échec de l'envoi",
     "pending_confirm_replace_button": "Confirmer et remplacer #{fact_id}",
     "pending_confirmed_replaced": "Proposition #{pending_id} confirmée comme fait #{fact_id} ; le fait #{old_fact_id} est retiré. Les réponses utilisent le nouveau fait dès la prochaine question.",
-    "pending_confirmed_not_replaced": "Proposition #{pending_id} confirmée comme fait #{fact_id}. Le fait #{old_fact_id} n'a pas été retiré : il a changé entre-temps.",
+    "pending_replacement_changed": "Le remplacement a changé. La proposition #{pending_id} reste en attente. Réexaminez-la avec /aura-pending.",
     "care_review_title_replace": "Vérification des connaissances : fait périmé ?",
     "care_review_title_conflict": "Vérification des connaissances : deux faits se contredisent",
     "care_review_title_duplicate": "Vérification des connaissances : le même fait deux fois",

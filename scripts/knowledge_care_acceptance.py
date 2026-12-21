@@ -1,6 +1,6 @@
 """The Stufe 6h acceptance: does an admin's knowledge stay clean, measured end to end.
 
-    .venv/bin/python scripts/knowledge_care_acceptance.py detect [--plan pro|free] \\
+    .venv/bin/python scripts/knowledge_care_acceptance.py detect [--plan free|pro|pro_plus|trial] \\
         [--out-dir reports/p6h]
     AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/knowledge_care_acceptance.py detect \\
         --judge haiku --ledger reports/p6h-ledger.json --bucket timeline --label <label>
@@ -15,9 +15,8 @@ problem patterns, its complementary pairs, its past one-offs), stored in a
 scratch database with real embeddings and with each fact's message written on
 its own day:
 
-* ``detect`` replays the eight days of the server. After each day's facts
-  arrive, the SHIPPED scan (`aura.care.scan.scan_guild`) runs as the sweeper
-  would; then on 13 January and 21 February. It reports which problem pairs
+* ``detect`` runs the shipped scan daily through 21 February after each day's
+  arrivals. The trial expires on the simulated clock. It reports which problem pairs
   became a suggestion of the right kind (recall), every suggestion on a pair or
   fact that needs none (noise), the judge calls and the moderator presses. The
   judge is an oracle from the case labels (free; measures the candidate
@@ -54,8 +53,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -86,6 +84,12 @@ from knowledge_care_paid import (
     require_opt_in,
 )
 
+if TYPE_CHECKING:
+    from aura.billing import PlanGate
+    from aura.care.scan import ScanReport
+    from aura.config import Settings
+
+_PLANS: Final = ("free", "pro", "pro_plus", "trial")
 GUILD: Final = 61_000
 MODERATOR: Final = 900_000_000_000_000_002
 _DISCORD_EPOCH_MS: Final = 1_420_070_400_000
@@ -196,11 +200,18 @@ def _oracle_judge(replay: Replay) -> Any:
     return judge
 
 
-def _settings(*, judge_model: str | None, plan: str) -> Any:
+def _settings(*, judge_model: str | None, plan: str) -> Settings:
     from aura.config import Settings
 
+    if plan not in _PLANS:
+        raise ValueError("Unknown replay plan")
     fields: dict[str, Any] = {
         "discord_token": "harness",
+        "internal_api_secret": "synthetic" * 6,
+        "billing_mode": "enforced",
+        "plan_tiers_enabled": True,
+        "billing_complimentary_guild_ids": "",
+        "billing_complimentary_plus_guild_ids": "",
         "cross_guild_daily_budget_usd": 1_000_000.0,
     }
     if judge_model:
@@ -212,20 +223,40 @@ def _settings(*, judge_model: str | None, plan: str) -> Any:
     else:
         fields["llm_api_key"] = "oracle"
         fields["supersession_model"] = "openrouter/oracle/judge"
-    if plan == "free":
-        fields["plan_tiers_enabled"] = True
     return Settings(_env_file=None, **fields)  # type: ignore[call-arg,arg-type]
 
 
-def _gate(settings: Any, plan: str) -> Any:
-    """Return None (plans off, as today) or a stand-in gate deciding Free for every guild."""
-    if plan != "free":
-        return None
-    from aura.billing.entitlement import PlanTier
-    from aura.plans.limits import plan_table_from_settings
+def _gate(settings: Settings, plan: str, *, now: datetime = _START) -> PlanGate:
+    """Replay an active paid period, a real expiring trial or a Free guild."""
+    from aura.billing import PlanGate
+    from aura.billing.entitlement import PlanTier, SubscriptionRecord, SubscriptionStatus
 
-    free = plan_table_from_settings(settings).for_tier(PlanTier.FREE)
-    return SimpleNamespace(tiers_enabled=True, safe_limits_for=lambda guild_id: free)
+    records: list[SubscriptionRecord] = []
+    trials: dict[int, datetime] = {}
+    if plan == "trial":
+        trials[GUILD] = _START + timedelta(days=settings.plan_trial_days)
+    elif plan != "free":
+        records.append(
+            SubscriptionRecord(
+                subscription_id="sub_simulated",
+                guild_id=GUILD,
+                customer_id="cus_simulated",
+                purchaser_user_id=MODERATOR,
+                status=SubscriptionStatus.ACTIVE,
+                cancel_at_period_end=False,
+                cancel_at=None,
+                collection_paused=False,
+                latest_invoice_status=None,
+                current_period_start=_START,
+                current_period_end=_START + timedelta(days=365),
+                livemode=False,
+                on_pro_price=True,
+                version=1,
+                confirmed_at=_START,
+                plan_tier=PlanTier(plan),
+            )
+        )
+    return PlanGate.from_settings(settings, records=records, trials=trials, clock=lambda: now)
 
 
 def _schedule() -> list[tuple[date, int | None]]:
@@ -272,6 +303,7 @@ async def moderate(replay: Replay, *, scan_day: date, now: datetime, tally: Tall
     A correct suggestion is accepted with the right button; anything else is
     kept ("Keep both" / "Keep") and counted as noise.
     """
+    from aura.care.dates import PAST_GRACE_DAYS
     from aura.db.care import Resolution, accept_suggestion, dismiss_suggestion, open_suggestions
 
     for suggestion in await open_suggestions(replay.conn, guild_id=GUILD):
@@ -286,7 +318,7 @@ async def moderate(replay: Replay, *, scan_day: date, now: datetime, tally: Tall
         correct = False
         if kind == "past":
             event = _EVENT_DAY.get(older)
-            correct = event is not None and event < scan_day
+            correct = event is not None and (scan_day - event).days > PAST_GRACE_DAYS
             if correct:
                 tally.past_found.setdefault(older, scan_day.isoformat())
         elif newer is not None and (older, newer) in TIMELINE_EITHER:
@@ -324,17 +356,30 @@ async def moderate(replay: Replay, *, scan_day: date, now: datetime, tally: Tall
         )
 
 
+async def _scan_day(
+    replay: Replay, scan_day: date, settings: Settings, plan: str, tally: Tally, **kwargs: Any
+) -> tuple[ScanReport, PlanGate]:
+    """Run one evening scan and moderator visit under the plan in effect then."""
+    from aura.care.scan import scan_guild
+
+    now = datetime.combine(scan_day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=23)
+    gate = _gate(settings, plan, now=now)
+    report = await scan_guild(
+        replay.conn, guild_id=GUILD, settings=settings, plan_gate=gate, now=now, **kwargs
+    )
+    await moderate(replay, scan_day=scan_day, now=now, tally=tally)
+    return report, gate
+
+
 async def run_detect(opts: argparse.Namespace) -> dict[str, Any]:
     """Replay the timeline with the shipped scan and score its suggestions."""
     from aura.care.dates import PAST_GRACE_DAYS
-    from aura.care.scan import scan_guild
     from aura.db.repository import init_schema
 
     harness_environment()
     paid = opts.judge != "oracle"
     judge_model = JUDGE_ARMS[opts.judge].model if paid else None
     settings = _settings(judge_model=judge_model, plan=opts.plan)
-    gate = _gate(settings, opts.plan)
     restore = None
     if paid:
         if not require_opt_in():
@@ -363,17 +408,14 @@ async def run_detect(opts: argparse.Namespace) -> dict[str, Any]:
         for scan_day, arrival in _schedule():
             if arrival is not None:
                 await replay.add_day(arrival)
-            now = datetime.combine(scan_day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=23)
-            report = await scan_guild(
-                conn, guild_id=GUILD, settings=settings, plan_gate=gate, now=now, **kwargs
-            )
+            report, gate = await _scan_day(replay, scan_day, settings, opts.plan, tally, **kwargs)
             judge_calls += report.judge_calls
             if not report.judge_calls and not report.suggestions_made:
-                await moderate(replay, scan_day=scan_day, now=now, tally=tally)
                 continue
             per_scan.append(
                 {
                     "day": scan_day.isoformat(),
+                    "tier": gate.plan_for(GUILD).tier.value,
                     "outcome": report.outcome.value,
                     "judge_calls": report.judge_calls,
                     "pairs_waiting": report.pairs_waiting,
@@ -381,7 +423,6 @@ async def run_detect(opts: argparse.Namespace) -> dict[str, Any]:
                     "failure": report.failure_kind,
                 }
             )
-            await moderate(replay, scan_day=scan_day, now=now, tally=tally)
     finally:
         if restore is not None:
             restore()
@@ -393,7 +434,7 @@ async def run_detect(opts: argparse.Namespace) -> dict[str, Any]:
             )
         ).fetchall()
     }
-    before = await _before_column(replay, settings)
+    before = _before_column(replay.vectors, settings, plan=opts.plan)
     await conn.close()
     result = {
         "mode": "detect",
@@ -425,7 +466,9 @@ async def run_detect(opts: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
-async def _before_column(replay: Replay, settings: Any) -> dict[str, Any]:
+def _before_column(
+    vectors: dict[str, np.ndarray], settings: Settings, *, plan: str
+) -> dict[str, Any]:
     """Replay what extraction did until Stufe 6h, from the same vectors.
 
     Each new fact was compared with its single best active match; at or above
@@ -433,16 +476,21 @@ async def _before_column(replay: Replay, settings: Any) -> dict[str, Any]:
     Confirming the candidate left both facts active; retiring the older one
     took /aura-supersede with both IDs.
     """
+    from aura.care.scan import judge_daily_cap
+
     order = sorted(TIMELINE, key=lambda fact: fact.day)
     seen: list[str] = []
     hinted: list[str] = []
     judged_per_day: Counter[int] = Counter()
-    cap = settings.supersession_daily_cap
+    caps = {
+        day: judge_daily_cap(_gate(settings, plan, now=written_at(day)), GUILD, settings)
+        for day in {fact.day for fact in order}
+    }
     for fact in order:
-        vector = replay.vectors[fact.key]
+        vector = vectors[fact.key]
         best_key, best = None, -1.0
         for other in seen:
-            other_vector = replay.vectors[other]
+            other_vector = vectors[other]
             score = float(
                 np.dot(vector, other_vector)
                 / ((np.linalg.norm(vector) * np.linalg.norm(other_vector)) or 1.0)
@@ -450,7 +498,7 @@ async def _before_column(replay: Replay, settings: Any) -> dict[str, Any]:
             if score > best:
                 best_key, best = other, score
         judged = best_key is not None and best >= _OLD_DEDUP_THRESHOLD
-        if judged and judged_per_day[fact.day] < cap:
+        if judged and judged_per_day[fact.day] < caps[fact.day]:
             judged_per_day[fact.day] += 1
             hinted.append(f"{best_key}->{fact.key}")
         seen.append(fact.key)
@@ -479,10 +527,7 @@ async def run_retrieval(opts: argparse.Namespace) -> dict[str, Any]:
         conn = await aiosqlite.connect(":memory:")
         await init_schema(conn)
         replay = Replay(conn, model)
-        for day in sorted({fact.day for fact in TIMELINE}):
-            await replay.add_day(day)
-        if phase == "after":
-            await _accept_the_right_suggestions(replay)
+        await _prepare_question(replay, with_review=phase == "after")
         similar = await find_similar_facts(
             conn, model, guild_id=GUILD, query=GAME_NIGHT_QUESTION, top_k=1_000_000
         )
@@ -505,30 +550,28 @@ async def run_retrieval(opts: argparse.Namespace) -> dict[str, Any]:
     return rows
 
 
-async def _accept_the_right_suggestions(replay: Replay) -> None:
-    """Scan on 13 January with the oracle judge and accept every correct suggestion."""
-    from aura.care.scan import scan_guild
+async def _prepare_question(replay: Replay, *, with_review: bool) -> None:
+    """Replay the same arrivals and only the reviews before the question.
 
+    Giving a whole history to a single scan would leave earlier daily Pro
+    allowances unused and measure queue order instead of the correction.
+    """
     settings = _settings(judge_model=None, plan="pro")
-    scan_day = date(2027, 1, 13)
-    now = datetime.combine(scan_day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=23)
-    await scan_guild(
-        replay.conn,
-        guild_id=GUILD,
-        settings=settings,
-        plan_gate=None,
-        now=now,
-        judge=_oracle_judge(replay),
-    )
     tally = Tally()
-    await moderate(replay, scan_day=scan_day, now=now, tally=tally)
+    judge = _oracle_judge(replay)
+    for scan_day, arrival in _schedule():
+        if scan_day >= _EVALUATION_DAYS[0]:
+            break
+        if arrival is not None:
+            await replay.add_day(arrival)
+        if with_review:
+            await _scan_day(replay, scan_day, settings, "pro", tally, judge=judge)
     if tally.wrong:
         raise SystemExit(f"the oracle scan made wrong suggestions: {tally.wrong}")
 
 
 async def run_answer(opts: argparse.Namespace) -> dict[str, Any]:
     """Ask the game-night question through proactive relief, before and after (paid)."""
-    from aura.billing import PlanGate
     from aura.db.proactive_channel_config import set_channel_enabled
     from aura.db.proactive_signals import get_recent_signals
     from aura.db.repository import init_schema
@@ -563,8 +606,8 @@ async def run_answer(opts: argparse.Namespace) -> dict[str, Any]:
     )
     model = TextEmbedding(settings.embedding_model)
     detector = await QuestionDetector.create(model)
-    plan_gate = PlanGate.from_settings(settings, records=[])
     question_time = written_at(9)
+    plan_gate = _gate(_settings(judge_model=None, plan="pro"), "pro", now=question_time)
     out: dict[str, Any] = {"mode": "answer", "arm": arm, "runs": []}
     try:
         with capture_answers():
@@ -573,10 +616,7 @@ async def run_answer(opts: argparse.Namespace) -> dict[str, Any]:
                     conn = await aiosqlite.connect(":memory:")
                     await init_schema(conn)
                     replay = Replay(conn, model)
-                    for day in sorted({fact.day for fact in TIMELINE}):
-                        await replay.add_day(day)
-                    if phase == "after":
-                        await _accept_the_right_suggestions(replay)
+                    await _prepare_question(replay, with_review=phase == "after")
                     guild = FakeGuild(GUILD, "de")
                     channel = guild.add_channel(7_000 + run_index, "brettspiele")
                     await set_channel_enabled(
@@ -725,7 +765,7 @@ def _parse_args() -> argparse.Namespace:
     sub = parser.add_subparsers(dest="mode", required=True)
     detect = sub.add_parser("detect")
     detect.add_argument("--judge", choices=["oracle", *sorted(JUDGE_ARMS)], default="oracle")
-    detect.add_argument("--plan", choices=("pro", "free"), default="pro")
+    detect.add_argument("--plan", choices=_PLANS, default="pro")
     sub.add_parser("retrieval")
     answer = sub.add_parser("answer")
     answer.add_argument("--runs", type=int, default=3)

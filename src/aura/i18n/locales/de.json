@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "Senden fehlgeschlagen",
     "pending_confirm_replace_button": "Bestätigen und #{fact_id} ersetzen",
     "pending_confirmed_replaced": "Vorschlag #{pending_id} als Fakt #{fact_id} bestätigt; Fakt #{old_fact_id} ist abgelöst. Antworten nutzen ab der nächsten Frage den neuen Fakt.",
-    "pending_confirmed_not_replaced": "Vorschlag #{pending_id} als Fakt #{fact_id} bestätigt. Fakt #{old_fact_id} wurde nicht abgelöst: Er wurde inzwischen geändert.",
+    "pending_replacement_changed": "Die Zuordnung hat sich geändert. Vorschlag #{pending_id} ist noch offen. Prüfe ihn erneut mit /aura-pending.",
     "care_review_title_replace": "Wissens-Check: veralteter Fakt?",
     "care_review_title_conflict": "Wissens-Check: zwei Fakten widersprechen sich",
     "care_review_title_duplicate": "Wissens-Check: derselbe Fakt doppelt",

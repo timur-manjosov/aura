@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "sending failed",
     "pending_confirm_replace_button": "Confirm and replace #{fact_id}",
     "pending_confirmed_replaced": "Candidate #{pending_id} confirmed as fact #{fact_id}; fact #{old_fact_id} is retired. Answers use the new fact from the next question on.",
-    "pending_confirmed_not_replaced": "Candidate #{pending_id} confirmed as fact #{fact_id}. Fact #{old_fact_id} was not retired: it was changed in the meantime.",
+    "pending_replacement_changed": "The replacement changed. Candidate #{pending_id} is still pending. Review it again with /aura-pending.",
     "care_review_title_replace": "Knowledge check: outdated fact?",
     "care_review_title_conflict": "Knowledge check: two facts disagree",
     "care_review_title_duplicate": "Knowledge check: the same fact twice",

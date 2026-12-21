@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "送信に失敗",
     "pending_confirm_replace_button": "承認して #{fact_id} を置き換え",
     "pending_confirmed_replaced": "候補 #{pending_id} をファクト #{fact_id} として承認し、ファクト #{old_fact_id} を退役させました。次の質問から新しいファクトが回答に使われます。",
-    "pending_confirmed_not_replaced": "候補 #{pending_id} をファクト #{fact_id} として承認しました。ファクト #{old_fact_id} はその間に変更されたため、退役させていません。",
+    "pending_replacement_changed": "置き換えの条件が変わりました。候補 #{pending_id} は保留中です。/aura-pending でもう一度確認してください。",
     "care_review_title_replace": "ナレッジチェック：古いファクト？",
     "care_review_title_conflict": "ナレッジチェック：2つのファクトが矛盾しています",
     "care_review_title_duplicate": "ナレッジチェック：同じファクトが2つ",

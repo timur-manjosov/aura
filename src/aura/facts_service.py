@@ -151,6 +151,7 @@ async def confirm_fact(
     guild_id: int,
     pending_id: int,
     resolved_by_id: int,
+    replace_fact_id: int | None = None,
 ) -> Fact:
     """Confirm a staged extraction candidate into a real active fact.
 
@@ -166,6 +167,8 @@ async def confirm_fact(
         The candidate to confirm.
     resolved_by_id
         The moderator confirming it.
+    replace_fact_id
+        Optional active fact to retire in the same commit.
 
     Returns
     -------
@@ -176,6 +179,8 @@ async def confirm_fact(
     ------
     PendingFactNotFoundError
         If this guild has no candidate with that ID.
+    ReplacementChangedError
+        If the selected predecessor is no longer eligible.
     PendingFactAlreadyResolvedError
         If someone else resolved it first.
 
@@ -188,12 +193,16 @@ async def confirm_fact(
     unaffected: `confirm_pending_fact` reuses the one computed when the candidate
     was staged.
 
-    The two exceptions propagate unchanged and uncaught. A candidate that was
+    Review errors propagate unchanged. A candidate that was
     never confirmed has no fact for variant generation to run against, so those
     paths never reach the scheduling call.
     """
     fact = await confirm_pending_fact(
-        conn, guild_id=guild_id, pending_id=pending_id, resolved_by_id=resolved_by_id
+        conn,
+        guild_id=guild_id,
+        pending_id=pending_id,
+        resolved_by_id=resolved_by_id,
+        replace_fact_id=replace_fact_id,
     )
     _schedule_variant_generation(conn, model, fact)
     return fact

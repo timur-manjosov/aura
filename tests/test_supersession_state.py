@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 import pytest
 
+from aura.db.care import try_acquire_care_call_slot
 from aura.db.connection import utc_day
 from aura.db.pending_facts import FactCategory, stage_pending_fact
 from aura.db.repository import init_schema
@@ -64,6 +65,60 @@ async def _candidate(
     )
     assert staged is not None
     return staged.id
+
+
+@pytest.mark.parametrize("care_first", [True, False])
+async def test_one_judge_budget_in_both_orders_across_utc_midnight(
+    conn: aiosqlite.Connection, care_first: bool
+) -> None:
+    candidate = await _candidate(conn)
+    midnight = NOON.replace(hour=0) + timedelta(days=1)
+    before = (midnight - timedelta(microseconds=1)).astimezone(ZoneInfo("Asia/Tokyo"))
+
+    async def care(now: datetime) -> bool:
+        return await try_acquire_care_call_slot(
+            conn, guild_id=GUILD_A, daily_cap=2, care_daily_cap=2, now=now
+        )
+
+    async def extract(now: datetime, count: int) -> bool:
+        attempt = await _acquire(conn, pending_fact_id=candidate, daily_cap=2, now=now)
+        assert attempt.daily_count == count
+        return attempt.granted
+
+    if care_first:
+        assert await care(before)
+        assert await extract(before, 2)
+    else:
+        assert await extract(before, 1)
+        assert await care(before)
+    assert not await extract(before, 2)
+    assert not await care(before)
+    assert await count_supersession_calls_on(conn, guild_id=GUILD_A, day="2026-07-31") == 2
+    assert await extract(midnight, 1)
+    assert await care(midnight)
+
+
+async def test_mixed_judges_share_the_last_slot_across_connections(tmp_path: Path) -> None:
+    path = tmp_path / "shared.db"
+    async with aiosqlite.connect(path) as a, aiosqlite.connect(path) as b:
+        await init_schema(a)
+        await init_schema(b)
+        candidate = await _candidate(a)
+        assert await try_acquire_care_call_slot(
+            a, guild_id=GUILD_A, daily_cap=2, care_daily_cap=2, now=NOON
+        )
+        start = asyncio.Barrier(12)
+
+        async def claim(i: int) -> bool:
+            await start.wait()
+            if i % 2:
+                return await try_acquire_care_call_slot(
+                    a, guild_id=GUILD_A, daily_cap=2, care_daily_cap=2, now=NOON
+                )
+            return (await _acquire(b, pending_fact_id=candidate, daily_cap=2)).granted
+
+        assert sum(await asyncio.gather(*(claim(i) for i in range(12)))) == 1
+        assert await count_supersession_calls_on(b, guild_id=GUILD_A, day="2026-07-31") == 2
 
 
 async def _acquire(

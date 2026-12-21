@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "falló el envío",
     "pending_confirm_replace_button": "Confirmar y sustituir #{fact_id}",
     "pending_confirmed_replaced": "Propuesta #{pending_id} confirmada como hecho #{fact_id}; el hecho #{old_fact_id} queda retirado. Las respuestas usan el nuevo hecho desde la próxima pregunta.",
-    "pending_confirmed_not_replaced": "Propuesta #{pending_id} confirmada como hecho #{fact_id}. El hecho #{old_fact_id} no se retiró: cambió mientras tanto.",
+    "pending_replacement_changed": "La sustitución ha cambiado. La propuesta #{pending_id} sigue pendiente. Revísala con /aura-pending.",
     "care_review_title_replace": "Revisión del conocimiento: ¿hecho desactualizado?",
     "care_review_title_conflict": "Revisión del conocimiento: dos hechos se contradicen",
     "care_review_title_duplicate": "Revisión del conocimiento: el mismo hecho dos veces",

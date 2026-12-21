@@ -219,7 +219,11 @@ def _analyse(
     """Choose pairs and find past events; CPU only, run in a worker thread."""
     care_facts: list[CareFact] = []
     for fact in facts:
-        vector = np.frombuffer(fact.embedding, dtype=EMBEDDING_DTYPE)
+        try:
+            vector = np.frombuffer(fact.embedding, dtype=EMBEDDING_DTYPE)
+        except ValueError:
+            # Let pair selection count malformed buffers with other invalid vectors.
+            vector = np.empty(0, dtype=EMBEDDING_DTYPE)
         care_facts.append(CareFact(fact_id=fact.id, content=fact.content, vector=vector))
     choice = choose_pairs(
         care_facts,
@@ -262,6 +266,12 @@ class _Suggester:
         }
         self.facts_in_open_suggestion: set[int] = set()
 
+    def available(self, older: int, newer: int | None) -> bool:
+        """Keep both ends of a proposed decision free until it is recorded."""
+        return older not in self.facts_in_open_suggestion and (
+            newer is None or newer not in self.facts_in_open_suggestion
+        )
+
     def knows(self, kind: SuggestionKind, older: int, newer: int | None, digest: str) -> bool:
         """Report whether exactly this suggestion was ever made."""
         return (kind.value, older, newer, digest) in self._known
@@ -276,7 +286,11 @@ class _Suggester:
         reasoning: str | None = None,
     ) -> bool:
         """Store one suggestion; False when the budget is spent or it already exists."""
-        if self.budget <= 0 or self.knows(kind, older, newer, digest):
+        if (
+            self.budget <= 0
+            or not self.available(older, newer)
+            or self.knows(kind, older, newer, digest)
+        ):
             return False
         row = await record_suggestion(
             self._db,
@@ -399,7 +413,12 @@ async def scan_guild(
     # 1. Judgements already made, free.
     verdicts = await pair_verdicts(db, guild_id=guild_id)
     for older, newer, verdict, reasoning in await candidate_verdict_seeds(db, guild_id=guild_id):
-        if older not in by_id or newer not in by_id or (older, newer) in verdicts:
+        if (
+            older not in by_id
+            or newer not in by_id
+            or (older, newer) in verdicts
+            or not suggester.available(older, newer)
+        ):
             continue
         digest = pair_digest(by_id[older].content, by_id[newer].content)
         await record_pair_verdict(
@@ -423,7 +442,12 @@ async def scan_guild(
         )
     for (older, newer), (digest, verdict) in sorted(verdicts.items()):
         kind = _SUGGESTION_FOR_VERDICT.get(verdict)
-        if kind is None or older not in by_id or newer not in by_id:
+        if (
+            kind is None
+            or older not in by_id
+            or newer not in by_id
+            or not suggester.available(older, newer)
+        ):
             continue
         if digest != pair_digest(by_id[older].content, by_id[newer].content):
             continue
@@ -431,6 +455,8 @@ async def scan_guild(
 
     # 2. Duplicates, by code.
     for pair in analysis.choice.duplicates:
+        if not suggester.available(pair.older_id, pair.newer_id):
+            continue
         digest = pair_digest(by_id[pair.older_id].content, by_id[pair.newer_id].content)
         await suggester.make(
             SuggestionKind.DUPLICATE, pair.older_id, pair.newer_id, digest, SuggestionSource.CODE
@@ -441,7 +467,8 @@ async def scan_guild(
     to_judge = [
         pair
         for pair in analysis.choice.candidates
-        if (pair.older_id, pair.newer_id) not in duplicate_pairs
+        if suggester.available(pair.older_id, pair.newer_id)
+        and (pair.older_id, pair.newer_id) not in duplicate_pairs
         and (pair.older_id, pair.newer_id) not in suggester.pairs_with_suggestion
         and verdicts.get((pair.older_id, pair.newer_id), ("", None))[0]
         != pair_digest(by_id[pair.older_id].content, by_id[pair.newer_id].content)
@@ -517,7 +544,9 @@ async def _judge_pairs(
     def stop(outcome: ScanOutcome, index: int, failure: str | None = None) -> None:
         report.outcome = outcome
         report.failure_kind = failure
-        report.pairs_waiting = len(pairs) - index
+        report.pairs_waiting = sum(
+            suggester.available(p.older_id, p.newer_id) for p in pairs[index:]
+        )
 
     if suggester.budget <= 0:
         stop(ScanOutcome.SUGGESTION_LIMIT, 0)
@@ -532,6 +561,9 @@ async def _judge_pairs(
         return
 
     for index, pair in enumerate(pairs):
+        # A previous judgement in this very loop can have occupied either end.
+        if not suggester.available(pair.older_id, pair.newer_id):
+            continue
         if suggester.budget <= 0:
             stop(ScanOutcome.SUGGESTION_LIMIT, index)
             return

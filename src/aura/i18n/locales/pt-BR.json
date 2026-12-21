@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "falha no envio",
     "pending_confirm_replace_button": "Confirmar e substituir #{fact_id}",
     "pending_confirmed_replaced": "Proposta #{pending_id} confirmada como fato #{fact_id}; o fato #{old_fact_id} foi aposentado. As respostas usam o novo fato a partir da próxima pergunta.",
-    "pending_confirmed_not_replaced": "Proposta #{pending_id} confirmada como fato #{fact_id}. O fato #{old_fact_id} não foi aposentado: ele mudou nesse meio-tempo.",
+    "pending_replacement_changed": "A substituição mudou. A proposta #{pending_id} continua pendente. Revise-a com /aura-pending.",
     "care_review_title_replace": "Revisão do conhecimento: fato desatualizado?",
     "care_review_title_conflict": "Revisão do conhecimento: dois fatos se contradizem",
     "care_review_title_duplicate": "Revisão do conhecimento: o mesmo fato duas vezes",

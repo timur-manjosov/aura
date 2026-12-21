@@ -585,8 +585,9 @@ def is_past_event(text: str, *, written_at: datetime, today: date) -> bool:
     event_dates = reading.event_dates
     if not event_dates:
         return False
-    cutoff = today - timedelta(days=PAST_GRACE_DAYS)
-    return all(day < cutoff for day in event_dates)
+    # The event day is day zero. One full UTC day of grace makes d+2 the
+    # first eligible scan. Subtract dates to stay safe at date.min/max.
+    return (today - max(event_dates)).days > PAST_GRACE_DAYS
 
 
 def last_event_date(text: str, *, written_at: datetime) -> date | None:

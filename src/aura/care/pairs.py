@@ -33,6 +33,7 @@ as they are): crude, but language-free, and it makes "Stammtisch" and
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import unicodedata
@@ -44,6 +45,8 @@ from typing import Final
 import numpy as np
 
 from aura.retrieval.lexical import is_spaceless_script, tokenize
+
+logger: Final = logging.getLogger(__name__)
 
 # --- duplicate test ---------------------------------------------------------
 
@@ -425,8 +428,8 @@ def choose_pairs(
     Parameters
     ----------
     facts
-        Every active fact of one server, each with a vector of one shared
-        length. Order does not matter.
+        Active facts of one server. Compare only the most common nonempty
+        vector dimension. Ties use the most recent fact ID, independent of order.
     pair_similarity
         Similarity that makes a pair a candidate on its own.
     subject_overlap, subject_similarity_floor
@@ -443,7 +446,7 @@ def choose_pairs(
     Raises
     ------
     ValueError
-        If `neighbours_per_fact` is below 1 or the vectors differ in length.
+        If `neighbours_per_fact` is below 1.
 
     Notes
     -----
@@ -452,11 +455,21 @@ def choose_pairs(
     """
     if neighbours_per_fact < 1:
         raise ValueError("neighbours_per_fact must be at least 1")
+    # Care has no query vector to define the dimension. A single legacy row
+    # must neither choose it for the guild nor cancel the independent date pass.
+    groups: dict[int, list[CareFact]] = defaultdict(list)
+    for fact in facts:
+        vector = np.asarray(fact.vector)
+        if vector.ndim == 1 and vector.size:
+            groups[vector.size].append(fact)
+    compatible = max(
+        groups.values(), key=lambda group: (len(group), max(f.fact_id for f in group)), default=[]
+    )
+    if len(compatible) != len(facts):
+        logger.warning("Care skipped %d incompatible fact vector(s)", len(facts) - len(compatible))
+    facts = compatible
     if len(facts) < 2:
         return PairChoice(duplicates=(), candidates=())
-    lengths = {np.asarray(fact.vector).shape for fact in facts}
-    if len(lengths) != 1:
-        raise ValueError("every fact vector must have the same length")
 
     unit = _normalized_matrix(facts)
     overlaps = _subject_overlaps(facts)

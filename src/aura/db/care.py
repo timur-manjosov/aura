@@ -29,12 +29,10 @@ from typing import Final
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.connection import connection_lock, utc_iso
 from aura.db.models import FactStatus
 from aura.db.repository import RepositoryError, retire_fact_within_transaction
-
-# The bound a daily cap is checked against in SQL (the ledgers' own maximum).
-MAX_DAILY_CAP: Final = 1_000_000
+from aura.db.supersession_state import reserve_judgement
 
 _DIGEST_LENGTH: Final = 32
 
@@ -299,8 +297,8 @@ async def record_suggestion(
     Returns
     -------
     int or None
-        The new row's ID, or None when an identical suggestion already exists
-        (in any status).
+        The new ID, or None for a repeated decision, a retired or missing fact,
+        or a fact already in another open review.
 
     Raises
     ------
@@ -321,7 +319,16 @@ async def record_suggestion(
                 INSERT OR IGNORE INTO care_suggestions
                     (guild_id, kind, older_fact_id, newer_fact_id, pair_digest, reasoning,
                      source, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
+                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'open', ?8
+                WHERE EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?3 AND status='active')
+                  AND (?4 IS NULL OR EXISTS (
+                      SELECT 1 FROM facts WHERE guild_id=?1 AND id=?4 AND status='active'
+                  ))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM care_suggestions
+                      WHERE guild_id=?1 AND status='open'
+                        AND (older_fact_id IN (?3, ?4) OR newer_fact_id IN (?3, ?4))
+                  )
                 """,
                 (
                     guild_id,
@@ -335,10 +342,10 @@ async def record_suggestion(
                 ),
             )
             inserted = cursor.lastrowid if cursor.rowcount == 1 else None
+            await conn.commit()
         except BaseException:
             await conn.rollback()
             raise
-        await conn.commit()
     return inserted
 
 
@@ -533,7 +540,7 @@ async def record_pair_verdict(
     source: SuggestionSource,
     now: datetime,
 ) -> None:
-    """Store (or replace) the verdict on one pair.
+    """Store a verdict only if both facts are still active at write time.
 
     Parameters
     ----------
@@ -574,28 +581,19 @@ async def record_pair_verdict(
                 INSERT INTO care_pair_verdicts
                     (guild_id, older_fact_id, newer_fact_id, pair_digest, verdict, source,
                      judged_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+                WHERE EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?2 AND status='active')
+                  AND EXISTS (SELECT 1 FROM facts WHERE guild_id=?1 AND id=?3 AND status='active')
                 ON CONFLICT (older_fact_id, newer_fact_id) DO UPDATE SET
                     pair_digest = excluded.pair_digest, verdict = excluded.verdict,
                     source = excluded.source, judged_at = excluded.judged_at
                 """,
                 (guild_id, older_fact_id, newer_fact_id, digest, verdict, source, utc_iso(now)),
             )
+            await conn.commit()
         except BaseException:
             await conn.rollback()
             raise
-        await conn.commit()
-
-
-_ACQUIRE_CARE_SLOT_SQL: Final = """
-INSERT INTO care_calls (guild_id, called_at, call_day)
-SELECT ?, ?, ?
-WHERE (
-        (SELECT COUNT(*) FROM care_calls WHERE guild_id = ? AND call_day = ?)
-      + (SELECT COUNT(*) FROM supersession_calls WHERE guild_id = ? AND call_day = ?)
-    ) < ?
-  AND (SELECT COUNT(*) FROM care_calls WHERE guild_id = ? AND call_day = ?) < ?
-"""
 
 
 async def try_acquire_care_call_slot(
@@ -640,42 +638,11 @@ async def try_acquire_care_call_slot(
     for the day inside the INSERT's own WHERE, atomic against a second process
     on the same file. A slot is spent when claimed, never refunded.
     """
-    if not 0 <= daily_cap <= MAX_DAILY_CAP:
-        raise ValueError(f"daily_cap must be between 0 and {MAX_DAILY_CAP}, got {daily_cap}")
-    if not 0 <= care_daily_cap <= MAX_DAILY_CAP:
-        raise ValueError(
-            f"care_daily_cap must be between 0 and {MAX_DAILY_CAP}, got {care_daily_cap}"
+    return (
+        await reserve_judgement(
+            conn, guild_id=guild_id, daily_cap=daily_cap, care_daily_cap=care_daily_cap, now=now
         )
-    if now.tzinfo is None:
-        raise ValueError("now must be timezone-aware")
-    day = utc_day(now)
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                _ACQUIRE_CARE_SLOT_SQL,
-                (
-                    guild_id,
-                    utc_iso(now),
-                    day,
-                    guild_id,
-                    day,
-                    guild_id,
-                    day,
-                    daily_cap,
-                    guild_id,
-                    day,
-                    care_daily_cap,
-                ),
-            )
-            granted = cursor.rowcount == 1
-        except BaseException:
-            await conn.rollback()
-            raise
-        if granted:
-            await conn.commit()
-        else:
-            await conn.rollback()
-    return granted
+    ).granted
 
 
 async def read_scan_state(conn: aiosqlite.Connection, *, guild_id: int) -> ScanState | None:

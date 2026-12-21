@@ -437,7 +437,7 @@
     "debug_signals_reason_send_failed": "wysyłanie nie powiodło się",
     "pending_confirm_replace_button": "Potwierdź i zastąp #{fact_id}",
     "pending_confirmed_replaced": "Propozycja #{pending_id} potwierdzona jako fakt #{fact_id}; fakt #{old_fact_id} został wycofany. Odpowiedzi używają nowego faktu od następnego pytania.",
-    "pending_confirmed_not_replaced": "Propozycja #{pending_id} potwierdzona jako fakt #{fact_id}. Fakt #{old_fact_id} nie został wycofany: w międzyczasie się zmienił.",
+    "pending_replacement_changed": "Zmieniły się warunki zastąpienia. Propozycja #{pending_id} nadal czeka na decyzję. Sprawdź ją ponownie w /aura-pending.",
     "care_review_title_replace": "Kontrola wiedzy: nieaktualny fakt?",
     "care_review_title_conflict": "Kontrola wiedzy: dwa fakty są sprzeczne",
     "care_review_title_duplicate": "Kontrola wiedzy: ten sam fakt dwa razy",

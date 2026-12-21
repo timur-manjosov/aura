@@ -80,9 +80,13 @@ class TestChoosePairs:
         assert choose_pairs([]).candidates == ()
         assert choose_pairs([_fact(1, "x", [1.0, 0.0])]).duplicates == ()
 
-    def test_mismatched_vectors_are_refused(self) -> None:
-        with pytest.raises(ValueError):
-            choose_pairs([_fact(1, "a", [1.0, 0.0]), _fact(2, "b", [1.0, 0.0, 0.0])])
+    def test_incompatible_vectors_never_form_pairs(self) -> None:
+        bad = _fact(1, "a", [1.0, 0.0, 0.0])
+        a = _fact(2, "first", [1.0, 0.0])
+        b = _fact(3, "second", [1.0, 0.0])
+        assert choose_pairs([bad, a]).candidates == ()
+        for facts in ([bad, a, b], [a, b, bad]):
+            assert [(p.older_id, p.newer_id) for p in choose_pairs(facts).candidates] == [(2, 3)]
 
     def test_neighbours_below_one_are_refused(self) -> None:
         with pytest.raises(ValueError):

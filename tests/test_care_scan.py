@@ -29,8 +29,10 @@ from aura.db.care import (
     SuggestionKind,
     accept_suggestion,
     open_suggestions,
+    pair_verdicts,
     read_scan_state,
 )
+from aura.db.deletion import forget_fact
 from aura.db.models import Fact, FactStatus
 from aura.db.pending_facts import SupersessionRelationship
 from aura.db.repository import create_fact, get_active_facts, init_schema
@@ -100,6 +102,30 @@ def _judge_by_text(
 
 
 class TestTheGameNightCase:
+    async def test_forgetting_a_fact_during_judgement_cannot_restore_derived_rows(
+        self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
+    ) -> None:
+        old = await _add(conn, embedding_model, CANCELLED)
+        survivor = await _add(conn, embedding_model, MOVED)
+
+        async def judge(*, predecessor: str, candidate: str, model: str) -> RelationshipJudgement:
+            await forget_fact(conn, guild_id=GUILD, fact_id=old.id)
+            return RelationshipJudgement(
+                relationship=SupersessionRelationship.SUPERSESSION,
+                reasoning="moved",
+                change_signal="instead",
+            )
+
+        report = await scan_guild(
+            conn, guild_id=GUILD, settings=_settings(), plan_gate=None, now=NOW, judge=judge
+        )
+        assert report.judge_calls == 1
+        assert await pair_verdicts(conn, guild_id=GUILD) == {}
+        # The independent date check still applies to the remaining event.
+        (only,) = await open_suggestions(conn, guild_id=GUILD)
+        assert only.kind is SuggestionKind.PAST and only.older_fact_id == survivor.id
+        assert only.newer_fact_id is None
+
     async def test_the_cancelled_and_moved_pair_becomes_a_replace_suggestion(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
@@ -147,6 +173,70 @@ class TestTheGameNightCase:
 
 
 class TestFreeSuggestions:
+    async def test_three_identical_facts_only_occupy_one_review_across_scans(
+        self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
+    ) -> None:
+        for _ in range(3):
+            await _add(conn, embedding_model, DONATE)
+        for day in (NOW, NOW + timedelta(days=1)):
+            report = await scan_guild(
+                conn,
+                guild_id=GUILD,
+                settings=_settings(),
+                plan_gate=None,
+                now=day,
+                judge=_judge_by_text({}, []),
+            )
+            (only,) = await open_suggestions(conn, guild_id=GUILD)
+            assert only.kind is SuggestionKind.DUPLICATE
+            assert report.judge_calls == 0
+
+    async def test_a_pair_decision_blocks_both_facts_before_the_next_paid_call(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        texts = ["Game night at 17:00", "Game night at 18:00", "Game night at 19:00"]
+        for text in texts:
+            await create_fact(
+                conn,
+                guild_id=GUILD,
+                channel_id=1,
+                message_id=0,
+                content=text,
+                embedding=b"\x00\x00\x80\x3f",
+            )
+        disputed = {(a, b): SupersessionRelationship.CONTRADICTION for a in texts for b in texts}
+        calls: list[tuple[str, str]] = []
+        for day in (NOW, NOW + timedelta(days=1)):
+            await scan_guild(
+                conn,
+                guild_id=GUILD,
+                settings=_settings(),
+                plan_gate=None,
+                now=day,
+                judge=_judge_by_text(disputed, calls),
+            )
+        assert len(calls) == 1
+        assert len(await open_suggestions(conn, guild_id=GUILD)) == 1
+
+    @pytest.mark.parametrize("bad", [b"\x00" * 4, b"\x00", b""])
+    async def test_bad_vector_does_not_hide_duplicates_or_dates(
+        self,
+        conn: aiosqlite.Connection,
+        embedding_model: TextEmbedding,
+        bad: bytes,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        await create_fact(
+            conn, guild_id=GUILD, channel_id=1, message_id=0, content=PAST_EVENT, embedding=bad
+        )
+        await _add(conn, embedding_model, DONATE)
+        await _add(conn, embedding_model, DONATE_AGAIN)
+        report = await scan_guild(
+            conn, guild_id=GUILD, settings=_settings(), plan_gate=None, now=NOW
+        )
+        assert report.suggestions_made == {SuggestionKind.DUPLICATE: 1, SuggestionKind.PAST: 1}
+        assert "vector" in caplog.text.lower() and PAST_EVENT not in caplog.text
+
     async def test_duplicates_and_past_events_need_no_model(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
