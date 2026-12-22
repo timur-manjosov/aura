@@ -114,7 +114,7 @@ from aura.grounding import (
     verify_answer_grounded,
 )
 from aura.i18n import t
-from aura.language import question_locale
+from aura.language import question_locale, unsolicited_aside
 from aura.links_service import expand_with_linked_facts
 from aura.llm_failures import FailureLabel, FailureTrace, capture_call_failure
 from aura.llm_request_options import (
@@ -603,7 +603,7 @@ async def _respond_in_v2(
     clock = await asyncio.to_thread(
         AnswerTime.read, question, message.created_at, synthesis_facts, original=message.content
     )
-    if clock.target.directive:
+    if clock.target.directive or unsolicited_aside(question):
         return _ended(SynthesisOutcome.NOT_A_REQUEST)
     synthesis_facts = clock.select(synthesis_facts)
     if not synthesis_facts:

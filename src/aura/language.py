@@ -15,7 +15,7 @@ import unicodedata
 from typing import Final
 
 from aura.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES
-from aura.text_normalization import comparable
+from aura.text_normalization import comparable, join_unsegmented, normalize
 
 _KANA: Final = re.compile(r"[ぁ-んァ-ヺ]")
 _JAPANESE: Final = re.compile(r"[ぁ-んァ-ヺ一-鿿]")
@@ -60,6 +60,44 @@ def question_locale(question: str, fallback: str) -> str:
     if len(languages) == 1:
         return next(iter(languages))
     return default
+
+
+# Strong disbelief constructions, at the beginning of a single utterance.
+# A bare "who", German "schon" (already), etc. can be ordinary questions.
+_DISBELIEF: Final = re.compile(
+    r"who in (?:their|his|her) right mind\b|who even needs .+, right\b"
+    r"|¿?quien en su sano juicio\b|quem em sa consciencia\b"
+    r"|qui,? saine? d['’]esprit\b|akli basinda kim\b|kto przy zdrowych zmyslach\b"
+    r"|wer (?:braucht|will) (?:denn )?schon .+, oder\b"
+    r"|wer \w+ (?:denn )?schon freiwillig\b"
+    r"|誰がわざわざそんな|누가굳이그런"
+)
+# In unpunctuated remarks, the particle combined with a habitual weekday
+# often expresses disbelief. Keep auxiliary and modal questions eligible.
+_HABITUAL: Final = re.compile(
+    r"wer (?!(?:ist|hat|kann|darf|soll|muss|wird|war|konnte|hatte)\b)\w+ (?:denn )?schon "
+    r"(?:(?:mon|diens|donners|frei|sams|sonn)tags|mittwochs)\b"
+)
+_BOT_QUOTE: Final = re.compile(r">+ *\*{0,2}aura\*{0,2} *:")
+
+
+def unsolicited_aside(question: str) -> bool:
+    """Decline obvious asides and attributed bot quotes in proactive v2.
+
+    Notes
+    -----
+    Checking the truth of a sentence cannot establish that anybody asked
+    for it, or who said it. Leave multi-part requests to the model. The
+    explicit ask path still evaluates its question against the evidence.
+    """
+    text = " ".join(normalize(question[:_MAX_SAMPLE]).split())
+    if _BOT_QUOTE.match(text):
+        return True
+    if "?" in text.rstrip("?!") or "." in text.rstrip("."):
+        return False
+    return bool(_DISBELIEF.match(join_unsegmented(text))) or (
+        "?" not in text and bool(_HABITUAL.match(text))
+    )
 
 
 def incompatible_script(text: str, locale: str) -> bool:
