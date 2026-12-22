@@ -741,3 +741,70 @@ async def test_repeated_same_join_on_independent_connections(pair: DBPair) -> No
     with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
         await asyncio.gather(*(_deliver(pair[i % 2], gw, who) for i in range(20)))
     assert len(gw.sent) == await _count(db) == 1
+
+
+@pytest.mark.parametrize("stage", ["lookup", "send"])
+async def test_blocked_welcome_releases_its_turn(pair: DBPair, stage: str) -> None:
+    """Expire on suspension. Only a handoff reserves an attempt."""
+    db, other = pair
+    gw = FakeGateway()
+    channel = await ready_guild(db, gw)
+    target, operation = (gw, "resolve_channel") if stage == "lookup" else (channel, "send")
+    member = _member()
+
+    async def stalled(*args: object, **kwargs: object) -> None:
+        await asyncio.Event().wait()
+
+    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+        async with asyncio.timeout(5):
+            with (
+                patch("aura.card_delivery.SUMMARY_TIMEOUT_SECONDS", 0.0),
+                patch.object(target, operation, stalled),
+            ):
+                await _deliver(db, gw, member)
+        assert not db.in_transaction
+        assert await _count(other) == int(stage == "send")
+        await _deliver(other, gw, member)
+        await _deliver(db, gw, _member())
+        assert len(gw.sent) == (2 if stage == "lookup" else 1)
+        assert await _count(other) == 2
+
+
+async def test_a_waiting_private_request_can_expire_without_reserving(pair: DBPair) -> None:
+    """A channel rate-limit wait must not consume the lifetime of a help interaction."""
+    from aura.onboarding.listener import WelcomeResult, request_welcome_copy
+
+    db, other = pair
+    gw = FakeGateway()
+    channel = await ready_guild(db, gw)
+    stalled, release = asyncio.Event(), asyncio.Event()
+
+    async def hold(**kwargs: object) -> None:
+        stalled.set()
+        await release.wait()
+
+    with (
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch.object(channel, "send", hold),
+    ):
+        task = asyncio.create_task(_deliver(db, gw, _member()))
+        try:
+            async with asyncio.timeout(5):
+                await stalled.wait()
+                with patch("aura.card_delivery.SUMMARY_TIMEOUT_SECONDS", 0.0):
+                    result = await request_welcome_copy(
+                        _member(),
+                        db=db,
+                        gateway=gw,
+                        settings=_settings(),
+                        plan_gate=PlanGate.unenforced(),
+                        locale="de",
+                    )
+                assert result is WelcomeResult.UNAVAILABLE
+        finally:
+            release.set()
+            await task
+    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+        await _deliver(db, gw, _member())
+    assert len(gw.sent) == 1
+    assert await _count(other) == 2

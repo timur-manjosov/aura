@@ -385,3 +385,90 @@ async def test_bounded_summary_of_a_large_active_set(pair: DBPair) -> None:
     assert len(summary.new_facts) == 200 and not summary.changes
     assert not any(fact.embedding for fact in summary.new_facts)
     assert [fact.content for fact in summary.new_facts] == [f"Rule {i}." for i in range(200)]
+
+
+async def test_slow_guild_lets_the_rest_of_the_sweep_finish(pair: DBPair) -> None:
+    """Hold the first post while every other guild completes its handoff."""
+    from tests.test_digest_scheduler import FakeChannel
+
+    db, other = pair
+    gw = FakeGateway()
+    size = 12
+    for i in range(size):
+        await ready_guild(db, gw, guild_id=GUILD_A + i, channel_id=CHANNEL_A + i)
+
+    release, rest = asyncio.Event(), asyncio.Event()
+    calls: list[int] = []
+    workers: set[asyncio.Task[object] | None] = set()
+    original = FakeChannel.send
+    active = peak = 0
+
+    async def delayed(
+        channel: FakeChannel, *, embed: discord.Embed, allowed_mentions: discord.AllowedMentions
+    ) -> None:
+        nonlocal active, peak
+        workers.add(asyncio.current_task())
+        calls.append(channel.guild.id)
+        active += 1
+        peak = max(active, peak)
+        try:
+            if len(calls) == 1:
+                await release.wait()
+            await original(channel, embed=embed, allowed_mentions=allowed_mentions)
+            if len(gw.sent) == size - 1:
+                rest.set()
+        finally:
+            active -= 1
+
+    with patch.object(FakeChannel, "send", delayed):
+        task = asyncio.create_task(_tick(db, gw))
+        try:
+            async with asyncio.timeout(5):
+                await rest.wait()
+                assert await _tick(other, gw, NOW + STEP) == 0
+                assert len(gw.sent) == size - 1
+        finally:
+            release.set()
+            result = await task
+    assert 1 < peak <= len(workers) <= 4
+    assert result == len(gw.sent) == size
+    assert sorted(calls) == [GUILD_A + i for i in range(size)]
+
+
+@pytest.mark.parametrize("stage", ["lookup", "send"])
+async def test_digest_deadline_preserves_the_handoff_boundary(pair: DBPair, stage: str) -> None:
+    """Force an expired network deadline at the next suspension point."""
+    db, other = pair
+    gw = FakeGateway()
+    channel = await ready_guild(db, gw)
+    target, operation = (gw, "resolve_channel") if stage == "lookup" else (channel, "send")
+
+    async def stalled(*args: object, **kwargs: object) -> None:
+        await asyncio.Event().wait()
+
+    async with asyncio.timeout(5):
+        with (
+            patch("aura.card_delivery.SUMMARY_TIMEOUT_SECONDS", 0.0),
+            patch.object(target, operation, stalled),
+        ):
+            assert await _tick(db, gw) == 0
+    assert not db.in_transaction
+    assert await _outcomes(other) == ([] if stage == "lookup" else ["unconfirmed"])
+    assert await _tick(other, gw, NOW + STEP) == int(stage == "lookup")
+
+
+@pytest.mark.parametrize("reason", ["rate_limit", "request_timeout"])
+async def test_only_a_definite_refusal_releases_capacity(pair: DBPair, reason: str) -> None:
+    db, other = pair
+    gw = FakeGateway()
+    channel = await ready_guild(db, gw)
+    rejected = reason == "rate_limit"
+    channel.raises = (
+        discord.RateLimited(90)
+        if rejected
+        else discord.HTTPException(MagicMock(status=408, reason="timeout"), "timeout")
+    )
+    assert await _tick(db, gw) == 0
+    assert await _outcomes(other) == ["post_failed" if rejected else "unconfirmed"]
+    channel.raises = None
+    assert await _tick(other, gw, NOW + STEP) == int(rejected)

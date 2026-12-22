@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
-from http import HTTPStatus
 from typing import Final
 
 import aiosqlite
@@ -17,7 +16,7 @@ import discord
 
 from aura.billing import PlanGate
 from aura.billing.plan_gate import gate_permits
-from aura.card_delivery import PreparedMessage
+from aura.card_delivery import PreparedMessage, summary_refused, wait_for_summary_step
 from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
 from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now
@@ -68,7 +67,7 @@ _WAVES: Final[dict[tuple[aiosqlite.Connection, int, int, int], _Wave]] = {}
 
 @asynccontextmanager
 async def _arrival(
-    db: aiosqlite.Connection, guild_id: int, settings: Settings
+    db: aiosqlite.Connection, guild_id: int, settings: Settings, *, private: bool
 ) -> AsyncIterator[_Wave]:
     """Serialize sends to one destination without holding a database lock.
 
@@ -82,8 +81,15 @@ async def _arrival(
     wave = _WAVES.setdefault(key, _Wave())
     wave.waiting += 1
     try:
-        async with wave.turn:
+        if private:
+            # Leave time to acknowledge the slash command even during a wave.
+            await wait_for_summary_step(wave.turn.acquire())
+        else:
+            await wave.turn.acquire()
+        try:
             yield wave
+        finally:
+            wave.turn.release()
     finally:
         wave.waiting -= 1
         if not wave.waiting:
@@ -142,14 +148,13 @@ async def _send(
 
     result = WelcomeResult.UNAVAILABLE
     try:
-        if permitted() and await prepared.send(destination, can_fallback=can_fallback):
+        if permitted() and await wait_for_summary_step(
+            prepared.send(destination, can_fallback=can_fallback)
+        ):
             result = WelcomeResult.SENT
     except Exception as exc:
         logger.error("Welcome delivery failed for guild %s (%s)", guild_id, type(exc).__name__)
-        if not isinstance(exc, discord.HTTPException) or not (
-            HTTPStatus.BAD_REQUEST <= exc.status < HTTPStatus.INTERNAL_SERVER_ERROR
-            and exc.status != HTTPStatus.REQUEST_TIMEOUT
-        ):
+        if not summary_refused(exc):
             return WelcomeResult.UNCONFIRMED
         if row_id is None and isinstance(exc, discord.Forbidden):
             result = WelcomeResult.CLOSED
@@ -220,7 +225,7 @@ async def _dispatch(
     if content.is_empty:
         logger.info("Welcome omitted for guild %s (no current facts)", guild.id)
         return WelcomeResult.UNAVAILABLE
-    channel = await gateway.resolve_channel(config.channel_id)
+    channel = await wait_for_summary_step(gateway.resolve_channel(config.channel_id))
     if channel is not None and (channel.id != config.channel_id or channel.guild.id != guild.id):
         logger.error("Refusing a mismatched welcome target for guild %s", guild.id)
         return WelcomeResult.UNAVAILABLE
@@ -302,7 +307,7 @@ async def _welcome(
         return WelcomeResult.UNAVAILABLE
     guild_id = member.guild.id
     try:
-        async with _arrival(db, guild_id, settings) as wave:
+        async with _arrival(db, guild_id, settings, private=copy_locale is not None) as wave:
             for _ in range(_MAX_SELECTIONS):
                 result = await _dispatch(
                     member,

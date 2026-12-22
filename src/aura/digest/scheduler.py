@@ -6,15 +6,14 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
-from http import HTTPStatus
-from typing import Literal
+from typing import Final, Literal
 
 import aiosqlite
 import discord
 
 from aura.billing import PlanGate
 from aura.billing.plan_gate import gate_permits
-from aura.card_delivery import PreparedMessage
+from aura.card_delivery import PreparedMessage, summary_refused, wait_for_summary_step
 from aura.cards import build_digest_card, digest_source_channels
 from aura.config import CardStyle, MessageLook, Settings
 from aura.db.connection import connection_lock, utc_iso, utc_now
@@ -36,6 +35,10 @@ from aura.discord_context import can_post_summary, fact_channel_names
 from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
+
+# A few independent routes can make progress together. Bound the number
+# of snapshots and prepared messages even when every guild is overdue.
+_MAX_WORKERS: Final = 4
 
 
 def window_start(config: DigestConfig, last_finished: str | None) -> str:
@@ -82,36 +85,48 @@ async def send_due_digests(
 
     Notes
     -----
-    Serial delivery limits backpressure. Idle guilds share a schedule query.
+    One shared iterator assigns each due guild once on the bot loop. A slow
+    route occupies one worker. TaskGroup also cancels and joins in-flight
+    work on shutdown. Idle guilds share the same schedule query.
     A failed guild never stops the sweep or logs a message or Discord body.
     """
     if now.tzinfo is None:
         raise ValueError("now must be a timezone-aware datetime")
-    posted = 0
     until = utc_iso(now)
-    for config, last in await digest_schedules(db, due_at=now):
-        try:
-            if not gate_permits(plan_gate, config.guild_id, Capability.DIGEST):
-                continue
-            since = window_start(config, last)
-            cutoff = due_cutoff(now, config.interval_seconds)
-            if await _post_guild_digest(
-                db,
-                gateway,
-                config=config,
-                now=now,
-                since=since,
-                until=until,
-                cutoff=cutoff,
-                plan_gate=plan_gate,
-                look=look,
-                card_style=card_style,
-                care_line=care_line,
-            ):
-                posted += 1
-        except Exception as exc:
-            logger.error("Digest failed for guild %s (%s)", config.guild_id, type(exc).__name__)
-    return posted
+    schedules = await digest_schedules(db, due_at=now)
+    jobs = iter(schedules)
+
+    async def work() -> int:
+        posted = 0
+        for config, last in jobs:
+            try:
+                if not gate_permits(plan_gate, config.guild_id, Capability.DIGEST):
+                    continue
+                since = window_start(config, last)
+                cutoff = due_cutoff(now, config.interval_seconds)
+                if await _post_guild_digest(
+                    db,
+                    gateway,
+                    config=config,
+                    now=now,
+                    since=since,
+                    until=until,
+                    cutoff=cutoff,
+                    plan_gate=plan_gate,
+                    look=look,
+                    card_style=card_style,
+                    care_line=care_line,
+                ):
+                    posted += 1
+            except Exception as exc:
+                logger.error("Digest failed for guild %s (%s)", config.guild_id, type(exc).__name__)
+        return posted
+
+    if len(schedules) <= 1:
+        return await work()
+    async with asyncio.TaskGroup() as group:
+        workers = [group.create_task(work()) for _ in range(min(len(schedules), _MAX_WORKERS))]
+    return sum(task.result() for task in workers)
 
 
 async def _post_guild_digest(
@@ -142,7 +157,7 @@ async def _post_guild_digest(
     channel = None
     prepared = None
     if not content.is_empty:
-        channel = await gateway.resolve_channel(config.channel_id)
+        channel = await wait_for_summary_step(gateway.resolve_channel(config.channel_id))
         if channel is None or channel.id != config.channel_id:
             logger.warning("Digest channel unavailable for guild %s", config.guild_id)
             return False
@@ -186,13 +201,12 @@ async def _post_guild_digest(
             return await current_locked()
 
     try:
-        posted = permitted() and await prepared.send(channel, can_fallback=can_fallback)
+        posted = permitted() and await wait_for_summary_step(
+            prepared.send(channel, can_fallback=can_fallback)
+        )
     except Exception as exc:
         # A server error, connection loss or request timeout is ambiguous.
-        if not isinstance(exc, discord.HTTPException) or not (
-            HTTPStatus.BAD_REQUEST <= exc.status < HTTPStatus.INTERNAL_SERVER_ERROR
-            and exc.status != HTTPStatus.REQUEST_TIMEOUT
-        ):
+        if not summary_refused(exc):
             logger.error(
                 "Digest delivery unconfirmed for guild %s (%s)", config.guild_id, type(exc).__name__
             )
