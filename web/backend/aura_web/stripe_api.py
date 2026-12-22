@@ -237,6 +237,7 @@ class SubscriptionSnapshot:
     # new one, so it tells one attempt at a change from the next.
     latest_invoice_id: str | None = None
     oldest_open_period_start: int | None = None
+    latest_is_plan_change: bool = False
 
     @property
     def on_pro_price(self) -> bool:
@@ -289,6 +290,8 @@ class SubscriptionSnapshot:
         # bot never says.
         if self.plan == "pro_plus":
             payload["plan"] = self.plan
+        if self.latest_is_plan_change:
+            payload["latest_is_plan_change"] = True
         if self.oldest_open_period_start is not None:
             payload["oldest_open_period_start"] = self.oldest_open_period_start
         return payload
@@ -429,6 +432,7 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
     latest_invoice = payload.get("latest_invoice")
     latest_invoice_status: str | None = None
     latest_invoice_id = _object_id(latest_invoice, "in")
+    latest_is_plan_change = False
     if isinstance(latest_invoice, dict):
         raw_invoice_status = latest_invoice.get("status")
         if raw_invoice_status is not None and (
@@ -443,6 +447,8 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
             raise StripeUnavailableError("Stripe returned a malformed billing reason")
         if reason in PERIOD_BILLING_REASONS:
             latest_invoice_status = raw_invoice_status
+        elif reason == "subscription_update" and latest_invoice_id is not None:
+            latest_is_plan_change = True
     elif latest_invoice is not None and not isinstance(latest_invoice, str):
         raise StripeUnavailableError(
             f"Stripe subscription {subscription_id} has a malformed latest_invoice"
@@ -530,6 +536,7 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
         schedule_id=schedule_id,
         pending_update_expires_at=pending_update_expires_at,
         latest_invoice_id=latest_invoice_id,
+        latest_is_plan_change=latest_is_plan_change,
     )
 
 

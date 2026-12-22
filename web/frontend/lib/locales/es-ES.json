@@ -468,7 +468,7 @@
   "plan_downgrade_confirm": "Cambiar al final del periodo",
   "plan_keep_confirm": "Mantener Pro Plus",
   "plan_dismiss": "Ahora no",
-  "plan_done_upgrade": "Cambio solicitado. El nuevo plan aparecerá aquí cuando se confirme el pago.",
+  "plan_done_upgrade": "Se ha confirmado el pago del cambio a Pro Plus.",
   "plan_done_downgrade": "Cambio a Pro previsto para el {date}.",
   "plan_done_downgrade_cancelled": "Se descartó el cambio previsto.",
   "plan_cancel_heading": "Cancelar suscripción",

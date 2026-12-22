@@ -277,3 +277,36 @@ async def test_two_payers_one_session_and_fixed_expiry(journey: Journey) -> None
     run.jump(end)
     assert (await web.post(CHECKOUT, user=1 - winner)).status_code == 200
     assert len(web.stripe.checkout_sessions) == 2
+
+
+@pytest.mark.parametrize("interval", ["month", "year"])
+@pytest.mark.parametrize("declined", [False, True])
+async def test_upgrade_does_not_forget_the_paid_period(
+    journey: Journey, interval: str, declined: bool
+) -> None:
+    """The change has its own invoice. Only a paid period can set paid_through."""
+    web = journey.web
+    sub = await journey.buy(interval=interval, currency="usd")
+    assert (await web.plan())["plan"]["paid_through"] == sub.current_period_end
+    web.stripe.decline_upgrade_payment = declined
+    response = await web.post(UPGRADE)
+    assert response.status_code == (402 if declined else 200)
+    if declined:
+        assert (
+            await web.deliver(web.stripe.invoice_event("invoice.payment_failed", sub.id))
+            == "applied"
+        )
+    for _ in range(2):
+        view = await web.plan()
+        assert view["own_subscription"]["upgrade_payment_pending"] is declined
+        assert view["plan"]["plan"] == ("pro" if declined else "pro_plus")
+        assert view["plan"]["standing"] == "active"
+        assert view["plan"]["paid_through"] == sub.current_period_end
+        assert (
+            await web.deliver(
+                web.stripe.subscription_event("customer.subscription.updated", sub.id)
+            )
+            == "applied"
+        )
+    [saved] = await load_subscription_records(journey.db)
+    assert saved.latest_invoice_status == "paid"

@@ -101,6 +101,7 @@ class SubscriptionSnapshot(BaseModel):
     cancel_at: datetime | None
     collection_paused: bool
     latest_invoice_status: InvoiceStatus | None
+    latest_is_plan_change: bool = False
     current_period_start: datetime
     current_period_end: datetime
     livemode: bool
@@ -137,6 +138,8 @@ class SubscriptionSnapshot(BaseModel):
 
     @model_validator(mode="after")
     def _period_is_ordered(self) -> SubscriptionSnapshot:
+        if self.latest_is_plan_change and self.latest_invoice_status is not None:
+            raise ValueError("a plan change invoice cannot describe the service period")
         if self.oldest_open_period_start is not None and (
             self.status is not SubscriptionStatus.PAST_DUE
             or self.oldest_open_period_start > self.current_period_start
@@ -262,6 +265,37 @@ async def get_sync_state(
     return SyncState(event_processed=event_processed, version=int(row[0]) if row else 0)
 
 
+def _period_invoice(
+    existing: SubscriptionRecord | None, snapshot: SubscriptionSnapshot
+) -> InvoiceStatus | None:
+    """Preserve the period invoice when an adjustment becomes the latest invoice.
+
+    Notes
+    -----
+    An adjustment can neither settle nor revoke the original invoice. Carry
+    evidence only within one active service period for the same payer and
+    subscription. An unknown first observation stays unknown. Never move a
+    payment across periods or resolve a previous collection failure here.
+    """
+    if (
+        snapshot.latest_is_plan_change
+        and existing is not None
+        and existing.status is snapshot.status is SubscriptionStatus.ACTIVE
+        and existing.past_due_since is None
+        and existing.on_pro_price
+        and snapshot.on_pro_price
+        and existing.subscription_id == snapshot.subscription_id
+        and existing.livemode == snapshot.livemode
+        and existing.customer_id == snapshot.customer_id
+        and existing.guild_id == snapshot.guild_id
+        and existing.purchaser_user_id == snapshot.purchaser_user_id
+        and existing.current_period_start == snapshot.current_period_start
+        and existing.current_period_end == snapshot.current_period_end
+    ):
+        return existing.latest_invoice_status
+    return snapshot.latest_invoice_status
+
+
 async def apply_subscription_snapshot(
     conn: aiosqlite.Connection,
     *,
@@ -350,10 +384,11 @@ async def apply_subscription_snapshot(
         if current_version != expected_version:
             return ApplyResult(ApplyOutcome.VERSION_CONFLICT, current_version, None, None)
         new_version = current_version + 1
+        period_status = _period_invoice(existing, snapshot)
         past_due_since = next_unpaid_since(
             existing,
             status=snapshot.status,
-            latest_invoice_status=snapshot.latest_invoice_status,
+            latest_invoice_status=period_status,
             current_period_start=period_start,
         )
         if snapshot.oldest_open_period_start is not None:
@@ -369,9 +404,7 @@ async def apply_subscription_snapshot(
             int(snapshot.cancel_at_period_end),
             None if snapshot.cancel_at is None else _to_unix(snapshot.cancel_at),
             int(snapshot.collection_paused),
-            None
-            if snapshot.latest_invoice_status is None
-            else snapshot.latest_invoice_status.value,
+            None if period_status is None else period_status.value,
             _to_unix(period_start),
             _to_unix(snapshot.current_period_end),
             int(snapshot.livemode),
@@ -432,7 +465,7 @@ async def apply_subscription_snapshot(
         cancel_at_period_end=snapshot.cancel_at_period_end,
         cancel_at=None if snapshot.cancel_at is None else _from_unix(_to_unix(snapshot.cancel_at)),
         collection_paused=snapshot.collection_paused,
-        latest_invoice_status=snapshot.latest_invoice_status,
+        latest_invoice_status=period_status,
         current_period_start=period_start,
         current_period_end=_from_unix(_to_unix(snapshot.current_period_end)),
         livemode=snapshot.livemode,

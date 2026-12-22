@@ -583,3 +583,49 @@ class TestTheSchemaMigration:
         assert result.outcome is ApplyOutcome.APPLIED
         assert result.record.on_pro_price is False
         assert result.record.past_due_since == NOW
+
+
+@pytest.mark.parametrize(
+    ("updates", "expected_status"),
+    [
+        ({}, InvoiceStatus.PAID),
+        ({"latest_is_plan_change": False}, None),
+        ({"guild_id": GUILD_B}, None),
+        ({"purchaser_user_id": 5001}, None),
+        ({"customer_id": "cus_B"}, None),
+        ({"livemode": True}, None),
+        ({"current_period_start": NOW + timedelta(hours=1)}, None),
+        ({"current_period_end": NOW + timedelta(hours=1)}, None),
+        ({"status": SubscriptionStatus.PAST_DUE}, None),
+        ({"status": SubscriptionStatus.CANCELED}, None),
+        ({"on_pro_price": False}, None),
+        (
+            {"latest_invoice_status": InvoiceStatus.OPEN, "latest_is_plan_change": False},
+            InvoiceStatus.OPEN,
+        ),
+    ],
+)
+async def test_a_change_invoice_only_preserves_the_exact_paid_period(
+    conn: aiosqlite.Connection,
+    updates: dict[str, object],
+    expected_status: InvoiceStatus | None,
+) -> None:
+    await apply(conn, expected=0)
+    change: dict[str, object] = {"latest_is_plan_change": True, "latest_invoice_status": None}
+    result = await apply(conn, expected=1, event=None, **(change | updates))
+    assert result.record is not None
+    assert result.record.latest_invoice_status is expected_status
+    [stored] = await load_subscription_records(conn)
+    assert stored.latest_invoice_status is expected_status
+
+
+@pytest.mark.parametrize("old", [None, InvoiceStatus.OPEN, InvoiceStatus.VOID])
+async def test_a_change_never_verifies_a_period(
+    conn: aiosqlite.Connection, old: InvoiceStatus | None
+) -> None:
+    await apply(conn, expected=0, latest_invoice_status=old)
+    result = await apply(
+        conn, expected=1, event=None, latest_invoice_status=None, latest_is_plan_change=True
+    )
+    assert result.record is not None
+    assert result.record.latest_invoice_status is old

@@ -327,3 +327,15 @@ class TestTheWords:
         source = (FRONTEND / "components" / "plan" / "PlanView.tsx").read_text(encoding="utf-8")
         assert 'useState<BillingInterval>("month")' in source
         assert "countdown" not in source.lower().replace("no countdown", "")
+
+    def test_change_confirmation_uses_the_subscription_interval_and_takes_focus(self) -> None:
+        source = (FRONTEND / "components" / "plan" / "PlanView.tsx").read_text(encoding="utf-8")
+        assert "page.own_subscription?.interval ?? interval" in source
+        assert "ref={feedback}" in source
+        assert (
+            "feedback.current?.focus(" in source and "feedback.current?.scrollIntoView(" in source
+        )
+        assert (
+            "plan_upgrade_founder_loss"
+            in source.split('if (pending.kind === "confirm")')[1].split("return null;")[0]
+        )

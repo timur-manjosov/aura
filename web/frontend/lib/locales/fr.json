@@ -468,7 +468,7 @@
   "plan_downgrade_confirm": "Changer en fin de période",
   "plan_keep_confirm": "Garder Pro Plus",
   "plan_dismiss": "Pas maintenant",
-  "plan_done_upgrade": "Changement demandé. La nouvelle offre s'affiche ici dès que le paiement est confirmé.",
+  "plan_done_upgrade": "Le paiement du passage à Pro Plus est confirmé.",
   "plan_done_downgrade": "Passage à Pro prévu le {date}.",
   "plan_done_downgrade_cancelled": "Le changement prévu est annulé.",
   "plan_cancel_heading": "Résilier l'abonnement",

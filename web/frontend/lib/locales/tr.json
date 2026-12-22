@@ -468,7 +468,7 @@
   "plan_downgrade_confirm": "Dönem sonunda geçin",
   "plan_keep_confirm": "Pro Plus kalsın",
   "plan_dismiss": "Şimdi değil",
-  "plan_done_upgrade": "Yükseltme istendi. Ödeme onaylanınca yeni plan burada görünür.",
+  "plan_done_upgrade": "Pro Plus’a yükseltme ödemesi onaylandı.",
   "plan_done_downgrade": "{date} için Pro'ya geçiş planlandı.",
   "plan_done_downgrade_cancelled": "Planlanan geçiş iptal edildi.",
   "plan_cancel_heading": "Aboneliği iptal edin",

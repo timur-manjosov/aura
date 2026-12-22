@@ -1188,3 +1188,26 @@ async def test_two_upgrades_on_one_invoice_straddling_a_clock_boundary(make_stac
     assert len(calls) == 2 and calls[0] == calls[1]
     assert len(stack.stripe.idempotency) == 1
     assert original.price_id == PLUS_MONTH
+
+
+@pytest.mark.parametrize(
+    ("price", "target", "expected"),
+    [(PLUS_YEAR, "pro", 5000), (PRO_YEAR, "pro", 5000), (FOUNDER_YEAR, "pro", 3000)],
+)
+@pytest.mark.parametrize("open_window", [False, True])
+async def test_existing_customer_sees_their_interval_and_actual_change_price(
+    make_stack, price: str, target: str, expected: int, open_window: bool
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=1 if open_window else -1)
+    stack = await make_stack(founder=True, stripe_founder_prices=FOUNDER, founder_until=iso(until))
+    stack.subscribe(price)
+    payer = await stack.browser("5000")
+    page = (await payer.get(PLAN_PAGE)).json()
+    assert page["own_subscription"]["interval"] == "year"
+    assert "founder_until" not in page
+    assert {o["interval"] for o in page["offers"]} == {"year"}
+    offers = {o["plan"]: o for o in page["offers"]}
+    assert offers[target]["amounts"]["eur"] == expected
+    assert offers["pro_plus"]["amounts"]["usd"] == 10_000
+    assert offers["pro"].get("founder", False) is (price == FOUNDER_YEAR)
+    assert "price_" not in json.dumps(page)

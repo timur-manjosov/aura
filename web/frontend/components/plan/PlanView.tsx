@@ -15,7 +15,7 @@
  * happens to an existing founder price, even after the offer closes.
  */
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { KnowledgeFrame } from "@/components/knowledge/KnowledgeFrame";
@@ -128,6 +128,9 @@ export function PlanView({ guildId }: { guildId: string }) {
     >
       {state.status === "signed-out" && <SignedOutNotice />}
       {state.status === "loading" && <LoadingLine label={translate("loading")} />}
+      {state.status === "error" && pending.kind === "done" && (
+        <Notice tone="success" live>{translate(pending.key, pending.params)}</Notice>
+      )}
       {state.status === "error" && (
         <Notice tone={PLAN_CALM_CODES.has(state.code) ? "info" : "danger"}>
           <span>{translate(planErrorKey(state.code))}</span>
@@ -143,7 +146,7 @@ export function PlanView({ guildId }: { guildId: string }) {
           page={page}
           locale={locale}
           translate={translate}
-          interval={interval}
+          interval={page.own_subscription?.interval ?? interval}
           onInterval={setInterval}
           pending={pending}
           onBuy={buy}
@@ -178,6 +181,15 @@ function PlanSections(props: SectionsProps) {
   const showProPlus = page.plan.tiers_enabled || current === "pro_plus";
   const plans: PlanName[] = showProPlus ? ["free", "pro", "pro_plus"] : ["free", "pro"];
   const busy = pending.kind === "busy";
+  const feedback = useRef<HTMLDivElement>(null);
+  const showFeedback = !busy && pending.kind !== "idle";
+  useEffect(() => {
+    // On a phone the action and its confirmation can be several screens apart.
+    // Focus the explanation first so the next Tab reaches the confirm button.
+    if (!showFeedback) return;
+    feedback.current?.focus({ preventScroll: true });
+    feedback.current?.scrollIntoView({ block: "nearest" });
+  }, [pending, showFeedback]);
 
   return (
     <>
@@ -219,25 +231,35 @@ function PlanSections(props: SectionsProps) {
         )}
       </section>
 
-      <PendingNotice {...props} />
+      {showFeedback && (
+        <div ref={feedback} tabIndex={-1} className={styles.feedback}>
+          <PendingNotice {...props} />
+        </div>
+      )}
 
       <section className={knowledgeStyles.panel} aria-labelledby="plan-choices">
         <h2 id="plan-choices">{translate("plan_choices_heading")}</h2>
-        <fieldset className={styles.intervals}>
-          <legend className={knowledgeStyles.muted}>{translate("plan_interval_legend")}</legend>
-          {BILLING_INTERVALS.map((choice) => (
-            <label key={choice} className={styles.interval}>
-              <input
-                type="radio"
-                name="plan-interval"
-                value={choice}
-                checked={interval === choice}
-                onChange={() => onInterval(choice)}
-              />
-              <span>{translate(INTERVAL_KEYS[choice])}</span>
-            </label>
-          ))}
-        </fieldset>
+        {own?.interval ? (
+          <p className={knowledgeStyles.muted}>
+            {translate("plan_interval_legend")} · {translate(INTERVAL_KEYS[interval])}
+          </p>
+        ) : (
+          <fieldset className={styles.intervals}>
+            <legend className={knowledgeStyles.muted}>{translate("plan_interval_legend")}</legend>
+            {BILLING_INTERVALS.map((choice) => (
+              <label key={choice} className={styles.interval}>
+                <input
+                  type="radio"
+                  name="plan-interval"
+                  value={choice}
+                  checked={interval === choice}
+                  onChange={() => onInterval(choice)}
+                />
+                <span>{translate(INTERVAL_KEYS[choice])}</span>
+              </label>
+            ))}
+          </fieldset>
+        )}
         {page.offers === null && <Notice tone="info">{translate("plan_prices_unavailable")}</Notice>}
         {page.founder_until !== null && (
           <p className={knowledgeStyles.muted}>
@@ -299,7 +321,7 @@ function CurrentReason({ page, locale, translate }: { page: PlanPage; locale: st
   );
 }
 
-function PendingNotice({ page, locale, translate, pending, onConfirm, onDismiss }: SectionsProps) {
+function PendingNotice({ page, locale, translate, interval, pending, onConfirm, onDismiss }: SectionsProps) {
   const own = page.own_subscription;
   if (pending.kind === "done") {
     return (
@@ -328,6 +350,7 @@ function PendingNotice({ page, locale, translate, pending, onConfirm, onDismiss 
     );
   }
   if (pending.kind === "confirm") {
+    const target = pending.change === "upgrade" ? "pro_plus" : "pro";
     const date = own === null ? "" : formatDay(own.current_period_end, locale);
     const body =
       pending.change === "upgrade"
@@ -347,6 +370,16 @@ function PendingNotice({ page, locale, translate, pending, onConfirm, onDismiss 
           {body}
           {pending.change === "upgrade" && <strong> {translate("plan_upgrade_founder_loss")}</strong>}
         </span>
+        {pending.change !== "downgrade_cancel" && (
+          <PriceLine
+            plan={target}
+            offer={offerFor(page, target, interval)}
+            interval={interval}
+            page={page}
+            locale={locale}
+            translate={translate}
+          />
+        )}
         <span className={knowledgeStyles.actions}>
           <Button size="small" onClick={() => onConfirm(pending.change)}>
             {translate(button)}

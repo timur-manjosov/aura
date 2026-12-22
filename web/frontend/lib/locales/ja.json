@@ -468,7 +468,7 @@
   "plan_downgrade_confirm": "期間の終わりに変更",
   "plan_keep_confirm": "Pro Plus のままにする",
   "plan_dismiss": "今はしない",
-  "plan_done_upgrade": "アップグレードを申し込みました。支払いが確認されると、新しいプランがここに表示されます。",
+  "plan_done_upgrade": "Pro Plus へのアップグレードのお支払いが確認されました。",
   "plan_done_downgrade": "{date} に Pro へ変更する予定です。",
   "plan_done_downgrade_cancelled": "予定していた変更を取り消しました。",
   "plan_cancel_heading": "サブスクリプションの解約",

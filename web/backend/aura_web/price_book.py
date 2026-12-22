@@ -232,8 +232,10 @@ class PriceBook:
                 return self._prices
             return None
 
-    async def offers(self, *, tiers_enabled: bool, now_utc: float) -> list[PriceOffer] | None:
-        """Return what a guild can buy now, with amounts; None when prices cannot be vouched for.
+    async def offers(
+        self, *, tiers_enabled: bool, now_utc: float, owned_price_id: str | None = None
+    ) -> list[PriceOffer] | None:
+        """Show the prices of an available purchase or an existing payer's plan change.
 
         Parameters
         ----------
@@ -242,24 +244,41 @@ class PriceBook:
             Plus is never offered.
         now_utc
             Unix time, deciding the founder window.
+        owned_price_id
+            Current item of the subscription the payer is managing.
 
         Returns
         -------
         list[PriceOffer] or None
-            For each sold (plan, interval), Pro first and monthly first: the
-            price a purchase now would use (the founder price inside its
-            window) and its amounts.
+            Purchase prices or the current price and available switches.
+            None means the offers cannot be verified.
+
+        Notes
+        -----
+        A switch preserves the billing interval and always uses the regular
+        target price. A founder rate belongs only to its existing item or
+        a new sale within the window.
         """
         prices = await self.current()
         if prices is None:
             return None
         moment = datetime.fromtimestamp(now_utc, tz=UTC)
+        owned = self.catalog.slot_of(owned_price_id) if owned_price_id is not None else None
+        if owned_price_id is not None and owned is None:
+            return None
         offers: list[PriceOffer] = []
         for plan in get_args(PaidPlan):
             if plan == "pro_plus" and not tiers_enabled:
                 continue
             for interval in get_args(Interval):
-                price_id = self.catalog.price_for_purchase(plan, interval, moment)
+                if owned is None:
+                    price_id = self.catalog.price_for_purchase(plan, interval, moment)
+                elif interval != owned.interval:
+                    continue
+                elif plan == owned.plan:
+                    price_id = owned_price_id
+                else:
+                    price_id = self.catalog.plan_change_price(plan, interval)
                 if price_id is None:
                     continue
                 slot = self.catalog.slot_of(price_id)

@@ -220,9 +220,9 @@ async def guild_plan_page(
     ``offers`` is None when the prices cannot be vouched for (Stripe
     unreadable for longer than the cache's maximum age, or misconfigured):
     the page then names the plans without amounts and offers nothing to buy.
-    ``founder_until`` and an offer's ``founder: true`` are present only while
-    the founder price is on sale, so a founder offer that is off -- or over --
-    appears nowhere in the answer.
+    ``founder_until`` is present only for a new sale during its window.
+    The existing payer sees their own price and billing interval. A switch
+    always shows the regular price, even during a founder sale.
     ``own_subscription`` is the caller's own subscription only; another
     admin sees the server's plan, never who pays or what is planned.
     """
@@ -257,15 +257,7 @@ async def guild_plan_page(
         usage = None
 
     now = time.time()
-    offers = await context.price_book.offers(tiers_enabled=plan.tiers_enabled, now_utc=now)
     catalog = context.stripe.catalog
-    founder_open = (
-        offers is not None
-        and catalog.founder_until is not None
-        and catalog.founder_active(datetime.fromtimestamp(now, tz=UTC))
-        and any(offer.founder for offer in offers)
-    )
-
     owned = _owned_in_force(plan, user_id)
     own: _OwnSubscription | None = None
     own_unavailable = False
@@ -276,7 +268,20 @@ async def guild_plan_page(
             logger.warning("Could not read a payer's subscription for the plan page (%s)", exc)
             own_unavailable = True
 
+    price_id = own.snapshot.price_id if own is not None else None
+    offers = None
+    if not owned or price_id is not None:
+        offers = await context.price_book.offers(
+            tiers_enabled=plan.tiers_enabled, now_utc=now, owned_price_id=price_id
+        )
     can_buy = plan.can_subscribe and bool(offers)
+    founder_open = (
+        can_buy
+        and offers is not None
+        and catalog.founder_until is not None
+        and catalog.founder_active(datetime.fromtimestamp(now, tz=UTC))
+        and any(offer.founder for offer in offers)
+    )
     can_upgrade = can_downgrade = can_cancel_downgrade = False
     own_payload: dict[str, object] | None = None
     if own is not None:

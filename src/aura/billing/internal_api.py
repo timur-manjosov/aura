@@ -190,6 +190,7 @@ class SnapshotPayload(_RequestModel):
     cancel_at: _UnixSeconds | None
     collection_paused: StrictBool
     latest_invoice_status: InvoiceStatus | None
+    latest_is_plan_change: StrictBool = False
     oldest_open_period_start: _UnixSeconds | None = None
     current_period_start: _UnixSeconds
     current_period_end: _UnixSeconds
@@ -213,6 +214,8 @@ class SnapshotPayload(_RequestModel):
 
     @model_validator(mode="after")
     def _period_is_ordered(self) -> SnapshotPayload:
+        if self.latest_is_plan_change and self.latest_invoice_status is not None:
+            raise ValueError("a plan change invoice cannot describe the service period")
         if self.oldest_open_period_start is not None and (
             self.status is not SubscriptionStatus.PAST_DUE
             or self.oldest_open_period_start > self.current_period_start
@@ -252,6 +255,7 @@ class SnapshotPayload(_RequestModel):
             cancel_at=None if self.cancel_at is None else _datetime_from_unix(self.cancel_at),
             collection_paused=self.collection_paused,
             latest_invoice_status=self.latest_invoice_status,
+            latest_is_plan_change=self.latest_is_plan_change,
             oldest_open_period_start=None
             if self.oldest_open_period_start is None
             else _datetime_from_unix(self.oldest_open_period_start),

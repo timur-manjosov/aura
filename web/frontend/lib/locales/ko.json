@@ -468,7 +468,7 @@
   "plan_downgrade_confirm": "기간 끝에 바꾸기",
   "plan_keep_confirm": "Pro Plus 유지",
   "plan_dismiss": "나중에",
-  "plan_done_upgrade": "업그레이드를 요청했어요. 결제가 확인되면 새 플랜이 여기에 표시돼요.",
+  "plan_done_upgrade": "Pro Plus 업그레이드 결제가 확인되었습니다.",
   "plan_done_downgrade": "{date}에 Pro로 바꿀 예정이에요.",
   "plan_done_downgrade_cancelled": "예정된 변경을 취소했어요.",
   "plan_cancel_heading": "구독 해지",
