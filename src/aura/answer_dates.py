@@ -166,6 +166,12 @@ _TIME_REQUEST: Final = re.compile(
     r"(?:um )?wie ?viel uhr|quand|a quelle heure|ne zaman|kacta|kiedy|o ktorej)\b"
     r"|いつ|何時|언제|몇\s*시"
 )
+# "I can't come next week, whom should I tell?" can use an undated
+# contact rule. A separate request for an event time still needs a date.
+_CONTACT_REQUEST: Final = re.compile(
+    r"\b(?:whom? (?:should|do|can|must) (?:i|we) (?:tell|notify|contact|inform)|"
+    r"a quien|(?:a|para) quem|wem|a qui|kime|komu)\b|誰に|누구(?:에게|한테)"
+)
 _MORE_DETAILS: Final = re.compile(
     r"[?？,!;、，]|[&+/]|\b(?:and|or|where|how|who|y|donde|como|e|onde|quem|"
     r"und|oder|wo|wer|et|ou|qui|comment|ve|nerede|nasil|kim|i|lub|gdzie|jak|kto)\b"
@@ -380,6 +386,7 @@ class _Scope:
     daily: bool
     relative: bool
     ambiguous: bool
+    week_of: date | None = None
     historical: bool = False
     recurring: bool = False
     yearless: bool = False
@@ -397,12 +404,19 @@ class _Scope:
     def has_calendar(self) -> bool:
         """A time of day alone cannot establish a weekday or a date."""
         return bool(
-            self.days or self.week.days or self.months or self.start or self.end or self.daily
+            self.days
+            or self.week.days
+            or self.months
+            or self.start
+            or self.end
+            or self.daily
+            or self.week_of
         )
 
     def covers(self, day: date) -> bool:
         return (
             self.has_calendar
+            and self.week_of is None
             and not self.ambiguous
             and (not self.days or day in self.days)
             and (not self.week.days or day.weekday() in self.week.days)
@@ -427,7 +441,7 @@ class _Scope:
             or any(_includes_release(target.releases, label) for label in self.releases)
         )
 
-    def matches(self, target: _Scope, today: date) -> bool:
+    def matches(self, target: _Scope, today: date, *, contact: bool = False) -> bool:
         """Require affirmative evidence for a requested occurrence, even for a bare hour."""
         if self.ambiguous or target.ambiguous or not self.covers_period(target):
             return False
@@ -437,6 +451,22 @@ class _Scope:
             # A past report without a year does not establish an occurrence
             # in any particular year, even when the month is still ahead.
             return target.historical and not target.bounded
+        if target.week_of:
+            if contact and not self.bounded and not self.hours:
+                return True
+            if self.week_of:
+                return self.week_of == target.week_of
+            if self.days:
+                return all(dates.monday(day) == target.week_of for day in self.days)
+            return any(
+                self.covers(target.week_of + timedelta(days=offset)) for offset in range(len(_WEEK))
+            )
+        if self.week_of:
+            # "A show next week" does not establish a particular date.
+            if target.has_calendar:
+                return False
+            current = dates.monday(today)
+            return self.week_of <= current if target.historical else self.week_of >= current
         if target.days:
             return all(self.covers(day) for day in target.days)
         if target.start:
@@ -516,8 +546,10 @@ class _Scope:
 
     def in_season(self, today: date) -> bool:
         """An unqualified answer cannot silently drop a future or seasonal limit."""
-        return (not self.start or self.start <= today) and (
-            not self.months or today.month in self.months
+        return (
+            (not self.week_of or self.week_of == dates.monday(today))
+            and (not self.start or self.start <= today)
+            and (not self.months or today.month in self.months)
         )
 
     def allows_time(self, when: _Scope, today: date, *, historical: bool) -> bool:
@@ -526,7 +558,7 @@ class _Scope:
             return False
         if when.recurring and not when.days and (when.daily or when.week.days):
             return self.supports_recurrence(when)
-        if when.days or when.start or historical:
+        if when.days or when.start or when.week_of or historical:
             return True
         if when.months:
             return self.matches(when, today)
@@ -540,7 +572,7 @@ class _Scope:
         A day inside a season can answer a question about that occurrence.
         An unqualified weekly or daily claim extends beyond that season.
         """
-        if self.days or not self.recurring:
+        if self.days or self.week_of or not self.recurring:
             return False
         if not self.daily and (claim.daily or self.week.days.isdisjoint(claim.week.days)):
             return False
@@ -571,6 +603,8 @@ class _Scope:
             flags.append("daily")
         if self.months:
             flags.append("months " + ",".join(str(m) for m in sorted(self.months)))
+        if self.week_of:
+            flags.append(f"week of {_stamp(self.week_of)}")
         if self.start:
             flags.append(f"from {_stamp(self.start)}")
         if self.end:
@@ -578,15 +612,26 @@ class _Scope:
         return ", ".join(flags)
 
 
-def _read(text: str, anchor: date, *, source: bool = False, resolve_bare: bool = True) -> _Scope:
+def _read(
+    text: str,
+    anchor: date,
+    *,
+    source: bool = False,
+    resolve_bare: bool = True,
+    answer_week: date | None = None,
+) -> _Scope:
     """An impossible calendar value can never confirm an occurrence."""
     try:
-        return _resolve(text, anchor, source=source, resolve_bare=resolve_bare)
+        return _resolve(
+            text, anchor, source=source, resolve_bare=resolve_bare, answer_week=answer_week
+        )
     except (ValueError, OverflowError):
         return _Scope(frozenset(), _week(""), frozenset(), None, None, False, False, ambiguous=True)
 
 
-def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _Scope:
+def _resolve(
+    text: str, anchor: date, *, source: bool, resolve_bare: bool, answer_week: date | None
+) -> _Scope:
     """Resolve literal dates before considering a weekday or a seasonal range.
 
     Notes
@@ -628,11 +673,37 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     if (len(days) > 1 or len(week.days) > 1 or len(months) > 1) and _ALTERNATIVE.search(folded):
         unsafe = True
     relative = calendar.relative
+    named = dates.named_week(folded, anchor)
+    week_of = None
+    if named:
+        relative = True
+        unsafe |= named.period_end or bool(start or end or week.sparse)
+        if named.lasting_start:
+            # "Every Friday from next week" remains a routine.
+            start = named.day
+            unsafe |= bool(days)
+        elif days:
+            unsafe |= any(dates.monday(day) != named.day for day in days)
+        elif week.days:
+            if len(week.days) != 1:
+                unsafe = True
+            else:
+                occurrence = named.day + timedelta(days=next(iter(week.days)))
+                if week.boundary:
+                    start = occurrence
+                    week = _week("")
+                else:
+                    days.add(occurrence)
+        elif daily:
+            start, end = named.day, named.day + timedelta(days=len(_WEEK) - 1)
+        else:
+            week_of = named.day
     # In "the next rehearsal is on Friday", the event separates the
     # modifier from the weekday. Resolve it at the time of the announcement.
     announced = source and bool(_NEXT_EVENT.search(remainder))
     if (
         week.boundary
+        and not named
         and len(week.days) == 1
         and not week.sparse
         and not calendar.days
@@ -660,10 +731,15 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
             unsafe = True
     elif (
         week.days
+        and not named
         and (resolve_bare or week.strict_next or week.this_week or announced)
         and not recurring
         and not week.sparse
     ):
+        # A reply may omit the requested week, never override an
+        # explicit "this Friday" or "next Friday" in its own text.
+        if answer_week and not (week.strict_next or week.this_week or _NEXT_EVENT.search(folded)):
+            anchor = answer_week
         for day_number in week.days:
             distance = (day_number - anchor.weekday()) % len(_WEEK)
             if not distance and week.strict_next:
@@ -680,6 +756,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
         daily,
         relative,
         unsafe,
+        week_of=week_of,
         hours=hours,
         period=day_period(folded),
         directive=directive,
@@ -811,6 +888,10 @@ class AnswerTime:
         if target.ambiguous:
             return cls(stamp, target, {}, {}, {})
         time_only = _asks_for_time_alone(question)
+        contact = False
+        if target.week_of and not target.hours:
+            request = _phrase(question)
+            contact = bool(_CONTACT_REQUEST.search(request) and not _TIME_REQUEST.search(request))
         untimed: set[int] = set()
         sources: dict[int, _Scope] = {}
         hours: dict[int, tuple[_Scope, ...]] = {}
@@ -825,13 +906,14 @@ class AnswerTime:
                 fact.content,
                 written.date(),
                 source=True,
-                resolve_bare=target.bounded,
+                resolve_bare=target.bounded
+                and not (contact and dates.weekday_deadline(_phrase(fact.content))),
             )
             if scope.next_event:
                 listings.setdefault(scope.next_event, []).append(
                     (written.date(), next(iter(scope.days)), fact)
                 )
-            if scope.matches(target, stamp.date()):
+            if scope.matches(target, stamp.date(), contact=contact):
                 sources[fact.id] = scope
                 hours[fact.id] = _slots(fact.content, scope, written.date())
                 if (
@@ -944,9 +1026,13 @@ class AnswerTime:
         """Refuse a wrong date or an unsupported citation even if the verifier would agree."""
         if not facts or any(fact.id not in self.sources for fact in facts):
             return False
+        answer_week = self.target.week_of
+        if self.target.week.days and len(self.target.days) == 1:
+            answer_week = dates.monday(next(iter(self.target.days)))
         claim = _read(
             text,
             self.asked_at.date(),
+            answer_week=answer_week,
             source=not self.target.bounded,
             resolve_bare=self.target.bounded,
         )
@@ -969,6 +1055,8 @@ class AnswerTime:
             return False
         today = self.asked_at.date()
         if not self.target.bounded:
+            if claim.week_of:
+                return any(scope.matches(claim, today) for scope in evidence)
             if not (claim.start or claim.months or claim.days or self.target.historical):
                 evidence = [scope for scope in evidence if scope.in_season(today)]
                 if not evidence:

@@ -1131,3 +1131,193 @@ def test_a_reply_preserves_the_recorded_end_or_the_requested_subset() -> None:
     assert when.supports("Every Friday until 2026-12-27 at 19:25.", facts)
     subset = AnswerTime.read("Is it on every Friday until 2026-12-20?", FRIDAY, facts)
     assert subset.supports(shorter, facts)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What time next week on Friday?",
+        "¿El viernes de la próxima semana?",
+        "Quando na sexta-feira da semana que vem?",
+        "Wann am Freitag nächste Woche?",
+        "Quand, vendredi de la semaine prochaine ?",
+        "Gelecek hafta cuma günü saat kaçta?",
+        "O której w piątek w przyszłym tygodniu?",
+        "来週の金曜日は何時？",
+        "다음주금요일몇시야?",
+    ],
+)
+def test_explicit_calendar_week_is_relative_to_each_message(question: str) -> None:
+    """The nearest Friday and the Friday of the following week can differ."""
+    tuesday = datetime(2026, 12, 22, tzinfo=UTC)
+    first, second = _fact("2026-12-25 16:00"), _fact("2027-01-01 17:00", number=2)
+    clock = AnswerTime.read(question, tuesday, [first, second])
+    assert clock.select([first, second]) == [second]
+    assert "2027-01-01" in clock.context([second])
+    assert clock.supports("17:00", [second])
+    assert not clock.supports("2026-12-25 17:00", [second])
+    # Same words, different source date, regardless of confirmation time.
+    wording = question.rstrip("?？") + " 17:00"
+    older = _fact(wording, written=tuesday - timedelta(weeks=1))
+    current = _fact(wording, written=tuesday, number=2)
+    reading = AnswerTime.read("2027-01-01?", tuesday + timedelta(days=6), [older, current])
+    assert reading.select([older, current]) == [current]
+    assert not reading.supports(wording, [current])
+
+
+@pytest.mark.parametrize("shift", [0, 1])
+def test_named_weekday_matrix_uses_utc_mondays(shift: int) -> None:
+    """Every question and target weekday pair, even across a year boundary."""
+    monday = datetime(2026, 12, 28, tzinfo=UTC)
+    week = ("this week", "next week")[shift]
+    for offset in range(7):
+        stamp = (monday + timedelta(days=offset, hours=23)).astimezone(timezone(timedelta(hours=9)))
+        for weekday, word in enumerate(
+            ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+        ):
+            day = (monday + timedelta(weeks=shift, days=weekday)).date()
+            clock = AnswerTime.read(f"When on {word} {week}?", stamp, [])
+            assert clock.target.days == {day}
+            assert not clock.target.ambiguous
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Quando na próxima semana, sexta?", "2027-01-01"),
+        ("Wann am Freitag dieser Woche?", "2026-12-25"),
+        ("金曜日、今週の予定は？", "2026-12-25"),
+        ("다음 주 금요일은?", "2027-01-01"),
+        ("When next Friday?", "2026-12-25"),
+        ("When on Friday next weekend?", "2026-12-25"),
+        ("다음 주제는 금요일에 정하나요?", "2026-12-25"),
+    ],
+)
+def test_named_weeks_and_similarly_spelled_terms(question: str, expected: str) -> None:
+    tuesday = datetime(2026, 12, 22, tzinfo=UTC)
+    assert AnswerTime.read(question, tuesday, []).target.days == {date.fromisoformat(expected)}
+
+
+def test_dates_with_week_qualifiers_must_agree() -> None:
+    tuesday = datetime(2026, 12, 22, tzinfo=UTC)
+    for question in (
+        "Friday next week, 2026-12-25?",
+        "This week or next week on Friday?",
+        "Friday this week and Friday next week?",
+        "When tomorrow next week?",
+    ):
+        assert not _matches(question, "Every day at 17:00.", tuesday)
+    assert _matches("Friday next week, 2027-01-01?", "Every Friday at 17:00.", tuesday)
+
+
+def test_an_event_in_a_week_does_not_authorize_every_day() -> None:
+    tuesday = datetime(2026, 12, 22, tzinfo=UTC)
+    event = _fact("There is one game next week.", written=tuesday)
+    for query in ("2027-01-01?", "Friday next week?", "This week?"):
+        assert not AnswerTime.read(query, tuesday, [event]).select([event])
+    reading = AnswerTime.read("When next week?", tuesday, [event])
+    assert reading.select([event]) == [event]
+    assert not reading.supports("Friday at 17:00", [event])
+    assert not reading.supports("January 1, 2027.", [event])
+    assert _matches("When next week?", "2027-01-01 17:00", tuesday)
+    assert not _matches("When next week?", "2026-12-25 17:00", tuesday)
+    assert not AnswerTime.read("When?", tuesday + timedelta(weeks=2), [event]).select([event])
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Starting next week, every Friday at 17:00.",
+        "Ab nächster Woche jeden Freitag um 17:00.",
+        "来週から毎週金曜日の17:00。",
+        "다음 주부터 매주 금요일 17:00.",
+    ],
+)
+def test_an_effective_week_still_opens_a_recurring_schedule(rule: str) -> None:
+    tuesday = datetime(2026, 12, 22, tzinfo=UTC)
+    event = _fact(rule, written=tuesday)
+    for day, expected in (("2026-12-25", False), ("2027-01-01", True), ("2027-01-08", True)):
+        assert bool(AnswerTime.read(day, tuesday, [event]).select([event])) == expected
+
+
+@pytest.mark.parametrize("question", ["When next week?", "When on Friday next week?"])
+def test_a_short_reply_keeps_the_week_from_the_question(question: str) -> None:
+    tuesday = datetime(2026, 12, 22, tzinfo=UTC)
+    facts = [_fact("2027-01-01 at 17:00.")]
+    reading = AnswerTime.read(question, tuesday, facts)
+    for statement in ("Friday at 17:00.", "金曜の17:00。", "금요일 17:00."):
+        assert reading.supports(statement, facts)
+    for statement in (
+        "Friday at 16:00.",
+        "On Thursday.",
+        "This Friday at 17:00.",
+        "Friday this week at 17:00.",
+        "Next Friday at 17:00.",
+        "Every Friday at 17:00.",
+        "Friday and Saturday at 17:00.",
+    ):
+        assert not reading.supports(statement, facts)
+
+
+def test_next_week_does_not_spread_a_weekly_event_to_each_day() -> None:
+    tuesday = datetime(2026, 12, 22, tzinfo=UTC)
+    routine = _fact("Open every day next week at 16:00.", written=tuesday)
+    single = _fact("Open one day next week at 17:00.", written=tuesday, number=2)
+    for offset in range(7):
+        day = date(2026, 12, 28) + timedelta(days=offset)
+        reading = AnswerTime.read(str(day), tuesday, [routine, single])
+        assert reading.select([routine, single]) == [routine]
+    reading = AnswerTime.read("When next week?", tuesday, [single])
+    assert reading.supports("One day next week at 17:00.", [single])
+    assert not reading.supports("Every day next week at 17:00.", [single])
+    assert not AnswerTime.read("2027-01-04", tuesday, [routine]).select([routine])
+
+
+def test_week_end_overflow_is_not_an_unhandled_calendar() -> None:
+    instant = datetime(9999, 12, 31, tzinfo=UTC)
+    assert not _matches("This week?", "Every Sunday.", instant)
+    assert not _matches("Next week?", "Every Monday.", instant)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "I can't come next week, who should I notify?",
+        "No puedo venir la próxima semana, ¿a quién aviso?",
+        "Não posso ir na semana que vem, para quem aviso?",
+        "Ich kann nächste Woche nicht zur Probe, wem sag ich das?",
+        "Je serai absent la semaine prochaine, à qui dois-je le dire ?",
+        "Gelecek hafta gelemiyorum, kime haber vereyim?",
+        "Nie mogę przyjść w przyszłym tygodniu, komu to zgłosić?",
+        "来週は休みます。誰に連絡すればいい？",
+        "다음 주에 못 가요. 누구에게 알려야 하나요?",
+    ],
+)
+def test_a_contact_question_keeps_standing_instructions(question: str) -> None:
+    facts = [
+        _fact("Wer nicht zur Probe kommen kann, sagt bis Dienstagabend in #absagen ab."),
+        _fact("Notify Mira if you cannot attend.", number=2),
+        _fact("Call John next week.", number=3),
+        _fact("Call John on 2026-12-16.", number=4),
+        _fact("The party is on Tuesday.", number=5),
+        _fact("Call John on 2026-12-30.", number=6),
+    ]
+    reading = AnswerTime.read(question, FRIDAY, facts)
+    assert reading.select(facts) == facts[:2]
+    assert reading.supports("Tell Mira.", [facts[1]])
+    assert reading.supports("Bitte bis Dienstagabend in #absagen melden.", [facts[0]])
+    assert not reading.supports("Notify Mira on Monday.", [facts[1]])
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "When is rehearsal next week?",
+        "When and who should I notify next week?",
+        "Who is performing next week?",
+        "Wem sage ich das am Freitag nächste Woche?",
+    ],
+)
+def test_a_contact_without_dates_cannot_witness_a_scheduled_event(question: str) -> None:
+    assert not _matches(question, "Notify Jo if you cannot come.")
+    assert not _matches(question, "Contact Jo by Tuesday.")

@@ -76,6 +76,9 @@ async def test_an_uncovered_day_costs_no_ask_slot_and_never_prompts(
     ("source", "lead"),
     [
         ("Every Saturday at 16:00.", "Sunday at 16:00."),
+        ("Every Saturday at 16:00.", "Next week on Saturday at 16:00."),
+        ("Every Saturday at 16:00.", "来週の土曜日の16:00です。"),
+        ("Every Saturday at 16:00.", "다음 주 토요일 16:00입니다."),
         ("Every Saturday at 16:00.", "At 18:00."),
         ("Every Saturday in the hall.", "At 17:00."),
         ("Every Saturday evening.", "Saturday at 7 pm."),

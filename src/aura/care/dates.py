@@ -41,6 +41,7 @@ suggestion is a question to a moderator, never a change.
 
 from __future__ import annotations
 
+import calendar
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -236,6 +237,25 @@ _NEXT_WEEKDAY: Final = re.compile(
 )
 _JA_THIS_WEEKDAY: Final = re.compile(rf"今週の?(?P<weekday>[{JA_WEEKDAYS}])曜")
 _KO_THIS_WEEKDAY: Final = re.compile(rf"이번\s*주?\s*(?P<weekday>[{KO_WEEKDAYS}])요일")
+
+# "Friday next week" and "next Friday" need different clocks. Match
+# explicit week names independently of word order. In Korean, 주 can
+# also start words such as 주제 (topic). In Japanese, 来週末 is a weekend.
+_KO_WEEK_END: Final = rf"(?=\b|\d|[{KO_WEEKDAYS}]요일|부터|까지|에|의|은|는|도|로)"
+_NAMED_WEEK: Final = re.compile(
+    r"(?P<following>\b(?:next week|nachste[nr]? woche|kommende[nr]? woche|"
+    r"proxima semana|semana (?:proxima|que viene|que vem|siguiente)|"
+    r"semaine prochaine|(?:gelecek|onumuzdeki) hafta(?:ki|dan)?|"
+    r"(?:przyszl|nastepn)(?:y tydzien|ym tygodniu|ego tygodnia))\b"
+    rf"|(?<!再)来週(?!末)|다음\s*주{_KO_WEEK_END})"
+    r"|(?P<current>\b(?:this week|diese[rn]? woche|(?:n?esta|essa) semana|"
+    r"cette semaine|bu hafta(?:ki|dan)?|t(?:en tydzien|ym tygodniu|ego tygodnia))\b"
+    rf"|今週(?!末)|이번\s*주{_KO_WEEK_END})"
+    r"|(?P<previous>\b(?:last week(?! of\b)|letzte[nr]? woche(?! (?:im|des)\b)|"
+    r"semana pass?ada|semaine derniere|gecen hafta(?:ki|dan)?|"
+    r"zeszl(?:y tydzien|ym tygodniu|ego tygodnia))\b"
+    rf"|先週(?!末)|지난\s*주{_KO_WEEK_END})"
+)
 
 # A recurrence prevents automatic age suggestions. A welcome must still
 # respect any explicit end to the schedule.
@@ -441,6 +461,33 @@ def _literal(folded: str, start: int, end: int, value: date) -> FoundDate:
         bool(_LASTING_BEFORE.search(before) or _LASTING_AFTER.search(after)),
         bool(_END_BEFORE.search(before) or _END_AFTER.search(after)),
     )
+
+
+def monday(day: date) -> date:
+    """Return the first day of the UTC calendar week containing a date."""
+    return day - timedelta(days=day.weekday())
+
+
+def named_week(folded: str, anchor: date) -> FoundDate | None:
+    """Resolve an explicit calendar week against this message's UTC day.
+
+    Notes
+    -----
+    A week label identifies its Monday. It never asserts daily recurrence.
+    Two distinct weeks would require associating each event with its clause,
+    so the caller treats them as ambiguous.
+    """
+    result = None
+    for hit in _NAMED_WEEK.finditer(folded):
+        shift = int(hit["following"] is not None) - int(hit["previous"] is not None)
+        first = monday(anchor) + timedelta(weeks=shift)
+        if first > date.max - timedelta(days=calendar.SUNDAY):
+            raise ValueError("incomplete calendar week")
+        candidate = _literal(folded, *hit.span(), first)
+        if result is not None and candidate != result:
+            raise ValueError("multiple calendar weeks")
+        result = candidate
+    return result
 
 
 def _age_permission(match: re.Match[str], text: str) -> bool:
@@ -774,6 +821,17 @@ _NAMED_WEEKDAY: Final = re.compile(
 )
 
 
+def weekday_deadline(folded: str) -> bool:
+    """Identify a weekday cutoff in an already normalized instruction.
+
+    Notes
+    -----
+    A standing reporting rule can say "by Tuesday" every week. Resolving
+    an explicit calendar date or relative qualifier still takes priority.
+    """
+    return bool(_NAMED_WEEKDAY.search(folded) and _DEADLINE.search(folded))
+
+
 def added_calendar_date(source: str, candidate: str, *, written_at: datetime) -> bool:
     """Detect an invented calendar date for a standing weekday.
 
@@ -809,8 +867,14 @@ def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool
         normalize_hours(original.lower()) if original.isascii() else fold_calendar_text(original)
     )
     anchor = written_at.date()
-    if anchor != today and _relative_dates(folded.replace("manana", "mañana"), folded, anchor):
-        return False
+    if anchor != today:
+        if _relative_dates(folded.replace("manana", "mañana"), folded, anchor):
+            return False
+        # A following week remains in the future until Monday. A weekday
+        # this week may already have passed within the source week.
+        for marker in _NAMED_WEEK.finditer(" ".join(folded.split())):
+            if marker["following"] is None or monday(anchor) != monday(today):
+                return False
     if not _DATE_SHAPE.search(folded):
         return True
     numeric = sorted(_numeric_dates(folded, anchor))

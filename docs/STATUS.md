@@ -40,7 +40,9 @@
   matching and multiple requests. All active facts participate in ranking.
   Only the final selections are copied. Calendar checks distinguish ages,
   dates, releases and times. A repeating schedule can have a last day.
-  Welcomes and v2 answers respect recognized end dates.
+  Welcomes and v2 answers respect recognized end dates. A weekday in a
+  named week follows the original message clock, including across New Year.
+  See [calendar conventions](CONFIGURATION.md#languages).
 - The independent v2 check also evaluates language. Unverified gap labels
   fall back to a translated notice. Both paths check for a time or item
   request answered with an unrelated detail. Proactive v2 also filters

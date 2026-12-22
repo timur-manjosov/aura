@@ -236,6 +236,12 @@ its original wording. In v2, a clear question language takes precedence.
 Ambiguous queries keep the caller or server default. A missing topic that
 cannot be matched to the question uses a translated generic notice.
 
+Calendar words use the UTC timestamp of each message. An explicit week runs
+from Monday through Sunday. On a Tuesday, “Friday next week” means the
+Friday in the following week. “Next Friday” means the first Friday ahead.
+A week alone cannot support a specific day. A welcome omits relative
+wording once the original week has changed.
+
 ### Cross-guild budget and the operator
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
