@@ -27,10 +27,10 @@ Invariants this module maintains
   nothing) and at most its limit in characters before escaping; a cut never
   lands inside an escape sequence, because escaping happens after it.
 * A run of more than `LONG_RUN_CHARS` characters without a space gets a
-  zero-width break opportunity every `LONG_RUN_CHARS` characters, so a long
+  break opportunity at the first whole grapheme after `LONG_RUN_CHARS`, so a long
   word or a pasted hash cannot push a card wider than a phone screen.
 
-Pure; imports only `aura.rendering`. Source links are never built from text:
+Source links are never built from text.
 `aura.rendering.source_link` builds them from IDs, and nothing here ever
 produces a link.
 """
@@ -40,9 +40,12 @@ from __future__ import annotations
 import unicodedata
 from typing import Final
 
+import regex  # type: ignore[import-untyped]
+
 from aura.rendering import (
     collapse_display_text,
     defuse_links,
+    discord_units,
     escape_display_markdown,
     shorten,
 )
@@ -65,6 +68,11 @@ __all__ = [
 # enough that no word of any supported language is touched (German compounds in
 # real chats stay under it), short enough that a phone never scrolls sideways.
 LONG_RUN_CHARS: Final = 32
+
+# One Unicode extended grapheme cluster, including emoji and Hangul Jamo.
+_CLUSTER: Final = regex.compile(r"\X")
+# Allow for collapsed whitespace without reading an unbounded fact.
+_SUMMARY_LOOKAHEAD: Final = 4
 
 # The invisible break opportunity inserted into long runs.
 _BREAK: Final = "\u200b"
@@ -95,13 +103,16 @@ def strip_invisible(text: str) -> str:
     str
         The text with every character of category Cc (controls, newlines and
         tabs turned into spaces) and Cf (format characters, except the
-        zero-width joiner and non-joiner) removed.
+        zero-width joiner and non-joiner) removed. Replace lone surrogates
+        before passing a string to Discord's UTF-8 encoder.
     """
     kept: list[str] = []
     for character in text:
         category = unicodedata.category(character)
         if category == "Cc":
             kept.append(" ")
+        elif category == "Cs":
+            kept.append("\ufffd")
         elif category == "Cf" and character not in _KEPT_FORMAT:
             continue
         else:
@@ -122,28 +133,61 @@ def break_long_runs(text: str, run: int = LONG_RUN_CHARS) -> str:
     Returns
     -------
     str
-        The text with U+200B after every `run` consecutive non-space characters.
+        The text with U+200B only between whole graphemes.
+
+    Notes
+    -----
+    Count code points for layout. A cluster can outgrow the target
+    width. Never insert an invisible character inside that cluster.
     """
+    if len(text) <= run:
+        return text
     pieces: list[str] = []
     streak = 0
-    for character in text:
-        if character.isspace():
+    for cluster in text if text.isascii() else _CLUSTER.findall(text):
+        if cluster.isspace():
             streak = 0
-        elif streak >= run:
-            pieces.append(_BREAK)
-            streak = 0
-        if not character.isspace():
-            streak += 1
-        pieces.append(character)
+        else:
+            if streak >= run:
+                pieces.append(_BREAK)
+                streak = 0
+            streak += len(cluster)
+        pieces.append(cluster)
     return "".join(pieces)
 
 
-def _one_line(text: str, limit: int) -> str:
-    """Collapse `text` to one visible line and cut it to `limit`, or the placeholder."""
+def _whole_prefix(text: str, end: int) -> str:
+    """Return a prefix ending at the last display boundary at or before end.
+
+    Notes
+    -----
+    One extra code point distinguishes a complete last cluster from a
+    prefix of it. Neither truncation nor line wrapping rescans a long run.
+    """
+    if text.isascii():
+        return text[:end].rstrip()
+    cut = 0
+    for cluster in _CLUSTER.finditer(text, 0, end + 1):
+        if cluster.end() > end:
+            break
+        cut = cluster.end()
+    return text[:cut].rstrip()
+
+
+def _one_line(text: str, limit: int, *, utf16: bool = False) -> str:
+    """Measure whole characters in a plain or pre-escape Discord slot."""
     collapsed = collapse_display_text(strip_invisible(text))
     if not collapsed:
         return _EMPTY_PLACEHOLDER
-    return shorten(collapsed, limit)
+    if (discord_units(collapsed) if utf16 else len(collapsed)) <= limit:
+        return collapsed
+    end = max(0, limit - 1)
+    if utf16:
+        # Count supplementary characters twice. A split pair contributes
+        # nothing, and the cluster check also protects a multi-emoji sequence.
+        budget = collapsed[:end].encode("utf-16-le")[: end * 2]
+        end = len(budget.decode("utf-16-le", errors="ignore"))
+    return _whole_prefix(collapsed, end) + _EMPTY_PLACEHOLDER
 
 
 def safe_inline(text: str, limit: int, *, at_line_start: bool = True) -> str:
@@ -169,7 +213,7 @@ def safe_inline(text: str, limit: int, *, at_line_start: bool = True) -> str:
     return defuse_links(escape_display_markdown(line, at_line_start=at_line_start))
 
 
-def safe_plain(text: str, limit: int) -> str:
+def safe_plain(text: str, limit: int, *, utf16: bool = False) -> str:
     """Return untrusted text as one line for a slot Discord shows as plain text.
 
     Parameters
@@ -178,6 +222,8 @@ def safe_plain(text: str, limit: int) -> str:
         Untrusted text.
     limit
         The most characters, at least 2.
+    utf16
+        Count UTF-16 units for a slot such as a Discord autocomplete choice.
 
     Returns
     -------
@@ -185,7 +231,7 @@ def safe_plain(text: str, limit: int) -> str:
         One non-empty line, collapsed and cut. Not escaped: a plain slot shows
         a backslash literally and never renders markup or links.
     """
-    return _one_line(text, limit)
+    return _one_line(text, limit, utf16=utf16)
 
 
 def _escape_prose_line(line: str) -> str:
@@ -242,19 +288,13 @@ def summary_text(text: str, limit: int) -> str:
     and avoid a dangling joiner, combining sequence or variation selector.
     Bound work before normalizing a pathological input.
     """
-    prefix = text[:limit]
+    prefix = text[: limit * _SUMMARY_LOOKAHEAD]
     line = collapse_display_text(strip_invisible(prefix))
-    if len(text) > limit:
-        cut = min(len(line), limit - 1)
-        if cut and not text[cut : cut + 1].isspace():
+    if len(line) > limit or len(text) > len(prefix):
+        cut = min(len(line), max(0, limit - 1))
+        if cut and not line[cut : cut + 1].isspace():
             boundary = line.rfind(" ", 0, cut)
             if boundary > 0 and unicodedata.east_asian_width(line[cut - 1]) not in {"W", "F"}:
                 cut = boundary
-            while cut and (
-                line[cut - 1] in _KEPT_FORMAT
-                or line[cut : cut + 1] in _KEPT_FORMAT
-                or (cut < len(line) and unicodedata.category(line[cut]).startswith("M"))
-            ):
-                cut -= 1
-        line = line[:cut].rstrip() + "…"
+        line = _whole_prefix(line, cut) + _EMPTY_PLACEHOLDER
     return safe_inline(line, limit, at_line_start=False)

@@ -110,11 +110,7 @@ def choice_name(fact_id: int, content: str, status: FactStatus) -> str:
     room = _CHOICE_NAME_LIMIT - discord_units(prefix)
     if room < 2:
         return prefix[:_CHOICE_NAME_LIMIT]
-    body = safe_plain(content[:MAX_MATCHED_CHARS], room)
-    if discord_units(body) > room:
-        prefix_bytes = body.encode("utf-16-le", errors="replace")[: (room - 1) * 2]
-        body = prefix_bytes.decode("utf-16-le", errors="ignore").rstrip(" \u200d") + "…"
-    return prefix + body
+    return prefix + safe_plain(content[:MAX_MATCHED_CHARS], room, utf16=True)
 
 
 async def find_fact_choices(
