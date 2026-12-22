@@ -249,6 +249,13 @@ With `PLAN_TIERS_ENABLED=true`, enforced billing selects the applicable plan. Di
 | `PLAN_FREE_REVIEW_PAUSE_DAYS` | int | `14` | ≥ 1, ≤ 365 | `14` | On Free, extraction pauses once a candidate has waited this long with no confirm or discard decision in that time. |
 | `FREE_GLOBAL_DAILY_BUDGET_USD` | float | `3.0` | ≥ 0, ≤ 100,000 | `3.0` | Estimated daily spend of all Free servers together (ceiling costs). A Free question that would exceed it gets the fact list until the next UTC day. Paid plans are unaffected. |
 
+The two USD day checks cover all seven ledgers, including optional variants.
+The monthly EUR estimate covers the six ledgers with configured rates. Care
+shares the supersession rate. Variants have no monthly EUR rate. A proactive
+retry increases both cost estimates without adding another delivered answer.
+When the monthly and daily lines both apply, the later reset takes priority.
+These estimates control admission. Verify actual charges with the provider.
+
 ### Data obligations (P7a)
 
 Everything here ships dark. The ledger re-application and the purge job always run; with `DATA_PURGE_MODE=report` the purge job only logs what it would delete.

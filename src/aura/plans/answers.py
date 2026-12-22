@@ -77,8 +77,8 @@ async def answer_brake(
     Returns
     -------
     AnswerBrake
-        FREE_DAILY_BUDGET first (it resets soonest), then MONTHLY_COST, else
-        NONE.
+        MONTHLY_COST first, then FREE_DAILY_BUDGET, else NONE.
+        Report the later reset when both lines are crossed.
 
     Raises
     ------

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import aiosqlite
 import pytest
+from fastembed import TextEmbedding
 
 from aura.commands.ask import _claim_paid_answer_on_plan
 from aura.config import Settings
@@ -478,3 +479,65 @@ async def test_trial_remains_visible_if_join_is_cancelled_after_commit(pair: DBP
     assert await load_trials(other) == {FREE_A: END + timedelta(days=14)}
     assert gate.trial_ends_at(FREE_A) == END + timedelta(days=14)
     assert await start_trial_if_eligible(other, gate, guild_id=FREE_A, now=NEW, days=14) is None
+
+
+async def test_daily_and_monthly_prices_do_not_mix(
+    pair: DBPair, embedding_model: TextEmbedding
+) -> None:
+    """Price the same seven ledgers in both windows after a change of plan.
+
+    Notes
+    -----
+    A retry costs another call but adds no member answer. The daily
+    ceiling includes variants. No monthly EUR rate is defined for them.
+    The longer pause determines the displayed reset when both lines bind.
+    """
+    from aura.db.proactive_state import record_extra_answer_call
+    from aura.plans.cost_brake import free_daily_spend_usd, guild_month_cost_eur
+    from tests.test_cross_guild_budget import (
+        NOON,
+        TOMORROW,
+        _spend_ask,
+        _spend_backfill,
+        _spend_care,
+        _spend_extraction,
+        _spend_proactive,
+        _spend_supersession,
+        _spend_variant,
+    )
+
+    writer, reader = pair
+    settings = _settings(
+        plan_free_full_use_cost_eur=0.20,
+        plan_typical_cost_ask_eur=0.01,
+        plan_typical_cost_proactive_eur=0.02,
+        plan_typical_cost_extraction_eur=0.04,
+        plan_typical_cost_supersession_eur=0.08,
+        plan_typical_cost_import_eur=0.16,
+        free_global_daily_budget_usd=0.08,
+    )
+    await _spend_ask(writer, guild_id=FREE_A)
+    await _spend_proactive(writer, guild_id=FREE_A, message_id=1)
+    assert await record_extra_answer_call(
+        writer, channel_id=1, message_id=1, now=NOON, budget=settings
+    )
+    await _spend_extraction(writer, guild_id=FREE_A, channel_id=2)
+    await _spend_supersession(writer, guild_id=FREE_A)
+    await _spend_care(writer, guild_id=FREE_A)
+    await _spend_backfill(writer, guild_id=FREE_A)
+    await _spend_variant(writer, embedding_model, guild_id=FREE_A)
+    # A downgrade moves today's spend into the Free pool immediately.
+    paid = _gate(_settings(billing_complimentary_guild_ids=str(FREE_A)))
+    assert await free_daily_spend_usd(reader, paid, now=NOON) == 0
+    # One row in every ledger plus the retry, priced at the USD ceilings.
+    assert await free_daily_spend_usd(reader, _gate(settings), now=NOON) == 0.087
+    assert await free_daily_spend_usd(reader, _gate(settings), now=TOMORROW) == 0
+    assert await _month(reader, FREE_A, NOON) == 1
+    for now in (NOON, TOMORROW):
+        # EUR cents: 1 + 2 * 2 + 4 + 2 * 8 + 16.
+        assert (
+            await guild_month_cost_eur(reader, guild_id=FREE_A, settings=settings, now=now) == 0.41
+        )
+        assert await _claim(reader, settings, FREE_A, now=now) is AskCallOutcome.MONTH_CAP_REACHED
+    reset = month_window(NOON).resets_at
+    assert await _claim(reader, settings, FREE_A, now=reset) is AskCallOutcome.GRANTED
