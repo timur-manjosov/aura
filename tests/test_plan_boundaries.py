@@ -329,6 +329,7 @@ async def test_two_checked_answers_compete_for_one_actual_handoff(pair: DBPair, 
             message, db=db, model=_MatchingModel(), settings=settings, slot=slot
         )
         await slot.finish(posted=result.posted)
+        assert result.delivery_stop == (None if result.posted else "monthly_quota")
         return result.posted
 
     synth, _ = patches(fact)

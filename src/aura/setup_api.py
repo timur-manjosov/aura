@@ -1,26 +1,28 @@
 """The internal setup API: how the web dashboard reads and changes a server's setup.
 
 `/aura-setup` (aura.commands.setup) and the web dashboard are two surfaces over
-ONE setup logic. This module is the second surface's bot half: two routes on
+ONE setup logic. This module is the second surface's bot half: three routes on
 the internal API (aura.billing.internal_api), behind its shared secret, that
 call exactly the functions the assistant calls -- `load_current_setup`,
-`compute_changes`, `check_changes`, `apply_setup` with `DatabaseSetupWriter`,
+`compute_changes`, `check_changes`, `apply_setup`,
 `channel_problems`, the plan's capability rules and
 `post_capture_notice_once`. No setup rule is written a second time here.
 
+  POST /internal/v1/guilds/setup/overview -- plan and feature counts only
   POST /internal/v1/guilds/setup/state  -- the server's setup, its text
                                            channels with the problems Aura
                                            has in each, the plan, a revision
   POST /internal/v1/guilds/setup/apply  -- change the setup to a desired
                                            state, if the revision still holds
 
-DARK BY DEFAULT. Both routes answer `setup_disabled` until
+DARK BY DEFAULT. All routes answer `setup_disabled` until
 INTERNAL_SETUP_API_ENABLED is set; the shared secret is checked before that
 (by the API's middleware), and the body is not read while it is off.
 
 THE SECRET IS NEVER ENOUGH TO WRITE FOR SOMEONE. Every request names the
 Discord user acting, and this process checks -- itself, on every request, with
-a fresh member lookup -- that Aura is in the server and that this user is a
+a fresh member lookup for individual reads and changes and gateway
+permissions or a lookup for overview badges -- that Aura is in the server and that this user is a
 member there with Administrator or Manage Server. A lookup that fails for any
 reason refuses. What remains (whoever holds the secret can name a real admin)
 is recorded in CLAUDE.md, beside the billing API's own residual.
@@ -72,8 +74,12 @@ from pydantic import (
 
 from aura.billing.entitlement import PlanBasis
 from aura.billing.plan_gate import PlanGate
+from aura.config import Settings
+from aura.db.connection import utc_now
 from aura.db.digest_config import MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS
+from aura.db.guild_locale import effective_locale
 from aura.digest.intervals import DigestInterval
+from aura.i18n import SUPPORTED_LOCALES
 from aura.internal_access import (
     MEMBER_LOOKUP_TIMEOUT_SECONDS,
     AccessRefusal,
@@ -81,29 +87,31 @@ from aura.internal_access import (
     GuildLocks,
     InternalDiscord,
     authorize_manager,
+    managed_servers,
 )
 from aura.internal_json import SNOWFLAKE_PATTERN, parse_strict_json_object, snowflake_to_int
-from aura.plans.setup_rules import plan_for_setup
+from aura.plans.setup_rules import SetupPlan, plan_for_setup
 from aura.privacy.notices import post_capture_notice_once
-from aura.setup_discord import channel_facts
+from aura.setup_discord import CHANNEL_BATCH, channel_facts, read_channel_facts
 from aura.setup_flow import (
     ApplyOutcome,
     ChangeKind,
     ChangeStatus,
-    DatabaseSetupWriter,
+    ChannelFacts,
     Feature,
     PlanRefusal,
     SetupChange,
     SetupState,
-    apply_setup,
     channel_problems,
-    check_changes,
     compute_changes,
-    load_current_setup,
 )
+from aura.setup_health import configured_channels, server_health
+from aura.setup_store import active_feature_counts, apply_setup, load_current_setup
 
 logger = logging.getLogger(__name__)
 
+SETUP_OVERVIEW_PATH: Final = "/internal/v1/guilds/setup/overview"
+OVERVIEW_LIMIT: Final = 12
 SETUP_STATE_PATH: Final = "/internal/v1/guilds/setup/state"
 SETUP_APPLY_PATH: Final = "/internal/v1/guilds/setup/apply"
 
@@ -118,9 +126,7 @@ MAX_CHANNEL_NAME_LENGTH: Final = 100
 # A revision is a SHA-256 digest in lower-case hex.
 REVISION_PATTERN: Final = r"^[0-9a-f]{64}$"
 
-# How many state reads (each up to two lookups per text channel) may run at
-# once across all servers, so the dashboard cannot crowd the one database
-# connection every server shares.
+# Bound concurrent reads and the following channel and readiness checks.
 SETUP_API_LOAD_CONCURRENCY: Final = 2
 
 # Unicode categories removed from a channel name before it leaves this
@@ -189,6 +195,28 @@ def _fits(value: str | None) -> str | None:
     return value
 
 
+class OverviewRequest(_RequestModel):
+    """The same bounded set of cards as the setup overview."""
+
+    actor_user_id: _Snowflake
+    guild_ids: Annotated[list[_Snowflake], Field(min_length=1, max_length=OVERVIEW_LIMIT)]
+
+    @field_validator("actor_user_id")
+    @classmethod
+    def _actor(cls, value: str) -> str:
+        _fits(value)
+        return value
+
+    @field_validator("guild_ids")
+    @classmethod
+    def _distinct(cls, values: list[str]) -> list[str]:
+        if len(set(values)) != len(values):
+            raise ValueError("Duplicate overview entry")
+        for value in values:
+            _fits(value)
+        return values
+
+
 class SetupStateRequest(_RequestModel):
     """Body of POST /guilds/setup/state."""
 
@@ -215,6 +243,14 @@ class DesiredSetup(_RequestModel):
         StrictInt, Field(ge=MIN_INTERVAL_SECONDS, le=MAX_INTERVAL_SECONDS)
     ]
     onboarding_channel_id: _Snowflake | None
+    locale: str | None = None
+
+    @field_validator("locale")
+    @classmethod
+    def _supported_locale(cls, value: str | None) -> str | None:
+        if value is not None and value not in SUPPORTED_LOCALES:
+            raise ValueError("Unsupported server language")
+        return value
 
     @field_validator("extraction_channel_ids", "proactive_channel_ids")
     @classmethod
@@ -244,6 +280,7 @@ class DesiredSetup(_RequestModel):
             digest_channel_id=_optional_int(self.digest_channel_id),
             digest_interval_seconds=self.digest_interval_seconds,
             onboarding_channel_id=_optional_int(self.onboarding_channel_id),
+            locale=self.locale,
         )
 
 
@@ -274,6 +311,7 @@ class SetupStatePayload(TypedDict):
     digest_channel_id: str | None
     digest_interval_seconds: int
     onboarding_channel_id: str | None
+    locale: str | None
 
 
 def _sorted_ids(ids: frozenset[int]) -> list[str]:
@@ -304,6 +342,7 @@ def state_payload(state: SetupState) -> SetupStatePayload:
         "digest_channel_id": _optional_id(state.digest_channel_id),
         "digest_interval_seconds": state.digest_interval_seconds,
         "onboarding_channel_id": _optional_id(state.onboarding_channel_id),
+        "locale": state.locale if state.locale in SUPPORTED_LOCALES else None,
     }
 
 
@@ -327,7 +366,11 @@ def state_revision(state: SetupState) -> str:
     migration is needed, and a change made through any path -- the assistant,
     an expert command, a hand edit -- changes it.
     """
-    canonical = json.dumps(state_payload(state), sort_keys=True, separators=(",", ":"))
+    # Existing unmodified setups keep their pre-language revision.
+    values: dict[str, object] = dict(state_payload(state))
+    if state.locale is None:
+        values.pop("locale")
+    canonical = json.dumps(values, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -359,41 +402,38 @@ class ChannelPayload(TypedDict):
     id: str
     name: str
     kind: str
-    problems: dict[str, list[str]]
+    problems: Mapping[str, tuple[str, ...]]
 
 
-def channel_payloads(guild: discord.Guild) -> list[ChannelPayload]:
-    """Describe a server's text channels for the dashboard's choices.
+async def channel_payloads(
+    channels: list[discord.TextChannel], facts: Mapping[int, ChannelFacts]
+) -> list[ChannelPayload]:
+    """Describe text channels using the same snapshot as the server check.
 
-    Parameters
-    ----------
-    guild
-        The server.
-
-    Returns
-    -------
-    list[ChannelPayload]
-        Text and announcement channels only (the kinds every setting accepts),
-        in Discord's order, at most `MAX_SETUP_CHANNELS`, each with the
-        problems `channel_problems` finds for every feature -- empty lists
-        where the channel can take it.
+    Notes
+    -----
+    Keep Discord order and yield between batches of permission summaries.
+    The input is capped by the state handler. Reuse equal permission
+    summaries only within this request. ChannelFacts contains booleans
+    only, so the number of summaries is bounded independently of guild size.
     """
-    channels = list(guild.text_channels)[:MAX_SETUP_CHANNELS]
-    facts = channel_facts(guild, [channel.id for channel in channels])
+    grouped: dict[ChannelFacts | None, Mapping[str, tuple[str, ...]]] = {}
     payloads: list[ChannelPayload] = []
-    for channel in channels:
+    for index, channel in enumerate(channels):
+        if index and index % CHANNEL_BATCH == 0:
+            await asyncio.sleep(0)
+        permissions = facts.get(channel.id)
+        if permissions not in grouped:
+            grouped[permissions] = {
+                feature.value: tuple(p.value for p in channel_problems(permissions, feature))
+                for feature in Feature
+            }
         payloads.append(
             {
                 "id": str(channel.id),
                 "name": clean_channel_name(getattr(channel, "name", None)),
                 "kind": "news" if channel.type is discord.ChannelType.news else "text",
-                "problems": {
-                    feature.value: [
-                        problem.value
-                        for problem in channel_problems(facts.get(channel.id), feature)
-                    ]
-                    for feature in Feature
-                },
+                "problems": grouped[permissions],
             }
         )
     return payloads
@@ -455,7 +495,7 @@ class SetupApi:
     client
         The bot's Discord client.
     enabled
-        INTERNAL_SETUP_API_ENABLED. False makes both routes answer
+        INTERNAL_SETUP_API_ENABLED. False makes all routes answer
         `setup_disabled` without reading the body.
     capture_notice
         PRIVACY_INFO_ENABLED: whether a channel whose learning is switched on
@@ -475,6 +515,8 @@ class SetupApi:
     client: SetupDiscord
     enabled: bool
     capture_notice: bool
+    settings: Settings | None = None
+    intents: discord.Intents | None = None
     member_lookup_timeout_seconds: float = MEMBER_LOOKUP_TIMEOUT_SECONDS
     locks: GuildLocks = field(default_factory=GuildLocks)
     loading: asyncio.Semaphore = field(
@@ -493,17 +535,40 @@ class SetupApi:
         Returns
         -------
         SetupState
-            The current setup, over the server's text channels.
+            The complete setup, including any channels that no longer exist.
         """
         async with self.loading:
-            return await load_current_setup(
+            return await load_current_setup(self.conn, guild_id=guild.id)
+
+    async def health(
+        self,
+        guild: discord.Guild,
+        state: SetupState,
+        facts: Mapping[int, ChannelFacts] | None = None,
+        decision: SetupPlan | None = None,
+    ) -> dict[str, object] | None:
+        """Share the Discord diagnosis without making a successful write depend on it."""
+        if self.settings is None or self.intents is None:
+            return None
+        try:
+            result = await server_health(
                 self.conn,
-                guild_id=guild.id,
-                channel_ids=[channel.id for channel in guild.text_channels],
+                gate=self.gate,
+                guild=guild,
+                state=state,
+                settings=self.settings,
+                intents=self.intents,
+                now=utc_now(),
+                channels=facts,
+                decision=decision,
             )
+        except Exception as exc:
+            logger.warning("Setup health unavailable (%s)", type(exc).__name__)
+            return None
+        return result.payload()
 
     def schedule_capture_notices(
-        self, guild: discord.Guild, applied: tuple[SetupChange, ...]
+        self, guild: discord.Guild, applied: tuple[SetupChange, ...], override: str | None
     ) -> None:
         """Post the P7a capture notice where learning was just switched on.
 
@@ -524,7 +589,7 @@ class SetupApi:
         """
         if not self.capture_notice or not applied:
             return
-        locale = str(getattr(guild, "preferred_locale", None) or "en-US")
+        locale = effective_locale(override, getattr(guild, "preferred_locale", None))
         channels = [guild.get_channel(change.channel_id) for change in applied]
         targets = [channel for channel in channels if isinstance(channel, discord.TextChannel)]
         if not targets:
@@ -573,6 +638,33 @@ def _refused(code: SetupApiErrorCode) -> web.Response:
     return _error(code)
 
 
+async def _handle_overview(request: web.Request) -> web.Response:
+    """Load the badges on the setup overview with one bot request."""
+    api = _enabled_api(request)
+    if api is None:
+        return _error(SetupApiErrorCode.SETUP_DISABLED)
+    body = await _read_body(request)
+    if isinstance(body, SetupApiErrorCode):
+        return _error(body)
+    try:
+        parsed = OverviewRequest.model_validate(body)
+    except ValidationError:
+        return _error(SetupApiErrorCode.INVALID_REQUEST)
+    visible = await managed_servers(api.client, parsed.guild_ids, parsed.actor_user_id)
+    if visible is None:
+        return _refused(SetupApiErrorCode.PERMISSION_CHECK_FAILED)
+    counts = await active_feature_counts(api.conn, visible)
+    summaries = {}
+    for gid, count in counts.items():
+        plan, _ = api.gate.plan_with_limits(int(gid))
+        summaries[gid] = {
+            "features": count,
+            "tier": plan.tier.value,
+            "trial": plan.basis is PlanBasis.TRIAL,
+        }
+    return web.json_response({"summaries": summaries})
+
+
 async def _handle_state(request: web.Request) -> web.Response:
     api = _enabled_api(request)
     if api is None:
@@ -594,12 +686,20 @@ async def _handle_state(request: web.Request) -> web.Response:
     if isinstance(guild, SetupApiErrorCode):
         return _refused(guild)
     state = await api.read_state(guild)
-    plan, rules = plan_for_setup(api.gate, guild_id=guild_id, enabled=state.extraction_channel_ids)
+    async with api.loading:
+        channels = list(guild.text_channels)[:MAX_SETUP_CHANNELS]
+        targets = {channel.id for channel in channels} | configured_channels(state)
+        facts = await read_channel_facts(guild, targets)
+        options = await channel_payloads(channels, facts)
+        decision = plan_for_setup(api.gate, guild_id=guild_id, enabled=state.extraction_channel_ids)
+        health = await api.health(guild, state, facts, decision)
+    plan, rules = decision.plan, decision.rules
     return web.json_response(
         {
             "revision": state_revision(state),
             "state": state_payload(state),
-            "channels": channel_payloads(guild),
+            "channels": options,
+            "health": health,
             "plan": {
                 "tier": plan.tier.value,
                 "trial": plan.basis is PlanBasis.TRIAL,
@@ -673,43 +773,27 @@ async def _apply_locked(
     if not _new_interval_is_allowed(current, desired):
         return _error(SetupApiErrorCode.INVALID_REQUEST)
 
-    changes = compute_changes(current, desired)
-    facts = channel_facts(guild, {change.channel_id for change in changes})
-    checked = check_changes(changes, facts)
-    _, rules = plan_for_setup(api.gate, guild_id=guild.id, enabled=current.extraction_channel_ids)
     report = await apply_setup(
-        checked.accepted,
-        facts_by_channel=facts,
-        writer=DatabaseSetupWriter(api.conn, guild_id=guild.id, actor_id=actor_user_id),
-        plan_rules=rules,
+        api.conn,
+        guild_id=guild.id,
+        actor_id=actor_user_id,
+        gate=api.gate,
+        confirmed=compute_changes(current, desired),
+        resolve=lambda ids: channel_facts(guild, ids),
+        expected=current,
+        locale=desired.locale if "locale" in parsed.desired.model_fields_set else current.locale,
     )
+    if report.outcome is ApplyOutcome.STALE:
+        return _refused(SetupApiErrorCode.STALE_REVISION)
     if report.outcome is ApplyOutcome.REFUSED_PRO:
         if report.plan_refusal is PlanRefusal.CAPTURE_LIMIT:
             return _refused(SetupApiErrorCode.CAPTURE_CHANNEL_LIMIT)
         return _refused(SetupApiErrorCode.PRO_REQUIRED)
 
-    rejected = {item.change: item.problems for item in checked.rejected}
-    applied_results = iter(report.results)
-    results: list[dict[str, Any]] = []
-    statuses: Counter[str] = Counter()
-    kinds: Counter[str] = Counter()
-    for change in changes:
-        if change in rejected:
-            status, problems = ChangeStatus.SKIPPED, rejected[change]
-        else:
-            result = next(applied_results)
-            status, problems = result.status, result.problems
-        results.append(_result_payload(change, status, problems))
-        statuses[status.value] += 1
-        if status is ChangeStatus.APPLIED:
-            kinds[change.kind.value] += 1
-
-    if not changes:
-        outcome = ApplyOutcome.NOTHING_TO_DO
-    elif statuses[ChangeStatus.APPLIED.value] == len(changes):
-        outcome = ApplyOutcome.COMPLETE
-    else:
-        outcome = ApplyOutcome.PARTIAL
+    results = [_result_payload(r.change, r.status, r.problems) for r in report.results]
+    statuses = Counter(r.status.value for r in report.results)
+    kinds = Counter(r.change.kind.value for r in report.results if r.status is ChangeStatus.APPLIED)
+    outcome = report.outcome
     logger.info(
         "Setup applied through the web dashboard: %s (%d applied, %d skipped, %d failed; %s)",
         outcome.value,
@@ -718,14 +802,15 @@ async def _apply_locked(
         statuses[ChangeStatus.FAILED.value],
         ", ".join(f"{kind}={count}" for kind, count in sorted(kinds.items())) or "no writes",
     )
-    after = await api.read_state(guild)
-    api.schedule_capture_notices(guild, report.applied(ChangeKind.EXTRACTION_ON))
+    after = report.saved or await api.read_state(guild)
+    api.schedule_capture_notices(guild, report.applied(ChangeKind.EXTRACTION_ON), after.locale)
     return web.json_response(
         {
             "outcome": outcome.value,
             "results": results,
             "revision": state_revision(after),
             "state": state_payload(after),
+            "health": await api.health(guild, after),
         }
     )
 
@@ -747,5 +832,6 @@ def register_setup_routes(app: web.Application, api: SetupApi | None) -> None:
     None
     """
     app[_SETUP_ROUTES] = _SetupRoutes(api)
+    app.router.add_post(SETUP_OVERVIEW_PATH, _handle_overview)
     app.router.add_post(SETUP_STATE_PATH, _handle_state)
     app.router.add_post(SETUP_APPLY_PATH, _handle_apply)

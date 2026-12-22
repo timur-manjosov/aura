@@ -40,10 +40,13 @@ import {
   FEATURE_OF_KIND,
   computeChanges,
   previewChanges,
+  reviewedChanges,
   setupRefusal,
   withChanges,
   type SetupChange,
 } from "@/lib/setupChanges";
+import { SUPPORTED_LOCALES } from "@/lib/i18n";
+import { t } from "@/lib/locales";
 import { PLAN_NAME_KEYS } from "@/lib/planText";
 import { setupErrorKey } from "@/lib/setupErrors";
 import { changeLine, intervalLabel, problemReason } from "@/lib/setupText";
@@ -51,6 +54,7 @@ import { inviteUrl } from "@/lib/site";
 
 import { ChannelChecklist } from "./ChannelChecklist";
 import { ChannelSelect } from "./ChannelSelect";
+import { ServerHealth } from "./ServerHealth";
 import { SetupNow } from "./SetupNow";
 import { SetupSection, type SectionStatus } from "./SetupSection";
 import { SignedOutNotice } from "./SetupShell";
@@ -61,6 +65,7 @@ import styles from "./setup.module.css";
  * their channel, so switching one off and on again keeps the channel picked.
  */
 type Draft = {
+  locale: SetupState["locale"];
   extraction: string[];
   proactive: string[];
   digestOn: boolean;
@@ -79,10 +84,15 @@ type LoadState =
 type Message = { key: string; tone: "info" | "success" | "warning" | "danger" };
 
 /** The result of the last apply, with the channel names it was made with. */
-type ShownResult = { result: ApplyResult; channels: ReadonlyMap<string, SetupChannel> };
+type ShownResult = {
+  result: ApplyResult;
+  channels: ReadonlyMap<string, SetupChannel>;
+  language?: SetupState["locale"];
+};
 
 function draftOf(state: SetupState): Draft {
   return {
+    locale: state.locale,
     extraction: [...state.extraction_channel_ids],
     proactive: [...state.proactive_channel_ids],
     digestOn: state.digest_channel_id !== null,
@@ -97,6 +107,7 @@ function draftOf(state: SetupState): Draft {
 function desiredOf(draft: Draft, current: SetupState): SetupState {
   const digestOn = draft.digestOn && draft.digestChannel !== null;
   return {
+    locale: draft.locale,
     extraction_channel_ids: draft.extraction,
     proactive_channel_ids: draft.proactive,
     digest_channel_id: draft.digestOn ? (draft.digestChannel ?? current.digest_channel_id) : null,
@@ -166,7 +177,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
 
   /** Read the setup; with `keep`, make those edits again on top of what was read. */
   const read = useCallback(
-    async (keep: readonly SetupChange[] = []) => {
+    async (keep: readonly SetupChange[] = [], language?: SetupState["locale"]) => {
       let next: { user: CurrentUser | null; state: LoadState };
       try {
         next = await loadSetup(guildId);
@@ -176,7 +187,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
       setUser(next.user);
       setLoad(next.state);
       if (next.state.status === "ready") {
-        setDraft(draftOf(withChanges(next.state.view.state, keep)));
+        setDraft(draftOf(withChanges(next.state.view.state, keep, language)));
       }
       return next.state.status === "ready";
     },
@@ -187,40 +198,79 @@ export function GuildSetup({ guildId }: { guildId: string }) {
     void read();
   }, [read]);
 
+  useEffect(() => {
+    // The result can be a full screen below the action, especially with a long list.
+    const target = shown ? "result" : message ? "review" : null;
+    if (target === null) return;
+    const heading = document.getElementById(`${idPrefix}-${target}`);
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: "nearest" });
+  }, [idPrefix, shown, message]);
+
   const view = load.status === "ready" ? load.view : null;
   const channelsById = useMemo(
     () => new Map((view?.channels ?? []).map((channel) => [channel.id, channel])),
     [view],
   );
-  const desired = view !== null && draft !== null ? desiredOf(draft, view.state) : null;
+  const desired = useMemo(
+    () => (view !== null && draft !== null ? desiredOf(draft, view.state) : null),
+    [draft, view],
+  );
   const changes = useMemo(
     () => (view !== null && desired !== null ? computeChanges(view.state, desired) : []),
     [view, desired],
   );
+  const languageChanged = desired !== null && desired.locale !== view?.state.locale;
+  const changeCount = changes.length + Number(languageChanged);
+  const missingChannel = draft !== null && (
+    (draft.digestOn && draft.digestChannel === null) ||
+    (draft.onboardingOn && draft.onboardingChannel === null)
+  );
+  const refresh = async () => {
+    if (applying || missingChannel) return;
+    setApplying(true);
+    setShown(null);
+    setMessage(null);
+    try {
+      await read(changes, languageChanged ? desired?.locale : undefined);
+    } finally {
+      setApplying(false);
+    }
+  };
   const previewed = useMemo(() => previewChanges(changes, view?.channels ?? []), [changes, view]);
   const changedFeatures = new Set(changes.map((change) => FEATURE_OF_KIND[change.kind]));
-  const refusal = view === null
-    ? null
-    : setupRefusal(view.state, previewed.filter((change) => change.problems.length === 0), view.plan);
+  const review = useMemo(
+    () => view && desired ? reviewedChanges(view.state, previewed, desired.locale) : null,
+    [view, previewed, desired],
+  );
+  const refusal = view && review ? setupRefusal(view.state, review.accepted, view.plan) : null;
+  const canApply = !applying && !missingChannel && refusal === null && review !== null &&
+    (review.accepted.length > 0 || languageChanged);
 
   const statusOf = (feature: SetupFeature): SectionStatus =>
     changedFeatures.has(feature) ? "changed" : view !== null && isOn(view.state, feature) ? "on" : "off";
 
   const apply = async () => {
-    if (view === null || desired === null || changes.length === 0 || refusal !== null) {
+    if (!canApply || view === null || desired === null || review === null) {
       return;
     }
     setApplying(true);
     setMessage(null);
     setShown(null);
-    const answer = await applySetup(guildId, view.revision, desired);
+    const answer = await applySetup(guildId, view.revision, review.desired).catch(
+      () => ({ kind: "error", code: "setup_unavailable" }) as const,
+    );
     if (answer.kind === "ok") {
-      const result = answer.value;
-      setShown({ result, channels: channelsById });
-      setLoad({ status: "ready", view: { ...view, revision: result.revision, state: result.state } });
+      const result: ApplyResult = review.skipped.length === 0 ? answer.value : {
+        ...answer.value,
+        outcome: "partial",
+        results: [...answer.value.results, ...review.skipped],
+      };
+      setShown({ result, channels: channelsById, language: languageChanged ? desired.locale : undefined });
+      setLoad({ status: "ready", view: { ...view, revision: result.revision, state: result.state, health: result.health } });
       setDraft(draftOf(result.state));
     } else if (answer.code === "setup_stale") {
-      const reread = await read(changes);
+      const reread = await read(changes, languageChanged ? desired.locale : undefined);
       setMessage(reread ? { key: "setup_stale_notice", tone: "warning" } : null);
     } else if (answer.code === "not_authenticated") {
       setLoad({ status: "signed-out" });
@@ -280,7 +330,33 @@ export function GuildSetup({ guildId }: { guildId: string }) {
       {view !== null && draft !== null && (
         <div className={styles.setupLayout}>
           <div className={styles.setupMain}>
+          <ServerHealth
+            id={`${idPrefix}-health`}
+            health={view.health}
+            channels={channelsById}
+            busy={applying || missingChannel}
+            refresh={() => void refresh()}
+            translate={translate}
+          />
           <SetupNow state={view.state} channelsById={channelsById} translate={translate} />
+          <div className={styles.section}>
+            <label htmlFor={`${idPrefix}-language`}>{translate("setup_language")}</label>
+            <select
+              className={styles.select}
+              id={`${idPrefix}-language`}
+              value={draft.locale ?? ""}
+              disabled={applying}
+              onChange={(event) => {
+                const code = event.target.value;
+                update({ locale: SUPPORTED_LOCALES.find((language) => language === code) ?? null });
+              }}
+            >
+              <option value="">{translate("setup_language_auto")}</option>
+              {SUPPORTED_LOCALES.map((code) => (
+                <option key={code} value={code} lang={code}>{t("setup_language_name", code)}</option>
+              ))}
+            </select>
+          </div>
           <SetupSection
             id={`${idPrefix}-extraction`}
             title={translate("setup_section_extraction_title")}
@@ -321,6 +397,9 @@ export function GuildSetup({ guildId }: { guildId: string }) {
               />
               <span>{translate("setup_digest_toggle")}</span>
             </label>
+            {draft.digestOn && draft.digestChannel === null && (
+              <span className={styles.problem} role="status">{translate("setup_need_channel")}</span>
+            )}
             {draft.digestOn && (
               <div className={styles.fields}>
                 <div className={styles.field}>
@@ -371,6 +450,9 @@ export function GuildSetup({ guildId }: { guildId: string }) {
               />
               <span>{translate("setup_onboarding_toggle")}</span>
             </label>
+            {draft.onboardingOn && draft.onboardingChannel === null && (
+              <span className={styles.problem} role="status">{translate("setup_need_channel")}</span>
+            )}
             {draft.onboardingOn && (
               <div className={styles.field}>
                 <label htmlFor={`${idPrefix}-onboarding-channel`}>{translate("setup_channel_label")}</label>
@@ -416,12 +498,22 @@ export function GuildSetup({ guildId }: { guildId: string }) {
                 {translate(message.key)}
               </Notice>
             )}
-            {changes.length === 0 ? (
+            {missingChannel && <Notice tone="warning">{translate("setup_need_channel")}</Notice>}
+            {changeCount === 0 ? (
               <p className={styles.muted}>{translate("setup_review_nothing")}</p>
             ) : (
               <>
                 <p>{translate("setup_summary_intro")}</p>
                 <ul className={styles.changeList}>
+                  {languageChanged && (
+                    <li className={styles.changeLine}>
+                      {translate("setup_language_choice", {
+                        language: draft.locale === null
+                          ? translate("setup_language_auto")
+                          : t("setup_language_name", draft.locale),
+                      })}
+                    </li>
+                  )}
                   {previewed
                     .filter((change) => change.problems.length === 0)
                     .map((change) => (
@@ -458,14 +550,14 @@ export function GuildSetup({ guildId }: { guildId: string }) {
             <div className={styles.actions}>
               <Button
                 busy={applying}
-                disabled={applying || changes.length === 0 || refusal !== null}
+                disabled={!canApply}
                 onClick={() => void apply()}
               >
                 {translate(applying ? "setup_applying" : "setup_apply_button")}
               </Button>
               <Button
                 variant="secondary"
-                disabled={applying || changes.length === 0}
+                disabled={applying || (changeCount === 0 && !missingChannel)}
                 onClick={() => {
                   setDraft(draftOf(view.state));
                   setMessage(null);
@@ -474,19 +566,31 @@ export function GuildSetup({ guildId }: { guildId: string }) {
                 {translate("setup_discard_button")}
               </Button>
             </div>
-            {changes.length > 0 && (
-              <p className={styles.muted}>{translate("setup_unsaved", { count: changes.length })}</p>
+            {changeCount > 0 && (
+              <p className={styles.muted}>{translate("setup_unsaved", { count: changeCount })}</p>
             )}
           </section>
 
           {shown !== null && (
             <section className={styles.review} aria-labelledby={`${idPrefix}-result`}>
-              <h2 id={`${idPrefix}-result`}>{translate("setup_result_heading")}</h2>
+              <h2 id={`${idPrefix}-result`} className={styles.reviewHeading} tabIndex={-1}>{translate("setup_result_heading")}</h2>
               <Notice tone={shown.result.outcome === "partial" ? "warning" : "success"} live>
                 {translate(OUTCOME_KEYS[shown.result.outcome])}
               </Notice>
-              {shown.result.results.length > 0 && (
+              {(shown.language !== undefined || shown.result.results.length > 0) && (
                 <ul className={styles.changeList}>
+                  {shown.language !== undefined && (
+                    <li className={styles.changeLine}>
+                      <span className={`${styles.statusLabel} ${shown.result.state.locale === shown.language ? styles.applied : styles.failed}`}>
+                        {translate(shown.result.state.locale === shown.language ? "setup_result_applied" : "setup_result_failed")}
+                      </span>
+                      <span>
+                        {translate("setup_language_choice", {
+                          language: shown.language === null ? translate("setup_language_auto") : t("setup_language_name", shown.language),
+                        })}
+                      </span>
+                    </li>
+                  )}
                   {shown.result.results.map((entry) => {
                     const line = changeLine(entry, shown.channels, translate);
                     const reason =
@@ -510,7 +614,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
           )}
           </div>
 
-          {changes.length > 0 && (
+          {changeCount > 0 && (
             // Below the two-column width the review sits after all four
             // settings; this bar keeps the unsaved count in view and leads
             // there. Hidden from the wide layout, where the review is beside
@@ -518,7 +622,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
             <div className={styles.setupBar}>
               <span className={styles.setupBarCount}>
                 <span className={styles.setupBarMark} aria-hidden="true" />
-                {translate("setup_unsaved", { count: changes.length })}
+                {translate("setup_unsaved", { count: changeCount })}
               </span>
               <Button
                 size="small"

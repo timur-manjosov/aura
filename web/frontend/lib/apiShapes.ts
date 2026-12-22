@@ -29,6 +29,7 @@ import type {
   SetupChannel,
   SetupFeature,
   SetupGuild,
+  SetupHealth,
   SetupState,
   SetupView,
 } from "./api";
@@ -108,6 +109,41 @@ void SETUP_LISTS_ARE_EXHAUSTIVE;
 
 /** The most channels one list may hold; the backend sends no more. */
 const MAX_SETUP_CHANNELS = 500;
+const MAX_TARGETS = 2 * MAX_SETUP_CHANNELS + 2;
+const MAX_REVIEW_DAYS = 365;
+const SERVER_LANGUAGES = ["en-US", "es-ES", "pt-BR", "de", "fr", "tr", "pl", "ja", "ko"] as const;
+const HEALTH_ISSUES = new Set([
+  "no_channels",
+  "no_facts",
+  "locale",
+  "missing",
+  "archived",
+  "view",
+  "history",
+  "send",
+  "embed",
+  "threads",
+  "content",
+  "members",
+  "capture_off",
+  "ask_off",
+  "proactive_off",
+  "plan_capture",
+  "plan_proactive",
+  "plan_digest",
+  "plan_welcome",
+  "capture_limit",
+  "review",
+  "month_brake",
+  "month_limit",
+  "ask_day",
+  "capture_day",
+  "proactive_day",
+  "welcome_day",
+  "ask_budget",
+  "capture_budget",
+  "proactive_budget",
+]);
 
 /** The most digest cadences offered at once. */
 const MAX_DIGEST_INTERVAL_CHOICES = 12;
@@ -352,6 +388,10 @@ function parseSetupState(value: unknown): SetupState | null {
   if (!isRecord(value)) {
     return null;
   }
+  const language = value.locale ?? null;
+  if (language !== null && !isOneOf(language, SERVER_LANGUAGES)) {
+    return null;
+  }
   const extraction = parseIdList(value.extraction_channel_ids);
   const proactive = parseIdList(value.proactive_channel_ids);
   const digest = parseOptionalId(value.digest_channel_id);
@@ -371,7 +411,39 @@ function parseSetupState(value: unknown): SetupState | null {
     digest_channel_id: digest,
     digest_interval_seconds: value.digest_interval_seconds,
     onboarding_channel_id: onboarding,
+    locale: language,
   };
+}
+
+/** A missing check means unavailable. A malformed check never becomes a green status. */
+function parseHealth(value: unknown): SetupHealth | null | undefined {
+  if (value == null) return null;
+  if (
+    !isRecord(value) ||
+    !isOneOf(value.language, SERVER_LANGUAGES) ||
+    typeof value.show_thread_hint !== "boolean" ||
+    typeof value.review_days !== "number" ||
+    !Number.isSafeInteger(value.review_days) ||
+    value.review_days < 1 ||
+    value.review_days > MAX_REVIEW_DAYS ||
+    !isRecord(value.issues)
+  ) {
+    return undefined;
+  }
+  const issues: SetupHealth["issues"] = {};
+  for (const [code, ids] of Object.entries(value.issues)) {
+    if (
+      !HEALTH_ISSUES.has(code) ||
+      !Array.isArray(ids) ||
+      ids.length > MAX_TARGETS ||
+      !ids.every(isSnowflake) ||
+      new Set(ids).size !== ids.length
+    ) {
+      return undefined;
+    }
+    issues[code] = ids;
+  }
+  return { language: value.language, show_thread_hint: value.show_thread_hint, review_days: value.review_days, issues };
 }
 
 function parseProblems(value: unknown): ChannelProblem[] | null {
@@ -426,7 +498,27 @@ export function parseSetupGuilds(value: unknown): SetupGuild[] | null {
     if (guild === null || !isRecord(entry) || typeof entry.aura_present !== "boolean") {
       return null;
     }
-    guilds.push({ ...guild, aura_present: entry.aura_present });
+    const card: SetupGuild = { ...guild, aura_present: entry.aura_present };
+    const summary = entry.summary;
+    if (summary !== undefined) {
+      if (!entry.aura_present) return null;
+      if (summary === "unknown" || summary === "disabled") {
+        card.summary = summary;
+      } else {
+        if (
+          !isRecord(summary) ||
+          typeof summary.features !== "number" ||
+          !Number.isInteger(summary.features) ||
+          summary.features < 0 ||
+          summary.features > SETUP_FEATURES.length ||
+          !isOneOf(summary.tier, PLAN_NAMES) ||
+          typeof summary.trial !== "boolean" ||
+          (summary.trial && summary.tier !== "pro")
+        ) return null;
+        card.summary = { features: summary.features, tier: summary.tier, trial: summary.trial };
+      }
+    }
+    guilds.push(card);
   }
   return guilds;
 }
@@ -441,6 +533,8 @@ export function parseSetupView(value: unknown, guildId: string): SetupView | nul
   }
   const guild = parseGuild(value.guild);
   const state = parseSetupState(value.state);
+  const health = parseHealth(value.health);
+  if (health === undefined) return null;
   const plan = value.plan;
   if (
     guild === null ||
@@ -482,6 +576,7 @@ export function parseSetupView(value: unknown, guildId: string): SetupView | nul
     guild,
     revision: value.revision,
     state,
+    health,
     channels,
     plan: {
       tier: plan.tier,
@@ -530,6 +625,8 @@ export function parseApplyResult(value: unknown): ApplyResult | null {
     return null;
   }
   const state = parseSetupState(value.state);
+  const health = parseHealth(value.health);
+  if (health === undefined) return null;
   if (state === null) {
     return null;
   }
@@ -541,5 +638,5 @@ export function parseApplyResult(value: unknown): ApplyResult | null {
     }
     results.push(result);
   }
-  return { outcome: value.outcome, results, revision: value.revision, state };
+  return { outcome: value.outcome, results, revision: value.revision, state, health };
 }

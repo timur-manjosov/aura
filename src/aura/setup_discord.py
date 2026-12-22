@@ -11,14 +11,20 @@ Imports discord.py and aura.setup_flow only -- no database, no i18n, no model.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterable
+from itertools import batched
+from typing import Final
 
 import discord
 
 from aura.setup_flow import ChannelFacts
 
 logger = logging.getLogger(__name__)
+
+# Bound CPU work between yields when a server uses every text channel.
+CHANNEL_BATCH: Final = 25
 
 
 def channel_facts(guild: discord.Guild, channel_ids: Iterable[int]) -> dict[int, ChannelFacts]:
@@ -44,12 +50,20 @@ def channel_facts(guild: discord.Guild, channel_ids: Iterable[int]) -> dict[int,
     for channel_id in set(channel_ids):
         channel = guild.get_channel(channel_id)
         if channel is None:
+            find_thread = getattr(guild, "get_thread", None)
+            thread = find_thread(channel_id) if find_thread is not None else None
+            if isinstance(thread, discord.Thread):
+                facts[channel_id] = ChannelFacts(
+                    False, False, False, False, archived=thread.archived
+                )
             continue
-        if not isinstance(channel, discord.TextChannel) or me is None:
+        if not isinstance(channel, discord.TextChannel):
             facts[channel_id] = ChannelFacts(False, False, False, False)
             continue
         try:
-            permissions = channel.permissions_for(me)
+            permissions = (
+                channel.permissions_for(me) if me is not None else discord.Permissions.none()
+            )
         except Exception as exc:
             logger.warning("Could not read Aura's permissions in a channel: %s", type(exc).__name__)
             permissions = discord.Permissions.none()
@@ -58,5 +72,20 @@ def channel_facts(guild: discord.Guild, channel_ids: Iterable[int]) -> dict[int,
             can_view=permissions.view_channel,
             can_send=permissions.send_messages,
             can_embed=permissions.embed_links,
+            can_read_history=permissions.read_message_history,
+            can_send_in_threads=permissions.send_messages_in_threads,
+            archived=getattr(channel, "archived", False) is True,
         )
     return facts
+
+
+async def read_channel_facts(
+    guild: discord.Guild, channel_ids: Iterable[int]
+) -> dict[int, ChannelFacts]:
+    """Inspect cached permissions once per channel without monopolizing the event loop."""
+    result: dict[int, ChannelFacts] = {}
+    for index, batch in enumerate(batched(dict.fromkeys(channel_ids), CHANNEL_BATCH)):
+        if index:
+            await asyncio.sleep(0)
+        result.update(channel_facts(guild, batch))
+    return result

@@ -25,6 +25,7 @@ from aura.commands import (
     register_data_admin_commands,
     register_digest_command,
     register_fact_commands,
+    register_health_command,
     register_help_command,
     register_link_commands,
     register_onboarding_command,
@@ -252,6 +253,8 @@ class AuraClient(discord.Client):
                     client=self,
                     enabled=self.settings.internal_setup_api_enabled,
                     capture_notice=self.settings.privacy_info_enabled,
+                    settings=self.settings,
+                    intents=self.intents,
                 ),
                 knowledge=KnowledgeApi(
                     conn=self.db,
@@ -470,6 +473,7 @@ class AuraClient(discord.Client):
         register_plan_command(self.tree)
         register_setup_command(self.tree)
         register_help_command(self.tree)
+        register_health_command(self.tree)
         # The welcome message's "Set up Aura" button outlives the process that
         # posted it: a persistent view (fixed custom_id, no timeout) answers it
         # after every restart.

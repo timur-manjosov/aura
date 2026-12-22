@@ -8,12 +8,12 @@
  * the admin presses Apply, checks every channel again, and its answer -- one
  * result per change -- is what the page shows afterwards. A test runs this
  * module through node against the Python functions on the same inputs (see
- * web/backend/tests/test_frontend_setup_changes.py).
+ * tests/test_web_setup_changes_parity.py).
  *
  * Pure functions with only type imports, so node can run the file on its own.
  */
 
-import type { ChangeKind, ChannelProblem, SetupChannel, SetupFeature, SetupState, SetupView } from "./api";
+import type { ChangeKind, ChangeResult, ChannelProblem, SetupChannel, SetupFeature, SetupState, SetupView } from "./api";
 
 /** One concrete thing applying would do, as the bot's `SetupChange`. */
 export type SetupChange = {
@@ -195,9 +195,27 @@ export function previewChanges(
   });
 }
 
+/** Never submit edits shown as skipped. Keep them for the result summary. */
+export function reviewedChanges(
+  current: SetupState,
+  previewed: readonly PreviewedChange[],
+  locale: SetupState["locale"],
+): { accepted: SetupChange[]; skipped: ChangeResult[]; desired: SetupState } {
+  const accepted: SetupChange[] = [];
+  const skipped: ChangeResult[] = [];
+  for (const change of previewed) {
+    if (change.problems.length > 0) {
+      skipped.push({ ...change, status: "skipped" });
+    } else {
+      accepted.push(change);
+    }
+  }
+  return { accepted, skipped, desired: withChanges(current, accepted, locale) };
+}
+
 /** Whether two setups make no change to each other (channel order ignored). */
 export function sameSetup(left: SetupState, right: SetupState): boolean {
-  return computeChanges(left, right).length === 0;
+  return left.locale === right.locale && computeChanges(left, right).length === 0;
 }
 
 /**
@@ -208,10 +226,14 @@ export function sameSetup(left: SetupState, right: SetupState): boolean {
  * made again on top of the setup as it is now, so neither their edits nor
  * the other person's are dropped without being shown.
  */
-export function withChanges(state: SetupState, changes: readonly SetupChange[]): SetupState {
+export function withChanges(
+  state: SetupState,
+  changes: readonly SetupChange[],
+  locale?: SetupState["locale"],
+): SetupState {
   const extraction = new Set(state.extraction_channel_ids);
   const proactive = new Set(state.proactive_channel_ids);
-  let next: SetupState = { ...state };
+  let next: SetupState = locale === undefined ? { ...state } : { ...state, locale };
   for (const candidate of changes) {
     switch (candidate.kind) {
       case "extraction_on":
@@ -251,14 +273,4 @@ export function withChanges(state: SetupState, changes: readonly SetupChange[]):
     extraction_channel_ids: [...extraction].sort(compareSnowflakes),
     proactive_channel_ids: [...proactive].sort(compareSnowflakes),
   };
-}
-
-/** How many of the four features a setup has switched on. */
-export function featuresOn(state: SetupState): number {
-  return [
-    state.extraction_channel_ids.length > 0,
-    state.digest_channel_id !== null,
-    state.onboarding_channel_id !== null,
-    state.proactive_channel_ids.length > 0,
-  ].filter(Boolean).length;
 }

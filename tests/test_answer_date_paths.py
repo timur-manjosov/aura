@@ -55,6 +55,7 @@ async def test_an_uncovered_day_costs_no_ask_slot_and_never_prompts(
         await _ask(interaction, question)
     slot.assert_not_awaited()
     calls.assert_not_awaited()
+    assert result.delivery_stop == "date_gap"
     assert not result.posted
     message.channel.send.assert_not_awaited()
     embed = _sent(interaction)["embed"]

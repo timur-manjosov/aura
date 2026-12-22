@@ -30,9 +30,13 @@ from datetime import datetime
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_now_iso
+from aura.db.connection import connection_lock, utc_now_iso, write_transaction
 
-_CONFIG_COLUMNS = "guild_id, channel_id, onboarding_enabled, updated_by_id, updated_at"
+_READ_CONFIG = (
+    "SELECT guild_id, channel_id, onboarding_enabled, "
+    "config.updated_by_id, config.updated_at, guild_locale.locale "
+    "FROM onboarding_config AS config LEFT JOIN guild_locale USING (guild_id)"
+)
 
 
 class OnboardingConfig(BaseModel):
@@ -56,6 +60,7 @@ class OnboardingConfig(BaseModel):
     onboarding_enabled: bool
     updated_by_id: int
     updated_at: datetime
+    locale: str | None = None
 
 
 def _row_to_config(row: sqlite3.Row) -> OnboardingConfig:
@@ -65,6 +70,7 @@ def _row_to_config(row: sqlite3.Row) -> OnboardingConfig:
         onboarding_enabled=bool(row[2]),
         updated_by_id=row[3],
         updated_at=row[4],
+        locale=row[5],
     )
 
 
@@ -101,22 +107,45 @@ async def set_onboarding_config(
     digest_config uses: reconfiguring the same guild repeatedly leaves exactly
     one row, always reflecting the most recent decision.
     """
-    now = utc_now_iso()
-    async with connection_lock(conn):
-        await conn.execute(
-            """
-            INSERT INTO onboarding_config
-                (guild_id, channel_id, onboarding_enabled, updated_by_id, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (guild_id) DO UPDATE SET
-                channel_id = excluded.channel_id,
-                onboarding_enabled = excluded.onboarding_enabled,
-                updated_by_id = excluded.updated_by_id,
-                updated_at = excluded.updated_at
-            """,
-            (guild_id, channel_id, int(enabled), updated_by_id, now),
+    async with write_transaction(conn):
+        await set_onboarding_config_locked(
+            conn,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            enabled=enabled,
+            updated_by_id=updated_by_id,
         )
-        await conn.commit()
+
+
+async def set_onboarding_config_locked(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    channel_id: int,
+    enabled: bool,
+    updated_by_id: int,
+) -> None:
+    """Persist onboarding settings within the caller's transaction.
+
+    Notes
+    -----
+    A setup confirmation and a single command share this write. Only the
+    caller knows when all dependent settings are safe to commit.
+    """
+    now = utc_now_iso()
+    await conn.execute(
+        """
+        INSERT INTO onboarding_config
+            (guild_id, channel_id, onboarding_enabled, updated_by_id, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (guild_id) DO UPDATE SET
+            channel_id = excluded.channel_id,
+            onboarding_enabled = excluded.onboarding_enabled,
+            updated_by_id = excluded.updated_by_id,
+            updated_at = excluded.updated_at
+        """,
+        (guild_id, channel_id, int(enabled), updated_by_id, now),
+    )
 
 
 async def get_onboarding_config(
@@ -146,7 +175,7 @@ async def get_onboarding_config(
     """
     async with connection_lock(conn):
         async with conn.execute(
-            f"SELECT {_CONFIG_COLUMNS} FROM onboarding_config WHERE guild_id = ?",
+            f"{_READ_CONFIG} WHERE guild_id = ?",
             (guild_id,),
         ) as cursor:
             row = await cursor.fetchone()

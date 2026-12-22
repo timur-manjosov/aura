@@ -43,6 +43,45 @@ INTERNAL_SETUP_PREFIX: Final = "/internal/v1/guilds/setup"
 
 # Discord's ceiling on channels per server; the bot never sends more.
 MAX_SETUP_CHANNELS: Final = 500
+OVERVIEW_LIMIT: Final = 12
+LOCALES: Final = frozenset({"en-US", "es-ES", "pt-BR", "de", "fr", "tr", "pl", "ja", "ko"})
+HEALTH_ISSUES: Final = frozenset(
+    {
+        "no_channels",
+        "no_facts",
+        "locale",
+        "missing",
+        "archived",
+        "view",
+        "history",
+        "send",
+        "embed",
+        "threads",
+        "content",
+        "members",
+        "capture_off",
+        "ask_off",
+        "proactive_off",
+        "plan_capture",
+        "plan_proactive",
+        "plan_digest",
+        "plan_welcome",
+        "capture_limit",
+        "review",
+        "month_brake",
+        "month_limit",
+        "ask_day",
+        "capture_day",
+        "proactive_day",
+        "welcome_day",
+        "ask_budget",
+        "capture_budget",
+        "proactive_budget",
+    }
+)
+# A channel group can include both sets, the digest and onboarding.
+_MAX_TARGETS: Final = 2 * MAX_SETUP_CHANNELS + 2
+_MAX_REVIEW_DAYS: Final = 365
 
 # The bot offers a handful of named digest cadences; more is not an answer.
 MAX_DIGEST_INTERVAL_CHOICES: Final = 12
@@ -189,6 +228,14 @@ class DesiredSetup(BaseModel):
         StrictInt, Field(ge=MIN_DIGEST_INTERVAL_SECONDS, le=MAX_DIGEST_INTERVAL_SECONDS)
     ]
     onboarding_channel_id: _Snowflake | None
+    locale: str | None = None
+
+    @field_validator("locale")
+    @classmethod
+    def _supported_locale(cls, value: str | None) -> str | None:
+        if value is not None and value not in LOCALES:
+            raise ValueError("Unsupported server language")
+        return value
 
     @field_validator("extraction_channel_ids", "proactive_channel_ids")
     @classmethod
@@ -240,6 +287,7 @@ class SetupStateView:
     capture_channel_limit: int | None
     capture_notice: bool
     digest_intervals: tuple[int, ...]
+    health: dict[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -261,6 +309,7 @@ class ApplyView:
     results: tuple[ChangeResultView, ...]
     revision: str
     state: dict[str, Any]
+    health: dict[str, object] | None = None
 
 
 def _is_snowflake(value: object) -> bool:
@@ -308,7 +357,7 @@ def parse_state(raw: object) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        Exactly the five known fields, validated.
+        The channel settings and the optional server language, validated.
 
     Raises
     ------
@@ -317,6 +366,9 @@ def parse_state(raw: object) -> dict[str, Any]:
     """
     if not isinstance(raw, dict):
         raise _malformed("state")
+    language = raw.get("locale")
+    if language is not None and (not isinstance(language, str) or language not in LOCALES):
+        raise _malformed("language")
     interval = _strict_int(raw.get("digest_interval_seconds"))
     if interval is None or not (
         MIN_DIGEST_INTERVAL_SECONDS <= interval <= MAX_DIGEST_INTERVAL_SECONDS
@@ -327,6 +379,7 @@ def parse_state(raw: object) -> dict[str, Any]:
         "proactive_channel_ids": _parse_id_list(raw.get("proactive_channel_ids"), "proactive"),
         "digest_channel_id": _parse_optional_id(raw.get("digest_channel_id"), "digest channel"),
         "digest_interval_seconds": interval,
+        "locale": language,
         "onboarding_channel_id": _parse_optional_id(
             raw.get("onboarding_channel_id"), "onboarding channel"
         ),
@@ -360,6 +413,50 @@ def _parse_channel(raw: object) -> ChannelView:
         kind=str(kind),
         problems={feature: _parse_problems(problems[feature]) for feature in FEATURES},
     )
+
+
+def _parse_health(raw: object) -> dict[str, object] | None:
+    """Pass only known reason codes, channel references and display settings.
+
+    Notes
+    -----
+    An absent check (including during an upgrade) means unknown readiness.
+    An empty issue map explicitly means ready.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise _malformed("health")
+    language = raw.get("language")
+    threads = raw.get("show_thread_hint")
+    days = _strict_int(raw.get("review_days"))
+    groups = raw.get("issues")
+    if (
+        not isinstance(language, str)
+        or language not in LOCALES
+        or not isinstance(threads, bool)
+        or days is None
+        or not 1 <= days <= _MAX_REVIEW_DAYS
+        or not isinstance(groups, dict)
+        or not groups.keys() <= HEALTH_ISSUES
+    ):
+        raise _malformed("health")
+    issues = {}
+    for code, ids in groups.items():
+        if (
+            not isinstance(ids, list)
+            or len(ids) > _MAX_TARGETS
+            or not all(_is_snowflake(cid) for cid in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            raise _malformed("health channels")
+        issues[code] = list(ids)
+    return {
+        "language": language,
+        "show_thread_hint": threads,
+        "review_days": days,
+        "issues": issues,
+    }
 
 
 def parse_state_answer(body: dict[str, Any]) -> SetupStateView:
@@ -424,6 +521,7 @@ def parse_state_answer(body: dict[str, Any]) -> SetupStateView:
     return SetupStateView(
         revision=revision,
         state=parse_state(body.get("state")),
+        health=_parse_health(body.get("health")),
         channels=parsed_channels,
         tier=str(plan["tier"]),
         trial=plan["trial"],
@@ -478,7 +576,7 @@ def parse_apply_answer(body: dict[str, Any]) -> ApplyView:
     if outcome not in APPLY_OUTCOMES or not _is_revision(revision):
         raise _malformed("outcome")
     # Every change touches one channel of at most four settings' worth.
-    if not isinstance(results, list) or len(results) > 2 * MAX_SETUP_CHANNELS + 4:
+    if not isinstance(results, list) or len(results) > 4 * MAX_SETUP_CHANNELS + 2:
         raise _malformed("results")
     assert isinstance(revision, str)
     return ApplyView(
@@ -486,6 +584,7 @@ def parse_apply_answer(body: dict[str, Any]) -> ApplyView:
         results=tuple(_parse_result(result) for result in results),
         revision=revision,
         state=parse_state(body.get("state")),
+        health=_parse_health(body.get("health")),
     )
 
 
@@ -506,6 +605,35 @@ class BotSetupClient:
         self._http = http
         self._base_url = base_url.rstrip("/")
         self._secret = secret
+
+    async def overview(
+        self, *, guild_ids: list[str], actor_user_id: str
+    ) -> dict[str, dict[str, object]]:
+        """Request only badges for the setup cards. Omitted servers have no status."""
+        body = await self._post(
+            "/overview", {"guild_ids": guild_ids, "actor_user_id": actor_user_id}
+        )
+        summaries = body.get("summaries")
+        if not isinstance(summaries, dict) or not summaries.keys() <= set(guild_ids):
+            raise _malformed("overview")
+        visible: dict[str, dict[str, object]] = {}
+        for guild_id, row in summaries.items():
+            if not isinstance(row, dict):
+                raise _malformed("summary")
+            count = _strict_int(row.get("features"))
+            tier = row.get("tier")
+            trial = row.get("trial")
+            if (
+                count is None
+                or not 0 <= count <= len(FEATURES)
+                or not isinstance(tier, str)
+                or tier not in PLAN_TIERS
+                or not isinstance(trial, bool)
+                or (trial and tier != "pro")
+            ):
+                raise _malformed("summary")
+            visible[guild_id] = {"features": count, "tier": tier, "trial": trial}
+        return visible
 
     async def get_state(self, *, guild_id: str, actor_user_id: str) -> SetupStateView:
         """Read one server's setup on behalf of one user.
@@ -558,7 +686,7 @@ class BotSetupClient:
                 "guild_id": guild_id,
                 "actor_user_id": actor_user_id,
                 "expected_revision": request.expected_revision,
-                "desired": request.desired.model_dump(),
+                "desired": request.desired.model_dump(exclude_unset=True),
             },
         )
         return parse_apply_answer(body)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import aiosqlite
 import pytest
+import pytest_asyncio
 from fastembed import TextEmbedding
 from pydantic import ValidationError
 
@@ -126,7 +127,7 @@ class TestTheScaleCorpus:
             build_scale_corpus(size)
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def scale_outcomes(
     embedding_model: TextEmbedding,
 ) -> tuple[ScaleCorpus, list[QuestionOutcome]]:

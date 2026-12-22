@@ -13,6 +13,7 @@
  * process boundary.
  */
 
+import type { SupportedLocale } from "./i18n";
 import {
   isSnowflake,
   parseApplyResult,
@@ -110,6 +111,15 @@ export type SetupState = {
   digest_channel_id: string | null;
   digest_interval_seconds: number;
   onboarding_channel_id: string | null;
+  /** Null follows the server language. Slash commands keep the caller's locale. */
+  locale: SupportedLocale | null;
+};
+
+export type SetupHealth = {
+  language: SupportedLocale;
+  issues: Record<string, string[]>;
+  review_days: number;
+  show_thread_hint: boolean;
 };
 
 /** A channel a setting can name, with what stops each feature there (empty: nothing). */
@@ -121,7 +131,10 @@ export type SetupChannel = {
 };
 
 /** A server the user may manage, and whether Aura is in it. */
-export type SetupGuild = ManageableGuild & { aura_present: boolean };
+export type SetupGuild = ManageableGuild & {
+  aura_present: boolean;
+  summary?: { features: number; tier: PlanName; trial: boolean } | "unknown" | "disabled";
+};
 
 /** One server's setup as the page shows it. */
 export type SetupView = {
@@ -129,6 +142,7 @@ export type SetupView = {
   /** The bot's fingerprint of the setup read; an apply against an older one is refused. */
   revision: string;
   state: SetupState;
+  health: SetupHealth | null;
   channels: SetupChannel[];
   plan: {
     tier: PlanName;
@@ -156,6 +170,7 @@ export type ApplyResult = {
   results: ChangeResult[];
   revision: string;
   state: SetupState;
+  health: SetupHealth | null;
 };
 
 /**
@@ -294,7 +309,7 @@ export function fetchBillingGuilds(): Promise<ApiResult<BillingGuild[]>> {
 
 /** Every server the user may manage, and whether Aura is in each. */
 export function fetchSetupGuilds(): Promise<ApiResult<SetupGuild[]>> {
-  return requestParsed("/api/setup/guilds", parseSetupGuilds);
+  return requestParsed("/api/setup/guilds?summary=true", parseSetupGuilds);
 }
 
 /** The setup path of one server, or null for an ID that is not a snowflake. */

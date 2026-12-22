@@ -148,6 +148,10 @@ CREATE TABLE IF NOT EXISTS proactive_signals (
     answer_retried INTEGER CHECK (answer_retried IN (0, 1)),
     first_failure_kind TEXT CHECK (first_failure_kind IN ('cut_off', 'transport')),
     delivery_stop TEXT CHECK (delivery_stop IN ('facts_changed', 'retry_budget')),
+    -- Extended labels for evidence and plan checks, without rewriting older rows.
+    withheld_reason TEXT CHECK (withheld_reason IN (
+        'date_gap', 'plan_excludes', 'monthly_quota', 'cost_brake', 'month_changed', 'evidence_check'
+    )),
     -- Discord's gateway can redeliver an event after a resumed session; the
     -- same message classified twice is one observation, not two, and a
     -- duplicate row would quietly skew every reading taken from this table.
@@ -699,6 +703,14 @@ CREATE TABLE IF NOT EXISTS onboarding_config (
     onboarding_enabled INTEGER NOT NULL CHECK (onboarding_enabled IN (0, 1)),
     -- Who last changed it and when, purely diagnostic, exactly as on
     -- digest_config and both channel-config tables above.
+    updated_by_id INTEGER NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- Public automatic messages follow Discord until an admin selects an override.
+CREATE TABLE IF NOT EXISTS guild_locale (
+    guild_id INTEGER PRIMARY KEY,
+    locale TEXT NOT NULL,
     updated_by_id INTEGER NOT NULL,
     updated_at TEXT NOT NULL
 );

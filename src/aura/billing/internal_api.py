@@ -60,7 +60,6 @@ this process's log, not in the response.
 
 from __future__ import annotations
 
-import asyncio
 import hmac
 import logging
 from collections.abc import Awaitable, Callable
@@ -108,9 +107,11 @@ from aura.db.subscriptions import (
 )
 from aura.internal_access import (
     MEMBER_LOOKUP_TIMEOUT_SECONDS,
+    TRANSIENT_REFUSALS,
     AccessRefusal,
     InternalDiscord,
     authorize_manager,
+    managed_servers,
 )
 from aura.internal_json import (
     MAX_SQLITE_INTEGER,
@@ -133,7 +134,6 @@ MAX_REQUEST_BYTES = 64 * 1024
 # Discord caps a user at 200 guilds, and the web backend only ever asks about
 # the guilds one user manages.
 MAX_GUILD_IDS_PER_REQUEST = 200
-_MAX_MANAGER_LOOKUPS = 6
 
 # datetime's own ceiling (9999-12-31T23:59:59Z). A larger Unix time cannot be
 # represented, so it is refused at the boundary instead of raising deep inside.
@@ -486,45 +486,6 @@ async def _handle_apply(request: web.Request) -> web.Response:
     return web.json_response({"outcome": "version_conflict", "version": result.version}, status=409)
 
 
-async def _manager_plans(
-    client: InternalDiscord, guilds: list[str], actor: str
-) -> list[str] | None:
-    """Check a dashboard batch without serial per-server web round trips.
-
-    Notes
-    -----
-    A live gateway member is sufficient for the multi-server overview.
-    Bound missing-member lookups. Individual pages and actions always
-    re-fetch the actor. A transient failure never becomes an empty plan.
-    """
-    semaphore = asyncio.Semaphore(_MAX_MANAGER_LOOKUPS)
-
-    async def allowed(guild_id: str) -> bool | None:
-        if len(guilds) > 1 and client.is_ready():
-            guild = client.get_guild(int(guild_id))
-            member = guild.get_member(int(actor)) if guild and not guild.unavailable else None
-            if member is not None:
-                perms = member.guild_permissions
-                return not member.bot and (perms.manage_guild or perms.administrator)
-        async with semaphore:
-            outcome = await authorize_manager(
-                client,
-                guild_id=int(guild_id),
-                actor_user_id=int(actor),
-                timeout_seconds=MEMBER_LOOKUP_TIMEOUT_SECONDS,
-            )
-        if isinstance(outcome, AccessRefusal):
-            if outcome in _TRANSIENT_REFUSALS:
-                return None
-            return False
-        return True
-
-    decisions = await asyncio.gather(*(allowed(guild_id) for guild_id in guilds))
-    if None in decisions:
-        return None
-    return [guild for guild, permitted in zip(guilds, decisions, strict=True) if permitted]
-
-
 async def _handle_plans(request: web.Request) -> web.Response:
     parsed = await _read_json_object(request)
     if isinstance(parsed, web.Response):
@@ -538,7 +499,7 @@ async def _handle_plans(request: web.Request) -> web.Response:
     visible = body.guild_ids
     if body.actor_user_id is not None:
         checked = (
-            await _manager_plans(deps.discord, visible, body.actor_user_id)
+            await managed_servers(deps.discord, visible, body.actor_user_id)
             if deps.discord
             else None
         )
@@ -616,15 +577,6 @@ async def _handle_billing_authorize(request: web.Request) -> web.Response:
     return refused if refused is not None else web.json_response({"authorized": True})
 
 
-_TRANSIENT_REFUSALS = frozenset(
-    {
-        AccessRefusal.BOT_NOT_READY,
-        AccessRefusal.GUILD_UNAVAILABLE,
-        AccessRefusal.PERMISSION_CHECK_FAILED,
-    }
-)
-
-
 async def _require_manager(
     deps: _Dependencies, body: BillingAuthorizeRequest
 ) -> web.Response | None:
@@ -639,7 +591,7 @@ async def _require_manager(
     )
     if isinstance(outcome, AccessRefusal):
         return web.json_response(
-            {"error": outcome.value}, status=503 if outcome in _TRANSIENT_REFUSALS else 403
+            {"error": outcome.value}, status=503 if outcome in TRANSIENT_REFUSALS else 403
         )
     return None
 

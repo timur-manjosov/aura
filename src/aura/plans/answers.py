@@ -287,13 +287,16 @@ class PostReservation:
     _reservation: int | None = None
     reserved_at: datetime | None = None
     handed_off: bool = False
+    withheld_reason: str | None = None
 
     async def acquire(self, now: datetime) -> bool:
         """Revalidate the plan and reserve once, before the final evidence check."""
+        self.withheld_reason = None
         window = month_window(now)
         async with write_transaction(self.db, immediate=True):
             limits = self.gate.safe_limits_for(self.guild_id)
             if not limits.includes(Capability.PROACTIVE):
+                self.withheld_reason = ProactiveAllowance.PLAN_EXCLUDES.value
                 return False
             brake = await answer_brake_locked(
                 self.db,
@@ -304,18 +307,23 @@ class PostReservation:
                 now=now,
             )
             if brake is not AnswerBrake.NONE:
+                self.withheld_reason = ProactiveAllowance.COST_BRAKE.value
                 return False
             count = await count_month_locked(
                 self.db, self.guild_id, window.first_day, window.last_day
             )
-            if self._reservation is not None:
-                return (
-                    self.reserved_at is not None
-                    and month_window(self.reserved_at).first_day == window.first_day
-                    and count <= limits.monthly_answers
-                )
-            if count >= limits.monthly_answers:
+            if self._reservation is not None and (
+                self.reserved_at is None
+                or month_window(self.reserved_at).first_day != window.first_day
+            ):
+                self.withheld_reason = "month_changed"
                 return False
+            # A fallback already owns its one pending slot in this period.
+            if count + int(self._reservation is None) > limits.monthly_answers:
+                self.withheld_reason = ProactiveAllowance.MONTHLY_QUOTA.value
+                return False
+            if self._reservation is not None:
+                return True
             self._reservation = await hold_post_locked(self.db, guild_id=self.guild_id, now=now)
             self.reserved_at = now
         return True

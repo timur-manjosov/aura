@@ -25,6 +25,7 @@ from collections.abc import Iterable
 
 import numpy as np
 import pytest
+import pytest_asyncio
 from fastembed import TextEmbedding
 
 from aura.config import Settings
@@ -70,7 +71,7 @@ async def _fake_detector(model: _FakeEmbeddingModel) -> QuestionDetector:
     )
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def detector(embedding_model: TextEmbedding) -> QuestionDetector:
     """One real detector for the whole session -- exemplar embedding is the expensive part."""
     return await QuestionDetector.create(embedding_model)

@@ -20,40 +20,21 @@ Invariants
 * **The plan gate is all or nothing**, as in `/aura-config`: if any change
   would switch a Pro feature on and the server may not use Pro, nothing is
   written at all.
-* **The existing writers are the only writers.** `DatabaseSetupWriter` calls
-  `set_extraction_enabled`, `set_channel_enabled`, `set_digest_config` and
-  `set_onboarding_config`, exactly as the four expert commands do; there is no
-  second copy of any of them and no new table.
-* **Every outcome is reported per change** (applied, skipped, failed), because
-  four writers are four commits, not one transaction.
-
-Imports: the four configuration modules of `aura.db` and `aura.digest.intervals`
-only -- no Discord, no model, no i18n (the command module words everything).
+* Every change is validated again inside the transaction in `aura.setup_store`.
+  One stale screen cannot partially replace a newer setup.
 """
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from enum import IntEnum, StrEnum
-from typing import Final, Protocol
+from typing import Final
 
-import aiosqlite
-
-from aura.db.digest_config import get_digest_config, set_digest_config
-from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
-from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
-from aura.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
 from aura.digest.intervals import DigestInterval
 
-logger = logging.getLogger(__name__)
-
 # Discord's own ceiling for one select menu (values and default values alike).
-# A step whose current setting already names more channels than this cannot be
-# shown truthfully in one menu, so it is offered read-only (see
-# `step_is_editable`) rather than letting a submit drop the channels the menu
-# could not show.
+# Multi-channel edits replace only one page of this size at a time.
 MAX_SELECTABLE_CHANNELS: Final = 25
 
 # The cadence a digest starts with when none was ever stored: the same default
@@ -121,6 +102,9 @@ class ChannelFacts:
     can_view: bool
     can_send: bool
     can_embed: bool
+    can_read_history: bool = True
+    can_send_in_threads: bool = True
+    archived: bool = False
 
 
 @dataclass(frozen=True)
@@ -140,6 +124,8 @@ class SetupState:
         on offers the cadence it had.
     onboarding_channel_id
         Where a new member's summary posts, or None when onboarding is off.
+    locale
+        Language for automatic messages. None follows the server language.
     """
 
     extraction_channel_ids: frozenset[int]
@@ -147,6 +133,7 @@ class SetupState:
     digest_channel_id: int | None
     digest_interval_seconds: int
     onboarding_channel_id: int | None
+    locale: str | None = None
 
 
 class ChangeKind(StrEnum):
@@ -365,6 +352,7 @@ def plan_refusal(changes: Iterable[SetupChange], rules: SetupPlanRules) -> PlanR
 class ApplyOutcome(StrEnum):
     """The overall result the assistant's last screen reports."""
 
+    STALE = "stale"
     NOTHING_TO_DO = "nothing_to_do"
     REFUSED_PRO = "refused_pro"
     COMPLETE = "complete"
@@ -389,6 +377,8 @@ class ApplyReport:
     outcome: ApplyOutcome
     results: tuple[ChangeResult, ...] = ()
     plan_refusal: PlanRefusal | None = None
+    locale_changed: bool = False
+    saved: SetupState | None = None
 
     def applied(self, kind: ChangeKind) -> tuple[SetupChange, ...]:
         """Return the changes of one kind that were applied.
@@ -410,100 +400,16 @@ class ApplyReport:
         )
 
 
-class SetupWriter(Protocol):
-    """Writes one change. Implemented by `DatabaseSetupWriter`; faked in tests."""
-
-    async def write(self, change: SetupChange) -> None:
-        """Persist one change, raising on failure."""
-        ...
-
-
-# --- reading -----------------------------------------------------------------
-
-
-async def load_current_setup(
-    conn: aiosqlite.Connection, *, guild_id: int, channel_ids: Iterable[int]
-) -> SetupState:
-    """Read a server's current settings through the existing read functions.
-
-    Parameters
-    ----------
-    conn
-        The main database.
-    guild_id
-        The server.
-    channel_ids
-        The server's text channels. Per-channel switches are read for these
-        channels only.
-
-    Returns
-    -------
-    SetupState
-        The settings as they are now. A digest or onboarding row that exists but
-        is switched off reads as off (channel None); the digest's stored cadence
-        is kept either way.
-
-    Notes
-    -----
-    Per-channel switches are read with `is_extraction_enabled` and
-    `is_channel_enabled`, one indexed lookup per channel, rather than with a new
-    guild-wide query: the assistant then reads exactly what the live pipeline
-    reads, and no second definition of "this channel is on" exists. A switch
-    left on in a channel that no longer exists is not shown and not touched.
-    """
-    unique_ids = sorted(set(channel_ids))
-    extraction = frozenset(
-        [cid for cid in unique_ids if await is_extraction_enabled(conn, channel_id=cid)]
-    )
-    proactive = frozenset(
-        [cid for cid in unique_ids if await is_channel_enabled(conn, channel_id=cid)]
-    )
-    digest = await get_digest_config(conn, guild_id=guild_id)
-    onboarding = await get_onboarding_config(conn, guild_id=guild_id)
-    return SetupState(
-        extraction_channel_ids=extraction,
-        proactive_channel_ids=proactive,
-        digest_channel_id=digest.channel_id if digest and digest.digest_enabled else None,
-        digest_interval_seconds=(
-            digest.interval_seconds if digest is not None else DEFAULT_DIGEST_INTERVAL_SECONDS
-        ),
-        onboarding_channel_id=(
-            onboarding.channel_id if onboarding and onboarding.onboarding_enabled else None
-        ),
-    )
-
-
 # --- editing -------------------------------------------------------------------
 
 
-def step_is_editable(current: SetupState, step: SetupStep) -> bool:
-    """Report whether a screen can show, and so edit, the current setting.
-
-    Parameters
-    ----------
-    current
-        The settings as read.
-    step
-        The screen.
-
-    Returns
-    -------
-    bool
-        False only for a multi-channel screen whose current setting names more
-        than `MAX_SELECTABLE_CHANNELS` channels.
-
-    Notes
-    -----
-    A select menu can preselect at most 25 channels. Showing 25 of 30 and then
-    treating the submit as "the full list" would switch five channels off that
-    the admin never saw; such a screen is read-only, and `/aura-config` stays the
-    way to change those channels one by one.
-    """
-    if step is SetupStep.LEARN:
-        return len(current.extraction_channel_ids) <= MAX_SELECTABLE_CHANNELS
-    if step is SetupStep.PROACTIVE:
-        return len(current.proactive_channel_ids) <= MAX_SELECTABLE_CHANNELS
-    return True
+def select_page(
+    current: frozenset[int], page: frozenset[int], selection: frozenset[int]
+) -> frozenset[int] | None:
+    """Replace only the displayed page. Never drop or add unseen channels."""
+    if len(page) > MAX_SELECTABLE_CHANNELS or not selection <= page:
+        return None
+    return (current - page) | selection
 
 
 def accept_channel_selection(
@@ -744,152 +650,3 @@ def check_changes(
         else:
             accepted.append(change)
     return CheckedChanges(accepted=tuple(accepted), rejected=tuple(rejected))
-
-
-# --- applying --------------------------------------------------------------------
-
-
-async def apply_setup(
-    confirmed: tuple[SetupChange, ...],
-    *,
-    facts_by_channel: Mapping[int, ChannelFacts],
-    pro_allowed: bool = False,
-    writer: SetupWriter,
-    plan_rules: SetupPlanRules | None = None,
-) -> ApplyReport:
-    """Write the confirmed changes, re-checking every channel first.
-
-    Parameters
-    ----------
-    confirmed
-        Exactly the changes the summary screen showed as "will be applied".
-    facts_by_channel
-        A fresh reading of each channel, taken at the moment Apply was pressed.
-    pro_allowed
-        The plan gate's answer at that same moment.
-    writer
-        Performs each write.
-    plan_rules
-        The feature and quantity rules for this plan. Without rules the
-        legacy two-plan decision applies and defaults to refusing new use.
-
-    Returns
-    -------
-    ApplyReport
-        REFUSED_PRO with no results when a confirmed change needs Pro and
-        `pro_allowed` is False, or when `plan_rules` refuse the changes (the
-        reason in `plan_refusal`) -- nothing was written. Otherwise one result per
-        confirmed change: SKIPPED when its channel no longer passes the check,
-        FAILED when the write raised, APPLIED otherwise.
-
-    Notes
-    -----
-    The plan is decided before the first write, so a mixed list on a Free
-    server changes nothing rather than its "off" half (the `/aura-config` rule).
-    A failed write does not stop the others: each is its own commit, and
-    reporting precisely what was and was not saved is more honest than an
-    undo that could fail too. Only the exception's type reaches the log.
-    """
-    if not confirmed:
-        return ApplyReport(ApplyOutcome.NOTHING_TO_DO)
-    if plan_rules is not None:
-        refused = plan_refusal(confirmed, plan_rules)
-        if refused is not None:
-            return ApplyReport(ApplyOutcome.REFUSED_PRO, plan_refusal=refused)
-    elif requires_pro(confirmed) and not pro_allowed:
-        return ApplyReport(ApplyOutcome.REFUSED_PRO)
-    checked = check_changes(confirmed, facts_by_channel)
-    problems_by_change = {rejected.change: rejected.problems for rejected in checked.rejected}
-    results: list[ChangeResult] = []
-    for change in confirmed:
-        problems = problems_by_change.get(change)
-        if problems is not None:
-            results.append(ChangeResult(change, ChangeStatus.SKIPPED, problems))
-            continue
-        try:
-            await writer.write(change)
-        except Exception as exc:
-            logger.warning(
-                "Setup could not apply a %s change: %s", change.kind.value, type(exc).__name__
-            )
-            results.append(ChangeResult(change, ChangeStatus.FAILED))
-            continue
-        results.append(ChangeResult(change, ChangeStatus.APPLIED))
-    all_applied = all(result.status is ChangeStatus.APPLIED for result in results)
-    return ApplyReport(
-        ApplyOutcome.COMPLETE if all_applied else ApplyOutcome.PARTIAL, tuple(results)
-    )
-
-
-class DatabaseSetupWriter:
-    """Writes setup changes through the four existing configuration writers.
-
-    Parameters
-    ----------
-    conn
-        The main database.
-    guild_id
-        The server being configured.
-    actor_id
-        The admin applying the changes, recorded as `updated_by_id` like every
-        expert command records its moderator.
-    """
-
-    def __init__(self, conn: aiosqlite.Connection, *, guild_id: int, actor_id: int) -> None:
-        self._conn = conn
-        self._guild_id = guild_id
-        self._actor_id = actor_id
-
-    async def write(self, change: SetupChange) -> None:
-        """Persist one change with the writer its expert command uses.
-
-        Parameters
-        ----------
-        change
-            The change.
-
-        Returns
-        -------
-        None
-
-        Raises
-        ------
-        Exception
-            Whatever the underlying writer raises; `apply_setup` reports it.
-        """
-        feature = change.feature
-        enabled = change.leaves_feature_on
-        if feature is Feature.EXTRACTION:
-            await set_extraction_enabled(
-                self._conn,
-                guild_id=self._guild_id,
-                channel_id=change.channel_id,
-                enabled=enabled,
-                updated_by_id=self._actor_id,
-            )
-        elif feature is Feature.PROACTIVE:
-            await set_channel_enabled(
-                self._conn,
-                guild_id=self._guild_id,
-                channel_id=change.channel_id,
-                enabled=enabled,
-                updated_by_id=self._actor_id,
-            )
-        elif feature is Feature.DIGEST:
-            assert change.interval_seconds is not None  # every DIGEST_* change carries one
-            await set_digest_config(
-                self._conn,
-                guild_id=self._guild_id,
-                channel_id=change.channel_id,
-                interval_seconds=change.interval_seconds,
-                enabled=enabled,
-                updated_by_id=self._actor_id,
-            )
-        else:
-            await set_onboarding_config(
-                self._conn,
-                guild_id=self._guild_id,
-                channel_id=change.channel_id,
-                enabled=enabled,
-                updated_by_id=self._actor_id,
-            )

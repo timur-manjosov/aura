@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiosqlite
 import discord
 import pytest
+import pytest_asyncio
 from fastembed import TextEmbedding
 
 import aura.retrieval.hybrid as hybrid
@@ -180,7 +181,7 @@ async def _paid_rows(conn: aiosqlite.Connection) -> int:
     return int(row[0])
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def public_outcomes(embedding_model: TextEmbedding) -> list[QuestionOutcome]:
     """The invented evaluation set, run once through /aura-ask's own retrieval calls."""
     connection = await aiosqlite.connect(":memory:")

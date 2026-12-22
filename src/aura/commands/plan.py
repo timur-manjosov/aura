@@ -41,10 +41,11 @@ from aura.cards import (
     build_pro_refusal_card,
     build_tiered_plan_card,
 )
+from aura.commands.metadata import command_text
 from aura.config import MessageLook
 from aura.db.connection import utc_now
 from aura.db.plan_notices import configure_notices
-from aura.i18n import DEFAULT_LOCALE, t
+from aura.i18n import t
 from aura.plans.calendar import month_window
 from aura.plans.imports import import_batches_left
 from aura.plans.limits import Capability, ImportWindow
@@ -361,15 +362,11 @@ async def _handle_plan_command_error(
 
 @app_commands.command(
     name="aura-plan",
-    description="Show this server's Aura plan and what it includes (moderators only).",
+    description=command_text("help_cmd_aura_plan"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
-@app_commands.describe(
-    notices=app_commands.locale_str(
-        t("plan_notice_option", DEFAULT_LOCALE), aura_key="plan_notice_option"
-    )
-)
+@app_commands.describe(notices=command_text("plan_notice_option"))
 async def plan_command(
     interaction: discord.Interaction[AuraClient], notices: bool | None = None
 ) -> None:

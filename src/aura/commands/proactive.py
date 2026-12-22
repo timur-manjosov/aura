@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
+from aura.commands.metadata import command_text
 from aura.db.connection import utc_now
 from aura.db.proactive_signals import (
     CALL_FAILURE_LABELS,
@@ -291,9 +292,9 @@ def _render_signal(signal: ProactiveSignal, locale: str) -> tuple[str, str]:
 
 @app_commands.command(
     name="aura-debug-signals",
-    description="Diagnostic: show how Aura's proactive gate decided on recent messages.",
+    description=command_text("help_cmd_aura_debug_signals"),
 )
-@app_commands.describe(limit="How many recent decisions to show (1-25, default 10).")
+@app_commands.describe(limit=command_text("debug_signals_limit"))
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
 async def debug_signals_command(
@@ -330,7 +331,9 @@ async def debug_signals_command(
     signals = await get_recent_signals(db, guild_id=interaction.guild_id, limit=requested)
 
     if not signals:
-        await interaction.response.send_message(t("debug_signals_empty", locale), ephemeral=True)
+        await interaction.response.send_message(
+            t("debug_signals_empty", locale) + "\n" + t("setup_check", locale), ephemeral=True
+        )
         return
 
     # Live cap usage, separate from the per-message figures below: those record
@@ -351,7 +354,7 @@ async def debug_signals_command(
             day=today,
         ),
     )
-    embed.set_footer(text=t("debug_signals_footer", locale))
+    embed.set_footer(text=t("debug_signals_footer", locale) + " " + t("setup_check", locale))
 
     used_characters = len(embed)
     rendered = 0

@@ -40,6 +40,7 @@ from aura.card_delivery import send_card_to_channel
 from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
 from aura.db.connection import utc_iso, utc_now
+from aura.db.guild_locale import effective_locale
 from aura.db.onboarding_config import get_onboarding_config
 from aura.db.onboarding_state import OnboardingSendOutcome, try_claim_onboarding_send
 from aura.discord_context import fact_channel_names
@@ -165,7 +166,7 @@ async def handle_member_join(
         )
         return
 
-    locale = onboarding_locale(guild)
+    locale = effective_locale(config.locale, onboarding_locale(guild))
     try:
         if settings.onboarding_look is MessageLook.CARD:
             # P5's card look (aura.cards), switched by ONBOARDING_LOOK: the

@@ -31,13 +31,13 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
+from aura.billing.plan_gate import tiers_on
 from aura.commands.notices import send_confirmation
-from aura.commands.plan import send_pro_refusal, setup_change_refusal
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.proactive_channel_config import set_channel_enabled
+from aura.commands.plan import plan_refusal_text, pro_feature_refusal, send_pro_refusal
+from aura.db.guild_locale import guild_locale
 from aura.i18n import t
 from aura.privacy.notices import post_capture_notice_once
-from aura.setup_flow import ChangeKind, SetupChange
+from aura.setup_store import configure_channel
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -122,52 +122,35 @@ async def config_command(
         )
         return
 
-    # Phase 4c: switching either Pro trigger ON needs Pro. Checked before
-    # EITHER switch is written, so a call that mixes an "on" with an "off" on a
-    # Free server changes nothing rather than half of what was asked -- the
-    # refusal says "nothing was changed", and that has to be true.
-    if proactive is True or extraction is True:
-        # Stufe 6a: with plans on, the rule is the one the setup assistant and
-        # the web apply (aura.setup_flow.plan_refusal): the plan's features and
-        # its capture channel limit. With plans off, exactly the two-plan rule.
-        switching_on = [
-            SetupChange(kind, channel.id)
-            for kind, on in (
-                (ChangeKind.PROACTIVE_ON, proactive is True),
-                (ChangeKind.EXTRACTION_ON, extraction is True),
-            )
-            if on
-        ]
-        refusal = await setup_change_refusal(interaction, switching_on)
-        if refusal is not None:
-            await send_pro_refusal(interaction, refusal)
-            return
-
     db = interaction.client.db
-    assert db is not None  # setup_hook always finishes before commands go live
+    gate = interaction.client.plan_gate
+    assert db is not None and gate is not None  # commands follow setup_hook
+    refusal = await configure_channel(
+        db,
+        guild_id=interaction.guild_id,
+        actor_id=interaction.user.id,
+        gate=gate,
+        channel_id=channel.id,
+        proactive=proactive,
+        extraction=extraction,
+    )
+    if refusal is not None:
+        text = (
+            plan_refusal_text(interaction, refusal)
+            if tiers_on(gate)
+            else pro_feature_refusal(interaction)
+        )
+        await send_pro_refusal(interaction, text or t("plan_pro_required", locale))
+        return
 
     confirmation_keys: list[str] = []
 
     if proactive is not None:
-        await set_channel_enabled(
-            db,
-            guild_id=interaction.guild_id,
-            channel_id=channel.id,
-            enabled=proactive,
-            updated_by_id=interaction.user.id,
-        )
         confirmation_keys.append(
             "config_proactive_enabled" if proactive else "config_proactive_disabled"
         )
 
     if extraction is not None:
-        await set_extraction_enabled(
-            db,
-            guild_id=interaction.guild_id,
-            channel_id=channel.id,
-            enabled=extraction,
-            updated_by_id=interaction.user.id,
-        )
         confirmation_keys.append(
             "config_extraction_enabled" if extraction else "config_extraction_disabled"
         )
@@ -181,8 +164,12 @@ async def config_command(
     # told so, once, in that channel -- after the confirmation, so a slow or
     # refused post never delays or fails the moderator's own reply.
     if extraction is True and interaction.client.settings.privacy_info_enabled:
-        guild_locale = str(getattr(interaction.guild, "preferred_locale", None) or locale)
-        await post_capture_notice_once(db, channel, locale=guild_locale)
+        language = await guild_locale(
+            db,
+            guild_id=interaction.guild_id,
+            preferred=getattr(interaction.guild, "preferred_locale", None),
+        )
+        await post_capture_notice_once(db, channel, locale=language)
 
 
 config_command.error(_handle_config_command_error)

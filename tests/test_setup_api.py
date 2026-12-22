@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import aiosqlite
 import discord
@@ -37,6 +37,7 @@ from aura.db.onboarding_config import get_onboarding_config
 from aura.db.proactive_channel_config import is_channel_enabled
 from aura.db.repository import init_schema
 from aura.digest.intervals import DigestInterval
+from aura.i18n import SUPPORTED_LOCALES
 from aura.setup_api import (
     MAX_CHANNEL_NAME_LENGTH,
     MAX_SETUP_CHANNELS,
@@ -156,6 +157,7 @@ def _guild(
         member.guild_permissions = found
         return member
 
+    guild.get_member.return_value = None
     guild.fetch_member = AsyncMock(side_effect=fetch_member)
     return guild
 
@@ -316,11 +318,42 @@ class TestDarkByDefault:
 # --- reading -----------------------------------------------------------------------
 
 
+class TestOverview:
+    async def test_one_indexed_read_for_every_confirmed_server(self, harness: Harness) -> None:
+        await set_extraction_enabled(
+            harness.conn, guild_id=GUILD, channel_id=11, enabled=True, updated_by_id=ADMIN
+        )
+        await set_digest_config(
+            harness.conn,
+            guild_id=GUILD,
+            channel_id=12,
+            enabled=True,
+            interval_seconds=WEEKLY,
+            updated_by_id=ADMIN,
+        )
+        statements: list[str] = []
+        await harness.conn.set_trace_callback(statements.append)
+        try:
+            response = await harness.post(
+                "/internal/v1/guilds/setup/overview",
+                {"actor_user_id": str(ADMIN), "guild_ids": [str(GUILD), str(OTHER_GUILD)]},
+            )
+        finally:
+            await harness.conn.set_trace_callback(None)
+        assert response.status == 200
+        data = await response.json()
+        assert len(statements) == 1
+        assert data["summaries"][str(GUILD)] == {"features": 2, "tier": "pro", "trial": False}
+        assert all(
+            set(summary) == {"tier", "trial", "features"} for summary in data["summaries"].values()
+        )
+
+
 class TestState:
     async def test_it_reports_the_setup_the_channels_and_the_plan(self, harness: Harness) -> None:
         body = await harness.state()
 
-        assert body["state"] == desired(digest_interval_seconds=WEEKLY)
+        assert body["state"] == desired(digest_interval_seconds=WEEKLY, locale=None)
         assert len(body["revision"]) == 64
         assert body["plan"] == {
             "tier": "pro",
@@ -622,32 +655,30 @@ class TestApply:
 
         assert not await is_extraction_enabled(harness.conn, channel_id=OTHER_GUILD_CHANNEL)
 
-    async def test_a_write_that_fails_is_reported_and_the_rest_still_applies(
+    async def test_a_write_that_fails_rolls_back_the_confirmed_batch(
         self, harness: Harness
     ) -> None:
         revision = (await harness.state())["revision"]
-        real_write = __import__("aura.setup_flow", fromlist=["x"]).DatabaseSetupWriter.write
-
-        async def flaky(self: Any, change: Any) -> None:
-            if change.kind.value == "digest_on":
-                raise aiosqlite.OperationalError("disk I/O error")
-            await real_write(self, change)
-
-        with patch("aura.setup_flow.DatabaseSetupWriter.write", flaky):
-            body = await (
-                await harness.post(
-                    SETUP_APPLY_PATH,
-                    apply_body(revision, extraction_channel_ids=["11"], digest_channel_id="12"),
-                )
-            ).json()
+        await harness.conn.execute(
+            "CREATE TEMP TRIGGER reject_update BEFORE INSERT ON digest_config "
+            "BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END"
+        )
+        body = await (
+            await harness.post(
+                SETUP_APPLY_PATH,
+                apply_body(revision, extraction_channel_ids=["11"], digest_channel_id="12"),
+            )
+        ).json()
 
         assert body["outcome"] == "partial"
         assert {r["kind"]: r["status"] for r in body["results"]} == {
-            "extraction_on": "applied",
+            "extraction_on": "failed",
             "digest_on": "failed",
         }
         assert body["state"]["digest_channel_id"] is None
-        assert body["state"]["extraction_channel_ids"] == ["11"]
+        assert body["state"]["extraction_channel_ids"] == []
+        assert body["revision"] == revision
+        assert not harness.conn.in_transaction
 
 
 class TestStaleRevision:
@@ -1082,3 +1113,95 @@ class TestLogs:
         assert "extraction_on=1" in text
         for secret_ish in (str(GUILD), str(ADMIN), str(MEMBER), "channel-11", "11,", SECRET):
             assert secret_ish not in text
+
+
+@pytest.mark.parametrize("language", sorted(SUPPORTED_LOCALES))
+async def test_setup_language_and_health_match_the_saved_revision(
+    harness: Harness, language: str
+) -> None:
+    harness.api.settings = Settings(_env_file=None, discord_token="test")
+    harness.api.intents = discord.Intents.none()
+    harness.discord.guilds[GUILD].preferred_locale = "unsupported"
+    view = await harness.state()
+    assert {"locale", "content", "no_channels", "no_facts"} <= view["health"]["issues"].keys()
+    assert view["health"]["language"] == "en-US"
+
+    response = await harness.post(SETUP_APPLY_PATH, apply_body(view["revision"], locale=language))
+    assert response.status == 200
+    applied = await response.json()
+    assert applied["results"] == [] and applied["outcome"] == "complete"
+    assert applied["health"]["language"] == language
+    assert "locale" not in applied["health"]["issues"]
+    assert applied["revision"] != view["revision"]
+    assert (await harness.state())["state"]["locale"] == language
+
+    older = await harness.post(
+        SETUP_APPLY_PATH, apply_body(applied["revision"], extraction_channel_ids=["11"])
+    )
+    changed = await older.json()
+    assert changed["state"]["locale"] == language
+    restored = await harness.post(SETUP_APPLY_PATH, apply_body(changed["revision"], locale=None))
+    assert (await restored.json())["state"]["locale"] is None
+
+
+@pytest.mark.parametrize("locale", ["", "unknown", "ja\n", 42, ["en-US"], "a" * 5000])
+async def test_invalid_language_never_changes_setup(harness: Harness, locale: object) -> None:
+    before = await harness.state()
+    response = await harness.post(SETUP_APPLY_PATH, apply_body(before["revision"], locale=locale))
+    assert response.status == 400
+    assert (await harness.state())["revision"] == before["revision"]
+
+
+async def test_health_and_plan_share_one_trial_decision(harness: Harness) -> None:
+    """A read crossing the trial boundary gets one coherent set of capabilities."""
+    from tests.test_setup_health import active, healthy_settings
+
+    state = await harness.state()
+    saved = await harness.post(
+        SETUP_APPLY_PATH, apply_body(state["revision"], proactive_channel_ids=["11"])
+    )
+    assert saved.status == 200
+    reads = 0
+
+    def clock() -> datetime:
+        nonlocal reads
+        reads += 1
+        return NOW + timedelta(seconds=reads)
+
+    await active(harness.conn, GUILD)
+    settings = healthy_settings(proactive_follow_threads=False)
+    harness.api.gate = PlanGate.from_settings(
+        settings, records=[], trials={GUILD: NOW + timedelta(seconds=2)}, clock=clock
+    )
+    harness.api.settings = settings
+    harness.api.intents = discord.Intents.all()
+    first = await harness.state()
+    assert first["plan"]["trial"] and first["plan"]["tier"] == "pro"
+    assert "plan_proactive" not in first["health"]["issues"]
+    assert first["health"]["show_thread_hint"]
+    second = await harness.state()
+    assert not second["plan"]["trial"] and second["plan"]["tier"] == "free"
+    assert "plan_proactive" in second["health"]["issues"]
+    assert not second["health"]["show_thread_hint"]
+
+
+async def test_channel_preview_work_depends_on_permission_sets() -> None:
+    """A long list has few permission patterns. Never reuse a previous request."""
+    from unittest.mock import patch
+
+    from aura import setup_api
+    from aura.setup_flow import ChannelFacts, Feature, channel_problems
+
+    guild = _guild(channel_count=500)
+    enabled = ChannelFacts(True, True, True, True)
+    muted = ChannelFacts(True, True, False, True)
+    facts = {c.id: enabled if i % 2 else muted for i, c in enumerate(guild.text_channels)}
+    with patch.object(setup_api, "channel_problems", wraps=channel_problems) as calls:
+        rows = await setup_api.channel_payloads(guild.text_channels, facts)
+        assert len(rows) == len(guild.text_channels)
+        assert calls.call_count == len(Feature) * 2
+        assert rows[0]["problems"]["proactive"] and not rows[1]["problems"]["proactive"]
+        facts[guild.text_channels[0].id] = enabled
+        again = await setup_api.channel_payloads(guild.text_channels, facts)
+        assert not again[0]["problems"]["proactive"]
+        assert rows[0]["problems"]["proactive"]

@@ -2,6 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
 import type { SetupChannel, SetupFeature } from "@/lib/api";
 import type { Translate } from "@/lib/locales";
 import { problemReason } from "@/lib/setupText";
@@ -10,6 +11,7 @@ import styles from "./setup.module.css";
 
 /** From this many channels on, the list gets a filter field. */
 const FILTER_FROM_CHANNELS = 8;
+const PAGE_SIZE = 25;
 
 type ChannelChecklistProps = {
   /** The feature the channels are picked for; decides which problems apply. */
@@ -42,11 +44,16 @@ export function ChannelChecklist({
 }: ChannelChecklistProps) {
   const filterId = useId();
   const [filter, setFilter] = useState("");
+  const [page, setPage] = useState(0);
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const known = useMemo(() => new Set(channels.map((channel) => channel.id)), [channels]);
   const missing = selected.filter((id) => !known.has(id));
   const needle = filter.trim().toLocaleLowerCase();
   const shown = needle === "" ? channels : channels.filter((c) => c.name.toLocaleLowerCase().includes(needle));
+
+  const pages = Math.ceil(shown.length / PAGE_SIZE);
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const visible = shown.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
 
   const toggle = (id: string, on: boolean) => {
     const next = new Set(selectedSet);
@@ -78,7 +85,10 @@ export function ChannelChecklist({
               value={filter}
               maxLength={100}
               autoComplete="off"
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) => {
+                setFilter(event.target.value);
+                setPage(0);
+              }}
             />
           </span>
         )}
@@ -95,7 +105,7 @@ export function ChannelChecklist({
             </span>
           </li>
         ))}
-        {shown.map((channel) => {
+        {visible.map((channel) => {
           const isOn = selectedSet.has(channel.id);
           const reason = problemReason(channel.problems[feature], translate);
           return (
@@ -117,6 +127,17 @@ export function ChannelChecklist({
           );
         })}
       </ul>
+      {pages > 1 && (
+        <div className={styles.channelPages}>
+          <Button size="small" variant="secondary" disabled={current === 0} onClick={() => setPage(current - 1)}>
+            {translate("setup_prev_page")}
+          </Button>
+          <span aria-live="polite">{translate("setup_page", { page: current + 1, pages })}</span>
+          <Button size="small" variant="secondary" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>
+            {translate("setup_next_page")}
+          </Button>
+        </div>
+      )}
       {shown.length === 0 && needle !== "" && <p className={styles.muted}>{translate("setup_channel_filter_empty")}</p>}
     </fieldset>
   );

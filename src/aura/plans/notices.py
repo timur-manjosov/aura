@@ -10,6 +10,7 @@ import aiosqlite
 import discord
 
 from aura.billing import PlanGate
+from aura.db.guild_locale import guild_locale
 from aura.db.plan_notices import claim_notice, notice_channel
 from aura.i18n import t
 from aura.plans.calendar import month_window
@@ -67,6 +68,7 @@ async def report_usage(
             return
         window = month_window(now)
         cap = gate.limits_for(guild.id).monthly_answers
+        language = await guild_locale(conn, guild_id=guild.id, preferred=guild.preferred_locale)
         notice = await claim_notice(
             conn,
             guild_id=guild.id,
@@ -81,7 +83,7 @@ async def report_usage(
         await channel.send(
             t(
                 "plan_usage_notice",
-                str(guild.preferred_locale),
+                language,
                 percent=percent,
                 used=used,
                 cap=cap,

@@ -293,7 +293,7 @@ class TestCommand:
 
     async def test_a_failing_database_read_reaches_the_error_handler(self) -> None:
         broken = MagicMock()
-        broken.execute = MagicMock(side_effect=RuntimeError("db gone"))
+        broken.execute_fetchall = AsyncMock(side_effect=RuntimeError("db gone"))
         client = _client(broken)
         opener = _interaction(client, _guild())
         with pytest.raises(RuntimeError):
@@ -557,9 +557,10 @@ class TestApply:
         assert await is_extraction_enabled(conn, channel_id=11)
         assert not await is_extraction_enabled(conn, channel_id=VOICE_ID)
         assert not await is_extraction_enabled(conn, channel_id=999)
-        assert apply.edit_original_response.call_args.kwargs["embed"].description.startswith(
-            t("setup_result_complete", "en-US")
-        )
+        text = apply.edit_original_response.call_args.kwargs["embed"].description
+        assert text.startswith(t("setup_result_partial", "en-US"))
+        assert t("setup_problem_not_found", "en-US") in text
+        assert t("setup_problem_not_text", "en-US") in text
 
     async def test_a_channel_deleted_before_apply_is_reported_not_written(
         self, conn: aiosqlite.Connection
@@ -574,6 +575,22 @@ class TestApply:
         assert text.startswith(t("setup_result_partial", "en-US"))
         assert t("setup_problem_not_found", "en-US") in text
 
+    async def test_a_newer_setup_wins_over_an_open_wizard(self, conn: aiosqlite.Connection) -> None:
+        view, client, guild = await _open(conn)
+        await _pick(view, client, guild, [11])
+        await _walk_to_summary(view, client, guild)
+        await set_extraction_enabled(
+            conn, guild_id=GUILD, channel_id=12, enabled=True, updated_by_id=INTRUDER
+        )
+
+        applied = await _press(view, client, guild, "setup_button_apply")
+        assert not await is_extraction_enabled(conn, channel_id=11)
+        assert await is_extraction_enabled(conn, channel_id=12)
+        assert (
+            t("setup_stale", "en-US")
+            in applied.edit_original_response.call_args.kwargs["embed"].description
+        )
+
     async def test_a_database_failure_mid_apply_is_reported_honestly(
         self, conn: aiosqlite.Connection
     ) -> None:
@@ -581,7 +598,7 @@ class TestApply:
         await _pick(view, client, guild, [11])
         await _walk_to_summary(view, client, guild)
         with patch(
-            "aura.setup_flow.set_extraction_enabled",
+            "aura.setup_store.set_extraction_channels_locked",
             AsyncMock(side_effect=aiosqlite.OperationalError("locked")),
         ):
             apply = await _press(view, client, guild, "setup_button_apply")
@@ -847,7 +864,17 @@ class TestChannelFacts:
     def test_no_member_object_reads_as_not_usable(self) -> None:
         guild = _guild()
         guild.me = None
-        assert channel_facts(guild, [11])[11] == channel_facts(guild, [VOICE_ID])[VOICE_ID]
+        facts = channel_facts(guild, [11])[11]
+        assert facts.is_text
+        assert not any(
+            (
+                facts.can_view,
+                facts.can_send,
+                facts.can_embed,
+                facts.can_read_history,
+                facts.can_send_in_threads,
+            )
+        )
 
 
 class TestHostileNames:
@@ -897,6 +924,7 @@ def test_every_state_field_has_a_screen() -> None:
         "digest_channel_id",
         "digest_interval_seconds",
         "onboarding_channel_id",
+        "locale",
     }
 
 
@@ -976,3 +1004,110 @@ class TestOpeningIsBounded:
 
         assert peak == SETUP_LOAD_CONCURRENCY
         assert all(opener.followup.send.await_count == 1 for opener in openers)
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_language_only_setup_round_trip(conn: aiosqlite.Connection, locale: str) -> None:
+    from aura.db.guild_locale import guild_locale
+
+    view, client, guild = await _open(conn, locale=locale)
+    for _ in range(4):
+        await _press(view, client, guild, "setup_button_next", locale=locale)
+    menu = _interval_select(view)
+    assert {option.value for option in menu.options} == {"auto", *SUPPORTED_LOCALES}
+    invalid = _interaction(client, guild, data={"values": ["invalid"]})
+    await _click(view, menu, invalid)
+    assert view.desired.locale is None
+    language = _interaction(client, guild, data={"values": [locale]})
+    await _click(view, _interval_select(view), language)
+    assert view.desired.locale == locale
+    assert not _button(view, "setup_button_apply", locale).disabled
+    assert t("setup_summary_nothing", locale) not in _shown_text(language)
+    await _press(view, client, guild, "setup_button_apply", locale=locale)
+    assert await guild_locale(conn, guild_id=GUILD, preferred="tr") == locale
+
+
+async def test_large_server_edits_only_the_displayed_page(conn: aiosqlite.Connection) -> None:
+    from aura.setup_store import load_current_setup
+
+    guild = _guild()
+    permissions = discord.Permissions.all()
+    ids = list(range(100, 600))
+    guild.text_channels = []
+    for channel_id in ids:
+        channel = _text_channel(channel_id, permissions)
+        channel.name = "#a" * 100
+        guild.channels_by_id[channel_id] = channel
+        guild.text_channels.append(channel)
+    for channel_id in ids[:26] + ids[-1:]:
+        await set_extraction_enabled(
+            conn, guild_id=GUILD, channel_id=channel_id, enabled=True, updated_by_id=ADMIN
+        )
+    view, client, guild = await _open(conn, guild=guild)
+    page = _interval_select(view)
+    assert len(page.options) == page.max_values == MAX_SELECTABLE_CHANNELS
+    assert all(o.default and len(o.label) <= _OPTION_LIMIT for o in page.options)
+    await _click(view, page, _interaction(client, guild, data={"values": []}))
+    assert view.desired.extraction_channel_ids == {125, 599}
+    await _press(view, client, guild, "setup_next_page")
+    page = _interval_select(view)
+    assert [o.value for o in page.options if o.default] == ["125"]
+    await _click(view, page, _interaction(client, guild, data={"values": ["599"]}))
+    assert view.desired.extraction_channel_ids == {125, 599}
+    await _click(
+        view, _interval_select(view), _interaction(client, guild, data={"values": ["126"]})
+    )
+    assert view.desired.extraction_channel_ids == {126, 599}
+    await _walk_to_summary(view, client, guild)
+    await _press(view, client, guild, "setup_button_apply")
+    assert (await load_current_setup(conn, guild_id=GUILD)).extraction_channel_ids == {126, 599}
+
+
+async def test_review_stays_stable_across_language_and_page_clicks(
+    conn: aiosqlite.Connection,
+) -> None:
+    """Only leaving review and previewing again can add a recovered channel."""
+    guild = _guild()
+    ids = list(range(100, 120))
+    for channel_id in ids:
+        guild.channels_by_id[channel_id] = _text_channel(channel_id, discord.Permissions.all())
+    guild.channels_by_id[100] = _text_channel(100, discord.Permissions.none())
+    guild.text_channels = [guild.channels_by_id[i] for i in ids]
+    view, client, guild = await _open(conn, guild=guild)
+    await _pick(view, client, guild, ids)
+    await _walk_to_summary(view, client, guild)
+    guild.channels_by_id[100] = _text_channel(100, discord.Permissions.all())
+    guild.channels_by_id.pop(101)
+    reads = guild.get_channel.call_count
+    await _press(view, client, guild, "setup_next_page")
+    await _click(view, _interval_select(view), _interaction(client, guild, data={"values": ["ko"]}))
+    assert guild.get_channel.call_count == reads
+    click = await _press(view, client, guild, "setup_button_apply")
+    assert not await is_extraction_enabled(conn, channel_id=100)
+    assert not await is_extraction_enabled(conn, channel_id=101)
+    assert await is_extraction_enabled(conn, channel_id=102)
+    result = click.edit_original_response.call_args.kwargs["embed"].description
+    assert t("setup_result_partial", "en-US") in result
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+def test_first_answer_can_be_tried_before_capture_runs(locale: str) -> None:
+    text = "\n".join(setup_ui.try_it_lines([SetupChange(ChangeKind.EXTRACTION_ON, 11)], locale))
+    assert "Add as Aura Fact" in text
+    assert "/aura-pending" in text and "/aura-ask" in text
+
+
+async def test_failed_language_only_setup_does_not_offer_a_false_start(
+    conn: aiosqlite.Connection,
+) -> None:
+    view, client, guild = await _open(conn)
+    await _walk_to_summary(view, client, guild)
+    await _click(view, _interval_select(view), _interaction(client, guild, data={"values": ["ko"]}))
+    await conn.execute(
+        "CREATE TEMP TRIGGER reject_language BEFORE INSERT ON guild_locale "
+        "BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END"
+    )
+    click = await _press(view, client, guild, "setup_button_apply")
+    text = click.edit_original_response.call_args.kwargs["embed"].description
+    assert text == t("setup_error", "en-US")
+    assert not await conn.execute_fetchall("SELECT 1 FROM guild_locale")

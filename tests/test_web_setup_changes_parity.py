@@ -49,11 +49,13 @@ def _random_state(rng: random.Random) -> SetupState:
         digest_channel_id=pick_one(),
         digest_interval_seconds=rng.choice(INTERVALS),
         onboarding_channel_id=pick_one(),
+        locale=rng.choice([None, "ja", "de", "en-US"]),
     )
 
 
 def _wire(state: SetupState) -> dict[str, object]:
     return {
+        "locale": state.locale,
         "extraction_channel_ids": [str(c) for c in state.extraction_channel_ids],
         "proactive_channel_ids": [str(c) for c in state.proactive_channel_ids],
         "digest_channel_id": None
@@ -78,10 +80,15 @@ def _run_typescript(tmp_path: Path, pairs: list[tuple[SetupState, SetupState]]) 
         'const pairs = JSON.parse(readFileSync("pairs.json", "utf8"));\n'
         "const out = pairs.map(([c, d]) => {\n"
         "  const changes = m.computeChanges(c, d);\n"
-        "  const rebuilt = m.withChanges(c, changes);\n"
+        "  const review = m.reviewedChanges(c, m.previewChanges(changes, []), d.locale);\n"
+        "  const skipped = review.skipped.map(change => change.kind);\n"
+        "  const approved = m.computeChanges(c, review.desired);\n"
+        "  if (review.desired.locale !== d.locale) throw Error();\n"
+        "  const rebuilt = m.withChanges(c, changes, d.locale);\n"
+        "  if (rebuilt.locale !== d.locale || m.withChanges(c, changes).locale !== c.locale) throw Error();\n"
         '  const free = { allowed_features: ["extraction","onboarding"], capture_channel_limit: 2 };\n'
         "  const refusal = m.setupRefusal(c, changes, free);\n"
-        "  return { changes, refusal, pro: m.requiresPro(changes), roundTrip: m.computeChanges(rebuilt, d).length };\n"
+        "  return { changes, approved, skipped, refusal, pro: m.requiresPro(changes), roundTrip: m.computeChanges(rebuilt, d).length };\n"
         "});\n"
         "console.log(JSON.stringify(out));\n"
     )
@@ -113,6 +120,14 @@ def test_the_web_review_list_matches_the_wizard_change_for_change(tmp_path: Path
                 "interval_seconds": change.interval_seconds,
             }
             for change in expected
+        ]
+        # No usable channels at review time. Removals can still be submitted,
+        # but later permission changes must never widen the reviewed request.
+        assert result["skipped"] == [c.kind.value for c in expected if c.leaves_feature_on]
+        assert result["approved"] == [
+            change
+            for change, c in zip(result["changes"], expected, strict=True)
+            if not c.leaves_feature_on
         ]
         assert result["pro"] is requires_pro(expected)
         rules = SetupPlanRules(

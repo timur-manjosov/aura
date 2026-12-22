@@ -54,6 +54,7 @@ from aura.db.digest_state import (
     mark_digest_run_failed,
     try_claim_digest_run,
 )
+from aura.db.guild_locale import effective_locale
 from aura.digest.builder import DigestContent, build_digest
 from aura.digest.formatter import build_digest_embed, digest_locale
 from aura.digest.gateway import DigestGateway
@@ -411,7 +412,7 @@ async def _send(
     has to be able to give the window back: a window may stay consumed only if a
     message actually reached Discord.
     """
-    locale = digest_locale(channel.guild)
+    locale = effective_locale(config.locale, digest_locale(channel.guild))
     try:
         if look is MessageLook.CARD:
             # P5's card look (aura.cards), switched by DIGEST_LOOK. The same

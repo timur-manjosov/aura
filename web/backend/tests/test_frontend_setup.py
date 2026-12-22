@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from aura_web.bot_setup import HEALTH_ISSUES
+from aura_web.bot_setup import LOCALES as LANGUAGES
 from aura_web.errors import ErrorCode
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
@@ -100,6 +102,58 @@ def _view(**overrides: object) -> dict[str, object]:
 
 @needs_node
 class TestSetupViewShape:
+    @pytest.mark.parametrize("language", sorted(LANGUAGES))
+    def test_server_check_preserves_language_and_every_reason(
+        self, tmp_path: Path, language: str
+    ) -> None:
+        channels = ["222222222222222222"]
+        health = {
+            "language": language,
+            "review_days": 14,
+            "show_thread_hint": True,
+            "issues": {code: channels for code in HEALTH_ISSUES},
+        }
+        view = _view(health=health)
+        view["state"]["locale"] = language
+        parsed = _parse(tmp_path, "parseSetupView", view, GUILD)
+        assert parsed["health"] == health and parsed["state"]["locale"] == language
+        catalogue = json.loads((LOCALES / f"{language}.json").read_text())
+        assert all(catalogue[f"health_{code}"] for code in HEALTH_ISSUES)
+
+    @pytest.mark.parametrize(
+        "invalid",
+        [
+            {"language": "unsupported"},
+            {"review_days": True},
+            {"issues": {"unknown": []}},
+            {"issues": {"view": ["11", "11"]}},
+            {"issues": {"view": [False]}},
+            {"issues": None},
+        ],
+    )
+    def test_invalid_diagnoses_are_not_ready(
+        self, tmp_path: Path, invalid: dict[str, object]
+    ) -> None:
+        health = {
+            "language": "fr",
+            "review_days": 14,
+            "show_thread_hint": False,
+            "issues": {},
+            **invalid,
+        }
+        assert _parse(tmp_path, "parseSetupView", _view(health=health), GUILD) is None
+
+    def test_projected_overview_and_optional_status(self, tmp_path: Path) -> None:
+        row = {**_view()["guild"], "aura_present": True}
+        badge = {"tier": "pro", "trial": True, "features": 3}
+        for summary in [badge, "disabled", "unknown"]:
+            cards = [dict(row, summary=summary)]
+            assert _parse(tmp_path, "parseSetupGuilds", cards) == cards
+        for changes in [{"features": True}, {"features": 5}, {"tier": "free"}, {"trial": 1}]:
+            assert (
+                _parse(tmp_path, "parseSetupGuilds", [dict(row, summary=badge | changes)]) is None
+            )
+
     def test_a_well_formed_view_is_accepted(self, tmp_path: Path) -> None:
         parsed = _parse(tmp_path, "parseSetupView", _view(), GUILD)
         assert isinstance(parsed, dict)
@@ -312,9 +366,9 @@ class TestSetupTexts:
             assert not missing, (locale_file.stem, sorted(missing))
 
     def test_change_lines_exist_for_every_kind_in_every_locale(self) -> None:
-        kinds = re.findall(
-            r"\"(\w+_(?:on|off|update))\",", (LIB / "apiShapes.ts").read_text("utf-8")
-        )
+        source = (LIB / "apiShapes.ts").read_text("utf-8")
+        declared = source.split("const CHANGE_KINDS = [", 1)[1].split("]", 1)[0]
+        kinds = re.findall(r'"(\w+)"', declared)
         assert len(kinds) == 10
         for locale_file in LOCALES.glob("*.json"):
             catalogue = self._catalogue(locale_file.stem)

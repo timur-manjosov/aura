@@ -198,3 +198,31 @@ class TestCommand:
         assert kwargs["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
         assert kwargs["embed"].title == t("help_title", "de")
         assert ("/aura-config" in kwargs["embed"].description) is manage
+
+
+async def test_setup_and_plan_descriptions_match_the_help_in_every_locale() -> None:
+    """Check Discord's actual outgoing registration data without syncing it."""
+    from aura.main import _CommandTranslator
+
+    client = create_client(get_translator(), _settings())
+    translator = _CommandTranslator()
+    for register in (
+        command_modules.register_health_command,
+        command_modules.register_help_command,
+        command_modules.register_setup_command,
+        command_modules.register_proactive_commands,
+        command_modules.register_plan_command,
+    ):
+        register(client.tree)
+    for name in ("aura-health", "aura-help", "aura-setup", "aura-debug-signals", "aura-plan"):
+        command = client.tree.get_command(name)
+        assert isinstance(command, discord.app_commands.Command)
+        payload = await command.get_translated_payload(client.tree, translator)
+        key = "help_cmd_" + name.replace("-", "_")
+        assert payload["description"] == t(key, "en-US")
+        for locale in SUPPORTED_LOCALES:
+            description = payload["description_localizations"][locale]
+            assert description == t(key, locale) and 0 < len(description) <= 100
+            for option in payload["options"]:
+                assert 0 < len(option["description_localizations"][locale]) <= 100
+        assert payload["description_localizations"]["en-GB"] == t(key, "en-US")

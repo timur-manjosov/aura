@@ -9,6 +9,7 @@ Imports aura.billing, aura.db, aura.plans and aura.setup_flow.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Final
 
 import aiosqlite
@@ -55,9 +56,16 @@ async def setup_plan_rules(
     return _rules(gate.safe_limits_for(guild_id), enabled)
 
 
-def plan_for_setup(
-    gate: PlanGate, *, guild_id: int, enabled: frozenset[int]
-) -> tuple[GuildPlan, SetupPlanRules]:
+@dataclass(frozen=True)
+class SetupPlan:
+    """Keep the plan label, rules and limits together across a trial boundary."""
+
+    plan: GuildPlan
+    rules: SetupPlanRules
+    limits: PlanLimits | None
+
+
+def plan_for_setup(gate: PlanGate, *, guild_id: int, enabled: frozenset[int]) -> SetupPlan:
     """Project a single plan decision onto a loaded setup.
 
     Notes
@@ -68,8 +76,8 @@ def plan_for_setup(
     plan, limits = gate.plan_with_limits(guild_id)
     if limits is None:
         allowed = frozenset(Feature) if plan.is_pro else frozenset()
-        return plan, SetupPlanRules(allowed, None, enabled)
-    return plan, _rules(limits, enabled)
+        return SetupPlan(plan, SetupPlanRules(allowed, None, enabled), None)
+    return SetupPlan(plan, _rules(limits, enabled), limits)
 
 
 def _rules(limits: PlanLimits, enabled: frozenset[int]) -> SetupPlanRules:

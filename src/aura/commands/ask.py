@@ -1007,7 +1007,7 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
                 cards_on=cards_on,
             )
     finally:
-        if tiers_on(plan_gate):
+        if settings.plan_tiers_enabled and tiers_on(plan_gate):
             await report_usage(db, plan_gate, interaction.guild, now=now)
 
 

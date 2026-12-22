@@ -364,3 +364,21 @@ async def require_capacity_locked(
         )
         if mode is CrossGuildBudgetMode.HARD:
             raise BudgetExhausted
+
+
+async def blocked_ledgers(
+    conn: aiosqlite.Connection, *, day: str, budget: BudgetPolicy
+) -> frozenset[Ledger]:
+    """Report which next calls would be refused, without reserving or alarming.
+
+    Notes
+    -----
+    Read all ledgers together. A warning-only configuration never pauses a
+    feature. A server check returns no amounts or information about other servers.
+    """
+    if budget.cross_guild_budget_mode is not CrossGuildBudgetMode.HARD:
+        return frozenset()
+    async with connection_lock(conn):
+        _, spent = await _snapshot(conn, day)
+    limit = Decimal(str(budget.cross_guild_daily_budget_usd))
+    return frozenset(ledger for ledger, price in _PRICES.items() if spent + price > limit)

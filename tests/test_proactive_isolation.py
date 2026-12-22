@@ -43,6 +43,7 @@ import aiosqlite
 import discord
 import numpy as np
 import pytest
+import pytest_asyncio
 from fastembed import TextEmbedding
 
 import aura.embeddings
@@ -175,7 +176,7 @@ async def conn():
     await connection.close()
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def detector(embedding_model: TextEmbedding) -> QuestionDetector:
     return await QuestionDetector.create(embedding_model)
 

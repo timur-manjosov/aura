@@ -130,6 +130,55 @@ async def authorize_manager(
     return guild
 
 
+_MAX_MANAGER_LOOKUPS: Final = 6
+TRANSIENT_REFUSALS = frozenset(
+    {
+        AccessRefusal.BOT_NOT_READY,
+        AccessRefusal.GUILD_UNAVAILABLE,
+        AccessRefusal.PERMISSION_CHECK_FAILED,
+    }
+)
+
+
+async def managed_servers(
+    client: InternalDiscord, guilds: list[str], actor: str
+) -> list[str] | None:
+    """Check a dashboard batch without serial per-server web round trips.
+
+    Notes
+    -----
+    A live gateway member is sufficient for the multi-server overview.
+    Bound missing-member lookups. Individual pages and actions always
+    re-fetch the actor. A transient failure never becomes an empty plan.
+    """
+    semaphore = asyncio.Semaphore(_MAX_MANAGER_LOOKUPS)
+
+    async def allowed(guild_id: str) -> bool | None:
+        if len(guilds) > 1 and client.is_ready():
+            guild = client.get_guild(int(guild_id))
+            member = guild.get_member(int(actor)) if guild and not guild.unavailable else None
+            if member is not None:
+                perms = member.guild_permissions
+                return not member.bot and (perms.manage_guild or perms.administrator)
+        async with semaphore:
+            outcome = await authorize_manager(
+                client,
+                guild_id=int(guild_id),
+                actor_user_id=int(actor),
+                timeout_seconds=MEMBER_LOOKUP_TIMEOUT_SECONDS,
+            )
+        if isinstance(outcome, AccessRefusal):
+            if outcome in TRANSIENT_REFUSALS:
+                return None
+            return False
+        return True
+
+    decisions = await asyncio.gather(*(allowed(guild_id) for guild_id in guilds))
+    if None in decisions:
+        return None
+    return [guild for guild, permitted in zip(guilds, decisions, strict=True) if permitted]
+
+
 class GuildBusyError(Exception):
     """Another write holds the server's lock for too long, or the lock table is full."""
 
