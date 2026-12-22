@@ -7,7 +7,7 @@ import logging
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import DEFAULT, AsyncMock, MagicMock, patch
 
 import aiosqlite
 import discord
@@ -513,6 +513,71 @@ async def test_serial_handoff_keeps_database_available_and_rechecks_after_wait(
     assert await _count(db) == 1 and await _count(db, TOMORROW) == 4
     assert "First rule." in str(gw.sent[0].embed.to_dict())
     assert all("Second rule." in str(post.embed.to_dict()) for post in gw.sent[1:])
+
+
+@pytest.mark.parametrize("other_writer", [False, True])
+@pytest.mark.parametrize("change", ["new", "promotion", "other_guild", "interrupted"])
+async def test_a_waiting_join_uses_the_current_ranking(
+    pair: DBPair, other_writer: bool, change: str
+) -> None:
+    db, other = pair
+    writer = other if other_writer else db
+    gw = FakeGateway()
+    channel = await ready_guild(db, gw, with_content=False)
+    await add_fact(db, content="First rule.")
+    candidate = await add_fact(db, content="Second rule.", category="event")
+    settings = _settings(fact_limit=1)
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = channel.send
+
+    async def send(**kwargs: object) -> None:
+        entered.set()
+        await release.wait()
+        await original(**kwargs)
+
+    # The next join must not associate old content with a failed refresh.
+    selections = AsyncMock(wraps=build_onboarding_content)
+    if change == "interrupted":
+        selections.side_effect = [DEFAULT, OSError("selection unavailable"), DEFAULT]
+    statements: list[str] = []
+    await db.set_trace_callback(statements.append)
+    try:
+        with (
+            patch("aura.onboarding.listener.build_onboarding_content", new=selections),
+            patch.object(channel, "send", side_effect=send),
+            patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        ):
+            async with asyncio.timeout(10):
+                joins = asyncio.gather(*(_deliver(db, gw, _member(), settings) for _ in range(3)))
+                await entered.wait()
+                try:
+                    if change == "promotion":
+                        await writer.execute(
+                            "UPDATE pending_facts SET category='rule' WHERE confirmed_fact_id=?",
+                            (candidate,),
+                        )
+                        await writer.commit()
+                    elif change in ("new", "interrupted"):
+                        await add_fact(writer, content="New rule.")
+                    else:
+                        await add_fact(writer, content="Elsewhere.", guild_id=GUILD_B)
+                finally:
+                    release.set()
+                await joins
+    finally:
+        await db.set_trace_callback(None)
+    assert len(gw.sent) == (2 if change == "interrupted" else 3)
+    assert "First rule." in str(gw.sent[0].embed.to_dict())
+    expected = {
+        "new": "New rule.",
+        "interrupted": "New rule.",
+        "promotion": "Second rule.",
+        "other_guild": "First rule.",
+    }
+    assert all(expected[change] in str(post.embed.to_dict()) for post in gw.sent[1:])
+    reads = [q for q in statements if "FROM facts AS f" in q and "id IN (" not in q]
+    # Only the owning writer can identify which guild changed.
+    assert len(reads) == (1 if change == "other_guild" and not other_writer else 2)
 
 
 async def test_rejected_container_cannot_replay_an_obsolete_welcome(pair: DBPair) -> None:

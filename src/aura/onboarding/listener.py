@@ -29,6 +29,7 @@ from aura.db.onboarding_state import (
     finish_welcome,
     reserve_welcome,
 )
+from aura.db.vector_sources import selection_version_locked
 from aura.discord_context import can_post_summary, fact_channel_names
 from aura.onboarding.builder import OnboardingContent, build_onboarding_content
 from aura.onboarding.formatter import build_onboarding_embed, onboarding_locale
@@ -58,6 +59,7 @@ class _Wave:
     waiting: int = 0
     day: date | None = None
     content: OnboardingContent | None = None
+    revision: tuple[object, int] | None = None
     capped_on: date | None = None
 
 
@@ -192,7 +194,14 @@ async def _dispatch(
     config = await get_onboarding_config(db, guild_id=guild.id)
     if config is None or not config.onboarding_enabled:
         return WelcomeResult.UNAVAILABLE
-    if wave.content is None or wave.day != now.date():
+    async with connection_lock(db):
+        revision = await selection_version_locked(db, guild.id)
+    if (
+        wave.content is None
+        or wave.day != now.date()
+        or revision is None
+        or revision != wave.revision
+    ):
         if (
             await count_onboarding_sends_on(db, guild_id=guild.id, day=utc_day(now))
             >= settings.onboarding_daily_cap
@@ -200,11 +209,14 @@ async def _dispatch(
             wave.capped_on = now.date()
             logger.warning("Welcome daily cap reached for guild %s", guild.id)
             return WelcomeResult.LIMIT
-        wave.day = now.date()
-        wave.content = await build_onboarding_content(
-            db, guild_id=guild.id, limit=settings.onboarding_fact_limit, today=wave.day
+        content = await build_onboarding_content(
+            db, guild_id=guild.id, limit=settings.onboarding_fact_limit, today=now.date()
         )
-    content = wave.content
+        # Publish only a complete selection. A cancellation or read error
+        # must never give old rows a new day or revision.
+        wave.day, wave.revision, wave.content = now.date(), revision, content
+    else:
+        content = wave.content
     if content.is_empty:
         logger.info("Welcome omitted for guild %s (no current facts)", guild.id)
         return WelcomeResult.UNAVAILABLE
@@ -236,6 +248,7 @@ async def _dispatch(
     async def current_locked() -> bool:
         return (
             await get_onboarding_config_locked(db, guild_id=guild.id) == config
+            and (revision is None or revision == await selection_version_locked(db, guild.id))
             and await content.current_locked(db)
             and utc_now().date() == wave.day
             and permitted()
