@@ -687,6 +687,16 @@ CREATE TABLE IF NOT EXISTS guild_locale (
     updated_at TEXT NOT NULL
 );
 
+-- One anonymous counter per guild and UTC day. Member erasure or expiry
+-- of an earlier welcome must not refund a delivery attempted today.
+CREATE TABLE IF NOT EXISTS onboarding_daily (
+    guild_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    attempts INTEGER NOT NULL CHECK (attempts > 0),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (guild_id, day)
+) WITHOUT ROWID;
+
 -- One durable reservation per join. A new join of the same member
 -- within 24 hours is coalesced even across midnight. An explicit private
 -- copy uses the same row, daily cap and data removal paths. Historical

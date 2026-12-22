@@ -656,9 +656,13 @@ async def test_failed_reservation_rolls_back_before_a_send(
     member = _member()
     await db.execute("""CREATE TEMP TRIGGER fail_welcome BEFORE INSERT ON onboarding_sends
                         BEGIN SELECT RAISE(ABORT, 'fixture detail'); END""")
-    with caplog.at_level(logging.ERROR):
+    with (
+        caplog.at_level(logging.ERROR),
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+    ):
         await _deliver(db, gw, member)
     assert not db.in_transaction and not gw.sent
+    assert await _count(other) == 0
     assert caplog.records and "fixture detail" not in caplog.text
     await _deliver(other, gw, member)
     assert len(gw.sent) == 1

@@ -10,13 +10,16 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_day, utc_iso, write_transaction
+from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now, write_transaction
 
 MAX_DAILY_CAP: Final = 1_000_000
 _REJOIN_WINDOW: Final = timedelta(days=1)
 _USED: Final = """
-SELECT (SELECT count(*) FROM onboarding_sends WHERE guild_id=:guild AND send_day=:day)
-     + (SELECT count(*) FROM onboarding_sends WHERE guild_id=:guild AND dm_day=:day)
+SELECT COALESCE(
+    (SELECT attempts FROM onboarding_daily WHERE guild_id=:guild AND day=:day),
+    (SELECT count(*) FROM onboarding_sends WHERE guild_id=:guild AND send_day=:day)
+    + (SELECT count(*) FROM onboarding_sends WHERE guild_id=:guild AND dm_day=:day)
+)
 """
 _STATE_COLUMN: Final = """delivery_state TEXT NOT NULL DEFAULT 'legacy' CHECK (
     delivery_state IN ('legacy', 'unconfirmed', 'sent', 'failed')
@@ -30,11 +33,21 @@ async def install_welcome_handoffs(conn: aiosqlite.Connection) -> None:
     -----
     An old claim alone does not establish that Discord received a message.
     Keep it for deduplication but never offer an automatic replay.
+    Backfill the unfinished UTC day once, before a member erasure could
+    remove its only receipt. Completed days still read historical receipts.
     """
     async with write_transaction(conn, immediate=True):
         columns = {r[1] for r in await conn.execute_fetchall("PRAGMA table_info(onboarding_sends)")}
         if "delivery_state" not in columns:
             await conn.execute(f"ALTER TABLE onboarding_sends ADD COLUMN {_STATE_COLUMN}")
+            await conn.execute(
+                """INSERT INTO onboarding_daily (guild_id, day, attempts, updated_at)
+                   SELECT guild_id, send_day, count(*), max(sent_at)
+                   FROM onboarding_sends WHERE send_day >= ?
+                   GROUP BY guild_id, send_day
+                   ON CONFLICT (guild_id, day) DO NOTHING""",
+                (utc_day(utc_now()),),
+            )
         if "dm_day" not in columns:
             await conn.execute("ALTER TABLE onboarding_sends ADD COLUMN dm_day TEXT")
         await conn.execute(
@@ -116,10 +129,20 @@ async def reserve_welcome(
             )
             if any(duplicates):
                 return WelcomeReservation(OnboardingSendOutcome.ALREADY_SENT)
-        if await _used_locked(conn, guild_id, day) >= daily_cap:
+        used = await _used_locked(conn, guild_id, day)
+        if used >= daily_cap:
             return WelcomeReservation(OnboardingSendOutcome.DAILY_CAP_REACHED)
         if validate_locked is not None and not await validate_locked():
             return WelcomeReservation(OnboardingSendOutcome.CHANGED)
+        # The receipt and the daily grant either commit together or both
+        # roll back. Later deletion of the receipt cannot revoke the grant.
+        await conn.execute(
+            """INSERT INTO onboarding_daily (guild_id, day, attempts, updated_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (guild_id, day) DO UPDATE SET attempts=excluded.attempts,
+                   updated_at=max(onboarding_daily.updated_at, excluded.updated_at)""",
+            (guild_id, day, used + 1, utc_iso(now)),
+        )
         if receipt_id is not None:
             await conn.execute(
                 "UPDATE onboarding_sends SET dm_day=? WHERE guild_id=? AND id=?",

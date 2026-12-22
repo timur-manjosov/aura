@@ -20,6 +20,8 @@ if __name__ == "__main__":
         run_checks(
             bot=(
                 "onboarding_delivery",
+                "onboarding_counts",
+                "p7a_surface",
                 "onboarding_builder",
                 "onboarding_formatter",
                 "onboarding_gateway",

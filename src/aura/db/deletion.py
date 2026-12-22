@@ -51,7 +51,7 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_iso
+from aura.db.connection import connection_lock, utc_day, utc_iso
 
 # Discord's epoch (2015-01-01T00:00:00Z) in milliseconds: a snowflake's top 42
 # bits count milliseconds since then.
@@ -84,6 +84,7 @@ _GUILD_TABLES: Final[tuple[tuple[str, str, bool], ...]] = (
     ("onboarding_config", "updated_at", False),
     ("guild_locale", "updated_at", False),
     ("onboarding_sends", "sent_at", False),
+    ("onboarding_daily", "updated_at", False),
     ("proactive_channel_config", "updated_at", False),
     ("extraction_channel_config", "updated_at", False),
     # Stufe 6h: knowledge care. Suggestions and verdicts naming a deleted fact
@@ -742,6 +743,13 @@ async def apply_retention(
                 "onboarding_sends",
                 "DELETE FROM onboarding_sends WHERE sent_at < ?",
                 (onboarding_before,),
+            )
+            await _run(
+                conn,
+                counts,
+                "onboarding_daily",
+                "DELETE FROM onboarding_daily WHERE day < ?",
+                (utc_day(now),),
             )
             if policy.held_queue_days is not None:
                 # Stufe 6a: the held queue keeps raw message text past one
