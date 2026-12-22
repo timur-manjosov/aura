@@ -1,13 +1,10 @@
 """The web backend's client for the bot's internal setup API, and the shapes it accepts.
 
-This service never opens Aura's database (web/README.md). Reading a server's
-setup and changing it go through two routes on the bot's internal API
-(aura.setup_api in the bot), which apply exactly the rules `/aura-setup`
-applies. This module is the whole of that conversation, and the bot is treated
-the way bot_billing treats it: a trusted peer on the other side of a network
-hop, whose every answer is validated field by field before any of it reaches a
-browser. Names are cleaned again, lengths and counts bounded, unknown fields
-dropped, every code checked against the known set.
+This service never opens Aura's database (web/README.md). Overview badges,
+individual reads and changes go through `aura.setup_api` on the bot. The
+dashboard shares its rules with `/aura-setup`. Validate the bot's replies
+before forwarding anything to a browser. Clean names, bound sizes, drop
+unknown fields and check each code against the known set.
 
 Every failure is a `BotSetupError` carrying one `BotSetupErrorCode`: the bot's
 own refusal when it gave a known one, otherwise `unreachable` (no answer, a
@@ -214,7 +211,7 @@ _ChannelList = Annotated[list[_Snowflake], Field(max_length=MAX_SETUP_CHANNELS)]
 
 
 class DesiredSetup(BaseModel):
-    """A server's four settings as a browser asks for them.
+    """The four feature settings and optional language requested by a browser.
 
     The same shape and bounds the bot enforces, checked here first so a
     malformed request never costs a Discord or a bot call.
@@ -576,7 +573,7 @@ def parse_apply_answer(body: dict[str, Any]) -> ApplyView:
     revision = body.get("revision")
     if outcome not in APPLY_OUTCOMES or not _is_revision(revision):
         raise _malformed("outcome")
-    # Every change touches one channel of at most four settings' worth.
+    # Two channel lists may be replaced in full, plus digest and onboarding.
     if not isinstance(results, list) or len(results) > 4 * MAX_SETUP_CHANNELS + 2:
         raise _malformed("results")
     assert isinstance(revision, str)

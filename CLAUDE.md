@@ -64,13 +64,13 @@ Phase 4c adds one thing to the bot's side: a small internal billing API
 snapshots. The bot stays the only writer of its database; see `web/README.md`,
 "Where subscription state lives, and why".
 
-Stufe 4 adds the second kind of write the web may ask for: a server's
-setup (the same four settings as `/aura-setup`), through two more routes of
-the same internal API (`aura.setup_api`, dark behind
-`INTERNAL_SETUP_API_ENABLED`). The bot computes, checks and applies the change
-with the wizard's own functions (`aura.setup_flow`) and checks the acting
-user's permission itself; the web never writes a setting any other way. See
-`web/README.md`, "Setting a server up from the web".
+Discord and web setup use `aura.setup_flow` for decisions and
+`aura.setup_store` for transactional changes. Keep the four feature
+settings and optional server language in one reviewed revision.
+`aura.setup_health` supplies both `/aura-health` and the web dashboard.
+`aura.setup_api` provides overview, state and apply behind
+`INTERNAL_SETUP_API_ENABLED`. Check Manage Server on both sides.
+See `web/README.md`, “Setting a server up from the web”.
 
 Stufe 5 adds reading a server's knowledge (facts, a fact's history and links,
 open candidates, counts) and the third and last kind of write: confirming or
@@ -227,9 +227,11 @@ report (`reports/p5-background-functions-2026-10-04.md`):
   EXTRACTION call is held the same way, within the same attempts, and only a
   failure outside the request (`aura.llm_failures`) is ever retried.
 - **The proactive variant of the answer contract**: the model first names what
-  the message is (`message_kind`) and only a sincere request may be posted;
-  `/aura-ask`'s contract is byte for byte unchanged (fingerprint pinned by a
-  test).
+  the message is (`message_kind`). Only a sincere request may be posted.
+  Both v2 paths use `aura.answer_dates.AnswerTime`. Resolve the question
+  in UTC at receipt and relative evidence at its own source. Filter before
+  synthesis and check the rendered statements against the same dates.
+  Preserve the independent verification and final active-source read.
 
 **The digest, onboarding, `/aura-plan` and the command confirmations have card
 looks** (`aura.cards`, `aura.card_delivery`), each behind its own switch
@@ -312,12 +314,13 @@ validated at start, and is turned into one frozen `PlanLimits` per plan
 constant. **Pro Plus sells no better model, only bigger limits**: it has the
 same capabilities and the same model routes as Pro.
 
-**What counts against the month**: an `/aura-ask` answer when its paid slot is
-claimed (the month is a third ceiling in the same guarded INSERT as the day's
-two, never refunded) and a proactive answer when it is posted
-(`proactive_posts`). The free fact list, unposted escalations, the answer
-check, the digest and onboarding never count, and the digest and onboarding
-never stop because of a quota.
+**Monthly accounting.** A direct question counts at its paid slot claim.
+A proactive reply reserves capacity at handoff. Confirm the reservation on
+delivery and release it on known failure. An uncertain handoff stays counted
+through reset. Both claims are ordered by the bot writer. Verification,
+the free fact list, digest and onboarding use no additional answer slots.
+Daily and member limits apply to direct questions. Proactive calls have
+their own daily ledger, including paid retries.
 
 **What the attack phase secured** (tests `tests/test_plans_*.py`): no
 concurrent request passes the month, the day or a member's share, on one

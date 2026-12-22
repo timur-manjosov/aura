@@ -117,10 +117,9 @@ def state_payload(guild: PartialGuild, view: SetupStateView) -> dict[str, object
     Returns
     -------
     dict[str, object]
-        The server's name and icon, the revision, the four settings, the
-        channels with their problems, the plan and its capabilities,
-        whether the capture notice is on, and the digest
-        cadences on offer.
+        Server identity, revision, channel and language settings, health,
+        per-channel problems, allowed features, capture notice status and
+        available digest intervals.
     """
     return {
         "guild": {"id": guild.id, "name": guild.name, "icon": guild.icon},

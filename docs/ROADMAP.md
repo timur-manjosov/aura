@@ -1,6 +1,6 @@
 # Aura roadmap
 
-## Main at c43bd70
+## Merged baseline at `c644299`
 
 These milestones describe merged code. Live flags, deployments, vendor
 settings and launch approval require separate operator verification.
@@ -10,16 +10,29 @@ settings and launch approval require separate operator verification.
 | 1–2 | README, LICENSE, docs, web/frontend | Repository foundations, AGPL-3.0-only code, separate brand and artwork terms, public site and design system |
 | 3–4b | #22–24 | Discord setup and help, web setup through the bot, dashboard polish |
 | 5 | #25 | Web knowledge view, candidate review and data overview. Erasure stays in the bot. |
-| 6a–6b | #26–27 | Plan rules, quotas and trial, Stripe integration and plan UI. A duplicate checkout warning still leaves work for 6i. |
+| 6a–6b | #26–27 | Plan rules, quotas and trial, Stripe integration and plan UI. |
 | 6c–6d | #28–29 | Proactive diagnostics, retrieval, Discord cards and web review improvements |
 | 6e | #30–31 | Web redesign followed by a separate display correction for classic answers and pending facts |
 | 6g | #32 | Bounded answer retry, cooldown and diagnosis improvements, synthetic acceptance and quality standard |
 | 6h | #33 | Knowledge care, moderator review and undo in Discord, daily scans and digest counts. Web review covers candidates only. |
+| 6h.1 | #34 | Shared daily judge budget, atomic confirmation and replacement, exclusive suggestions, date grace and mixed vector dimensions |
+| 6g.1 | #34 | Evidence rechecks, continuous conversation tracking, retry accounting, diagnostics and cached retrieval. Run 1 closes the calendar work below. |
 
-## Function quality sequence
+## Run 1 · Implemented and checked locally
 
-This change set covers 6h.1 and 6g.1. The next review is **6i**. No live
-model, pricing or deployment decision follows from a code milestone.
+| Stage | What changed | Repeat the check |
+| --- | --- | --- |
+| 6g.1 · Dates | Both v2 paths resolve targets against the question’s UTC timestamp. Evidence uses its own source date. Check each cited statement before delivery. | `tests/test_answer_dates.py`, `tests/test_answer_date_paths.py` |
+| 6i · Billing and Free/Pro | One checkout per server, paid upgrades, recovery, renewal, scheduled changes, trial, exact quotas, fallback and optional private notices. | `python scripts/billing_acceptance.py` |
+| 6j · Setup and administration | Discord and web share one revision, plan rules, language choice and server health. Both journeys reach sourced answers. | `python scripts/setup_acceptance.py` and `python scripts/benchmark_setup.py` |
+
+See [status](STATUS.md) for limits and [rollout](ROLLOUT.md) for operator
+checks. Local tests establish behavior on synthetic data. Live settings,
+provider behavior and approval to deploy remain operator decisions.
+
+## Next quality reviews
+
+**Run 2** starts with **6k** and continues through **6l** and **6n**.
 
 Follow the [quality standard](QUALITY_STANDARD.md) for every row. The former
 6f cleanup belongs to the relevant stages. Each exit check includes limits,
@@ -27,10 +40,6 @@ failure visibility, localization, erasure and regression tests where applicable.
 
 | Order | Focus | Exit check |
 | --- | --- | --- |
-| 6h.1 | Knowledge consistency and cost | Care and extraction share atomic daily capacity. Confirmation and replacement commit together. Proposals are exclusive. Verify dates, mixed vector dimensions and all plans. |
-| 6g.1 | Reliable answers and latency | Check live evidence at dispatch, observe human replies continuously, budget and explain retries. Measure cached retrieval and queue intake. Preserve silence on uncertain answers. |
-| 6i | Billing and Free/Pro | Exercise purchase through bot entitlement, failed upgrade, renewal, scheduled downgrade, cancellation, trial and exact quota boundaries. Check webhook replay, two payers, portal access, founder terms, Free actions, setup plan flags, monthly brake units and billing docs. |
-| 6j | Setup and administration | A new admin reaches the first correct answer through Discord or web. Explain missing channels, permissions, intents and locale choices. Verify per-server health and debug output. |
 | 6k | Digest | Select changes by timestamp. Verify schedules, time zones, empty periods, restart deduplication, source links, cards, preview and plan limits. |
 | 6l | Onboarding | A synthetic member learns the most important current facts. Cover join bursts, bots, exclusions, locale, delivery channel, length and privacy notice. |
 | 6n | Languages | Measure answer, extraction and word matching across nine locales including unsegmented text. Verify fallbacks and locale parity. Track native review separately. |

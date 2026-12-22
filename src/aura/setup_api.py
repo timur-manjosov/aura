@@ -231,7 +231,7 @@ class SetupStateRequest(_RequestModel):
 
 
 class DesiredSetup(_RequestModel):
-    """A server's four settings as the dashboard wants them; the shape of `SetupState`."""
+    """The desired settings and optional server language from the dashboard."""
 
     extraction_channel_ids: _ChannelList
     proactive_channel_ids: _ChannelList
@@ -358,7 +358,7 @@ def state_revision(state: SetupState) -> str:
     -------
     str
         64 lower-case hex digits. Equal states give equal revisions, and any
-        difference in any of the four settings gives a different one.
+        change to a feature or the server language yields a new revision.
 
     Notes
     -----
@@ -816,7 +816,7 @@ async def _apply_locked(
 
 
 def register_setup_routes(app: web.Application, api: SetupApi | None) -> None:
-    """Add the two setup routes to the internal API application.
+    """Add the overview, state and apply routes to the internal API application.
 
     Parameters
     ----------
@@ -824,7 +824,7 @@ def register_setup_routes(app: web.Application, api: SetupApi | None) -> None:
         The internal API application, already behind its authentication
         middleware.
     api
-        The setup service, or None -- both routes then answer
+        The setup service. With None, all three routes answer
         `setup_disabled`, as they do while `api.enabled` is False.
 
     Returns

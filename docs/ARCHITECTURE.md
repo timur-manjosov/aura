@@ -49,7 +49,7 @@ flowchart LR
 |---|---|---|
 | `AuraClient` | `aura.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_raw_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_raw_bulk_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
 | Commands | `aura.commands` | One module per command or group; every module exposes one `register_*` function. |
-| Setup | `aura.setup_flow` (pure), `aura.commands.setup`, `aura.commands.welcome`, `aura.commands.help` | The setup assistant's logic as a unit with no Discord import (current state, diff, channel checks, the plan decision, apply through the existing writers), the screens that drive it, the welcome message posted on a first join with its persistent "Set up Aura" button, and `/aura-help`. |
+| Setup | `aura.setup_flow`, `aura.setup_store`, `aura.setup_health`, `aura.commands.setup`, `aura.setup_api` | Shared decisions, transactional saves and diagnostics for Discord and web |
 | Background tasks | created in `setup_hook` with `asyncio.create_task` | Extraction sweeper, knowledge-care sweeper, digest scheduler, backfill worker, purge sweeper, and (with `DATA_DELETION_ENABLED`) the one-time author lookup. Each loops until cancelled in `close()`. |
 | Knowledge care | `aura.care` (`dates`, `pairs`, `scan`, `wake`), `aura.db.care`, `aura.commands.care_review`, `aura.commands.fact_lookup` | Finds active facts that replace, contradict or repeat each other, and one-off events that are over, and stores them as suggestions for `/aura-pending` (Stufe 6h). Dates and duplicates are code; only the supersession judge is a model call. Nothing changes until a moderator presses a button. |
 | Knowledge model | `aura.db.repository`, `aura.db.models`, `schema.sql` | Facts, supersession and links. |
@@ -106,7 +106,10 @@ tables are bookkeeping:
 | `proactive_channel_config`, `extraction_channel_config`, `digest_config`, `onboarding_config` | Per-channel and per-guild switches set by moderators. |
 | `proactive_escalations`, `extraction_calls`, `supersession_calls`, `variant_calls`, `ask_calls`, `backfill_calls`, `care_calls` | The daily-cap ledgers. |
 | `care_suggestions`, `care_pair_verdicts`, `care_scan_state` | Knowledge care: open and decided suggestions (a decided one is never shown again for the same texts), the judge's verdict per pair of fact texts (never paid for twice), and how each server's last scan ended. Derived from facts; none of it is a fifth part of the knowledge model. |
-| `proactive_signals` | Diagnostic trail behind `/aura-debug-signals`. |
+| `proactive_signals` | Content-free delivery outcomes, retry causes and reasons behind `/aura-debug-signals`. |
+| `proactive_posts` | Pending and confirmed handoffs in the shared monthly allowance. |
+| `guild_locale`, `plan_notices` | Server language, optional private notice destination and monthly threshold. |
+| `checkout_leases` | One expiring reservation per guild across web workers and restarts. |
 | `digest_runs`, `onboarding_sends`, `backfill_runs` | What has been posted or read, so a restart repeats nothing. |
 | `guild_subscriptions`, `stripe_processed_events` | Stripe subscription snapshots and applied events. Never deleted by any rule. |
 | `guild_departures` | Servers Aura has left, for the purge job. |
@@ -193,21 +196,17 @@ meet at two points:
    question (see `web/README.md`).
 2. **The internal billing API.** The bot listens on
    `INTERNAL_API_HOST:INTERNAL_API_PORT` (on the internal `aura-billing` Docker
-   network in production) and accepts three `POST` routes under
-   `/internal/v1`: `/subscriptions/sync-state`, `/subscriptions/apply` and
-   `/guilds/plans`. Every request must carry the shared secret in the
-   `Authorization` header, compared in constant time. The web backend sends
-   Stripe subscription snapshots; the bot stores them and moves the plan gate.
-   The bot stays the only writer of its database and holds no Stripe
-   credential.
-3. **The internal setup routes** (Stufe 4, dark behind
-   `INTERNAL_SETUP_API_ENABLED`): `POST /internal/v1/guilds/setup/state` and
-   `/guilds/setup/apply` on the same server and secret (`aura.setup_api`).
-   Each request names the acting user; the bot checks that user's permission
-   in the server itself, then reads, or computes, checks and applies the
-   change with the same functions as `/aura-setup` (`aura.setup_flow`) under a
-   per-server lock and a revision check, so a change made in Discord in the
-   meantime is never overwritten silently.
+   network in production). Under `/internal/v1` it accepts `POST` requests
+   for `/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans`,
+   `/guilds/plan-usage`, `/guilds/billing/authorize` and `/guilds/billing/checkout`.
+   The web service reads provider state. The bot checks the internal credential,
+   authorizes user actions, serializes checkout and publishes committed plan
+   versions. It holds no Stripe credentials.
+3. **Internal setup** (`INTERNAL_SETUP_API_ENABLED`). The same API serves
+   `/guilds/setup/overview`, `/state` and `/apply` under the setup prefix.
+   Overview uses one bounded batch of up to twelve guilds. Detail and apply
+   check the actor again and return the shared per-server health assessment
+   when available.
 4. **The internal knowledge and review routes** (Stufe 5, `aura.knowledge_api`,
    dark behind `INTERNAL_KNOWLEDGE_API_ENABLED` and
    `INTERNAL_REVIEW_API_ENABLED`): `POST /internal/v1/guilds/knowledge/facts`,
@@ -243,10 +242,9 @@ meet at two points:
 - **Web.** OAuth2 state cookie and server-side sessions in memory; per-client
   rate limits before a body is read; `X-Forwarded-For` believed only from the
   frontend's pinned address; Stripe webhooks verified before parsing; live
-  Stripe keys refused unless explicitly allowed. A setup change is checked
-  twice -- by the web (a permission read at most seconds old, a same-site
-  check, limits per user and server) and by the bot (a fresh member lookup).
-  Details: `web/README.md`.
+  Stripe keys refused unless explicitly allowed. Web setup changes and billing actions
+  refresh permissions on both sides. A setup change also requires a
+  same-site request, rate limits and the current revision. See `web/README.md`.
 - **Structural tests** pin these boundaries: `test_structural_boundaries.py`,
   `test_answer_format_boundaries.py`, `test_secret_typing.py`,
   `web/backend/tests/test_no_token_leakage.py`,
@@ -279,16 +277,13 @@ meet at two points:
   explicit fallbacks in `Settings.resolve_model`.
 - **Dark switches** for every finished feature that changes behaviour, each
   reversible on its own.
-- **The setup assistant is a pure unit plus a thin Discord layer.**
-  `aura.setup_flow` imports nothing from discord.py: it reads the current
-  settings with the existing read functions, computes the changes, checks each
-  channel against facts the caller supplies (type, the bot's permissions),
-  decides the plan question once for all changes, and applies them through the
-  same writers `/aura-config`, `/aura-digest` and `/aura-onboarding` use, so it
-  cannot write anything those commands could not. Every edge case is tested
-  without Discord. `aura.commands.setup` only renders screens, keeps the draft
-  in the view (nothing is written before Apply), and re-checks the permission
-  and the user on every click.
+- **One setup decision.** `aura.setup_flow` computes changes and evaluates
+  channel and plan rules without Discord imports. `aura.setup_store` reads
+  the settings with one indexed query. Both surfaces compare the reviewed
+  revision and recheck channels and plan inside an immediate transaction.
+  Unusable channels are reported. Accepted writes, including language,
+  commit or roll back together. The Discord view checks the initiating
+  member and their current permission on every click.
 - **The welcome button is a persistent view.** Its custom ID is fixed and the
   view (`timeout=None`) is registered in `setup_hook` with `add_view`, so the
   button keeps working after a restart. It holds no state: every click checks

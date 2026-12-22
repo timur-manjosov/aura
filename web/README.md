@@ -4,7 +4,7 @@ Discord OAuth2 login, the list of servers a signed-in user may configure, and
 — since Phase 4c — each server's plan: a Stripe-hosted checkout for Pro, the
 Stripe billing portal for the person who paid, and the webhook that keeps the
 bot's view of every subscription current. Since Stufe 4, admins can also set
-a server up here: the same four settings as `/aura-setup` (see "Setting a
+a server up here with the same controls as `/aura-setup` (see "Setting a
 server up from the web"). Since Stufe 5 they can read the server's knowledge,
 confirm or discard extraction candidates, and see what Aura keeps (see "A
 server's knowledge, review inbox and data"). Facts are not edited here.
@@ -260,10 +260,10 @@ and the six-hourly reconciliation re-syncs every subscription regardless.
 
 ## Plans and billing (Phase 4c)
 
-Two plans, Free and Pro. Free is permanent: `/aura-ask` and managing facts by
-hand. Pro adds the automatic triggers — proactive relief, automatic fact
-extraction, the digest, onboarding and backfill. Losing Pro moves a guild to
-Free; it never switches the bot off.
+With billing enforced, the legacy gate distinguishes Free and Pro.
+With `PLAN_TIERS_ENABLED`, Free includes limited learning, a starter import
+and onboarding. Pro adds proactive replies and digests. Pro Plus increases
+limits. A downgrade preserves the server's knowledge and settings.
 
 ### Where subscription state lives, and why
 
@@ -370,7 +370,7 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 | Live keys refused unless `AURA_WEB_STRIPE_ALLOW_LIVE_MODE=true`; live events refused in test mode | `config.py`, `routes/stripe_webhook.py` | Going live is a separate, deliberate step |
 | `hide_input_in_errors` on both settings classes | `config.py`, `aura.config` | A refused setting never echoes a secret into a log |
 | Every credential typed `SecretStr`, unwrapped only where a request is authenticated | `config.py`, `aura.config`, the three clients | `repr()`/`str()` of the settings (or anything holding them) prints `**********`, never a secret |
-| Every subscription item checked against the configured Pro price, quantity ≥ 1 | `stripe_api.parse_subscription` | A portal plan switch or a hand-made subscription carrying Aura's metadata does not buy Pro |
+| Every subscription item checked against a single configured plan, quantity ≥ 1 | `stripe_api.parse_subscription` | Unknown or mixed plans grant no paid access |
 | Checkout offers cards only, with Managed Payments switched off per session | `StripeClient.create_checkout_session` | No delayed payment method can grant Pro before money arrives, and no account default can break or widen checkout |
 | Stripe refusals logged by type, code and parameter name only, never Stripe's message | `stripe_api._error_summary` | Stripe's messages quote request values and a key's last four characters |
 | Internal API: shared secret checked before routing, strict schemas, duplicate JSON keys refused; no listener can be built around a secret shorter than 32 characters | `aura.billing.internal_api` | It is the only way a plan changes |
@@ -381,11 +381,9 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
   and payment-method updates and does **not** allow switching products or
   prices or changing the quantity, and set its `bpc_…` ID as
   `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Every portal session is then
-  opened with it, so the portal's powers are pinned by this deployment rather
-  than by the account's default configuration. Optional, deliberately: the
-  code already refuses to count a subscription that is not on the Pro price at
-  quantity ≥ 1, so a permissive portal can only cost the customer (a switch
-  loses Pro), never the operator.
+  opened with it. When omitted, the account default applies. Verify that
+  configuration before selling. Plan changes must go through Aura and
+  cancellation should take effect at the period boundary.
 - **Payment methods:** nothing to configure. Checkout sends
   `payment_method_types[]=card` itself, so a bank debit enabled in the
   dashboard is never offered: it would make a subscription `active` days
@@ -448,8 +446,8 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 ## Three plans in Stripe and the web (Stufe 6b)
 
 Stufe 6b sells the plans of Stufe 6a: Pro and Pro Plus, each monthly or
-yearly, in Stripe test mode. Free is what a server has without a
-subscription. DEPLOYMENT.md, "Stripe test setup (Stufe 6b)", has the
+yearly, in Stripe test mode. A server without paid, trial or
+complimentary access has Free when billing is enforced. DEPLOYMENT.md, "Stripe test setup (Stufe 6b)", has the
 operator's steps and the click-test matrix.
 
 ### The browser never names a price
@@ -471,7 +469,10 @@ reconciliation re-fetches the subscription, decides its plan from the prices
 every item is on (`SubscriptionSnapshot.plan`; a mix, an unknown price or a
 quantity of 0 is no plan) and sends the snapshot to the bot, which is still
 the only writer of its database (`guild_subscriptions.plan_tier`). A Pro
-snapshot omits `plan`. Past-due snapshots can include an earlier open period.
+snapshot omits `plan`. A past-due snapshot can include
+`oldest_open_period_start`. `latest_is_plan_change` separates a proration
+from the invoice for the underlying period. Only matching period and
+subscription records can supply prior payment evidence.
 
 ### Plan changes
 
@@ -486,9 +487,14 @@ only an active, paid, uncancelled single-item subscription of that server.
 An upgrade is immediate and prorated, charged at once; a declined card
 leaves the plan unchanged (`402 upgrade_payment_failed`). A confirmed paid
 upgrade syncs immediately. `202 upgrade_sync_pending` means wait for sync,
-without another payment. A downgrade is a
-subscription schedule that switches to Pro at the period end. No Stripe
-error text reaches the browser.
+without another payment. The offer uses the current subscription’s interval
+and the regular target price, even during a founder window.
+
+A downgrade requires a matching Pro phase at the paid period boundary.
+If the schedule was created but the switch was not confirmed, read the
+plan again. The payer can retry or choose “Keep Pro Plus” to discard the
+unfinished request. A release must be confirmed. Other schedules are
+left alone. No Stripe error text reaches the browser.
 
 **Changing the interval is not part of Stufe 6b.** A payer who wants yearly
 instead of monthly cancels in the portal and buys again after the period
@@ -517,34 +523,27 @@ activation or at the hosted expiry. A timeout does not extend it.
 
 ## Setting a server up from the web (Stufe 4)
 
-`/setup` lists the servers a user may manage; `/setup?guild=<id>` changes one
-server's four settings (where Aura learns, the digest, the welcome, proactive
-relief). It ships dark: the bot's `INTERNAL_SETUP_API_ENABLED` is `false` by
-default, and the page then says that web setup is not switched on yet.
+`/setup` lists servers the caller can manage. On `/setup?guild=<id>` the
+admin reviews extraction, digest, onboarding, proactive answers and server
+language. `INTERNAL_SETUP_API_ENABLED` is off by default.
 
 ### Who writes what
 
-The bot stays the only writer of its database. This service sends the
-desired setup to two internal routes of the bot
-(`POST /internal/v1/guilds/setup/state` and `.../apply`, `aura.setup_api`),
-which compute, check and apply the change with the same functions as the
-`/aura-setup` wizard. The frontend's review list (`lib/setupChanges.ts`)
-mirrors the wizard's change list for display only; a test runs it against the
-bot's functions on the same inputs.
+The bot is the only database writer. The backend calls `overview`, `state`
+and `apply` under `/internal/v1/guilds/setup/`. The browser requests
+`GET /api/setup/guilds?summary=true` to include up to twelve badges. Detail
+and save include `health`, with the same causes as `/aura-health`. A missing
+assessment cannot establish readiness. The server language is optional.
+Omitting it preserves the setting. Explicit `null` follows Discord.
 
 ### Two permission checks
 
-1. **Here**, per request: a valid session, and Manage Server or Administrator
-   in Discord's own answer about the user. A read may use the short-lived
-   cache; a change needs an answer at most
-   `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` (5 s) old, fetched again
-   otherwise, and a failed fetch refuses the change -- so a right taken away
-   stops writes within seconds.
-2. **In the bot**, per request: the request names the acting user; the bot
-   looks the member up freshly and checks membership and the same permission,
-   and that it is in the server. A failed lookup refuses. The shared secret
-   alone never decides for whom a change happens; what it cannot prevent is in
-   CLAUDE.md, "Whoever holds `INTERNAL_API_SECRET` decides plans".
+1. The web service checks the session and requests current Discord guild
+   permissions for setup reads and changes. Simultaneous reads can share
+   the same outstanding request. A failed refresh refuses the operation.
+2. The bot checks the actor and server. An overview can use its current
+   Discord member cache or a bounded lookup. Opening or saving an individual
+   setup requires a fresh member lookup. The backend never writes directly.
 
 ### Writes
 
@@ -561,20 +560,20 @@ bot's functions on the same inputs.
   cleaned of control and direction characters and cut to 100, unknown fields
   are dropped, codes come from closed sets. The browser gets only what the
   page shows.
-- **A revision** (a hash of the setup read) goes with every change. If the
-  setup changed in the meantime -- in Discord or in another tab -- the bot
-  writes nothing (`setup_stale`); the page reads it again and makes the
-  admin's own edits again on top, so nothing is dropped silently. A per-server
-  lock in the bot serialises changes.
-- **Partial success is reported honestly**: one result per change (applied,
-  skipped with the reason, failed). Switching anything on without Pro refuses
-  the whole change (`pro_required`), as in the wizard.
+- **Concurrent editors.** The bot compares the reviewed revision with
+  the stored state in the same transaction that writes accepted changes.
+  On `setup_stale`, the dashboard reloads and reapplies the draft for
+  another review. The Discord wizard asks the admin to reopen.
+- **Plan and channel checks.** Selected features use the same capability
+  and capture limits as Discord. A plan refusal makes no change. Unusable
+  channels are listed as skipped. All accepted edits and the language
+  commit together or roll back together.
 
 ### Errors the page shows
 
 `setup_disabled` (switch off), `setup_unsupported` (a bot without the routes),
 `setup_unavailable` (bot unreachable, timed out, not ready, or its permission
-check failed), `setup_busy`, `setup_stale`, `pro_required`,
+check failed), `setup_busy`, `setup_stale`, `pro_required`, `capture_channel_limit`,
 `guild_not_manageable`, `aura_not_in_guild`, `rate_limited`. Each is a
 translated sentence in all nine locales.
 
@@ -582,14 +581,14 @@ translated sentence in all nine locales.
 
 - The bot cannot tell "unknown server" from "Aura is not in that server"; both
   are `aura_not_in_guild`.
-- The overview reads the status of at most 12 servers, two at a time.
+- The overview uses one batch for up to twelve servers. Open a server to see its complete health check.
 - There is no invite link until `BOT_INVITE_URL` in `frontend/lib/site.ts` is
   set; only an https link on discord.com is used.
 
 ## A server's knowledge, review inbox and data (Stufe 5)
 
-Inside one server, a navigation leads to four areas: Setup, Knowledge, Review
-and Data (`/setup?guild=<id>&section=knowledge|review|data`).
+Inside one server the sections are Setup, Knowledge, Review, Data and Plan
+(`/setup?guild=<id>&section=knowledge|review|data|plan`).
 
 - **Knowledge** (read only): the server's facts, newest first, filtered by
   current / replaced / all, searchable (a literal substring, at most 100

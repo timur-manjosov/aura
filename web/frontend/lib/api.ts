@@ -104,7 +104,7 @@ export type ChangeKind =
   | "proactive_on"
   | "proactive_off";
 
-/** A server's four settings; a null channel means the feature is off. */
+/** Four feature settings and a server language. A null channel disables the feature. */
 export type SetupState = {
   extraction_channel_ids: string[];
   proactive_channel_ids: string[];

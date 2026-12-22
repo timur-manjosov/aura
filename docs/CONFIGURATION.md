@@ -210,11 +210,11 @@ Each switch is independent; `classic` sends the old message byte for byte.
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `BILLING_MODE` | `disabled` / `enforced` | `disabled` | — | `disabled` | **Dark switch.** `disabled` = every guild gets every feature. `enforced` = the Pro features need a subscription or a complimentary entry; requires `INTERNAL_API_SECRET`. |
+| `BILLING_MODE` | `disabled` / `enforced` | `disabled` | — | `disabled` | **Dark switch.** `disabled` grants Pro access. `enforced` uses subscriptions, complimentary access and eligible trials. Enforcement requires `INTERNAL_API_SECRET`. |
 | `INTERNAL_API_SECRET` | secret string (optional) | unset | — | empty | Shared secret of the internal billing API (at least 32 characters). Unset = the API does not start. |
 | `INTERNAL_API_HOST` | string | `127.0.0.1` | — | commented out (`127.0.0.1`) | Listen address of the internal billing API (`docker-compose.yml` sets `0.0.0.0`). |
 | `INTERNAL_API_PORT` | int | `8081` | ≥ 1, ≤ 65535 | commented out (`8081`) | Listen port of the internal billing API. |
-| `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read and change a server's setup through the internal API. Off = the setup routes answer `setup_disabled`. See ROLLOUT.md. |
+| `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Enables setup overview, state with health and apply. Off returns `setup_disabled` from the bot. Discord setup and `/aura-health` remain available. See ROLLOUT.md. |
 | `INTERNAL_KNOWLEDGE_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read a server's facts, its open candidates and its data overview through the internal API. Off = those routes answer `knowledge_disabled`. See ROLLOUT.md. |
 | `INTERNAL_REVIEW_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard confirm or discard candidates, the same decisions as `/aura-pending`. Effective only together with `INTERNAL_KNOWLEDGE_API_ENABLED`. Off = `review_disabled`. See ROLLOUT.md. |
 | `BILLING_RENEWAL_GRACE_HOURS` | float | `72.0` | ≥ 0.0, ≤ 720.0 | `72` | How long Pro survives past the paid-through date while a renewal is unconfirmed. |
@@ -223,6 +223,8 @@ Each switch is independent; `classic` sends the old message byte for byte.
 | `BILLING_DASHBOARD_URL` | string (optional) | unset | — | empty | Absolute URL shown in `/aura-plan` and in the Pro refusal. |
 
 ### Plans and quotas (Stufe 6a)
+
+The server language is stored by setup, independently of environment settings. Automatic posts use this override or the server preference, with `en-US` as fallback. Interactive replies follow the caller. `/aura-plan notices:true` opts into private usage notices in the selected manager channel. Use `/aura-plan notices:false` to disable them.
 
 With `PLAN_TIERS_ENABLED=true`, enforced billing selects the applicable plan. Disabled billing uses Pro limits and starts no trial. Every integer is bounded ≥ 0, ≤ 1,000,000 unless noted; every float rejects NaN and infinity.
 
@@ -372,7 +374,7 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 | `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2.0`) | Its refill rate. |
 | `AURA_WEB_RATE_LIMIT_PLAN_READ_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Plan-page reads one signed-in user may make in a burst. |
 | `AURA_WEB_RATE_LIMIT_PLAN_READ_PER_MINUTE` | float | `20.0` | > 0, ≤ 60000.0 | commented out (`20`) | Its refill rate. |
-| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Oldest permission answer a setup change or a candidate decision may rely on; older is fetched again from Discord, and a failed fetch refuses the change. |
+| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Permission age limit for web candidate decisions. Setup and billing actions request fresh permission data independently of this setting. |
 
 ### Logging
 

@@ -35,33 +35,40 @@ Highlights (full list with modules, tests and switches in
 - Supersession and links maintained by moderators, with proposals from a model
 - Backfill of a channel's existing history
 - Durable daily caps on every paid model call, plus a cross-guild budget
-- Free and Pro plans with Stripe billing through a separate web service
+- Free, Pro and Pro Plus plans with Stripe billing through a separate web service
 - Guided setup with `/aura-setup`, a welcome message with a setup button when
-  Aura joins a server, and `/aura-help`
+  Aura joins a server, `/aura-help` and a private `/aura-health` check
 - Nine languages (en-US, es-ES, pt-BR, de, fr, tr, pl, ja, ko)
 - Data obligations: deletion on request, export, retention, encryption at rest
   (all switched off by default)
 
 ## Slash commands
 
-"Manage Server" is the Discord permission. "Pro" applies only while
-`BILLING_MODE=enforced`; by default every server has every feature.
+“Manage Server” is the Discord permission. The table shows access with
+`PLAN_TIERS_ENABLED=true` and `BILLING_MODE=enforced`. Pro Plus raises
+limits. A fresh eligible server starts with a 14-day Pro trial.
+
+With tiering off, legacy Free covers manual knowledge and direct questions.
+Learning, imports and onboarding then require Pro. Billing is disabled by
+default, which grants Pro access. See the [limits](docs/CONFIGURATION.md)
+for both modes.
 
 | Command | Purpose | Permission | Plan |
 |---|---|---|---|
-| `/aura-ask question` | Ask a question about this server | everyone (30 s cooldown) | Free (Free: 10 answers/day per server, 5 per member; Pro: 25 per server) |
+| `/aura-ask question` | Ask about this server, with sources and a private fact list at the limit | everyone (30 s cooldown) | Free |
 | `/aura-help` | What Aura is and which commands this server has | everyone | Free |
 | `/aura-facts [query]` | List active facts, or the ones closest to a text | Manage Server | Free |
 | "Add as Aura Fact" (message menu) | Turn a message into a fact | Manage Server | Free |
 | `/aura-supersede old_fact_id new_fact_id` | Retire a fact in favour of another | Manage Server | Free |
 | `/aura-link`, `/aura-unlink` | Mark or unmark two facts as related | Manage Server | Free |
-| `/aura-pending` | Review the next extracted candidate | Manage Server | Free |
-| `/aura-setup` | Guided setup: learning channels, digest, onboarding, proactive relief, one summary to confirm | Manage Server | Pro to switch on (as the commands it replaces) |
-| `/aura-config channel [proactive] [extraction]` | Per-channel switches | Manage Server | Pro to switch on |
+| `/aura-pending` | Review candidate facts and care suggestions | Manage Server | Free |
+| `/aura-setup` | Review channels, digest, onboarding, proactive answers and server language before saving | Manage Server | Free, subject to feature limits |
+| `/aura-health` | See readiness, channel issues and next steps for this server | Manage Server | Free |
+| `/aura-config channel [proactive] [extraction]` | Per-channel switches | Manage Server | Free learning in two channels, Pro for proactive answers |
 | `/aura-digest channel interval [enabled]` | Configure the digest | Manage Server | Pro to leave on |
-| `/aura-onboarding channel [enabled]` | Configure onboarding | Manage Server | Pro to leave on |
-| `/aura-backfill start / status / pause / cancel` | Read a channel's history for facts | Manage Server | Pro for `start` |
-| `/aura-plan` | Show this server's plan | Manage Server | Free |
+| `/aura-onboarding channel [enabled]` | Configure onboarding | Manage Server | Free |
+| `/aura-backfill start / status / pause / cancel` | Read a channel’s history for facts | Manage Server | Free starter import, monthly on paid tiers |
+| `/aura-plan [notices]` | Plan, usage, reset dates and optional private admin notices | Manage Server | Free |
 | `/aura-debug-signals [limit]` | Proactive relief's decision trail | Manage Server | Free |
 | `/aura-privacy` | What Aura stores, and deleting one's own data | everyone | Free (only with `PRIVACY_INFO_ENABLED`) |
 | `/aura-forget fact_id` | Delete one fact for good | Manage Server | Free (only with `DATA_DELETION_ENABLED`) |
@@ -169,7 +176,13 @@ cd web/frontend && npm ci && npm run typecheck && npm run build
 
 `pytest` runs the bot's and the web backend's tests together (`pytest.ini`).
 They need no Discord connection, no LLM key and no Stripe account; the first
-run downloads the embedding model from Hugging Face.
+run downloads the embedding model from Hugging Face. For a populated local
+cache, use `HF_HUB_OFFLINE=1` and `FASTEMBED_CACHE_PATH`. The bot image
+already contains its own cache.
+
+`python scripts/billing_acceptance.py` and `python scripts/setup_acceptance.py`
+replay synthetic journeys with local service doubles. See the
+[roadmap](docs/ROADMAP.md) for the next checks.
 
 ## Project layout
 

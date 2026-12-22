@@ -3,11 +3,9 @@
 `/aura-setup` (aura.commands.setup) walks an admin through the four settings
 that decide what Aura does in a server -- which channels it learns from, the
 digest, the welcome summary for new members, and which channels it may answer
-in unprompted -- and then shows the exact list of changes before anything is
-written. Everything that decides *what* happens lives here, as immutable data
-and pure functions, so it is verified without a Discord connection; the
-command module only translates clicks into these calls and results into
-messages.
+in unprompted. The review screen also offers a language for automatic
+messages. Pure functions compare the settings and validate changes.
+`aura.setup_store` persists the reviewed changes in a single transaction.
 
 Invariants
 ----------
@@ -109,7 +107,7 @@ class ChannelFacts:
 
 @dataclass(frozen=True)
 class SetupState:
-    """One server's four settings, as the assistant reads and edits them.
+    """A server's four features and language as the assistant reads and edits them.
 
     Attributes
     ----------

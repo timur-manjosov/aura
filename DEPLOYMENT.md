@@ -534,10 +534,12 @@ about 0.4 MB of memory for 2,000 ordinary facts.
 
 ## The setup assistant, `/aura-help` and the welcome message
 
-This release adds two slash commands (`/aura-setup`, `/aura-help`), a welcome
-message with a "Set up Aura" button posted when Aura first joins a server, and
-one setting, `ASK_REQUEST_TIMEOUT_SECONDS` (default 60; nothing needs to be
-added to `.env`). No database change and no new intent.
+The welcome button and `/aura-help` lead to `/aura-setup`. The wizard and
+dashboard save four features and a server language. `/aura-health` reports
+readiness privately. This build adds `guild_locale` and a nullable
+`proactive_signals.withheld_reason` on startup. See
+[rollout](docs/ROLLOUT.md) for the other additive billing changes. No
+new required setting or intent is introduced.
 
 **How the commands reach Discord.** `setup_hook` registers every command and
 then calls `self.tree.sync()` once, with no guild argument: a **global** sync of
@@ -550,16 +552,16 @@ is no per-guild sync in the code.
 
 1. Backup and deploy as in "Redeploying after a code change".
 2. Check the log: `Aura is ready`, no `Traceback` or `CRITICAL`.
-3. On a test server, before anywhere else: run `/aura-help`, run
+3. On a test server, check `/aura-help` and `/aura-health`. Run
    `/aura-setup` and cancel it, then run it again, apply one change and
    confirm with `/aura-config` that the change is the one the summary listed.
    The welcome message is posted only on a new join, so check it by inviting
    Aura to a test server it has never been in, and press its button once with an account that lacks
    Manage Server (it must refuse) and once with one that has it.
 
-**Rolling it back:** redeploy the previous image tag. The commands disappear at
-the next global sync; nothing was written that the previous version cannot
-read, because the assistant only uses the existing settings tables.
+**Rolling it back.** Restore matching service images after reconciling
+checkout and in-flight reservations. Older bots ignore the new language
+and delivery reason fields. Check command sync and health after startup.
 
 ## The v2 answer format (P4) -- ships dark
 
@@ -1109,14 +1111,12 @@ it is, the live-key lock (`AURA_WEB_STRIPE_ALLOW_LIVE_MODE`) stays, Managed
 Payments stays off. No amount is written in this repository; the amounts live
 in Stripe only, and the public page says prices are announced at launch.
 
-**Deploy order: the bot first, then the web.** The Stufe 6b bot accepts both
-the Phase 4c snapshot and the new one (`plan` only for Pro Plus), adds the
-`plan_tier` column to `guild_subscriptions` at startup (additive,
-idempotent), and answers two new internal routes (`plan-usage`,
-`billing/authorize`). A Stufe 6b web in front of an older bot still sells Pro
-monthly and yearly but never Pro Plus, and refuses every plan change with
-`503` (the bot's permission check is missing). Dry-run the new bot image
-against a copy of the live database backup first, as for every schema change.
+**Deploy order.** Stop new checkouts while upgrading. Dry-run the bot
+against a copy of the database backup first. Upgrade the bot before both
+web services. The web needs the new bot routes, including
+`/internal/v1/guilds/billing/checkout`. Follow the [6i and 6j rollout
+checks](docs/ROLLOUT.md) for migrations, existing cost overrides, active
+sessions and rollback.
 
 1. **Products and prices** (Stripe Dashboard, test mode, Product catalogue).
    Two products, "Aura Pro" and "Aura Pro Plus", each with two recurring
@@ -1135,7 +1135,7 @@ against a copy of the live database backup first, as for every schema change.
    while `AURA_WEB_FOUNDER_UNTIL` lies in the future, and a subscription keeps
    its founder price for its whole life. An upgrade to Pro Plus leaves the
    founder price behind, and a later downgrade returns to the normal Pro
-   price; the plan page does not yet say so before the upgrade.
+   price. Check the warning on both the offer and the confirmation.
 4. **IDs into `web/.env`:**
 
        AURA_WEB_STRIPE_PRICES=pro:month=price_…,pro:year=price_…,pro_plus:month=price_…,pro_plus:year=price_…
@@ -1377,15 +1377,12 @@ for `Internal billing API listening on 0.0.0.0:8081 (web dashboard setup off)`.
 
 ### Setting servers up from the web (Stufe 4) -- ships dark
 
-The same internal API carries two setup routes, switched off until
-`INTERNAL_SETUP_API_ENABLED=true` is in the bot's `.env`. Deploy the bot
-first (switch off), then the web stack, check the notice on the test server,
-then switch on: docs/ROLLOUT.md, "Web setup (Stufe 4)", has the steps and the
-rollback. The web backend needs no new required setting; its setup limits
-(`AURA_WEB_RATE_LIMIT_SETUP_*`, `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS`)
-have defaults. Each applied change logs one line, `Setup applied through the
-web dashboard: <outcome> (<n> applied, <n> skipped, <n> failed; <kind>=<n>
-...)`, with no server, channel or member named.
+The internal API serves setup overview, state and apply behind
+`INTERNAL_SETUP_API_ENABLED`. Deploy the bot first, then the backend and
+frontend. Follow [rollout](docs/ROLLOUT.md). No new required web setting.
+Setup uses fresh permission checks. `AURA_WEB_RATE_LIMIT_SETUP_*` still
+bounds reads and writes. `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS`
+applies only to web candidate decisions.
 
 ### Knowledge, review and data in the web (Stufe 5) -- ships dark
 

@@ -21,10 +21,12 @@ WHAT IT EXPOSES, and nothing more:
   POST /internal/v1/guilds/plan-usage         -- one guild's monthly answers (Stufe 6b)
   POST /internal/v1/guilds/billing/authorize  -- may this user change this guild's plan
                                                  (Stufe 6b; a fresh member lookup)
+  POST /internal/v1/guilds/billing/checkout   -- reserve one hosted session per guild
 
 and, registered here but implemented in aura.setup_api (dark until
-INTERNAL_SETUP_API_ENABLED is set), the web dashboard's two setup routes:
+INTERNAL_SETUP_API_ENABLED is set), the web dashboard's setup routes:
 
+  POST /internal/v1/guilds/setup/overview     -- badges for up to twelve servers
   POST /internal/v1/guilds/setup/state        -- one server's setup, for one admin
   POST /internal/v1/guilds/setup/apply        -- change it, if nothing changed since
 

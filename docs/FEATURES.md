@@ -13,8 +13,12 @@ switches. Status is one of:
   (see [CONFIGURATION.md](CONFIGURATION.md));
 - **retired**: still in the code, used by nothing.
 
-"Pro" means the feature needs a Pro plan **only while `BILLING_MODE=enforced`**.
-With the default `BILLING_MODE=disabled` every guild has every feature.
+The plan column assumes `BILLING_MODE=enforced`. With tier limits on,
+Free includes capture in two channels, onboarding and a one-time starter
+import. Pro adds proactive replies and the digest. Pro Plus increases limits.
+With `PLAN_TIERS_ENABLED=false`, capture, onboarding and backfill require
+legacy Pro. Disabled billing grants Pro access. Tier limits still apply
+if enabled. See [configuration](CONFIGURATION.md).
 
 ## The four triggers
 
@@ -27,7 +31,7 @@ With the default `BILLING_MODE=disabled` every guild has every feature.
 | Tests | `test_ask_command`, `test_ask_cost_bounds`, `test_ask_hybrid_retrieval`, `test_ask_retrieval_settings_and_scale`, `test_ask_settings_and_views`, `test_ask_state`, `test_retrieval_*`, `test_synthesis`, `test_grounding`, `test_link_retrieval`, `test_answer_*` |
 | Status | active (legacy format); v2 format dark |
 | Switches | `ANSWER_FORMAT`, `ANSWER_LOOK` (Stufe 6d), `ANSWER_CARD_STYLE`, `AI_LABEL_ENABLED`, `PRIVACY_INFO_ENABLED`, `ASK_REQUEST_TIMEOUT_SECONDS` |
-| Plan | Free and Pro; the daily caps differ (Free: 10 per guild, 5 per member; Pro: 25 per guild) |
+| Plan | All tiers. With tier limits on, the UTC daily server/member allowances for `/aura-ask` are 10/5, 100/20 and 300/30. Monthly allowances include proactive posts. |
 
 Every active fact is scored by embedding similarity and by lexical coverage of
 the question's words. Qualifying facts (at most five) and their linked facts go
@@ -36,7 +40,14 @@ the code does not enforce the vendor) checks the answer against the cited facts
 before it is sent. When no fact qualifies, up to three
 facts that share words with the question are listed with no model call. Once a
 cap is reached, the member gets a free answer listing matching facts with no
-model call.
+model call. At a limit, the list, source links and reset time are private.
+
+In v2, both answer triggers resolve dates against the UTC question time.
+`aura.answer_dates` filters active and linked facts before synthesis and
+validates each claim against its citations, including clocks from the
+requested occurrence (`aura.answer_times`). The independent checker receives
+the same calendar. `test_answer_dates` and `test_answer_date_paths` cover
+scope, time zones, contradictory sources and unsupported dates.
 
 The answer call (either format) has a hard deadline,
 `ASK_REQUEST_TIMEOUT_SECONDS` (60 s), enforced with `asyncio.wait_for` because
@@ -71,7 +82,7 @@ posted. `/aura-debug-signals` shows the decision trail.
 | Tests | `test_onboarding_*` |
 | Status | active |
 | Switches | `ONBOARDING_LOOK` (dark card look), `ONBOARDING_FACT_LIMIT`, `ONBOARDING_DAILY_CAP` |
-| Plan | Pro |
+| Plan | Free with tier limits, otherwise Pro |
 
 Posts a summary of the active facts (rules and policies first, then current
 status, then the rest; milestones left out) to one channel, never as a DM. No
@@ -101,10 +112,10 @@ asyncio task, not APScheduler (the reasoning is in `aura.digest.scheduler`).
 | List facts | `/aura-facts [query]` | `aura.commands.facts` | `test_facts_commands` | active | Free |
 | Retire a fact | `/aura-supersede old_fact_id new_fact_id` (asks for confirmation) | `aura.commands.supersede`, `aura.db.repository` | `test_supersede_command` | active | Free |
 | Link two facts | `/aura-link`, `/aura-unlink` `fact_a_id fact_b_id` | `aura.commands.links`, `aura.links_service` | `test_link_command`, `test_fact_links`, `test_links_service` | active | Free |
-| Automatic extraction | `/aura-config extraction:on` per channel, then every message | `aura.extraction.pipeline`, `.fact_worthiness`, `.distiller`, `.supersession`; `aura.db.extraction_queue`, `extraction_state`, `pending_facts`, `supersession_state` | `test_extraction_*`, `test_distiller`, `test_fact_worthiness`, `test_supersession_*`, `test_p5c_supersession` | active | Pro |
-| Extraction verification | a second call per batch | `aura.extraction.verifier`, `.verify_retry` | `test_extraction_verifier`, `test_verify_retry`, `test_extraction_call_retry` | dark (`EXTRACTION_VERIFY_MODEL`) | Pro |
+| Automatic extraction | `/aura-config extraction:on` per channel, then every message | `aura.extraction.pipeline`, `.fact_worthiness`, `.distiller`, `.supersession`; `aura.db.extraction_queue`, `extraction_state`, `pending_facts`, `supersession_state` | `test_extraction_*`, `test_distiller`, `test_fact_worthiness`, `test_supersession_*`, `test_p5c_supersession` | active | Free with tier limits, otherwise Pro |
+| Extraction verification | a second call per batch | `aura.extraction.verifier`, `.verify_retry` | `test_extraction_verifier`, `test_verify_retry`, `test_extraction_call_retry` | dark (`EXTRACTION_VERIFY_MODEL`) | Free with tier limits, otherwise Pro |
 | Review candidates | `/aura-pending` (Confirm / Discard, one at a time; since Stufe 6d a "Next suggestion" button after each decision shows the next one in place, Manage Server checked on every press) | `aura.commands.pending`, `aura.db.pending_facts` | `test_pending_command`, `test_pending_facts` | active | Free |
-| Backfill history | `/aura-backfill start / status / pause / cancel` | `aura.backfill.worker`, `.history`, `.gateway`; `aura.db.backfill_runs`, `backfill_state` | `test_backfill_*` | active | Pro (`start`) |
+| Backfill history | `/aura-backfill start / status / pause / cancel` | `aura.backfill.worker`, `.history`, `.gateway`; `aura.db.backfill_runs`, `backfill_state` | `test_backfill_*` | active | Free with tier limits, otherwise Pro |
 | Fact variants | generated when a fact becomes active; read by `aura.embeddings` (best of canonical and variants) | `aura.variants_service`, `aura.db.fact_variants`, `aura.db.variant_state` | `test_variants_service`, `test_fact_variants`, `test_variant_state` | active when `VARIANT_AUDIT_MODEL` is set | Free |
 
 Nothing automatic creates or retires a fact: extraction and backfill only stage
@@ -114,14 +125,15 @@ candidates, and a supersession judgement is a proposal shown to the moderator.
 
 | Feature | Entry point | Modules | Tests | Status |
 |---|---|---|---|---|
-| Guided setup | `/aura-setup` (Manage Server, private): four steps (learning channels, digest, onboarding, proactive relief), one summary, one Apply | `aura.setup_flow` (pure: state, diff, channel checks, apply), `aura.commands.setup` (screens) | `test_setup_flow`, `test_setup_command` | active (switching on is Pro only while `BILLING_MODE=enforced`, all or nothing) |
+| Guided setup | `/aura-setup` (Manage Server, private). Four feature steps and server language, one reviewed save | `aura.setup_flow`, `aura.setup_store`, `aura.commands.setup` | `test_setup_flow`, `test_setup_command`, `test_setup_consistency`, `test_setup_journey` | active, per-feature capability checks |
+| Server health | `/aura-health`, setup on the web | `aura.setup_health`, `aura.commands.health`, `aura.setup_api` | `test_setup_health`, `test_setup_journey` | active in Discord, web follows `INTERNAL_SETUP_API_ENABLED` |
 | Welcome on join | one message when Aura first joins a server, with a "Set up Aura" button (Manage Server on every click) | `aura.commands.welcome`, `aura.main.on_guild_join` | `test_welcome` | active |
 | Help | `/aura-help` (everyone, private): "Start here" first (an admin's three steps, with a "Set up Aura" button that opens `/aura-setup` after the same checks; a member's one), then the commands this deployment registers, by audience | `aura.commands.help` | `test_help_command` | active |
 | Channel switches | `/aura-config channel: [proactive:] [extraction:]` | `aura.commands.config`, `aura.db.proactive_channel_config`, `aura.db.extraction_channel_config` | `test_config_command`, `test_channel_config`, `test_extraction_channel_config` | active |
 | Plan view and optional private usage notices | `/aura-plan` and its `notices` option | `aura.commands.plan`, `aura.billing` | `test_billing_*`, `test_plan_gate` | active |
-| Pro refusal | any command that would switch a Pro feature on | `aura.commands.plan.pro_feature_refusal` | `test_billing_gating`, `test_audit_4c_gating` | active (refuses only when `BILLING_MODE=enforced`) |
+| Plan restrictions | setup changes and expert commands | `aura.plans.setup_rules`, `aura.commands.plan` | `test_billing_gating`, `test_plans_plan_and_setup` | active, existing settings survive downgrades |
 | Plan enforcement | `aura.billing.plan_gate`, checked by every Pro trigger at run time | `aura.billing.*`, `aura.db.subscriptions` | `test_billing_*`, `test_audit_4c_*`, `test_payment_grace_ordering` | dark (`BILLING_MODE`) |
-| Internal billing API | `POST {prefix}/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans`, `/guilds/billing/authorize`, `/guilds/billing/checkout` | `aura.billing.internal_api`, `aura.billing.apply` | `test_internal_api`, `test_billing_contract` | starts only with `INTERNAL_API_SECRET` |
+| Internal billing API | `POST {prefix}/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans`, `/guilds/plan-usage`, `/guilds/billing/authorize`, `/guilds/billing/checkout` | `aura.billing.internal_api`, `aura.billing.apply` | `test_internal_api`, `test_billing_contract` | starts only with `INTERNAL_API_SECRET` |
 | Card looks | digest, onboarding, `/aura-plan`, confirmations; since Stufe 6d also the legacy `/aura-ask` and proactive answers (source buttons), all in the brand's symbols and colours | `aura.cards`, `aura.card_delivery`, `aura.commands.notices`, `aura.display_safety`, `aura.glyphs` | `test_cards`, `test_card_looks_wiring`, `test_design_6d` | dark (`*_LOOK`) |
 
 ## Data obligations (P7a)
@@ -157,9 +169,10 @@ database and imports nothing from `src/aura`.
 | Discord login | `GET /api/auth/login`, `GET /api/auth/callback`, `POST /api/auth/logout` | `aura_web.routes.auth`, `aura_web.sessions` | `test_oauth_flow`, `test_sessions`, `test_session_refresh` | deployed |
 | Dashboard data | `GET /api/me`, `GET /api/guilds`, `GET /api/health` | `aura_web.routes.dashboard`, `aura_web.guild_selection`, `aura_web.bot_guilds`, `aura_web.user_guilds` | `test_dashboard_routes`, `test_guild_selection`, `test_permissions` | deployed |
 | Billing | `GET /api/billing/guilds`, `POST /api/billing/checkout`, `POST /api/billing/portal` | `aura_web.routes.billing`, `aura_web.stripe_api`, `aura_web.bot_billing` | `test_billing_routes`, `test_stripe_api` | built; test mode only unless `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` |
+| Plan page and changes | `GET /api/billing/guilds/{id}/plan`, `POST /api/billing/plan/{upgrade,downgrade,downgrade/cancel}` | `aura_web.routes.plans`, `aura_web.stripe_schedules`, `aura_web.price_book` | `test_plans_web_6b`, `test_billing_journey`, `test_frontend_plan` | bot plan rules and payment state |
 | Stripe webhook and reconciliation | `POST /api/stripe/webhook`; a periodic re-fetch | `aura_web.routes.stripe_webhook`, `aura_web.stripe_events`, `aura_web.billing_sync` | `test_stripe_webhook`, `test_billing_sync` | built |
 | Rate limits and client address | every route | `aura_web.rate_limit`, `aura_web.client_address` | `test_rate_limit`, `test_client_address` | deployed |
-| Setup from the web (Stufe 4) | `GET /api/setup/guilds`, `GET /api/setup/guilds/{id}`, `POST /api/setup/guilds/{id}/apply`; bot: `/internal/v1/guilds/setup/state`, `/apply` | `aura_web.routes.setup`, `aura_web.bot_setup`, `aura_web.setup_limits`, `aura_web.cross_site`; `aura.setup_api` | `test_setup_routes`, `test_setup_units`, `test_frontend_setup`; `tests/test_setup_api.py`, `tests/test_setup_contract.py`, `tests/test_web_setup_changes_parity.py` | built; dark until `INTERNAL_SETUP_API_ENABLED=true` |
+| Web setup | `GET /api/setup/guilds?summary=true`, `GET /api/setup/guilds/{id}`, `POST /api/setup/guilds/{id}/apply` | `aura_web.routes.setup`, `aura_web.bot_setup`, `aura.setup_api` (`overview`, `state`, `apply`) | `test_setup_routes`, `test_setup_units`, `test_frontend_setup`, `test_setup_api`, `test_web_setup_changes_parity` | dark until `INTERNAL_SETUP_API_ENABLED=true` |
 | Knowledge, review and data in the web (Stufe 5) | `GET /api/knowledge/guilds/{id}/facts`, `.../facts/{fact_id}`, `.../candidates`, `.../data`; `POST .../candidates/{pid}/confirm`, `.../discard`; bot: `/internal/v1/guilds/knowledge/{facts,fact,data}`, `/internal/v1/guilds/review/{candidates,confirm,discard}` | `aura_web.routes.knowledge`, `aura_web.bot_knowledge`, `aura_web.guild_access`; `aura.knowledge_api`, `aura.internal_access` | `test_knowledge_routes`, `test_frontend_knowledge`; `tests/test_knowledge_api.py`, `tests/test_knowledge_contract.py` | built; reads dark until `INTERNAL_KNOWLEDGE_API_ENABLED=true`, decisions until `INTERNAL_REVIEW_API_ENABLED=true` as well |
 | Frontend | `/` (dashboard), `/setup` (overview, and per server: setup, knowledge, review, data), nine locales | `web/frontend/app`, `web/frontend/components`, `web/frontend/lib` | `test_frontend_i18n`, `test_frontend_setup`, `test_frontend_knowledge`, `test_deploy_artifacts` | `/` deployed; `/setup` new |
 

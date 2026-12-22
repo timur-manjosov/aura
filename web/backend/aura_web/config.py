@@ -280,11 +280,8 @@ class WebSettings(BaseSettings):
     # How far past that TTL a user's list may still be served when Discord
     # fails or rate-limits the refresh. A rejected token is never bridged.
     user_guilds_stale_tolerance_seconds: float = Field(default=60.0, ge=0)
-    # The oldest a user's guild list may be when it decides a CHANGE to a
-    # server's setup. Reads may use the cached list above; a write asks Discord
-    # again unless the list is younger than this, and never bridges a failure
-    # with an older one -- so Manage Server taken away stops writes within
-    # these seconds, not within the cache's TTL.
+    # Candidate review still uses this age limit. Setup and billing require
+    # a new lookup, possibly shared with another request still in flight.
     setup_write_permission_max_age_seconds: float = Field(default=5.0, gt=0, le=30.0)
 
     # --- Stripe (Phase 4c) ---------------------------------------------------

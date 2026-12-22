@@ -1,22 +1,62 @@
 # Project status
 
-The entries below are dated checkpoints. Historic test counts and known
-limits apply to their respective revisions.
+## Run 1 · Local verification on the branch based on `c644299` (#34)
 
-## Billing and quotas (6i)
+### Calendar evidence (6g.1)
 
-- Local acceptance uses real bot and web routes, a synthetic provider clock,
-  SQLite and SQLCipher. Run `python scripts/billing_acceptance.py`.
-- The checkout lease survives web restarts and expires with the hosted
-  session. The portal requires the current manager who paid. A failed
-  upgrade retains Pro. A paid upgrade requests immediate sync. Recovery
-  uses the oldest open renewal and can outlast access.
-- Monthly EUR estimates use one factor. Daily USD checks include the
-  requested slot. Direct claims and proactive handoffs share one monthly
-  allowance. Private usage notices are opt-in. The dashboard displays
-  feature availability and the capture channel limit.
-- Test provider configuration, email delivery, support for former payers,
-  live payments and legal readiness remain operator checks.
+Both v2 answer paths supply the UTC question time to synthesis and checking.
+`aura.answer_dates` resolves relative facts at their source message, selects
+eligible evidence before a paid call and checks the dates and numeric times
+of cited statements. Missing evidence for a requested day gives an explicit
+gap in `/aura-ask` and silence in chat. Legacy formats keep their contract.
+The grammar is bounded. Exceptions, ambiguous dates and unanchored alternating
+weeks can reduce recall. A passing sample cannot prove zero future errors.
+
+### Billing and quotas (6i)
+
+- `python scripts/billing_acceptance.py` exercises web, bot, a synthetic
+  provider clock and both SQLite and SQLCipher. Checkout reservations survive
+  web restarts and expire with the hosted session. The portal requires the
+  manager who paid.
+- A declined upgrade leaves the current tier intact. A paid upgrade requests
+  immediate sync. Proration does not replace the period payment record.
+  A partially created downgrade can be resumed or cleared. Recovery uses
+  the oldest open subscription period and can outlast access.
+- The monthly EUR estimate applies one factor. Daily USD checks include the
+  requested slot. Direct claims and proactive handoffs share one UTC monthly
+  allowance. Known failed posts release their slot. An uncertain handoff
+  holds capacity until reset. Private usage notices are opt-in.
+- `/aura-plan` distinguishes queued messages from suggestions for review.
+  Existing facts and settings survive a plan change. See the [limits and
+  migration notes](CONFIGURATION.md).
+
+### Setup and administration (6j)
+
+- `python scripts/setup_acceptance.py` runs invite, Discord and dashboard
+  setup, first fact, first answers, denial and recovery with local doubles.
+  Both surfaces recheck access and revision before applying one transaction.
+- `/aura-health` and the web dashboard explain missing channels, permissions,
+  intents, language fallback, first steps, plan restrictions and pauses.
+  Unknown health is separate from readiness. `/aura-debug-signals` adds
+  delivery reasons. `python scripts/benchmark_setup.py` measures query counts,
+  latency and event-loop delay on synthetic servers.
+- Automatic posts can use a server language override. Interactive replies
+  use the caller’s locale. All nine catalogs have the new keys. Native
+  language review remains open.
+
+### Operator and release work
+
+Follow [rollout](ROLLOUT.md) and [deployment](../DEPLOYMENT.md) before
+enabling changes. Verify application intents, actual Discord delivery,
+provider configuration, customer support for former managers, billing
+emails and recovery in a test deployment. No live settings or launch
+approval follow from these checks. Next are 6k, 6l and 6n, then 6o, 6m
+and 6p, targeted fixes and the stage 7 launch gates in the [roadmap](ROADMAP.md).
+
+---
+
+The dated checkpoints below describe their own revisions. Commands, counts,
+limits and open items in this archive may have been superseded above.
 
 ## Baseline (2026-12-16, `main` at `b8b5d6b`)
 

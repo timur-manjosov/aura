@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One server's setup: the four settings, a review list, one Apply.
+ * Review and apply four features and the server language together.
  *
  * What the page holds is a draft: the admin's choices, kept in React state
  * only -- never in browser storage or the address -- and gone
