@@ -374,6 +374,17 @@ class TestRetrieveForQuestion:
             "¿Cuándo es la exposición escolar y qué materiales necesito para participar?",
             "La exposición escolar es el jueves.",
         ),
+        ("When should I register and what equipment should I bring?", "Register online."),
+        ("Quando é a reunião? Que documentos preciso apresentar?", "A reunião é na quarta."),
+        ("Quand est le concert ? Quels vêtements faut-il apporter ?", "Le concert est en mai."),
+        ("Kiedy jest zbiórka i jaki sprzęt jest wymagany?", "Zbiórka jest w grudniu."),
+        ("料理教室はいつですか？必要な材料は何ですか？", "料理教室は金曜の朝です。"),
+        ("料理教室はいつですか？必要な材料は何ですか？", "必要な材料は卵です。"),
+        ("水泳部の受付はどこですか？そしてどの書類が必要ですか？", "水泳部の受付はプールです。"),
+        ("음악동아리는언제모여요? 필요한교재는뭐예요?", "음악 동아리는 월요일에 모여요."),
+        ("음악동아리는언제모여요? 필요한교재는뭐예요?", "필요한 교재는 교과서입니다."),
+        ("공연은 어디예요? 준비물을 어떻게 챙겨야 해요?", "공연은 광장입니다."),
+        ("합창단은언제모여요 그리고준비물은무엇인가요", "합창단은 수요일에 모여요."),
     ],
 )
 async def test_two_requests_can_have_independent_support(question: str, subject: str) -> None:

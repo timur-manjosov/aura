@@ -127,10 +127,16 @@ def tokenize(text: str) -> list[str]:
 _DENSE_END: Final = re.compile(
     r"(?:[がはをの]?何時(?:から|まで)?|[がはをの]?(?:いつ|どこ|いくら|何)|"
     r"(?:について)?教えて)(?:ですか|でしょうか|ください)?$"
-    r"|(?:은|는|이|가)?(?:몇시(?:에)?|언제|어디(?:서|에)?|얼마|뭔)"
+    r"|(?:은|는|이|가)?(?:몇시(?:에)?|언제|어디(?:서|에)?|얼마|뭔|뭐|무엇)"
     r"(?:부터|까지)?(?:시작|모여|모이나|하나|인가|가|인지|해)?(?:이에요|예요|요|죠|나요)?$"
 )
 _DENSE_GRAM: Final = 2
+# A single character followed by a topic, subject or object particle
+# can be a complete noun. Index it only at a token boundary: 車 (car)
+# must never qualify 自転車 (bicycle) just because it has the same suffix.
+_SINGLE_NOUN: Final = re.compile(
+    rf"(?<![{UNSEGMENTED_LETTERS}])(?:[㐀-䶿一-鿿](?=[はがを])|[가-힣](?=[은는이가을를]))"
+)
 
 
 # Do not remove "zaman" (time) or Korean verb endings as general
@@ -152,6 +158,7 @@ def _indexed_words(text: str) -> Iterator[str]:
     folded = normalize(text)
     yield from _TOKEN_PATTERN.findall(folded)
     if not folded.isascii():
+        yield from _SINGLE_NOUN.findall(folded)
         for gap in _BOUNDARY.finditer(folded):
             yield folded[gap.start() - 1] + folded[gap.end()]
 

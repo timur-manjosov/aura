@@ -337,19 +337,31 @@ def assemble_retrieval(
     )
 
 
-# A second independently phrased question can contain many words the
-# first source does not cover. Never split a joint subject on "and" alone.
-_JOIN: Final = re.compile(r"\s+(?:and|und|y|e|et|ve|i)\s+")
+# Require a question cue on each side. In particular English "I" is not
+# Polish "i" (and). Prefer an explicit question boundary over a conjunction.
+_POLISH_CUE: Final = r"kiedy|gdzie|kto|co|jak(?:i|a|ie|im|ich)?|ile|ktor(?:y|a|e|ego|ej|ych|ym)|czy"
+_JOIN: Final = re.compile(
+    rf" (?:and|und|y|e|et|ve|oraz) | i (?=(?:{_POLISH_CUE})\b)|そして|それから|그리고"
+)
 _INTERROGATIVE: Final = re.compile(
     r"\b(?:what|when|where|how|which|who|wann|wo|was|wie|welch(?:e|en|er|es)|"
-    r"cuando|donde|que|cuanto|quanto|quando|qual|onde|como|quand|comment|ou|"
-    r"combien|quel(?:le)?s?|ne|hangi|nerede|nasil|kiedy|gdzie|co|jak|ile)\b"
+    r"cuando|donde|que|cuanto|quanto|quando|qual|quais|onde|como|quand|comment|ou|"
+    rf"combien|quel(?:le)?s?|ne|hangi|nerede|nasil|{_POLISH_CUE})\b"
+    r"|何|どこ|どの|どれ|いつ|いくら|誰|どう|몇|언제|어디|어떻게|누가|무슨|얼마|무엇|뭐|뭘"
 )
 
 
 def _question_parts(question: str) -> tuple[str, ...]:
-    """Use at most two bounded lookups in the same index, with no second embedding."""
-    parts = _JOIN.split(normalize(question), maxsplit=1)
+    """Score at most two explicit requests in one index, with one embedding.
+
+    Notes
+    -----
+    Width folding makes both question marks equivalent. Splitting only
+    once bounds the cost of long lists. A weak second arm never lowers
+    the existing similarity floor for either source.
+    """
+    folded = " ".join(normalize(question).split()).rstrip("?")
+    parts = folded.split("?", maxsplit=1) if "?" in folded else _JOIN.split(folded, maxsplit=1)
     if len(parts) == 2 and all(_INTERROGATIVE.search(part) for part in parts):
         return tuple(parts)
     return (question,)

@@ -233,3 +233,20 @@ def test_questions_about_rules_remain_eligible(text: str) -> None:
 def test_marked_clock_is_not_a_past_event(sentence: str) -> None:
     assert not read_dates(sentence, QUESTION_TIME).event_dates
     assert not AnswerTime.read(sentence, QUESTION_TIME, []).target.days
+
+
+@pytest.mark.parametrize(
+    ("question", "expected", "other"),
+    [
+        ("鍵はどこですか？", "鍵を貸し出します。", "鍵盤はホールです。"),
+        ("車はいつですか？", "車が来るのは金曜日です。", "自転車が使えます。"),
+        ("방은어디예요?", "방이 2층에 있습니다.", "방송은 오후에 시작해요."),
+        ("책은얼마예요?", "책을 판매합니다.", "산책은 무료입니다."),
+    ],
+)
+def test_a_one_letter_noun_is_not_a_substring(question: str, expected: str, other: str) -> None:
+    from aura.retrieval.lexical import LexicalIndex
+    from aura.retrieval.stopwords import shipped_stopwords
+
+    index = LexicalIndex.build([(1, expected), (2, other)])
+    assert index.coverage(question, shipped_stopwords()) == {1: 1.0, 2: 0.0}
