@@ -175,11 +175,15 @@ _MORE_DETAILS: Final = re.compile(
 )
 # An explicit clock answer can also be the *wrong* detail. Only consider
 # a single request for an object, never "what time" or a schedule request.
-_OBJECT_REQUEST: Final = re.compile(r"\b(?:what|que|was|ne|co)\b|何を|무엇을|뭘")
+_OBJECT_REQUEST: Final = re.compile(
+    r"\b(?:what|which|que|cual|qual|was|welch(?:e|en|er|es|em)|quel(?:le)?s?|"
+    r"ne|hangi|co|(?:jak|ktor)(?:i|a|e|y|ego|ej))\b|何を|どの|何の|무엇을|뭘|무슨|어떤"
+)
 _SCHEDULE_REQUEST: Final = re.compile(
-    r"\b(?:time|hours?|schedule|dates?|days?|horas?|horarios?|dias?|tag|tage|termin\w*|"
-    r"\w*zeit(?:en)?|uhr\w*|heures?|horaires?|jour\w*|saat\w*|gun\w*|godzin\w*|dni\w*)\b"
-    r"|日程|時間|時刻|날짜|시간"
+    r"\b(?:times?|hours?|schedules?|dates?|(?:week)?days?|slots?|horas?|horarios?|dias?|"
+    r"(?:wochen)?tage?|termin\w*|\w*zeit(?:en)?|uhr\w*|heures?|horaires?|jour\w*|"
+    r"saat\w*|gun\w*|godzin\w*|dni\w*|dzien)\b"
+    r"|日程|時間|時刻|どの曜日|何曜|날짜|시간|(?:무슨|어떤)\s*요일"
 )
 # Open-ended schedules can be useful without naming an hour, e.g.
 # "after practice". Leave those cases to the independent checker.
@@ -839,16 +843,16 @@ class AnswerTime:
         -----
         A model can acknowledge a gap and still mark a related venue as
         an answer to "when", or volunteer the schedule for "what". Only
-        apply this guard to admitted gaps. A dated question can make the
-        time relevant. Keep such answers for the independent check.
+        apply this guard to admitted gaps. A date can simply qualify a
+        requested object. An explicit clock time can identify a slot, so
+        leave those cases to the independent check.
         """
         if not (gaps and cited):
             return False
         if self._untimed.issuperset(cited):
             return True
         return (
-            not self.target.bounded
-            and not self.target.hours
+            not self.target.hours
             and all(fid in self.sources and self.sources[fid].hours for fid in cited)
             and bool(numeric_hours(_phrase(lead)))
             and _asks_for_object_alone(question)

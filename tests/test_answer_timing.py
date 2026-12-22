@@ -78,12 +78,42 @@ async def test_a_schedule_is_not_a_substitute_for_an_unrecorded_item(
     await _expect_no_answer(question, locale, proactive, content, ["Title"])
 
 
+@pytest.mark.parametrize("proactive", [False, True])
+@pytest.mark.parametrize(
+    ("question", "locale"),
+    [
+        ("Which film is on Friday?", "en-US"),
+        ("¿Qué película ponen el viernes?", "es-ES"),
+        ("Qual filme vai passar na sexta-feira?", "pt-BR"),
+        ("Welcher Film läuft diesen Freitag?", "de"),
+        ("Quel film passe vendredi ?", "fr"),
+        ("Cuma hangi film var?", "tr"),
+        ("Jaki film będzie w piątek?", "pl"),
+        ("金曜日はどの映画を見るの？", "ja"),
+        ("금요일에무슨영화를봐요？", "ko"),
+    ],
+)
+async def test_a_day_can_qualify_the_requested_subject(
+    question: str, locale: str, proactive: bool
+) -> None:
+    await _expect_no_answer(
+        question,
+        locale,
+        proactive,
+        "Film night is every Friday at 21:00.",
+        ["Title"],
+        notice="ask_date_gap",
+    )
+
+
 async def _expect_no_answer(
     question: str,
     locale: str,
     proactive: bool,
     content: str,
     gaps: list[str],
+    *,
+    notice: str = "ask_no_info",
 ) -> None:
     async with aiosqlite.connect(":memory:") as db:
         await init_schema(db)
@@ -95,12 +125,13 @@ async def _expect_no_answer(
         settings = _settings(answer_format="v2", proactive_answer_format="v2")
         interaction = _interaction(db, _MatchingModel(), settings)
         interaction.locale = locale
+        interaction.created_at = message.created_at
         path = "aura.proactive.responder" if proactive else "aura.commands.ask"
         with (
             patch(
                 path + ".synthesize_contract_answer",
                 return_value=_contract_for(fact, lead=content, not_covered_topics=gaps),
-            ),
+            ) as synthesize,
             patch(path + ".verify_answer_v2", return_value=GroundingOutcome.GROUNDED) as checker,
         ):
             if proactive:
@@ -111,8 +142,9 @@ async def _expect_no_answer(
             else:
                 await _ask(interaction, question)
                 description = _sent(interaction)["embed"].description
-                assert t("ask_no_info", locale) in description
+                assert t(notice, locale) in description
                 assert content not in description
+            synthesize.assert_awaited_once()
             checker.assert_not_awaited()
 
 
@@ -131,6 +163,15 @@ async def _expect_no_answer(
         ("何を見るの？何時から？", "毎週水曜日の21時からです。"),
         ("언제 뭘 봐요?", "수요일 21시입니다."),
         ("What are the opening hours?", "We open at 09:00."),
+        ("Which day is the club meeting?", "Every Friday at 21:00."),
+        ("An welchem Wochentag ist Filmabend?", "Jeden Freitag um 21:00 Uhr."),
+        ("Quel jour est la projection ?", "Vendredi à 21:00."),
+        ("¿Qué día hay cine?", "El viernes a las 21:00."),
+        ("Hangi gün film var?", "Cuma saat 21:00."),
+        ("Którego dnia jest spotkanie?", "W piątek o 21:00."),
+        ("Qual dia tem filme?", "Sexta-feira às 21:00."),
+        ("何曜日ですか？", "金曜日の21時からです。"),
+        ("무슨 요일에 만나요?", "금요일 21시입니다."),
         ("Was sind die Öffnungszeiten?", "Wir öffnen um 09:00 Uhr."),
         ("What are we doing at 19:00?", "There is a concert at 19:00."),
         ("What is the schedule?", "We meet at 21:00."),
