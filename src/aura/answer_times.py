@@ -68,6 +68,23 @@ def numeric_hours(text: str) -> frozenset[time]:
     return frozenset(readings)
 
 
-def schedule_parts(text: str) -> list[str]:
-    """Isolate clock-bearing clauses of a multi-day, multi-time schedule."""
-    return [part for part in _BREAK.split(text) if _CLOCK.search(part)]
+def schedule_parts(text: str, *, first_weekday: int | None) -> list[str]:
+    """Isolate time-bearing clauses in a multi-day schedule.
+
+    Notes
+    -----
+    A time preceding the entire day list can apply to all its members.
+    Splitting it at the first comma would lose all but the first binding.
+    """
+    parts = [part for part in _BREAK.split(text) if _CLOCK.search(part)]
+    if len(parts) != 1:
+        return parts
+    # In "Monday and Tuesday at 17:00" the time applies to the list.
+    # In "Monday at 17:00, Tuesday by appointment" it stops at the comma.
+    first = _CLOCK.search(text)
+    if first is None:
+        return []
+    if first_weekday is not None and first.start() < first_weekday:
+        return [text]
+    boundary = _BREAK.search(text, first.end())
+    return [text[: boundary.start()] if boundary else text]

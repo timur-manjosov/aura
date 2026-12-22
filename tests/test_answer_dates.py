@@ -627,3 +627,136 @@ def test_portuguese_no_sabado_introduces_the_day() -> None:
     clock = AnswerTime.read("Quando é o torneio?", FRIDAY, facts)
     assert clock.select(facts) == facts
     assert clock.supports("No sábado, 16 de janeiro de 2027, às 14h.", facts)
+
+
+@pytest.mark.parametrize(
+    ("source", "valid", "other"),
+    [
+        (
+            "Montags um 17 Uhr, dienstags um 18 Uhr.",
+            "Dienstags um 18 Uhr, montags um 17 Uhr.",
+            "Montags und dienstags um 18 Uhr.",
+        ),
+        (
+            "Mondays at 17:00, Tuesdays at 18:00.",
+            "On Mondays at 5 pm and Tuesdays at 6 pm.",
+            "Mondays and Tuesdays at 6 pm.",
+        ),
+        (
+            "毎週月曜日は17時、毎週火曜日は18時。",
+            "毎週火曜日は18時、毎週月曜日は17時。",
+            "毎週月曜日と火曜日は18時。",
+        ),
+        (
+            "Lundi à 17h, mardi à 18h.",
+            "Mardi à 18h, lundi à 17h.",
+            "Lundi et mardi à 18h.",
+        ),
+    ],
+)
+def test_a_shared_hour_needs_a_witness_for_every_named_weekday(
+    source: str, valid: str, other: str
+) -> None:
+    facts = [_fact(source)]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert clock.supports(valid, facts)
+    assert not clock.supports(other, facts)
+
+
+@pytest.mark.parametrize("hour", ["17:00", "18:00"])
+def test_a_shared_hour_can_have_two_separate_witnesses(hour: str) -> None:
+    facts = [_fact("Every Monday at 17:00."), _fact(f"Every Tuesday at {hour}.", number=2)]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert clock.supports(f"Every Monday at 17:00, every Tuesday at {hour}.", facts)
+    assert clock.supports("Every Monday and Tuesday at 17:00.", facts) is (hour == "17:00")
+
+
+def test_a_repeating_event_and_an_extra_date_are_not_two_recurring_events() -> None:
+    facts = [_fact("Every Friday at 17:00."), _fact("2026-12-19 at 17:00.", number=2)]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert clock.supports("Every Friday at 17:00.", facts)
+    assert clock.supports("Saturday at 17:00.", facts)
+    assert not clock.supports("Every Friday and Saturday at 17:00.", facts)
+    assert not clock.supports("Every Friday and Saturday.", facts)
+
+
+@pytest.mark.parametrize("scope", ["from June to August", "starting January 2027"])
+@pytest.mark.parametrize("question", ["When?", "When on Fridays?"])
+def test_qualified_hours_need_a_qualified_answer_to_a_general_question(
+    scope: str, question: str
+) -> None:
+    wording = f"Every Friday at 17:00 {scope}."
+    facts = [_fact(wording)]
+    clock = AnswerTime.read(question, FRIDAY, facts)
+    assert clock.select(facts) == facts
+    assert clock.supports(wording, facts)
+    assert not clock.supports("At 17:00.", facts)
+    assert not clock.supports("Friday at 17:00.", facts)
+
+
+@pytest.mark.parametrize("question", ["When?", "When on Fridays?"])
+def test_a_second_source_cannot_supply_a_missing_season_for_another_time(question: str) -> None:
+    facts = [
+        _fact("Every Friday at 17:00 from June through August."),
+        _fact("Every Friday at 19:00.", number=2),
+    ]
+    clock = AnswerTime.read(question, FRIDAY, facts)
+    assert clock.supports("At 19:00.", facts)
+    assert not clock.supports("At 17:00.", facts)
+    assert not clock.supports("Every Friday at 17:00.", facts)
+    assert clock.supports("Every Friday at 17:00 from June through August.", facts)
+
+
+def test_a_mixed_schedule_can_leave_the_second_time_unspecified() -> None:
+    facts = [_fact("Montags um 14 Uhr."), _fact("Jeden zweiten Sonntag.", number=2)]
+    clock = AnswerTime.read("Wann?", FRIDAY, facts)
+    assert clock.supports("Montags um 14 Uhr und jeden zweiten Sonntag.", facts)
+    assert not clock.supports("Montags und jeden zweiten Sonntag um 14 Uhr.", facts)
+    assert not clock.supports("Jeden zweiten Sonntag um 14 Uhr und montags.", facts)
+
+
+def test_a_time_does_not_spread_to_a_different_day_in_the_same_source() -> None:
+    facts = [_fact("Fridays at 17:00, Saturdays by appointment.")]
+    friday = AnswerTime.read("What time today?", FRIDAY, facts)
+    saturday = AnswerTime.read("What time tomorrow?", FRIDAY, facts)
+    assert friday.supports("17:00.", facts)
+    assert not saturday.supports("17:00.", facts)
+
+
+def test_qualified_multi_event_controls_survive_the_calendar_check() -> None:
+    from answer_check_cases import all_cases
+
+    controls = {
+        "control-two-schedules",
+        "en-merge-naming-the-gap",
+        "pt-merge-naming-the-gap",
+        "de-unclear-if-same",
+        "de-long-faithful-summary",
+        "asserts-two-different-groups-honest",
+        "asserts-a-move-honest",
+    }
+    for case in all_cases():
+        if case.name not in controls:
+            continue
+        assert case.expected_grounded
+        facts = [_fact(item, number=n) for n, item in enumerate(case.facts, 1)]
+        clock = AnswerTime.read("When?", FRIDAY, facts)
+        assert clock.supports(case.lead, facts), case.name
+        controls.remove(case.name)
+    assert not controls
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "Both start at 17:00, office hours on Wednesdays and game night on Fridays.",
+        "17:00 on Wednesdays, Fridays.",
+    ],
+)
+def test_a_leading_time_belongs_to_the_whole_day_list(lead: str) -> None:
+    office = _fact("Office hours on Wednesdays at 17:00.")
+    known = _fact("Game night on Fridays at 17:00.", number=2)
+    unknown = _fact("Game night on Fridays.", number=3)
+    clock = AnswerTime.read("When?", FRIDAY, [office, known, unknown])
+    assert clock.supports(lead, [office, known])
+    assert not clock.supports(lead, [office, unknown])

@@ -339,6 +339,30 @@ class _Scope:
             return False
         return not self.days or (not target.week.days and max(self.days) >= today)
 
+    def names_weekday(self, weekday: int) -> bool:
+        """Match a weekday description, including the day of a dated event."""
+        return (
+            self.daily
+            or weekday in self.week.days
+            or any(day.weekday() == weekday for day in self.days)
+        )
+
+    def in_season(self, today: date) -> bool:
+        """An unqualified answer cannot silently drop a future or seasonal limit."""
+        return (not self.start or self.start <= today) and (
+            not self.months or today.month in self.months
+        )
+
+    def allows_time(self, when: _Scope, today: date, *, historical: bool) -> bool:
+        """Keep the original event's qualifiers when matching one time slot."""
+        if when.recurring and not when.days and (when.daily or when.week.days):
+            return self.supports_recurrence(when)
+        if when.days or when.start or historical:
+            return True
+        if when.months:
+            return self.matches(when, today)
+        return self.in_season(today)
+
     def supports_recurrence(self, claim: _Scope) -> bool:
         """Keep a limited schedule qualified when a reply describes a routine.
 
@@ -493,27 +517,61 @@ def _slots(text: str, scope: _Scope, anchor: date) -> tuple[_Scope, ...]:
     """
     if not scope.hours:
         return ()
-    if len(scope.hours) == 1 or max(len(scope.days), len(scope.week.days)) <= 1:
+    if max(len(scope.days), len(scope.week.days)) <= 1:
         return (scope,)
-    parts = schedule_parts(normalize_hours(_phrase(text)))
-    if len(parts) < 2:
+    folded = normalize_hours(_phrase(text))
+    weekday = _WEEKDAY.search(folded)
+    parts = schedule_parts(folded, first_weekday=weekday.start() if weekday else None)
+    if not parts or (len(parts) == 1 and len(scope.hours) > 1):
         return ()
-    slots = tuple(
-        _read(part, anchor, source=True, resolve_bare=not scope.recurring) for part in parts
-    )
+    slots = tuple(_read(part, anchor, source=True, resolve_bare=bool(scope.days)) for part in parts)
     if any(slot.ambiguous or not slot.bounded for slot in slots):
         return ()
     return slots
 
 
-def _same_occurrence(slot: _Scope, claim: _Scope, target: _Scope) -> bool:
-    """An hour on another day cannot substantiate the requested time."""
-    if days := target.days or claim.days:
-        return all(slot.covers(day) for day in days)
-    weekdays = target.week.days or claim.week.days
-    if not weekdays or slot.daily:
+def _repeating_claim(text: str, claim: _Scope, evidence: Sequence[_Scope]) -> bool:
+    """Require recurring evidence for each weekday in a repeating clause.
+
+    Notes
+    -----
+    A separate sentence may describe a one-off deadline. Do not spread
+    the preceding sentence's frequency marker onto that deadline.
+    """
+    if not claim.recurring or claim.days or not (claim.daily or claim.week.days):
         return True
-    return bool(weekdays & slot.week.days or any(day.weekday() in weekdays for day in slot.days))
+    witnesses = [scope for scope in evidence if scope.supports_recurrence(claim)]
+    if not witnesses:
+        return False
+    if len(claim.week.days) <= 1:
+        return True
+    for clause in re.split(r"(?<!\d)[.;。]", _phrase(text)):
+        if dates.RECURRING.search(clause) or _DAILY.search(clause):
+            for weekday in _week(clause).days:
+                if not any(scope.names_weekday(weekday) for scope in witnesses):
+                    return False
+    return True
+
+
+def _hours_match(part: _Scope, target: _Scope, slots: Sequence[_Scope]) -> bool:
+    """Prove each asserted day × hour pair, allowing distinct witnesses.
+
+    Notes
+    -----
+    A bare hour inherits the question's occurrence. A shared hour needs a
+    match on every named day. The weekday loop has at most seven iterations.
+    """
+    if days := part.days or (target.days if not part.week.days else None):
+        return all(
+            part.hours <= {hour for slot in slots if slot.covers(day) for hour in slot.hours}
+            for day in days
+        )
+    if weekdays := part.week.days or target.week.days:
+        return all(
+            part.hours <= {hour for slot in slots if slot.names_weekday(day) for hour in slot.hours}
+            for day in weekdays
+        )
+    return part.hours <= {hour for slot in slots for hour in slot.hours}
 
 
 @dataclass(frozen=True)
@@ -637,16 +695,19 @@ class AnswerTime:
         """
         if not claim.hours or not any(self.sources[fact.id].hours for fact in facts):
             return True
-        parts = _slots(text, claim, self.asked_at.date())
+        today = self.asked_at.date()
+        parts = _slots(text, claim, today)
         for part in parts:
-            allowed = {
-                hour
+            # Bind the time and the calendar to the same citation. A second,
+            # all-year event cannot lend that property to a summer time slot.
+            when = part if part.bounded else self.target
+            slots = [
+                slot
                 for fact in facts
+                if self.sources[fact.id].allows_time(when, today, historical=self.target.historical)
                 for slot in self._hours[fact.id]
-                if _same_occurrence(slot, part, self.target)
-                for hour in slot.hours
-            }
-            if not part.hours <= allowed:
+            ]
+            if not _hours_match(part, self.target, slots):
                 return False
         return bool(parts)
 
@@ -667,28 +728,17 @@ class AnswerTime:
         if claim.ambiguous or not self._supports_hours(text, claim, facts):
             return False
         evidence = [self.sources[fact.id] for fact in facts]
-        if (
-            claim.recurring
-            and (claim.daily or claim.week.days)
-            and not claim.days
-            and not any(scope.supports_recurrence(claim) for scope in evidence)
-        ):
+        if not _repeating_claim(text, claim, evidence):
             return False
+        today = self.asked_at.date()
         if not self.target.bounded:
-            today = self.asked_at.date()
-            if not claim.bounded and not self.target.historical:
-                # A seasonal or future location cannot be asserted as the
-                # present location by silently dropping its only qualifier.
-                return any(
-                    (not scope.start or scope.start <= today)
-                    and (not scope.months or today.month in scope.months)
-                    for scope in evidence
-                )
-            # A broad request permits a qualified schedule, but never a new
-            # date or a relative word shifted to the day of the answer.
-            if claim.start and not any(
-                scope.matches(claim, self.asked_at.date()) for scope in evidence
-            ):
+            if not (claim.start or claim.months or claim.days or self.target.historical):
+                evidence = [scope for scope in evidence if scope.in_season(today)]
+                if not evidence:
+                    return False
+                if not claim.bounded:
+                    return True
+            if claim.start and not any(scope.matches(claim, today) for scope in evidence):
                 return False
             if claim.months and not any(claim.months <= scope.months for scope in evidence):
                 return False
@@ -704,16 +754,15 @@ class AnswerTime:
                     for day in claim.days
                 )
             return all(
-                any(
-                    scope.daily
-                    or weekday in scope.week.days
-                    or any(day.weekday() == weekday for day in scope.days)
-                    for scope in evidence
-                )
+                any(scope.names_weekday(weekday) for scope in evidence)
                 for weekday in claim.week.days
             )
         if not claim.bounded:
-            return True
+            # A request for a routine supplies no season or start of its own.
+            # A single occurrence, by contrast, was checked during selection.
+            return not self.target.recurring or any(
+                scope.supports_recurrence(self.target) for scope in evidence
+            )
         if (
             claim.days
             and not claim.yearless
@@ -723,6 +772,6 @@ class AnswerTime:
             return False
         # A statement must cover the requested time and itself be covered by
         # the evidence. These are independent for a multi-day schedule.
-        if not claim.matches(self.target, self.asked_at.date()):
-            return False
-        return any(self.sources[fact.id].matches(claim, self.asked_at.date()) for fact in facts)
+        return claim.matches(self.target, today) and any(
+            scope.matches(claim, today) for scope in evidence
+        )
