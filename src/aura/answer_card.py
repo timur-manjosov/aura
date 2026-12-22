@@ -897,6 +897,23 @@ def card_to_layout_view(card: AnswerCard, *, caption: str | None = None) -> disc
     return view
 
 
+def fit_section_layout(card: AnswerCard, *, budget: int = COMPONENTS_V2_TEXT_LIMIT) -> AnswerCard:
+    """Choose whole section items within the container budget.
+
+    Notes
+    -----
+    Fitting only touches immutable data. Summary workers can run the
+    repeated length checks before the Discord loop creates the view.
+    Keep the original card for the independent embed budget.
+    """
+    while layout_text_length(card) > budget:
+        shorter = _without_last_item(card)
+        if shorter is None:
+            break
+        card = shorter
+    return card
+
+
 def _layout_view_with_sections(card: AnswerCard, *, caption: str | None) -> discord.ui.LayoutView:
     """Render a card with sections as one container, dropping lines until it fits.
 
@@ -908,12 +925,7 @@ def _layout_view_with_sections(card: AnswerCard, *, caption: str | None) -> disc
     4,000 characters; the section then says how many it no longer shows.
     """
     budget = COMPONENTS_V2_TEXT_LIMIT - (discord_units(caption) if caption else 0)
-    current: AnswerCard = card
-    while layout_text_length(current) > budget:
-        shorter = _without_last_item(current)
-        if shorter is None:
-            break
-        current = shorter
+    current = fit_section_layout(card, budget=budget)
     top, body, sources, footer = _layout_texts(current)
     container: discord.ui.Container[discord.ui.LayoutView] = discord.ui.Container(
         accent_colour=ACCENT_COLORS[current.kind]

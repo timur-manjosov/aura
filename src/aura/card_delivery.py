@@ -31,6 +31,7 @@ from aura.answer_card import (
     card_to_embed,
     card_to_layout_view,
     components_v2_available,
+    fit_section_layout,
 )
 from aura.config import CardStyle
 
@@ -84,12 +85,41 @@ class PreparedMessage:
     actions: discord.ui.View | None = None
 
     @classmethod
-    def from_card(cls, card: AnswerCard, style: CardStyle) -> PreparedMessage:
+    def _with_views(
+        cls, embed: discord.Embed, card: AnswerCard, *, container: bool
+    ) -> PreparedMessage:
+        """Create Discord UI objects only on the gateway loop."""
         return cls(
-            card_to_embed(card),
-            card_to_layout_view(card) if _use_container(style) else None,
+            embed,
+            card_to_layout_view(card) if container else None,
             card_actions_view(card),
         )
+
+    @classmethod
+    def from_card(cls, card: AnswerCard, style: CardStyle) -> PreparedMessage:
+        """Prepare an already assembled short reply synchronously."""
+        return cls._with_views(card_to_embed(card), card, container=_use_container(style))
+
+    @classmethod
+    async def from_summary_card(
+        cls, build: Callable[[], AnswerCard], style: CardStyle
+    ) -> PreparedMessage:
+        """Prepare a potentially large summary without blocking the gateway.
+
+        Notes
+        -----
+        Resolve guild names on the caller's loop. One worker then formats the
+        text and fits both representations before the delivery reservation.
+        The fallback embed has its own limits and may show more lines.
+        """
+        container = _use_container(style)
+
+        def render() -> tuple[discord.Embed, AnswerCard]:
+            card = build()
+            return card_to_embed(card), fit_section_layout(card) if container else card
+
+        embed, layout = await asyncio.to_thread(render)
+        return cls._with_views(embed, layout, container=container)
 
     async def send(
         self,

@@ -44,7 +44,6 @@ import regex  # type: ignore[import-untyped]
 
 from aura.rendering import (
     ITEM_TEXT_LIMIT,
-    collapse_display_text,
     defuse_links,
     discord_units,
     escape_display_markdown,
@@ -179,9 +178,14 @@ def _whole_prefix(text: str, end: int) -> str:
     return text[:cut].rstrip()
 
 
+def _clean_line(text: str) -> str:
+    """Collapse whitespace after one pass over controls and format characters."""
+    return " ".join(strip_invisible(text).split())
+
+
 def _one_line(text: str, limit: int, *, utf16: bool = False) -> str:
     """Measure whole characters in a plain or pre-escape Discord slot."""
-    collapsed = collapse_display_text(strip_invisible(text))
+    collapsed = _clean_line(text)
     if not collapsed:
         return _EMPTY_PLACEHOLDER
     if (discord_units(collapsed) if utf16 else len(collapsed)) <= limit:
@@ -214,8 +218,13 @@ def safe_inline(text: str, limit: int, *, at_line_start: bool = True) -> str:
         One non-empty line: collapsed, cut, escaped, links defused, long runs
         broken. Displays exactly the (cut) text as written.
     """
-    line = break_long_runs(_one_line(text, limit))
-    return defuse_links(escape_display_markdown(line, at_line_start=at_line_start))
+    return _escape_inline(_one_line(text, limit), at_line_start=at_line_start)
+
+
+def _escape_inline(line: str, *, at_line_start: bool) -> str:
+    """Only call with a normalized, bounded line, before adding any links."""
+    wrapped = break_long_runs(line)
+    return defuse_links(escape_display_markdown(wrapped, at_line_start=at_line_start))
 
 
 def safe_plain(text: str, limit: int, *, utf16: bool = False) -> str:
@@ -274,7 +283,7 @@ def safe_prose(text: str, limit: int) -> str:
     link, a mention, a spoiler, a code block, a heading -- is escaped.
     """
     cut = shorten(text.replace("\r\n", "\n").replace("\r", "\n"), limit)
-    lines = [collapse_display_text(strip_invisible(line)) for line in cut.split("\n")]
+    lines = [_clean_line(line) for line in cut.split("\n")]
     lines = [line for line in lines if line]
     if not lines:
         return _EMPTY_PLACEHOLDER
@@ -313,13 +322,14 @@ def summary_text(text: str, limit: int) -> str:
     and avoid a dangling joiner, combining sequence or variation selector.
     Bound work before normalizing a pathological input.
     """
-    return safe_inline(_summary_prefix(text, limit), limit, at_line_start=False)
+    line = _summary_prefix(text, limit)
+    return _escape_inline(line or _EMPTY_PLACEHOLDER, at_line_start=False)
 
 
 def _summary_prefix(text: str, limit: int) -> str:
     """Use one cutoff for eligibility and rendering, before adding markup."""
     prefix = text[: limit * _SUMMARY_LOOKAHEAD]
-    line = collapse_display_text(strip_invisible(prefix))
+    line = _clean_line(prefix)
     if len(line) > limit or len(text) > len(prefix):
         cut = min(len(line), max(0, limit - 1))
         if cut and not line[cut : cut + 1].isspace():

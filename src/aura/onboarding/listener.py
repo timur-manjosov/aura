@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
+from functools import partial
 from typing import Final
 
 import aiosqlite
@@ -105,25 +106,29 @@ async def _arrival(
             del _WAVES[key]
 
 
-def _prepare(
+async def _prepare(
     content: OnboardingContent, guild: discord.Guild, locale: str, settings: Settings
 ) -> PreparedMessage:
     """Apply the same look, privacy setting and source rules to both destinations."""
     if settings.onboarding_look is MessageLook.CLASSIC:
         return PreparedMessage(
-            build_onboarding_embed(
-                content, locale=locale, privacy_line=settings.privacy_info_enabled
+            await asyncio.to_thread(
+                build_onboarding_embed,
+                content,
+                locale=locale,
+                privacy_line=settings.privacy_info_enabled,
             )
         )
     shown = [*content.rules, *content.status_changes, *content.other]
-    card = build_onboarding_card(
+    build = partial(
+        build_onboarding_card,
         content,
         locale=locale,
         server_name=str(getattr(guild, "name", "") or ""),
         channel_names=fact_channel_names(guild, {f.channel_id for f in shown}),
         privacy_line=settings.privacy_info_enabled,
     )
-    return PreparedMessage.from_card(card, settings.answer_card_style)
+    return await PreparedMessage.from_summary_card(build, settings.answer_card_style)
 
 
 def _can_read(channel: discord.TextChannel, member: discord.Member, *, private: bool) -> bool:
@@ -271,7 +276,7 @@ async def _dispatch(
         if private
         else effective_locale(config.locale, onboarding_locale(guild))
     )
-    prepared = _prepare(content, guild, locale, settings)
+    prepared = await _prepare(content, guild, locale, settings)
 
     async def current_locked() -> bool:
         return (

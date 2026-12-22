@@ -6,6 +6,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Final, Literal
 
 import aiosqlite
@@ -47,7 +48,7 @@ def window_start(config: DigestConfig, last_finished: str | None) -> str:
     return max(enabled_at, last_finished) if last_finished is not None else enabled_at
 
 
-def _render(
+async def _render(
     content: DigestContent,
     config: DigestConfig,
     guild: discord.Guild,
@@ -59,16 +60,19 @@ def _render(
     locale = effective_locale(config.locale, digest_locale(guild))
     if look is MessageLook.CLASSIC:
         return PreparedMessage(
-            build_digest_embed(content, locale=locale, interval_seconds=config.interval_seconds)
+            await asyncio.to_thread(
+                build_digest_embed, content, locale=locale, interval_seconds=config.interval_seconds
+            )
         )
     names = fact_channel_names(guild, digest_source_channels(content))
-    card = build_digest_card(
+    build = partial(
+        build_digest_card,
         content,
         locale=locale,
         interval_label=describe_interval(config.interval_seconds, locale),
         channel_names=names,
     )
-    return PreparedMessage.from_card(card, card_style)
+    return await PreparedMessage.from_summary_card(build, card_style)
 
 
 async def send_due_digests(
@@ -167,7 +171,7 @@ async def _post_guild_digest(
         if not can_post_summary(channel):
             logger.warning("Digest target lacks posting permissions for guild %s", config.guild_id)
             return False
-        prepared = _render(content, config, channel.guild, look=look, card_style=card_style)
+        prepared = await _render(content, config, channel.guild, look=look, card_style=card_style)
 
     def permitted() -> bool:
         return gate_permits(plan_gate, config.guild_id, Capability.DIGEST) and (
@@ -338,7 +342,7 @@ async def preview_digest(
     )
     if content.is_empty:
         return DigestPreview("empty")
-    message = _render(
+    message = await _render(
         content, config, guild, look=settings.digest_look, card_style=settings.answer_card_style
     )
     async with connection_lock(db):

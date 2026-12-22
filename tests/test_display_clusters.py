@@ -65,3 +65,24 @@ def test_pathological_clusters_do_not_trigger_unbounded_work() -> None:
     assert summary_text("a" + "\u0301" * 10_000, 30) == "…"
     assert summary_text("\u200b" * 10_000, 30) == "…"
     assert break_long_runs("🇯🇵" * 100, run=5).split("\u200b")[0] == "🇯🇵" * 3
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        " \u200b\u202e \x00",
+        "  \t北\u200d京   🧑🏽‍🚒\n düzenli  \u200cokuma",
+        " #a.\x00 [door](https://example.org) @every\u200bone",
+        "x\ud800y  \udfff",
+    ],
+)
+def test_a_summary_passes_each_line_through_safety_once(text: str) -> None:
+    """An already cleaned, bounded label only needs escaping and wrapping."""
+    from unittest.mock import patch
+
+    from aura.display_safety import safe_inline, strip_invisible
+
+    expected = safe_inline(text, 80, at_line_start=False)
+    with patch("aura.display_safety.strip_invisible", wraps=strip_invisible) as clean:
+        assert summary_text(text, 80) == expected
+        assert clean.call_count == 1
