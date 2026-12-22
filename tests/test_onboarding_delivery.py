@@ -819,3 +819,100 @@ async def test_a_waiting_private_request_can_expire_without_reserving(pair: DBPa
         await _deliver(db, gw, _member())
     assert len(gw.sent) == 1
     assert await _count(other) == 2
+
+
+@pytest.mark.parametrize("lookup", ["deleted", "timeout", "disconnect"])
+async def test_a_wave_only_resolves_an_unavailable_target_once(pair: DBPair, lookup: str) -> None:
+    """A missing channel must not multiply a network wait by every queued arrival."""
+    db, other = pair
+    gw = FakeGateway()
+    await ready_guild(db, gw)
+
+    async def unavailable(channel_id: int) -> None:
+        assert channel_id == CHANNEL_A
+        if lookup == "timeout":
+            raise TimeoutError
+        if lookup == "disconnect":
+            raise OSError
+
+    with (
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch.object(gw, "resolve_channel", side_effect=unavailable) as resolve,
+    ):
+        settings = _settings()
+        await asyncio.gather(*(_deliver(db, gw, _member(), settings) for _ in range(100)))
+        assert await _count(other) == 0 and not gw.sent
+        assert resolve.await_count == 1
+    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+        await _deliver(db, gw, _member())
+    assert len(gw.sent) == await _count(other) == 1
+
+
+async def test_a_channel_repair_during_lookup_reaches_the_waiting_members(pair: DBPair) -> None:
+    """The failed route says nothing about a new configuration."""
+    db, other = pair
+    gw = FakeGateway()
+    await ready_guild(db, gw)
+    destination = CHANNEL_A + 1
+    fixed = gw.add_channel(destination, GUILD_A)
+    gw.channels.pop(CHANNEL_A)
+    original = gw.resolve_channel
+
+    async def repair(channel_id: int) -> discord.TextChannel | None:
+        if channel_id == CHANNEL_A:
+            await configure(other, channel_id=destination)
+        return await original(channel_id)
+
+    with (
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch.object(gw, "resolve_channel", side_effect=repair),
+    ):
+        await asyncio.gather(*(_deliver(db, gw, _member()) for _ in range(3)))
+    assert len(gw.sent) == await _count(other) == 3
+    assert all(sent.channel_id == fixed.id for sent in gw.sent)
+
+
+async def test_a_fresh_arrival_can_recover_while_the_old_queue_is_draining(pair: DBPair) -> None:
+    """A temporary channel lookup failure has no time-based cooldown."""
+    from aura.db.onboarding_config import OnboardingConfig, get_onboarding_config
+
+    db, other = pair
+    gw = FakeGateway()
+    await ready_guild(db, gw)
+    original = gw.resolve_channel
+    failed = False
+    draining = asyncio.Event()
+    release = asyncio.Event()
+    fresh_join = asyncio.Event()
+
+    async def lookup(channel_id: int) -> discord.TextChannel | None:
+        nonlocal failed
+        if not failed:
+            failed = True
+            return None
+        return await original(channel_id)
+
+    async def read(connection: aiosqlite.Connection, *, guild_id: int) -> OnboardingConfig | None:
+        if failed:
+            draining.set()
+            await release.wait()
+        return await get_onboarding_config(connection, guild_id=guild_id)
+
+    async def fresh() -> None:
+        fresh_join.set()
+        await _deliver(db, gw, _member())
+
+    with (
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("aura.onboarding.listener.get_onboarding_config", side_effect=read),
+        patch.object(gw, "resolve_channel", side_effect=lookup) as resolve,
+    ):
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            group.create_task(_deliver(db, gw, _member()))
+            group.create_task(_deliver(db, gw, _member()))
+            await draining.wait()
+            group.create_task(fresh())
+            await fresh_join.wait()
+            release.set()
+    assert resolve.await_count == 2
+    assert len(gw.sent) == await _count(other) == 1

@@ -21,7 +21,11 @@ from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
 from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now
 from aura.db.guild_locale import effective_locale
-from aura.db.onboarding_config import get_onboarding_config, get_onboarding_config_locked
+from aura.db.onboarding_config import (
+    OnboardingConfig,
+    get_onboarding_config,
+    get_onboarding_config_locked,
+)
 from aura.db.onboarding_state import (
     OnboardingSendOutcome,
     count_onboarding_sends_on,
@@ -56,6 +60,9 @@ class _Wave:
 
     turn: asyncio.Lock = field(default_factory=asyncio.Lock)
     waiting: int = 0
+    arrivals: int = 0
+    failed_route: OnboardingConfig | None = None
+    failed_through: int = 0
     day: date | None = None
     content: OnboardingContent | None = None
     revision: tuple[object, int] | None = None
@@ -68,7 +75,7 @@ _WAVES: Final[dict[tuple[aiosqlite.Connection, int, int, int], _Wave]] = {}
 @asynccontextmanager
 async def _arrival(
     db: aiosqlite.Connection, guild_id: int, settings: Settings, *, private: bool
-) -> AsyncIterator[_Wave]:
+) -> AsyncIterator[tuple[_Wave, int]]:
     """Serialize sends to one destination without holding a database lock.
 
     Notes
@@ -80,6 +87,8 @@ async def _arrival(
     key = (db, guild_id, settings.onboarding_fact_limit, settings.onboarding_daily_cap)
     wave = _WAVES.setdefault(key, _Wave())
     wave.waiting += 1
+    wave.arrivals += 1
+    ticket = wave.arrivals
     try:
         if private:
             # Leave time to acknowledge the slash command even during a wave.
@@ -87,7 +96,7 @@ async def _arrival(
         else:
             await wave.turn.acquire()
         try:
-            yield wave
+            yield wave, ticket
         finally:
             wave.turn.release()
     finally:
@@ -173,6 +182,7 @@ async def _dispatch(
     settings: Settings,
     plan_gate: PlanGate,
     wave: _Wave,
+    ticket: int,
     copy_locale: str | None,
 ) -> WelcomeResult | None:
     """Check current channel and evidence as part of reserving a delivery.
@@ -198,6 +208,8 @@ async def _dispatch(
         return WelcomeResult.LIMIT
     config = await get_onboarding_config(db, guild_id=guild.id)
     if config is None or not config.onboarding_enabled:
+        return WelcomeResult.UNAVAILABLE
+    if ticket <= wave.failed_through and config == wave.failed_route:
         return WelcomeResult.UNAVAILABLE
     async with connection_lock(db):
         revision = await selection_version_locked(db, guild.id)
@@ -225,12 +237,23 @@ async def _dispatch(
     if content.is_empty:
         logger.info("Welcome omitted for guild %s (no current facts)", guild.id)
         return WelcomeResult.UNAVAILABLE
-    channel = await wait_for_summary_step(gateway.resolve_channel(config.channel_id))
+    reason = "unresolved"
+    try:
+        channel = await wait_for_summary_step(gateway.resolve_channel(config.channel_id))
+    except Exception as exc:
+        channel = None
+        reason = type(exc).__name__
     if channel is not None and (channel.id != config.channel_id or channel.guild.id != guild.id):
         logger.error("Refusing a mismatched welcome target for guild %s", guild.id)
         return WelcomeResult.UNAVAILABLE
     if channel is None:
-        logger.warning("Welcome target unavailable for guild %s", guild.id)
+        # A cache miss can mean a network fetch. Share one failed fetch only
+        # with arrivals already queued for these settings. A later arrival
+        # can retry immediately, even while the old queue is still draining.
+        wave.failed_through, wave.failed_route = wave.arrivals, config
+        logger.warning("Welcome target unavailable for guild %s (%s)", guild.id, reason)
+        if await get_onboarding_config(db, guild_id=guild.id) != config:
+            return None
         return WelcomeResult.UNAVAILABLE
 
     def permitted() -> bool:
@@ -307,7 +330,10 @@ async def _welcome(
         return WelcomeResult.UNAVAILABLE
     guild_id = member.guild.id
     try:
-        async with _arrival(db, guild_id, settings, private=copy_locale is not None) as wave:
+        async with _arrival(db, guild_id, settings, private=copy_locale is not None) as (
+            wave,
+            ticket,
+        ):
             for _ in range(_MAX_SELECTIONS):
                 result = await _dispatch(
                     member,
@@ -317,6 +343,7 @@ async def _welcome(
                     plan_gate=plan_gate,
                     copy_locale=copy_locale,
                     wave=wave,
+                    ticket=ticket,
                 )
                 if result is not None:
                     return result
