@@ -46,7 +46,7 @@ from aura.answer_card import (
 )
 from aura.billing import GuildPlan, PlanBasis
 from aura.db.models import Fact
-from aura.display_safety import safe_plain, safe_prose, summary_text
+from aura.display_safety import PREVIOUS_ITEM_MAX_CHARS, safe_plain, safe_prose, summary_text
 from aura.glyphs import ARROW, OUTLINE, SOLID
 from aura.i18n import t
 from aura.rendering import (
@@ -76,10 +76,6 @@ if TYPE_CHECKING:
 
 # How much of a server's name the onboarding greeting shows.
 _SERVER_NAME_MAX_CHARS: Final = 60
-
-# How much of a superseded sentence a changed-fact line shows: shorter than the
-# current one, which is what the reader came for.
-_PREVIOUS_ITEM_MAX_CHARS: Final = 90
 
 # The separator of the digest's summary line ("Neu: 3 · Geändert: 1").
 _SUMMARY_SEPARATOR: Final = " · "
@@ -138,7 +134,7 @@ def _section(
 
 def _change_item(change: DigestChange, channel_names: Mapping[int, str], locale: str) -> CardItem:
     """Return one changed fact: the old wording struck through, then the current one."""
-    previous = _fact_text(change.previous.content, _PREVIOUS_ITEM_MAX_CHARS)
+    previous = _fact_text(change.previous.content, PREVIOUS_ITEM_MAX_CHARS)
     current = _fact_text(change.current.content)
     meta = _source_meta(change.current, channel_names, locale)
     if change.collapsed_steps > 0:

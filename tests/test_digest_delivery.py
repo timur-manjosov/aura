@@ -472,3 +472,40 @@ async def test_only_a_definite_refusal_releases_capacity(pair: DBPair, reason: s
     assert await _outcomes(other) == ["post_failed" if rejected else "unconfirmed"]
     channel.raises = None
     assert await _tick(other, gw, NOW + STEP) == int(rejected)
+
+
+async def test_no_digest_for_a_window_without_readable_facts(pair: DBPair) -> None:
+    """A stored row may still be empty after Discord text normalization."""
+    db, other = pair
+    gw = FakeGateway()
+    await ready_guild(db, gw, with_content=False)
+    for value in (" \x00\n", "\u202e\u200d\u200c", "\ufe0f", "…", "x" + "\u0301" * 10_000):
+        await add_fact(db, content=value, created_at=NOW)
+    assert await _tick(db, gw) == 0
+    assert await _outcomes(other) == ["skipped_empty"]
+    assert not gw.sent
+    await add_fact(db, content="読書会は木曜です。", created_at=NOW + STEP)
+    assert await _tick(other, gw, NOW + 7 * DAY) == 1
+    assert "読書会は木曜です。" in str(gw.sent[0].embed.to_dict())
+
+
+async def test_a_readable_change_can_cross_an_invisible_intermediate(pair: DBPair) -> None:
+    db, _ = pair
+    gw = FakeGateway()
+    await ready_guild(db, gw, with_content=False)
+    before = NOW - 32 * DAY
+    first = await add_fact(db, content="First rule.", created_at=before)
+    blank = await add_fact(db, content="\u200b", created_at=NOW - 2 * DAY)
+    current = await add_fact(db, content="Final rule.", created_at=NOW - DAY)
+    await supersede(db, old_id=first, new_id=blank, at=NOW - 2 * DAY)
+    await supersede(db, old_id=blank, new_id=current, at=NOW - DAY)
+    for start, end in (("Former.", "\u202e"), ("\u2066", "Existing.")):
+        old = await add_fact(db, content=start, created_at=before)
+        new = await add_fact(db, content=end, created_at=before)
+        await supersede(db, old_id=old, new_id=new, at=NOW - DAY)
+    content = await build_digest(
+        db, guild_id=GUILD_A, since=utc_iso(NOW - 7 * DAY), until=utc_iso(NOW)
+    )
+    assert [f.content for f in content.new_facts] == ["Final rule."]
+    [change] = content.changes
+    assert (change.previous.id, change.current.id, change.collapsed_steps) == (first, current, 1)

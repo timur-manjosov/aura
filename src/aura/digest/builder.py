@@ -13,6 +13,7 @@ from aura.db.connection import utc_iso
 from aura.db.digest_source import DigestSnapshot, digest_snapshot
 from aura.db.models import Fact, FactStatus
 from aura.db.summary_facts import summary_fact
+from aura.display_safety import PREVIOUS_ITEM_MAX_CHARS, has_summary_text
 
 logger = logging.getLogger(__name__)
 
@@ -135,6 +136,8 @@ def summarize(snapshot: DigestSnapshot) -> DigestContent:
     targets: set[int] = set()
     for row in snapshot.rows:
         fact = summary_fact(row)
+        if fact.status is FactStatus.ACTIVE and not has_summary_text(fact.content):
+            continue
         known[fact.id] = fact
         if fact.status is FactStatus.SUPERSEDED:
             retired.append(fact)
@@ -147,6 +150,9 @@ def summarize(snapshot: DigestSnapshot) -> DigestContent:
     resolved: dict[int, tuple[Fact, int] | None] = {}
     for root in retired:
         if root.id in targets or utc_iso(root.created_at) > snapshot.since:
+            continue
+        # A hidden intermediate can still lead to a readable replacement.
+        if not has_summary_text(root.content, PREVIOUS_ITEM_MAX_CHARS):
             continue
         result = _active_head(root, known, resolved)
         if result is None:

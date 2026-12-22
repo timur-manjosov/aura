@@ -6,7 +6,6 @@ import asyncio
 import sqlite3
 from collections.abc import Sequence
 from datetime import date
-from typing import Final
 
 import aiosqlite
 from pydantic import BaseModel, PrivateAttr
@@ -16,10 +15,8 @@ from aura.db.connection import utc_now
 from aura.db.models import Fact
 from aura.db.pending_facts import FactCategory
 from aura.db.summary_facts import summary_fact, unchanged_locked, welcome_facts
-from aura.display_safety import strip_invisible
+from aura.display_safety import has_summary_text
 from aura.fact_time import fact_written_at
-
-_NO_JOINERS: Final = str.maketrans("", "", "\u200c\u200d")
 
 
 class OnboardingContent(BaseModel):
@@ -79,8 +76,7 @@ def _select(
         if category == FactCategory.MILESTONE:
             continue
         text = row[4]
-        visible = text if text.isprintable() else strip_invisible(text).translate(_NO_JOINERS)
-        if not visible.strip():
+        if not has_summary_text(text):
             continue
         if not current_for_welcome(
             text, written_at=fact_written_at(summary_fact(row)), today=today

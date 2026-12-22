@@ -916,3 +916,19 @@ async def test_a_fresh_arrival_can_recover_while_the_old_queue_is_draining(pair:
             release.set()
     assert resolve.await_count == 2
     assert len(gw.sent) == await _count(other) == 1
+
+
+async def test_unrenderable_rules_do_not_hide_a_readable_welcome(pair: DBPair) -> None:
+    """Do not spend a slot or the fact limit on a formatting placeholder."""
+    db, other = pair
+    gw = FakeGateway()
+    await ready_guild(db, gw, with_content=False)
+    for value in ("\u200b\u200d", "\ufe0f", "…", "x" + "\u0301" * 10_000):
+        await add_fact(db, content=value)
+    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+        await _deliver(db, gw, _member())
+        assert not gw.sent and await _count(other) == 0
+        await add_fact(db, content="목요일 독서 모임.", category="event")
+        await _deliver(db, gw, _member(), _settings(fact_limit=1))
+    assert len(gw.sent) == 1
+    assert "목요일 독서 모임." in str(gw.sent[0].embed.to_dict())

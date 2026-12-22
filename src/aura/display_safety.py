@@ -43,6 +43,7 @@ from typing import Final
 import regex  # type: ignore[import-untyped]
 
 from aura.rendering import (
+    ITEM_TEXT_LIMIT,
     collapse_display_text,
     defuse_links,
     discord_units,
@@ -54,9 +55,11 @@ from aura.rendering import (
 # lines (aura.rendering.inline_fact_text) can use it without an import cycle.
 __all__ = [
     "LONG_RUN_CHARS",
+    "PREVIOUS_ITEM_MAX_CHARS",
     "PROSE_MAX_LINES",
     "break_long_runs",
     "defuse_links",
+    "has_summary_text",
     "safe_inline",
     "safe_plain",
     "safe_prose",
@@ -71,6 +74,8 @@ LONG_RUN_CHARS: Final = 32
 
 # One Unicode extended grapheme cluster, including emoji and Hangul Jamo.
 _CLUSTER: Final = regex.compile(r"\X")
+# Keep more space for the current wording than the struck-out predecessor.
+PREVIOUS_ITEM_MAX_CHARS: Final = 90
 # Allow for collapsed whitespace without reading an unbounded fact.
 _SUMMARY_LOOKAHEAD: Final = 4
 
@@ -278,6 +283,26 @@ def safe_prose(text: str, limit: int) -> str:
     return "\n".join(defuse_links(_escape_prose_line(break_long_runs(line))) for line in lines)
 
 
+def has_summary_text(text: str, limit: int = ITEM_TEXT_LIMIT) -> bool:
+    """Require a readable item even in the shorter summary layout.
+
+    Notes
+    -----
+    A format control, a lone mark or an oversized grapheme can occupy a
+    database row but leave only a placeholder on screen. Check the same
+    bounded prefix before ranking items or claiming an automatic post.
+    Most facts start with a letter that fits without any normalization.
+    """
+    if limit < 2:
+        return False
+    if text and text[0].isalnum() and (len(text) <= limit or text[1].isascii()):
+        return True
+    visible = _summary_prefix(text, limit)
+    return any(
+        char != _EMPTY_PLACEHOLDER and unicodedata.category(char)[0] in "LNPS" for char in visible
+    )
+
+
 def summary_text(text: str, limit: int) -> str:
     """Return one safe summary label with a visible omission marker.
 
@@ -288,6 +313,11 @@ def summary_text(text: str, limit: int) -> str:
     and avoid a dangling joiner, combining sequence or variation selector.
     Bound work before normalizing a pathological input.
     """
+    return safe_inline(_summary_prefix(text, limit), limit, at_line_start=False)
+
+
+def _summary_prefix(text: str, limit: int) -> str:
+    """Use one cutoff for eligibility and rendering, before adding markup."""
     prefix = text[: limit * _SUMMARY_LOOKAHEAD]
     line = collapse_display_text(strip_invisible(prefix))
     if len(line) > limit or len(text) > len(prefix):
@@ -297,4 +327,4 @@ def summary_text(text: str, limit: int) -> str:
             if boundary > 0 and unicodedata.east_asian_width(line[cut - 1]) not in {"W", "F"}:
                 cut = boundary
         line = _whole_prefix(line, cut) + _EMPTY_PLACEHOLDER
-    return safe_inline(line, limit, at_line_start=False)
+    return line
