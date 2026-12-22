@@ -299,3 +299,38 @@ async def test_capture_alone_never_recommends_a_proactive_question(
     )
     assert health.ready
     assert t("health_threads_off", "en-US") not in health_pages(health, "en-US")[0]
+
+
+async def test_enabled_notices_need_a_working_private_destination(
+    conn: aiosqlite.Connection,
+) -> None:
+    from aura.db.plan_notices import configure_notices
+    from aura.setup_health import Issue
+    from tests.test_plan_notices import _guild
+
+    guild, channel = _guild()
+    guild.id = PRO
+    settings = healthy_settings()
+    await active(conn, PRO)
+
+    async def issues() -> set[Issue]:
+        health = await server_health(
+            conn,
+            gate=_gate(settings),
+            guild=guild,
+            state=STATE,
+            settings=settings,
+            intents=discord.Intents.all(),
+            now=NOW,
+        )
+        return set(health.issues)
+
+    await configure_notices(conn, PRO, channel.id, now=NOW)
+    assert await issues() == set()
+    channel.overwrites_for.return_value = discord.PermissionOverwrite()
+    assert await issues() == {Issue.NOTICES}
+    guild.get_channel.side_effect = lambda cid: None if cid == channel.id else channel
+    assert await issues() == {Issue.NOTICES}
+    await configure_notices(conn, PRO, None, now=NOW)
+    assert await issues() == set()
+    channel.send.assert_not_awaited()

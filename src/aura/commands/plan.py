@@ -397,7 +397,7 @@ async def plan_command(
     if notices is not None:
         if not tiers_on(gate):
             await interaction.response.send_message(
-                t("plan_state_not_enforced", locale), ephemeral=True
+                t("plan_notice_unavailable", locale), ephemeral=True
             )
             return
         db = interaction.client.db
@@ -450,7 +450,7 @@ def _basis_line(usage: PlanUsage, *, locale: str) -> str | None:
     if basis is PlanBasis.COMPLIMENTARY:
         return t("plan_basis_complimentary", locale)
     if basis is PlanBasis.BILLING_NOT_ENFORCED:
-        return t("plan_state_not_enforced", locale)
+        return t("plan_billing_off", locale)
     return None
 
 
@@ -467,11 +467,13 @@ def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
     Returns
     -------
     list[str]
-        The plan and why; the subscription's standing when a subscription
-        decides it or grants access; this month's and today's AI answers with
-        when each resets; and, only when they apply, the capture channels that
-        do not run, the candidates waiting, the Free review pause and the
-        monthly cost brake. Shared by the classic reply and the card.
+        Access, billing, usage, resets and pauses for both classic replies and cards.
+
+    Notes
+    -----
+    A cancellation ends one subscription. Other subscriptions, a trial or
+    complimentary access can determine the tier after that date. Keep the
+    subscription's dates separate from the current tier and its allowances.
     """
     plan = usage.plan
     limits = usage.limits
@@ -481,16 +483,21 @@ def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
         lines.append(basis)
     standing = plan.standing
     if (
-        plan.basis is PlanBasis.SUBSCRIPTION and standing.standing is not Standing.NO_SUBSCRIPTION
-    ) or (plan.basis is not PlanBasis.SUBSCRIPTION and standing.grants_access):
-        key = (
-            "plan_billing_review" if standing.billing_review else _STANDING_KEYS[standing.standing]
-        )
+        (plan.basis is PlanBasis.SUBSCRIPTION and standing.standing is not Standing.NO_SUBSCRIPTION)
+        or standing.grants_access
+        or standing.billing_review
+    ):
+        # Legacy status text names the single paid tier. Use the same
+        # standing as the dashboard and let the tier line identify access.
         shown_date = _shown_date(plan)
         lines.append(
-            t(key, locale)
-            if shown_date is None
-            else t(key, locale, date=discord_timestamp(shown_date))
+            t(
+                "plan_billing_review"
+                if standing.billing_review
+                else f"plan_standing_{standing.standing.value}",
+                locale,
+                date=discord_timestamp(shown_date) if shown_date is not None else "",
+            )
         )
     lines.append(
         t(
@@ -521,8 +528,19 @@ def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
                 limit=limits.capture_channels,
             )
         )
-    if usage.candidates_waiting:
-        lines.append(t("plan_capture_waiting", locale, count=usage.candidates_waiting))
+    if usage.capture_enabled or usage.capture_today or usage.queued_messages:
+        lines.append(
+            t(
+                "plan_capture_today",
+                locale,
+                used=usage.capture_today,
+                cap=limits.capture_daily_batches,
+            )
+        )
+    if usage.queued_messages:
+        lines.append(t("plan_capture_waiting", locale, count=usage.queued_messages))
+    if usage.review_waiting:
+        lines.append(t("plan_review_waiting", locale, count=usage.review_waiting))
     if usage.capture_paused:
         lines.append(t("plan_capture_paused", locale, days=usage.review_pause_days))
     if usage.answers_braked:

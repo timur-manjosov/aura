@@ -77,6 +77,7 @@ HEALTH_ISSUES: Final = frozenset(
         "ask_budget",
         "capture_budget",
         "proactive_budget",
+        "notices",
     }
 )
 # A channel group can include both sets, the digest and onboarding.

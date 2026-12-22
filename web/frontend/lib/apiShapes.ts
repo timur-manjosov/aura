@@ -143,6 +143,7 @@ const HEALTH_ISSUES = new Set([
   "ask_budget",
   "capture_budget",
   "proactive_budget",
+  "notices",
 ]);
 
 /** The most digest cadences offered at once. */

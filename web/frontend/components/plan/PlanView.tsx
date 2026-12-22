@@ -38,7 +38,7 @@ import {
 import { changePlan, fetchPlanPage, type PlanChange } from "@/lib/planApi";
 import { PLAN_CALM_CODES, planErrorKey } from "@/lib/planErrors";
 import { BILLING_INTERVALS, type PlanOffer, type PlanPage } from "@/lib/planShapes";
-import { PLAN_ITEM_KEYS, PLAN_NAME_KEYS, STANDING_KEYS, formatAmount, formatDay } from "@/lib/planText";
+import { PLAN_ITEM_KEYS, PLAN_NAME_KEYS, formatAmount, formatDay, planDescription } from "@/lib/planText";
 import { formatCount } from "@/lib/knowledgeText";
 
 import styles from "./plan.module.css";
@@ -290,35 +290,16 @@ function PlanSections(props: SectionsProps) {
 
 function CurrentReason({ page, locale, translate }: { page: PlanPage; locale: string; translate: Translate }) {
   const { plan } = page;
-  if (plan.basis === "billing_not_enforced") {
-    return <p className={knowledgeStyles.muted}>{translate("plan_basis_not_enforced")}</p>;
-  }
-  if (plan.basis === "complimentary") {
-    return <p className={knowledgeStyles.muted}>{translate("plan_page_basis_complimentary")}</p>;
+  const reason = planDescription(plan, translate, locale);
+  if (reason === null) {
+    return plan.standing === "no_subscription" ? (
+      <p className={knowledgeStyles.muted}>{translate("plan_page_standing_none")}</p>
+    ) : null;
   }
   if (plan.billing_review) {
-    return <Notice tone="info">{translate("plan_billing_review")}</Notice>;
+    return <Notice tone="info">{reason}</Notice>;
   }
-  if (plan.trial_ends_at !== undefined) {
-    return (
-      <p className={knowledgeStyles.muted}>
-        {translate("plan_trial_until", { date: formatDay(plan.trial_ends_at, locale) })}
-      </p>
-    );
-  }
-  const key = STANDING_KEYS[plan.standing];
-  if (key === null) {
-    return <p className={knowledgeStyles.muted}>{translate("plan_page_standing_none")}</p>;
-  }
-  const date = plan.standing === "active" ? plan.paid_through : plan.access_until;
-  return (
-    <p className={knowledgeStyles.muted}>
-      {translate(key, {
-        plan: translate(PLAN_NAME_KEYS[plan.plan === "free" ? "pro" : plan.plan]),
-        date: date === null ? "" : formatDay(date, locale),
-      })}
-    </p>
-  );
+  return <p className={knowledgeStyles.muted}>{reason}</p>;
 }
 
 function PendingNotice({ page, locale, translate, interval, pending, onConfirm, onDismiss }: SectionsProps) {

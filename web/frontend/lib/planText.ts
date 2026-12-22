@@ -7,6 +7,7 @@
  */
 
 import type { GuildPlan, PlanName } from "./api";
+import type { Translate } from "./locales";
 import type { ShownCurrency } from "./planShapes";
 
 export const PLAN_NAME_KEYS: Readonly<Record<PlanName, string>> = {
@@ -34,16 +35,54 @@ export const PLAN_ITEM_KEYS: Readonly<Record<PlanName, readonly string[]>> = {
   ],
 };
 
-/** The standing sentence of a paid plan; {plan} and {date} filled in by the page. */
-export const STANDING_KEYS: Readonly<Record<GuildPlan["standing"], string | null>> = {
-  no_subscription: null,
-  ended: "plan_page_standing_ended",
-  active: "plan_page_standing_active",
-  renewal_pending: "plan_page_standing_renewal_pending",
-  payment_pending: "plan_page_standing_payment_pending",
-  canceling: "plan_page_standing_canceling",
-  payment_grace: "plan_page_standing_payment_grace",
-};
+const MILLISECONDS_PER_SECOND = 1000;
+
+/** How a plan's dates are shown, in every locale. */
+const PLAN_DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
+
+/** Format a Unix timestamp in the reader's locale, or in the default one if theirs is unusable. */
+function formatDate(seconds: number, locale: string): string {
+  const moment = new Date(seconds * MILLISECONDS_PER_SECOND);
+  try {
+    return new Intl.DateTimeFormat(locale, PLAN_DATE_FORMAT).format(moment);
+  } catch {
+    return new Intl.DateTimeFormat("en-US", PLAN_DATE_FORMAT).format(moment);
+  }
+}
+
+/** The one sentence describing a plan, or null when there is nothing to add to the badge. */
+export function planDescription(plan: GuildPlan, translate: Translate, locale: string): string | null {
+  if (plan.basis === "billing_not_enforced") {
+    return translate("plan_basis_not_enforced");
+  }
+  if (plan.basis === "complimentary") {
+    return translate("plan_basis_complimentary");
+  }
+  const dated = (key: string, seconds: number | null) =>
+    seconds === null ? null : translate(key, { date: formatDate(seconds, locale) });
+  if (plan.billing_review) {
+    return translate("plan_billing_review");
+  }
+  if (plan.trial_ends_at !== undefined) {
+    return dated("plan_trial_until", plan.trial_ends_at);
+  }
+  switch (plan.standing) {
+    case "active":
+      return dated("plan_standing_active", plan.paid_through);
+    case "renewal_pending":
+      return dated("plan_standing_renewal_pending", plan.access_until);
+    case "payment_pending":
+      return translate("plan_standing_payment_pending");
+    case "canceling":
+      return dated("plan_standing_canceling", plan.access_until);
+    case "payment_grace":
+      return dated("plan_standing_payment_grace", plan.access_until);
+    case "ended":
+      return translate("plan_standing_ended");
+    default:
+      return null;
+  }
+}
 
 const MINOR_UNITS: Readonly<Record<ShownCurrency, number>> = { eur: 100, usd: 100 };
 
@@ -60,7 +99,7 @@ export function formatAmount(minor: number, currency: ShownCurrency, locale: str
 
 /** A Unix time as a date, in the reader's language, or in English if theirs is unusable. */
 export function formatDay(seconds: number, locale: string, utc = false): string {
-  const moment = new Date(seconds * 1000);
+  const moment = new Date(seconds * MILLISECONDS_PER_SECOND);
   const options: Intl.DateTimeFormatOptions = { dateStyle: "long", timeZone: utc ? "UTC" : undefined };
   try {
     return new Intl.DateTimeFormat(locale, options).format(moment);

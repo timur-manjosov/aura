@@ -107,3 +107,17 @@ def test_notices_mention_neither_members_nor_an_upgrade(locale: str) -> None:
     text = t("plan_usage_notice", locale, percent=80, used=80, cap=100, reset="<t:1:D>")
     assert all(v in text for v in ("80", "100", "<t:1:D>"))
     assert not any(v in text.lower() for v in ("@", "upgrade", "pro plus"))
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_usage_notices_follow_plan_limits_independently_of_billing(locale: str) -> None:
+    settings = _settings(plan_tiers_enabled=False)
+    interaction = MagicMock(guild_id=FREE_A, locale=locale)
+    interaction.client.settings = settings
+    interaction.client.plan_gate = _gate(settings)
+    interaction.response.send_message = AsyncMock()
+    await plan_command.callback(interaction, notices=True)
+    interaction.response.send_message.assert_awaited_once_with(
+        t("plan_notice_unavailable", locale), ephemeral=True
+    )
+    interaction.client.db.execute.assert_not_called()

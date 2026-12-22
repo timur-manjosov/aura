@@ -32,6 +32,7 @@ from aura.i18n import SUPPORTED_LOCALES
 from aura.plans.calendar import month_window
 from aura.plans.capture import review_pause_active, running_channels
 from aura.plans.cost_brake import free_brake_locked, month_above_line
+from aura.plans.notices import private_target
 from aura.plans.setup_rules import SetupPlan, plan_for_setup
 from aura.setup_discord import read_channel_facts
 from aura.setup_flow import ChannelFacts, Feature, SetupState
@@ -70,6 +71,7 @@ class Issue(StrEnum):
     ASK_BUDGET = "ask_budget"
     CAPTURE_BUDGET = "capture_budget"
     PROACTIVE_BUDGET = "proactive_budget"
+    NOTICES = "notices"
 
 
 @dataclass(frozen=True)
@@ -277,11 +279,19 @@ async def server_health(
     ) not in SUPPORTED_LOCALES:
         general.add(Issue.LOCALE)
     async with connection_lock(conn):
-        exists = await conn.execute_fetchall(
-            "SELECT 1 FROM facts WHERE guild_id = ? AND status = 'active' LIMIT 1", (guild.id,)
+        [(exists, notice_id)] = await conn.execute_fetchall(
+            """SELECT EXISTS(SELECT 1 FROM facts WHERE guild_id = :guild AND status = 'active'),
+                      (SELECT channel_id FROM plan_notices WHERE guild_id = :guild)""",
+            {"guild": guild.id},
         )
     if not exists:
         general.add(Issue.NO_FACTS)
+    if (
+        decision.limits is not None
+        and notice_id is not None
+        and not private_target(guild.get_channel(notice_id), guild)
+    ):
+        general.add(Issue.NOTICES)
     if channels is None:
         channels = await read_channel_facts(guild, configured_channels(state))
     issues = _permissions(state, settings, channels)
