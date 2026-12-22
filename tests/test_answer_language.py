@@ -99,3 +99,41 @@ def test_names_and_ambiguous_evidence_are_left_to_the_checker(source: str, candi
     from aura.language import translated_prose
 
     assert not translated_prose(source, candidate)
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("A sala só abre com reserva.", "The room opens only with a reservation."),
+        ("É necessário trazer documentos ao clube.", "You must bring the documents to the club."),
+        ("Na área do palco, é preciso cuidado.", "You must be careful in the stage area."),
+        ("Não é permitido correr.", "Running is forbidden in the hall."),
+        ("Çalışma yalnızca salı günleri yapılır.", "The practice is held on Tuesdays only."),
+        ("İşaretli alanda geçişe izin verilmez.", "Access to the marked area is forbidden."),
+        ("Nie wolno używać sprzętu klubowego.", "The club equipment must never be used."),
+    ],
+)
+def test_language_cross_check_also_works_for_short_rules(source: str, translation: str) -> None:
+    from aura.language import translated_prose
+
+    assert translated_prose(source, translation)
+    assert translated_prose(translation, source)
+
+
+@pytest.mark.parametrize(
+    ("source", "candidate"),
+    [
+        ("The venue is in Łódź.", "The venue is in Łódź near the station."),
+        ("O evento é hoje em #the-lobby.", "É hoje no canal #the-lobby."),
+        ("Meeting in İzmir with the team.", "The team meets in İzmir."),
+        ("An event on example.com is optional.", "The event is optional."),
+        (
+            "Społeczność zaprasza na The Main Event.",
+            "The Main Event to wydarzenie dla społeczności.",
+        ),
+    ],
+)
+def test_foreign_names_do_not_change_short_rule_language(source: str, candidate: str) -> None:
+    from aura.language import translated_prose
+
+    assert not translated_prose(source, candidate)

@@ -112,21 +112,46 @@ _GRAMMAR: Final = {
     for code, words in {
         "en": "the are with can only should will must is every from your",
         "es": "el los las solo si por hay tienen pueden está se una del",
-        "pt": "os ao dos das uma pelo pela podem são não também só somente",
+        "pt": "os do da ao aos dos das uma pelo pela podem são não também só somente com até sem é em",
         "de": "der die das ein eine nur sind ist dürfen müssen mit für im",
         "fr": "le les une sur sont est dans avec au par du uniquement peuvent",
         "tr": "bir ise için kadar ile veya ancak sadece yalnızca her değil ve",
         "pl": "się jest są dla musi można tylko przy nie oraz przez lub na",
     }.items()
 }
+_RULE_WORDS: Final = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĀ-ž]+")
+_WEB_ADDRESS: Final = re.compile(r"(?<!\S)(?:(?:https?://|www\.)\S+|\S+\.com\b)")
+# Negative and obligatory Turkish verb endings. Only count morphology in
+# combination with a second clue, as with standalone function words.
+_TR_PREDICATE: Final = re.compile(
+    r"\b[a-zçğıöşü]{3,}(?:mez|maz|m[ıiuü]yor|mal[ıi]d[ıi]r|melidir)\b"
+)
+# Among Aura's nine languages, these characters distinguish the surrounding
+# prose. Count the alphabet once, never a repeated name as multiple votes.
+_DISTINCT_LETTERS: Final = {
+    "pt": frozenset("ãõ"),
+    "es": frozenset("ñ"),
+    "tr": frozenset("ğış"),
+    "pl": frozenset("ąćęłńśźż"),
+}
 _MIN_MARKERS: Final = 2
 
 
 def _grammar(text: str) -> str | None:
-    words = frozenset(_LATIN_WORD.findall(_MASK_NAME.sub(" ", comparable(text[:_MAX_SAMPLE]))))
+    prose = _WEB_ADDRESS.sub(" ", _MASK_NAME.sub(" ", comparable(text[:_MAX_SAMPLE])))
+    words = frozenset(_RULE_WORDS.findall(prose))
     if len(words) < _MIN_PROSE_WORDS:
         return None
-    signals = [lang for lang, markers in _GRAMMAR.items() if len(markers & words) >= _MIN_MARKERS]
+    letters = frozenset(prose)
+    signals = []
+    for lang, markers in _GRAMMAR.items():
+        votes = len(markers & words)
+        if lang in _DISTINCT_LETTERS and letters & _DISTINCT_LETTERS[lang]:
+            votes += 1
+        if lang == "tr" and _TR_PREDICATE.search(prose):
+            votes += 1
+        if votes >= _MIN_MARKERS:
+            signals.append(lang)
     return signals[0] if len(signals) == 1 else None
 
 
