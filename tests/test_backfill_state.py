@@ -35,6 +35,7 @@ from aura.db.extraction_state import (
     count_extraction_calls_on,
     try_acquire_extraction_call_slot,
 )
+from aura.db.import_allowance import import_batches_used
 from aura.db.repository import init_schema
 
 GUILD_A = 100000000000000001
@@ -68,6 +69,38 @@ async def _run(conn: aiosqlite.Connection, *, guild_id: int = GUILD_A, channel_i
 
 
 class TestAcquisition:
+    async def test_import_allowance_and_backfill_reservation_commit_together(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        run = await _run(conn)
+
+        async def reserve() -> bool:
+            return (
+                await try_acquire_backfill_call_slot(
+                    conn,
+                    guild_id=GUILD_A,
+                    run_id=run.id,
+                    message_count=7,
+                    daily_cap=1,
+                    now=NOW,
+                    count_import=True,
+                )
+            ).granted
+
+        await conn.execute(
+            "CREATE TEMP TRIGGER fail_allowance BEFORE INSERT ON guild_import_allowance "
+            "BEGIN SELECT RAISE(ABORT, 'no allowance'); END"
+        )
+        with pytest.raises(aiosqlite.IntegrityError, match="no allowance"):
+            await reserve()
+        assert not conn.in_transaction
+        assert await count_backfill_calls_on(conn, guild_id=GUILD_A, day=utc_day(NOW)) == 0
+        assert await import_batches_used(conn, guild_id=GUILD_A) == 0
+        await conn.execute("DROP TRIGGER fail_allowance")
+        assert sum(await asyncio.gather(reserve(), reserve())) == 1
+        assert await count_backfill_calls_on(conn, guild_id=GUILD_A, day=utc_day(NOW)) == 1
+        assert await import_batches_used(conn, guild_id=GUILD_A) == 1
+
     async def test_a_granted_slot_is_recorded_and_counted(self, conn) -> None:
         run = await _run(conn)
 

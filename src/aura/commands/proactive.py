@@ -184,6 +184,9 @@ def _format_synthesis(signal: ProactiveSignal, locale: str) -> str:
         answers = _PASSED if signal.synthesis_answers_question else _FAILED
         posted = _PASSED if signal.synthesis_posted else _FAILED
         shown = t("debug_signals_synthesis", locale, answers=answers, posted=posted)
+    if signal.first_failure_kind is not None:
+        first = t(f"debug_signals_reason_{signal.first_failure_kind}", locale)
+        shown += " · " + t("debug_signals_first_failure", locale, reason=first)
     reason = _reason_key(signal)
     if reason is None:
         return shown
@@ -218,6 +221,8 @@ def _reason_key(signal: ProactiveSignal) -> str | None:
         call by its failure kind and, for an unusable reply, by whether it
         was cut off at the output ceiling.
     """
+    if signal.delivery_stop is not None:
+        return f"debug_signals_reason_{signal.delivery_stop}"
     outcome = signal.synthesis_outcome
     if outcome is None or outcome is SynthesisOutcome.POSTED:
         return None

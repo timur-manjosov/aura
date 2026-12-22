@@ -712,12 +712,10 @@ class TestGroundingCheck:
 
         check.assert_not_awaited()
 
-    async def test_an_uncited_answer_is_still_checked(
+    async def test_an_uncited_answer_never_uses_model_text_or_a_second_call(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        # /aura-ask shows an answer whether or not the model cited anything, so
-        # a zero-citation answer is the most dangerous state there is -- it must
-        # be checked against an empty fact set, not waved past for lack of facts.
+        # Without evidence only the localized, code-owned gap is deliverable.
         check = _grounding(GroundingOutcome.GROUNDED)
         await add_fact(
             conn,
@@ -741,8 +739,9 @@ class TestGroundingCheck:
         ):
             await _invoke_ask(interaction, "a question")
 
-        check.assert_awaited_once()
-        assert check.call_args.kwargs["cited_facts"] == []
+        check.assert_not_awaited()
+        description = interaction.followup.send.call_args.kwargs["embed"].description
+        assert "information" in description and result.answer not in description
 
     async def test_the_ask_path_uses_the_ask_time_limit(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding

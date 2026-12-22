@@ -12,8 +12,10 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiosqlite
 import discord
 import pytest
 from pydantic import SecretStr
@@ -22,6 +24,9 @@ import aura.main
 from aura.backfill import ClientBackfillGateway
 from aura.billing import PlanGate
 from aura.config import Settings
+from aura.db.extraction_channel_config import set_extraction_enabled
+from aura.db.extraction_queue import count_queued
+from aura.db.repository import init_schema
 from aura.knowledge_api import KnowledgeApi
 from aura.main import AuraClient, build_intents
 from aura.proactive.gate import ProactiveGateConfig
@@ -713,3 +718,109 @@ class TestAskRetrievalStartup:
         assert any("word matching unavailable" in r.getMessage() for r in warnings)
         assert not any("/aura-ask retrieval ready" in r.getMessage() for r in caplog.records)
         assert isinstance(client.plan_gate, PlanGate)  # the rest of startup ran
+
+
+async def test_extraction_intake_is_not_queued_behind_the_grace_period() -> None:
+    client = _started_client()
+    entered, release, extracted = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def proactive(*args: object, **kwargs: object) -> None:
+        entered.set()
+        await release.wait()
+
+    async def extract(*args: object, **kwargs: object) -> None:
+        await entered.wait()
+        extracted.set()
+
+    with (
+        patch("aura.main.handle_message", proactive),
+        patch("aura.main.handle_extraction_message", extract),
+    ):
+        task = asyncio.create_task(client.on_message(_make_message()))
+        try:
+            async with asyncio.timeout(3):
+                await extracted.wait()
+            assert not task.done()
+        finally:
+            release.set()
+            await task
+
+
+@pytest.mark.parametrize("event", ["delete", "edit", "raw_edit", "bulk_delete", "unchanged"])
+async def test_withdrawal_during_extraction_scoring_prevents_late_enqueue(event: str) -> None:
+    client = _started_client()
+    message = _make_message()
+    message.author.id = 42
+    message.channel.name = "events"
+    message.created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    entered, resume = asyncio.Event(), asyncio.Event()
+
+    async def score(_: str) -> float:
+        entered.set()
+        await resume.wait()
+        return 1.0
+
+    client.settings = Settings(
+        _env_file=None,
+        discord_token="fake-token",
+        llm_api_key="fake-key",
+        extraction_model="openrouter/fake/extraction",
+    )
+    client.fact_worthiness_detector.question_likeness = AsyncMock(side_effect=score)
+    async with aiosqlite.connect(":memory:") as db:
+        await init_schema(db)
+        client.db = db
+        await set_extraction_enabled(
+            db, guild_id=GUILD_A, channel_id=5, enabled=True, updated_by_id=1
+        )
+        with (
+            patch("aura.main.handle_message", AsyncMock()),
+            client.grace_registry.watch_answer(channel_id=5, asker_id=42, message_id=9) as watch,
+        ):
+            task = asyncio.create_task(client.on_message(message))
+            try:
+                async with asyncio.timeout(5):
+                    await entered.wait()
+                if event == "delete":
+                    await client.on_message_delete(message)
+                elif event == "edit":
+                    await client.on_message_edit(message, message)
+                elif event == "raw_edit":
+                    payload = MagicMock(channel_id=5, message_id=9, cached_message=None)
+                    payload.data = {"content": "New time"}
+                    await client.on_raw_message_edit(payload)
+                elif event == "bulk_delete":
+                    await client.on_raw_bulk_message_delete(
+                        MagicMock(channel_id=5, message_ids={8, 9})
+                    )
+            finally:
+                resume.set()
+                await task
+            assert await count_queued(db) == int(event == "unchanged")
+            assert bool(watch.stale_reason(deadline_seconds=60)) == (event != "unchanged")
+
+
+async def test_bulk_delete_leaves_other_queued_messages_intact() -> None:
+    from aura.db.extraction_queue import enqueue_message
+
+    client = _started_client()
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    async with aiosqlite.connect(":memory:") as db:
+        await init_schema(db)
+        client.db = db
+        for channel, mid in ((5, 8), (5, 9), (5, 10), (6, 8)):
+            await enqueue_message(
+                db,
+                guild_id=GUILD_A,
+                channel_id=channel,
+                message_id=mid,
+                channel_name="events",
+                message_created_at=now,
+                now=now,
+                content="Event.",
+            )
+        await client.on_raw_bulk_message_delete(MagicMock(channel_id=5, message_ids={8, 9}))
+        rows = await db.execute_fetchall(
+            "SELECT channel_id,message_id FROM extraction_queue ORDER BY 1"
+        )
+        assert [tuple(row) for row in rows] == [(5, 10), (6, 8)]

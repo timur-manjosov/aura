@@ -120,9 +120,8 @@ from aura.db.backfill_state import (
     try_acquire_backfill_call_slot,
 )
 from aura.db.connection import utc_day, utc_now
-from aura.db.cross_guild_budget import enforce_cross_guild_budget
+from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.extraction_queue import QueuedMessage, queued_message_ids
-from aura.db.import_allowance import record_import_batch
 from aura.db.pending_facts import staged_message_ids
 from aura.discord_context import channel_display_name
 from aura.extraction.distiller import DistillationUnavailable, distill_facts
@@ -665,9 +664,8 @@ async def _distill_and_stage(
     `daily_cap` is BACKFILL_DAILY_CAP, or with PLAN_TIERS_ENABLED the plan's
     import allowance for today (aura.plans.imports), and `supersession_cap` the
     plan's daily hints (None = SUPERSESSION_DAILY_CAP). With `count_import` the
-    batch is counted against the guild's lifetime import total
-    (aura.db.import_allowance) just before the slot is claimed, so a crash in
-    between over-counts by one batch -- the cheaper direction.
+    lifetime counter and the daily reservation commit together. A refusal
+    consumes neither allowance.
 
     Returns (candidates staged, calls spent), or None if the daily cap refused
     the call -- which the caller must distinguish from "the call ran and found
@@ -691,17 +689,18 @@ async def _distill_and_stage(
             run.id,
         )
 
-    # Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-    # daily cap below -- see aura.db.cross_guild_budget. A HARD-mode refusal
-    # here is handled exactly like the daily-cap refusal a few lines down:
-    # the run pauses with its cursor unchanged, exactly as if this guild's own
-    # cap had been the one that bound.
-    if not await enforce_cross_guild_budget(
-        db,
-        day=utc_day(now),
-        budget_usd=settings.cross_guild_daily_budget_usd,
-        mode=settings.cross_guild_budget_mode,
-    ):
+    try:
+        attempt = await try_acquire_backfill_call_slot(
+            db,
+            guild_id=run.guild_id,
+            run_id=run.id,
+            message_count=len(ordered),
+            daily_cap=daily_cap,
+            now=now,
+            budget=settings,
+            count_import=count_import,
+        )
+    except BudgetExhausted:
         logger.info(
             "Backfill run %s is paused: the operator's cross-guild daily budget is "
             "exceeded (mode=hard); it resumes at the next UTC day with its cursor "
@@ -709,17 +708,6 @@ async def _distill_and_stage(
             run.id,
         )
         return None
-
-    if count_import:
-        await record_import_batch(db, guild_id=run.guild_id, now=now)
-    attempt = await try_acquire_backfill_call_slot(
-        db,
-        guild_id=run.guild_id,
-        run_id=run.id,
-        message_count=len(ordered),
-        daily_cap=daily_cap,
-        now=now,
-    )
     if not attempt.granted:
         logger.info(
             "Backfill run %s is out of budget for today (%d of %d call(s) spent); "

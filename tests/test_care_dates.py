@@ -18,6 +18,16 @@ def _days(text: str, written: datetime = WRITTEN) -> list[str]:
 
 
 class TestOneDateInEveryLanguage:
+    @pytest.mark.parametrize(("day", "past"), [(16, False), (17, False), (18, True)])
+    def test_one_full_utc_day_of_grace(self, day: int, past: bool) -> None:
+        assert (
+            is_past_event("Game night on January 16.", written_at=WRITTEN, today=date(2027, 1, day))
+            is past
+        )
+
+    def test_date_range_boundary_cannot_underflow(self) -> None:
+        assert not is_past_event("Game night on January 16.", written_at=WRITTEN, today=date.min)
+
     @pytest.mark.parametrize(
         "text",
         [

@@ -146,6 +146,8 @@ CREATE TABLE IF NOT EXISTS proactive_signals (
     -- answer call was made under the same slot. NULL on older rows.
     call_cut_off INTEGER CHECK (call_cut_off IN (0, 1)),
     answer_retried INTEGER CHECK (answer_retried IN (0, 1)),
+    first_failure_kind TEXT CHECK (first_failure_kind IN ('cut_off', 'transport')),
+    delivery_stop TEXT CHECK (delivery_stop IN ('facts_changed', 'retry_budget')),
     -- Discord's gateway can redeliver an event after a resumed session; the
     -- same message classified twice is one observation, not two, and a
     -- duplicate row would quietly skew every reading taken from this table.

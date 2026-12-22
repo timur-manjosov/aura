@@ -17,6 +17,7 @@ Imports Discord and the renderer only: no model, no database.
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import discord
@@ -40,7 +41,11 @@ def _use_container(style: CardStyle) -> bool:
 
 
 async def send_card_to_channel(
-    channel: discord.abc.Messageable, card: AnswerCard, *, style: CardStyle
+    channel: discord.abc.Messageable,
+    card: AnswerCard,
+    *,
+    style: CardStyle,
+    can_fallback: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
     """Post `card` in `channel`, mentions disabled.
 
@@ -52,6 +57,8 @@ async def send_card_to_channel(
         The card.
     style
         ANSWER_CARD_STYLE.
+    can_fallback
+        Revalidate a time-sensitive card after a refusal. False stops delivery.
 
     Returns
     -------
@@ -71,6 +78,8 @@ async def send_card_to_channel(
         except discord.HTTPException as exc:
             if exc.status != _BAD_REQUEST:
                 raise
+            if can_fallback is not None and not await can_fallback():
+                return
             logger.warning(
                 "Discord refused a %s card as a container; sending it as an embed", card.kind.value
             )

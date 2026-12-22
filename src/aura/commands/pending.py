@@ -58,16 +58,13 @@ from aura.db.pending_facts import (
     PendingFact,
     PendingFactAlreadyResolvedError,
     PendingFactNotFoundError,
+    ReplacementChangedError,
     SupersessionRelationship,
     count_pending_facts,
     discard_pending_fact,
     get_pending_facts,
 )
-from aura.db.repository import (
-    RepositoryError,
-    get_fact_by_id,
-    supersede_fact_with_existing_successor,
-)
+from aura.db.repository import get_fact_by_id
 from aura.display_safety import safe_inline
 from aura.facts_service import confirm_fact
 from aura.i18n import t
@@ -434,14 +431,7 @@ class PendingReviewView(discord.ui.View):
         self.stop()
 
     async def _confirm_and_replace(self, interaction: discord.Interaction) -> None:
-        """Confirm the candidate and retire the fact it replaces, as one decision.
-
-        The candidate is confirmed first (its own guarded UPDATE decides a race
-        with another moderator); the old fact is then retired with the new one
-        as its successor. If the old fact changed in between (retired or
-        deleted by someone else), the confirmation stands and the moderator is
-        told the old fact was left alone -- nothing is half-written.
-        """
+        """Confirm and retire together or leave the review for a fresh decision."""
         if self._resolved:
             if not interaction.response.is_done():
                 await interaction.response.defer()
@@ -456,6 +446,7 @@ class PendingReviewView(discord.ui.View):
                 guild_id=self._guild_id,
                 pending_id=self._candidate.id,
                 resolved_by_id=interaction.user.id,
+                replace_fact_id=old_fact_id,
             )
         except (PendingFactAlreadyResolvedError, PendingFactNotFoundError):
             await interaction.response.edit_message(
@@ -465,18 +456,21 @@ class PendingReviewView(discord.ui.View):
             )
             self.stop()
             return
-        try:
-            await supersede_fact_with_existing_successor(
-                self._db, guild_id=self._guild_id, old_fact_id=old_fact_id, new_fact_id=fact.id
+        except ReplacementChangedError:
+            await interaction.response.edit_message(
+                content=t(
+                    "pending_replacement_changed", self._locale, pending_id=self._candidate.id
+                ),
+                embed=None,
+                view=None,
             )
-            key = "pending_confirmed_replaced"
-        except RepositoryError:
-            key = "pending_confirmed_not_replaced"
+            self.stop()
+            return
         next_view = await self._next_view()
         await edit_into_confirmation(
             interaction,
             t(
-                key,
+                "pending_confirmed_replaced",
                 self._locale,
                 pending_id=self._candidate.id,
                 fact_id=fact.id,
@@ -540,19 +534,6 @@ async def _next_view_for(
     )
 
 
-def _replaceable_fact_id(candidate: PendingFact, similar_active: bool) -> int | None:
-    """The fact a candidate may replace in one step, or None."""
-    if candidate.similar_fact_id is None or not similar_active:
-        return None
-    if candidate.relationship in (
-        None,
-        SupersessionRelationship.SUPERSESSION,
-        SupersessionRelationship.CONTRADICTION,
-    ):
-        return candidate.similar_fact_id
-    return None
-
-
 async def _next_review(
     db: aiosqlite.Connection,
     model: TextEmbedding,
@@ -598,7 +579,7 @@ async def _next_review(
             candidate=candidate,
             locale=locale,
             invoker_id=invoker_id,
-            replaces_fact_id=_replaceable_fact_id(candidate, similar_active),
+            replaces_fact_id=candidate.replacement_target if similar_active else None,
         )
         return embed, view
     for suggestion in await open_suggestions(db, guild_id=guild_id, limit=5):

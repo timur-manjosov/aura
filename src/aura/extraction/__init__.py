@@ -39,6 +39,7 @@ from aura.extraction.pipeline import (
     should_extract,
     sweep_interval_seconds,
     withdraw_message,
+    withdraw_messages,
 )
 from aura.extraction.supersession import RelationshipJudgement, judge_relationship
 
@@ -56,4 +57,5 @@ __all__ = [
     "should_extract",
     "sweep_interval_seconds",
     "withdraw_message",
+    "withdraw_messages",
 ]

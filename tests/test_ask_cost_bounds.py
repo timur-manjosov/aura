@@ -125,12 +125,13 @@ async def _rows(conn: aiosqlite.Connection, guild_id: int | None = None) -> int:
     return int(row[0])
 
 
-def _paid_mocks(fact_ids: list[int] | None = None) -> tuple[AsyncMock, AsyncMock]:
-    synth = AsyncMock(
-        return_value=SynthesisResult(
-            answer="Saturday at 18:00.", used_fact_ids=fact_ids or [], answers_question=True
+def _paid_mocks() -> tuple[AsyncMock, AsyncMock]:
+    async def answer(facts: list[Fact], *_args: object, **_kwargs: object) -> SynthesisResult:
+        return SynthesisResult(
+            answer="Saturday at 18:00.", used_fact_ids=[facts[0].id], answers_question=True
         )
-    )
+
+    synth = AsyncMock(side_effect=answer)
     ground = AsyncMock(return_value=GroundingOutcome.GROUNDED)
     return synth, ground
 
@@ -182,11 +183,12 @@ class TestWhenTheSlotIsClaimed:
     async def test_a_paid_answer_claims_exactly_one_slot(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
+        fact = await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         synth, ground = await _ask_paid(_interaction(conn, embedding_model))
 
         synth.assert_awaited_once()
         ground.assert_awaited_once()
+        assert ground.await_args.kwargs["cited_facts"] == [fact]
         assert await _rows(conn) == 1
 
     async def test_the_slot_is_claimed_before_synthesis_runs(
@@ -251,12 +253,17 @@ class TestWhenTheSlotIsClaimed:
         synthesis_result: SynthesisResult | None,
         grounding: GroundingOutcome,
     ) -> None:
-        await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
+        fact = await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
+        if synthesis_result is not None:
+            synthesis_result = synthesis_result.model_copy(update={"used_fact_ids": [fact.id]})
         with (
             patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=synthesis_result)),
-            patch("aura.commands.ask.verify_answer_grounded", AsyncMock(return_value=grounding)),
+            patch(
+                "aura.commands.ask.verify_answer_grounded", AsyncMock(return_value=grounding)
+            ) as check,
         ):
             await _ask(_interaction(conn, embedding_model))
+        assert check.await_count == int(synthesis_result is not None)
         assert await _rows(conn) == 1
 
     async def test_the_paid_answer_is_still_public(
@@ -647,19 +654,18 @@ class TestOperatorBudget:
     async def test_paid_answers_count_toward_the_operator_budget(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        # $0.0158 per ask: one answer under a $0.02 budget is not over it, the
-        # second pushes the total over, and the third is refused in HARD mode.
+        # Only one full answer fits. The second must already be free.
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         settings = _settings(cross_guild_budget_mode="hard", cross_guild_daily_budget_usd=0.02)
-        for user_id in (1, 2):
-            synth, _ = await _ask_paid(
-                _interaction(conn, embedding_model, settings=settings, user_id=user_id)
-            )
-            synth.assert_awaited_once()
+        synth, _ = await _ask_paid(
+            _interaction(conn, embedding_model, settings=settings, user_id=1)
+        )
+        synth.assert_awaited_once()
         with _ModelTripwires() as tripwires:
-            await _ask(_interaction(conn, embedding_model, settings=settings, user_id=3))
+            for user_id in (2, 3):
+                await _ask(_interaction(conn, embedding_model, settings=settings, user_id=user_id))
         tripwires.assert_untouched()
-        assert await _rows(conn) == 2
+        assert await _rows(conn) == 1
 
 
 class TestQuestionLength:

@@ -31,8 +31,9 @@ from pathlib import Path
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_now_iso
+from aura.db.connection import connection_lock, utc_now_iso, write_transaction
 from aura.db.models import Fact, FactStatus
+from aura.db.vector_sources import install_vector_triggers
 
 logger = logging.getLogger(__name__)
 
@@ -214,6 +215,7 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     schema_sql = await asyncio.to_thread(_SCHEMA_PATH.read_text, encoding="utf-8")
     await conn.executescript(schema_sql)
     await conn.commit()
+    await install_vector_triggers(conn)
 
 
 async def insert_fact_within_transaction(
@@ -339,7 +341,7 @@ async def create_fact(
     calling this function -- see aura.facts_service.add_fact for why the
     computation itself belongs there, one call site, not here.
     """
-    async with connection_lock(conn):
+    async with write_transaction(conn):
         fact = await insert_fact_within_transaction(
             conn,
             guild_id=guild_id,
@@ -350,7 +352,6 @@ async def create_fact(
             created_at=utc_now_iso(),
             source_author_id=source_author_id,
         )
-        await conn.commit()
     return fact
 
 
@@ -404,39 +405,33 @@ async def supersede_fact(
     already superseded, or belongs to a different guild than guild_id.
     """
     now = utc_now_iso()
-    async with connection_lock(conn):
-        try:
-            new_fact = await insert_fact_within_transaction(
-                conn,
-                guild_id=guild_id,
-                channel_id=channel_id,
-                message_id=message_id,
-                content=content,
-                embedding=embedding,
-                created_at=now,
+    async with write_transaction(conn):
+        new_fact = await insert_fact_within_transaction(
+            conn,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            message_id=message_id,
+            content=content,
+            embedding=embedding,
+            created_at=now,
+        )
+        new_fact_id = new_fact.id
+
+        update_cursor = await conn.execute(
+            """
+            UPDATE facts
+            SET status = ?, superseded_by_id = ?, superseded_at = ?
+            WHERE id = ? AND status = ? AND guild_id = ?
+            """,
+            (FactStatus.SUPERSEDED, new_fact_id, now, old_fact_id, FactStatus.ACTIVE, guild_id),
+        )
+
+        if update_cursor.rowcount != 1:
+            raise FactAlreadySupersededError(
+                f"Fact {old_fact_id} in guild {guild_id} was not superseded: it does "
+                "not exist, does not belong to that guild, or is already superseded "
+                "(possibly by a concurrent call)."
             )
-            new_fact_id = new_fact.id
-
-            update_cursor = await conn.execute(
-                """
-                UPDATE facts
-                SET status = ?, superseded_by_id = ?, superseded_at = ?
-                WHERE id = ? AND status = ? AND guild_id = ?
-                """,
-                (FactStatus.SUPERSEDED, new_fact_id, now, old_fact_id, FactStatus.ACTIVE, guild_id),
-            )
-
-            if update_cursor.rowcount != 1:
-                raise FactAlreadySupersededError(
-                    f"Fact {old_fact_id} in guild {guild_id} was not superseded: it does "
-                    "not exist, does not belong to that guild, or is already superseded "
-                    "(possibly by a concurrent call)."
-                )
-        except BaseException:
-            await conn.rollback()
-            raise
-
-        await conn.commit()
 
     return new_fact
 
@@ -504,40 +499,34 @@ async def supersede_fact_with_existing_successor(
         raise SelfSupersessionError(f"Fact {old_fact_id} cannot supersede itself.")
 
     now = utc_now_iso()
-    async with connection_lock(conn):
-        try:
-            async with conn.execute(
-                "SELECT status FROM facts WHERE id = ? AND guild_id = ?",
-                (new_fact_id, guild_id),
-            ) as cursor:
-                successor_row = await cursor.fetchone()
+    async with write_transaction(conn, immediate=True):
+        async with conn.execute(
+            "SELECT status FROM facts WHERE id = ? AND guild_id = ?",
+            (new_fact_id, guild_id),
+        ) as cursor:
+            successor_row = await cursor.fetchone()
 
-            if successor_row is None or FactStatus(successor_row[0]) != FactStatus.ACTIVE:
-                raise SuccessorNotActiveError(
-                    f"Fact {new_fact_id} in guild {guild_id} cannot be a successor: it does "
-                    "not exist, does not belong to that guild, or is not currently active."
-                )
-
-            update_cursor = await conn.execute(
-                """
-                UPDATE facts
-                SET status = ?, superseded_by_id = ?, superseded_at = ?
-                WHERE id = ? AND status = ? AND guild_id = ?
-                """,
-                (FactStatus.SUPERSEDED, new_fact_id, now, old_fact_id, FactStatus.ACTIVE, guild_id),
+        if successor_row is None or FactStatus(successor_row[0]) != FactStatus.ACTIVE:
+            raise SuccessorNotActiveError(
+                f"Fact {new_fact_id} in guild {guild_id} cannot be a successor: it does "
+                "not exist, does not belong to that guild, or is not currently active."
             )
 
-            if update_cursor.rowcount != 1:
-                raise FactAlreadySupersededError(
-                    f"Fact {old_fact_id} in guild {guild_id} was not superseded: it does "
-                    "not exist, does not belong to that guild, or is already superseded "
-                    "(possibly by a concurrent call)."
-                )
-        except BaseException:
-            await conn.rollback()
-            raise
+        update_cursor = await conn.execute(
+            """
+            UPDATE facts
+            SET status = ?, superseded_by_id = ?, superseded_at = ?
+            WHERE id = ? AND status = ? AND guild_id = ?
+            """,
+            (FactStatus.SUPERSEDED, new_fact_id, now, old_fact_id, FactStatus.ACTIVE, guild_id),
+        )
 
-        await conn.commit()
+        if update_cursor.rowcount != 1:
+            raise FactAlreadySupersededError(
+                f"Fact {old_fact_id} in guild {guild_id} was not superseded: it does "
+                "not exist, does not belong to that guild, or is already superseded "
+                "(possibly by a concurrent call)."
+            )
 
 
 class FactNotSupersededError(RepositoryError):
@@ -635,28 +624,23 @@ async def reinstate_fact(conn: aiosqlite.Connection, *, guild_id: int, fact_id: 
     active -- both facts hold until a moderator decides otherwise -- and
     nothing else is touched.
     """
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                """
-                UPDATE facts
-                SET status = ?, superseded_by_id = NULL, superseded_at = NULL
-                WHERE id = ? AND guild_id = ? AND status = ?
-                """,
-                (FactStatus.ACTIVE, fact_id, guild_id, FactStatus.SUPERSEDED),
+    async with write_transaction(conn):
+        cursor = await conn.execute(
+            """
+            UPDATE facts
+            SET status = ?, superseded_by_id = NULL, superseded_at = NULL
+            WHERE id = ? AND guild_id = ? AND status = ?
+            """,
+            (FactStatus.ACTIVE, fact_id, guild_id, FactStatus.SUPERSEDED),
+        )
+        if cursor.rowcount != 1:
+            raise FactNotSupersededError(
+                f"Fact {fact_id} in guild {guild_id} is not a superseded fact of that guild."
             )
-            if cursor.rowcount != 1:
-                raise FactNotSupersededError(
-                    f"Fact {fact_id} in guild {guild_id} is not a superseded fact of that guild."
-                )
-            async with conn.execute(
-                f"SELECT {_FACT_COLUMNS} FROM facts WHERE id = ?", (fact_id,)
-            ) as read:
-                row = await read.fetchone()
-        except BaseException:
-            await conn.rollback()
-            raise
-        await conn.commit()
+        async with conn.execute(
+            f"SELECT {_FACT_COLUMNS} FROM facts WHERE id = ?", (fact_id,)
+        ) as read:
+            row = await read.fetchone()
     assert row is not None  # the UPDATE above just matched it
     return _row_to_fact(row)
 
@@ -993,8 +977,7 @@ async def get_active_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fa
             (guild_id, FactStatus.ACTIVE),
         ) as cursor:
             rows = await cursor.fetchall()
-    # 6c: converted in a worker thread -- every similarity search reads all of
-    # a guild's active facts, and validating them on the event loop held it.
+    # A cold build may validate thousands of rows before the first score.
     return await asyncio.to_thread(lambda: [_row_to_fact(row) for row in rows])
 
 
@@ -1097,6 +1080,51 @@ async def get_facts_superseded_between(
         ) as cursor:
             rows = await cursor.fetchall()
     return [_row_to_fact(row) for row in rows]
+
+
+async def facts_still_current(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    facts: Iterable[Fact],
+    proactive_channel_id: int | None = None,
+) -> bool:
+    """Check all cited texts, times and source links in one guild-scoped snapshot.
+
+    Notes
+    -----
+    One indexed query for the bounded answer context, independent of any
+    retrieval cache. Dispatch immediately on return, with no external I/O
+    under the connection lock. Discord cannot retract an in-flight request.
+    """
+    sources = tuple(facts)
+    if not sources or len(sources) > _ID_QUERY_CHUNK_SIZE:
+        return False
+    if any(f.guild_id != guild_id or f.status is not FactStatus.ACTIVE for f in sources):
+        return False
+    expected = {(f.id, f.content, f.channel_id, f.message_id, f.created_at) for f in sources}
+    placeholders = ",".join("?" for _ in sources)
+    # The moderator switch and the sources must agree in the same read.
+    async with connection_lock(conn):
+        if conn.in_transaction:
+            return False
+        rows = await conn.execute_fetchall(
+            "SELECT id, content, channel_id, message_id, created_at FROM facts "
+            f"WHERE guild_id = ? AND status = 'active' AND id IN ({placeholders}) "
+            "AND (? IS NULL OR EXISTS (SELECT 1 FROM proactive_channel_config "
+            "WHERE channel_id = ? AND guild_id = ? AND proactive_enabled = 1))",
+            (
+                guild_id,
+                *(f.id for f in sources),
+                proactive_channel_id,
+                proactive_channel_id,
+                guild_id,
+            ),
+        )
+    try:
+        return {(*row[:4], datetime.fromisoformat(row[4])) for row in rows} == expected
+    except (TypeError, ValueError):
+        return False
 
 
 async def get_facts_by_ids(

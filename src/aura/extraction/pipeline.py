@@ -16,7 +16,7 @@ and then, minutes later and entirely separately, the sweeper closes the batch:
   7. dedup hint against existing active facts (local, embedding-based)
   8. stage each candidate for review
   9. for a staged candidate that the dedup check flagged -- and only for those
-     -- one supersession-judgment call against its own daily cap (paid; see
+     -- one judgement against the shared daily cap with care (paid, see
      aura.extraction.supersession), then clear the batch
 
 **This path is independent of Trigger 2, deliberately and at every level.** It
@@ -52,14 +52,13 @@ from typing import Literal
 
 import aiosqlite
 import discord
-import numpy as np
 from fastembed import TextEmbedding
 
 from aura.billing import PlanGate
 from aura.billing.plan_gate import tiers_on
 from aura.config import ModelComponent, Settings
-from aura.db.connection import utc_day, utc_now
-from aura.db.cross_guild_budget import enforce_cross_guild_budget
+from aura.db.connection import utc_now
+from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.extraction_channel_config import is_extraction_enabled
 from aura.db.extraction_queue import (
     QueuedMessage,
@@ -71,16 +70,14 @@ from aura.db.extraction_queue import (
     remove_queued_message,
 )
 from aura.db.extraction_state import try_acquire_extraction_call_slot
-from aura.db.fact_variants import FactVariant, get_active_fact_variants
 from aura.db.models import Fact
 from aura.db.pending_facts import (
     PendingFact,
     record_relationship_judgement,
     stage_pending_fact,
 )
-from aura.db.repository import get_active_facts
 from aura.db.supersession_state import try_acquire_supersession_call_slot
-from aura.embeddings import EMBEDDING_DTYPE, embed_texts, group_variants_by_fact, score_facts
+from aura.embeddings import EMBEDDING_DTYPE, best_matches, embed_texts
 from aura.extraction.distiller import DistillationUnavailable, DistilledFact, distill_facts
 from aura.extraction.supersession import judge_relationship
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
@@ -240,6 +237,7 @@ async def handle_extraction_message(
     detector: QuestionDetector,
     settings: Settings,
     plan_gate: PlanGate,
+    withdrawn: asyncio.Event | None = None,
 ) -> None:
     """Run one message through the free gates and enqueue it if it survives them.
 
@@ -255,6 +253,8 @@ async def handle_extraction_message(
         Loaded configuration.
     plan_gate
         Decides whether each guild may use this Pro trigger.
+    withdrawn
+        Marks an edit or deletion between gateway receipt and queue admission.
 
     Returns
     -------
@@ -277,7 +277,7 @@ async def handle_extraction_message(
     shutdown cancelling this task still propagates as it should.
     """
     try:
-        if not should_extract(message):
+        if not should_extract(message) or (withdrawn is not None and withdrawn.is_set()):
             return
 
         assert message.guild is not None  # guaranteed by should_extract
@@ -327,6 +327,7 @@ async def handle_extraction_message(
             message_created_at=message.created_at,
             now=utc_now(),
             author_id=message.author.id,
+            withdrawn=withdrawn,
         )
         if tiers_on(plan_gate):
             await bound_held_queue(
@@ -371,14 +372,24 @@ async def withdraw_message(db: aiosqlite.Connection, *, channel_id: int, message
     Never raises, for the same reason handle_extraction_message doesn't: it is
     called from a gateway event handler that must survive anything.
     """
+    await withdraw_messages(db, channel_id=channel_id, message_ids=[message_id])
+
+
+async def withdraw_messages(
+    db: aiosqlite.Connection, *, channel_id: int, message_ids: list[int]
+) -> None:
+    """Remove a gateway batch of up to 100 IDs in one scoped write."""
     try:
-        removed = await remove_queued_message(db, channel_id=channel_id, message_id=message_id)
+        removed = (
+            await remove_queued_message(db, channel_id=channel_id, message_id=message_ids[0])
+            if len(message_ids) == 1
+            else await clear_batch(db, channel_id=channel_id, message_ids=message_ids)
+        )
         if removed:
             logger.info(
-                "Withdrew message %s/%s from its pending extraction batch "
-                "(edited or deleted before the batch closed)",
+                "Withdrew %d pending extraction message(s) in channel %s",
+                int(removed),
                 channel_id,
-                message_id,
             )
             if await count_queued(db, channel_id=channel_id) == 0:
                 # A batch held after a failed verification (P5) that has just
@@ -386,9 +397,7 @@ async def withdraw_message(db: aiosqlite.Connection, *, channel_id: int, message
                 # batch in this channel must not inherit its count or pause.
                 VERIFICATION_RETRIES.clear(live_key(channel_id))
     except Exception:
-        logger.exception(
-            "Failed to withdraw message %s/%s from the extraction queue", channel_id, message_id
-        )
+        logger.exception("Failed to withdraw pending extraction messages in channel %s", channel_id)
 
 
 async def flush_due_batches(
@@ -554,17 +563,17 @@ async def _flush_channel(
         capture_cap = verdict.capture_daily_batches
         supersession_cap = verdict.supersession_daily_hints
 
-    # Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-    # daily cap below -- see aura.db.cross_guild_budget. A HARD-mode refusal
-    # here is handled exactly like this function's own DAILY_CAP_REACHED case
-    # a few lines down: the batch is dropped, never held, for the same reason
-    # this function's own docstring already gives for the per-guild cap.
-    if not await enforce_cross_guild_budget(
-        db,
-        day=utc_day(now),
-        budget_usd=settings.cross_guild_daily_budget_usd,
-        mode=settings.cross_guild_budget_mode,
-    ):
+    try:
+        attempt = await try_acquire_extraction_call_slot(
+            db,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            message_count=len(batch),
+            daily_cap=capture_cap,
+            now=now,
+            budget=settings,
+        )
+    except BudgetExhausted:
         logger.warning(
             "Dropping a %d-message extraction batch in channel %s: the operator's "
             "cross-guild daily budget is exceeded (mode=hard)",
@@ -573,15 +582,6 @@ async def _flush_channel(
         )
         await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
         return False
-
-    attempt = await try_acquire_extraction_call_slot(
-        db,
-        guild_id=guild_id,
-        channel_id=channel_id,
-        message_count=len(batch),
-        daily_cap=capture_cap,
-        now=now,
-    )
     if not attempt.granted and tiers_on(plan_gate):
         # Stufe 6a: over the day's fair use the batch waits for the next UTC
         # day instead of being dropped; the queue's bound keeps that finite.
@@ -850,17 +850,12 @@ async def stage_distilled_candidates(
     by_message_id = {message.message_id: message for message in batch}
     contents = [candidate.content for candidate in distilled]
     embeddings = await embed_texts(model, contents)
-    active_facts = await get_active_facts(db, guild_id)
-    # A freshly distilled candidate has no variants of its own yet -- those
-    # only get generated once it is confirmed into a real, active fact (see
-    # aura.facts_service) -- so this dedup check compares the candidate's
-    # single embedding against each EXISTING active fact's canonical sentence
-    # and its variants, never the reverse. Fetched once for the whole batch,
-    # like active_facts above, not once per candidate.
-    active_variants_by_fact = group_variants_by_fact(await get_active_fact_variants(db, guild_id))
+    matches = await best_matches(db, guild_id, embeddings)
 
     staged_count = 0
-    for candidate, embedding in zip(distilled, embeddings, strict=True):
+    for candidate, embedding, (similar_fact, similar_score) in zip(
+        distilled, embeddings, matches, strict=True
+    ):
         source = by_message_id.get(candidate.message_id)
         if source is None:
             # Unreachable: _validate_distilled already mapped every message
@@ -873,9 +868,6 @@ async def stage_distilled_candidates(
             )
             continue
 
-        similar_fact, similar_score = _best_matching_fact(
-            embedding, active_facts, active_variants_by_fact
-        )
         above_threshold = (
             similar_fact is not None
             and similar_score >= settings.extraction_dedup_similarity_threshold
@@ -956,17 +948,16 @@ async def _judge_staged_candidate(
         return
 
     try:
-        # Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-        # daily cap below -- see aura.db.cross_guild_budget. A HARD-mode
-        # refusal here is handled exactly like the daily-cap refusal a few
-        # lines down: the candidate stays staged and reviewable with the
-        # plain similarity hint, it just carries no judgment today.
-        if not await enforce_cross_guild_budget(
-            db,
-            day=utc_day(now),
-            budget_usd=settings.cross_guild_daily_budget_usd,
-            mode=settings.cross_guild_budget_mode,
-        ):
+        try:
+            attempt = await try_acquire_supersession_call_slot(
+                db,
+                guild_id=candidate.guild_id,
+                pending_fact_id=candidate.id,
+                daily_cap=daily_cap,
+                now=now,
+                budget=settings,
+            )
+        except BudgetExhausted:
             logger.warning(
                 "Not judging candidate %s against fact %s: the operator's cross-guild "
                 "daily budget is exceeded (mode=hard); it stays reviewable with the "
@@ -975,14 +966,6 @@ async def _judge_staged_candidate(
                 predecessor.id,
             )
             return
-
-        attempt = await try_acquire_supersession_call_slot(
-            db,
-            guild_id=candidate.guild_id,
-            pending_fact_id=candidate.id,
-            daily_cap=daily_cap,
-            now=now,
-        )
         if not attempt.granted:
             logger.warning(
                 "Not judging candidate %s against fact %s: guild %s has spent %d of %d "
@@ -1040,44 +1023,6 @@ async def _judge_staged_candidate(
             "with the plain similarity hint",
             candidate.id,
         )
-
-
-def _best_matching_fact(
-    embedding: np.ndarray,
-    facts: list[Fact],
-    variants_by_fact: dict[int, list[FactVariant]],
-) -> tuple[Fact | None, float]:
-    """Return the active fact most similar to embedding -- via its canonical sentence
-    or any of its variants -- and that similarity.
-
-    Returns (None, 0.0) for a guild with no active facts -- the ordinary case
-    for a server whose knowledge model is still empty, and the reason this is
-    not written as max() over a possibly-empty sequence.
-
-    Skips a fact whose best similarity (across its canonical sentence and
-    every variant -- see aura.embeddings.best_similarity) comes back
-    non-finite, the same way aura.proactive.gate does: a fact none of whose
-    stored vectors can be meaningfully compared to anything must not win or
-    lose every comparison silently depending on which way the comparison
-    happened to be written.
-    """
-    best_fact: Fact | None = None
-    best_score = 0.0
-    # 6c: every fact scored in one matrix product (aura.embeddings.score_facts)
-    # instead of one best_similarity call each; the selection below is the same.
-    for fact, raw_score in zip(facts, score_facts(embedding, facts, variants_by_fact), strict=True):
-        score = float(raw_score)
-        if not np.isfinite(score):
-            logger.warning(
-                "Fact %s scored non-finite similarity against a new candidate; "
-                "excluding it from the dedup check",
-                fact.id,
-            )
-            continue
-        if best_fact is None or score > best_score:
-            best_fact = fact
-            best_score = score
-    return best_fact, best_score
 
 
 async def run_extraction_sweeper(

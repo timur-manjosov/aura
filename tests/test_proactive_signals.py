@@ -725,6 +725,60 @@ class TestGracePeriodAdditiveMigration:
 
 
 class TestSynthesisOutcome:
+    async def test_an_existing_retry_survives_additive_migration_without_an_invented_cause(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        await _record(conn, channel_id=1, message_id=1, decision=ELIGIBLE_TRAIL)
+        await update_synthesis_outcome(
+            conn,
+            channel_id=1,
+            message_id=1,
+            answers_question=True,
+            posted=True,
+            answer_retried=True,
+        )
+        for column in ("first_failure_kind", "delivery_stop"):
+            await conn.execute(f"ALTER TABLE proactive_signals DROP COLUMN {column}")
+        await conn.commit()
+        await verify_signal_schema(conn)
+        await verify_signal_schema(conn)
+        [old] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+        assert old.answer_retried and old.synthesis_posted
+        assert old.first_failure_kind is None and old.delivery_stop is None
+        await update_synthesis_outcome(
+            conn,
+            channel_id=1,
+            message_id=1,
+            answers_question=True,
+            posted=False,
+            answer_retried=True,
+            first_failure_kind="transport",
+            delivery_stop="facts_changed",
+        )
+        [updated] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+        assert (
+            updated.first_failure_kind == "transport" and updated.delivery_stop == "facts_changed"
+        )
+
+    @pytest.mark.parametrize("column", ["delivery_stop", "first_failure_kind"])
+    async def test_diagnostics_store_only_known_labels(
+        self, conn: aiosqlite.Connection, column: str
+    ) -> None:
+        await _record(conn, channel_id=1, message_id=1, decision=ELIGIBLE_TRAIL)
+        with pytest.raises(ValueError, match=column):
+            await update_synthesis_outcome(
+                conn,
+                channel_id=1,
+                message_id=1,
+                answers_question=True,
+                posted=False,
+                answer_retried=True,
+                **{column: "unexpected message text"},
+            )
+        with pytest.raises(aiosqlite.IntegrityError):
+            await conn.execute(f"UPDATE proactive_signals SET {column} = 'other'")
+        await conn.rollback()
+
     async def test_a_posted_answer_reads_back(self, conn: aiosqlite.Connection) -> None:
         await _record(conn, channel_id=1, message_id=1, decision=ELIGIBLE_TRAIL)
 
@@ -837,6 +891,8 @@ class TestKnowledgeModelIsolation:
             "call_failure_kind",
             "call_cut_off",
             "answer_retried",
+            "first_failure_kind",
+            "delivery_stop",
             "verdict",
             "created_at",
         }

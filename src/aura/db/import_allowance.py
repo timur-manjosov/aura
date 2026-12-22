@@ -17,7 +17,7 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_iso
+from aura.db.connection import connection_lock, utc_iso, write_transaction
 
 _RECORD_SQL: Final = """
 INSERT INTO guild_import_allowance (guild_id, batches_used, first_used_at, last_used_at)
@@ -74,16 +74,17 @@ async def record_import_batch(conn: aiosqlite.Connection, *, guild_id: int, now:
 
     Notes
     -----
-    Called just before the backfill ledger's own slot is claimed, so a crash
-    in between counts a batch that was not spent -- the cheaper direction.
+    For a standalone write only. Backfill calls the transaction helper
+    with the same connection and timestamp as its granted slot.
     """
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
-    moment = utc_iso(now)
-    async with connection_lock(conn):
-        try:
-            await conn.execute(_RECORD_SQL, (guild_id, moment, moment))
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with write_transaction(conn):
+        await record_import_within_transaction(conn, guild_id=guild_id, moment=utc_iso(now))
+
+
+async def record_import_within_transaction(
+    conn: aiosqlite.Connection, *, guild_id: int, moment: str
+) -> None:
+    """Debit a granted import. The caller owns the transaction and UTC timestamp."""
+    await conn.execute(_RECORD_SQL, (guild_id, moment, moment))

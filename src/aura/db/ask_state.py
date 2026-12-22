@@ -12,14 +12,9 @@ member's share of it, so one member cannot spend a whole server's allowance.
 Both live in the same INSERT's WHERE clause, so neither can be checked
 separately from the write, and a refusal never takes a slot from either.
 
-**One answer, one slot.** A paid /aura-ask answer is a synthesis call followed
-by an independent grounding check (see aura.grounding), always spent together.
-One slot bounds both, for the reason aura.db.variant_state gives for its own
-generation-plus-audit episode.
-
-Imports only aura.db.connection. Which plan a guild is on, and so which caps
-apply, is decided by the caller (aura.commands.ask) through aura.billing's plan
-gate, never here.
+**One answer, one slot.** Reserve the synthesis and its independent
+check together. Unusable or uncited replies do not get a second call.
+The caller selects plan limits through the billing plan gate, never here.
 """
 
 from __future__ import annotations
@@ -32,6 +27,7 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
 
 # One statement that checks both ceilings and writes the row, so the checks
 # cannot be separated from the write even by a second process sharing the
@@ -232,6 +228,7 @@ async def try_acquire_ask_call_slot(
     now: datetime,
     month_cap: int | None = None,
     month_days: tuple[str, str] | None = None,
+    budget: BudgetPolicy | None = None,
 ) -> AskCallAttempt:
     """Atomically take one slot from the guild's and the member's daily /aura-ask budget.
 
@@ -259,6 +256,9 @@ async def try_acquire_ask_call_slot(
     month_days
         The month's first and last UTC day keys, required with `month_cap`
         and taken from the same `now` (aura.plans.calendar.month_window).
+    budget
+        Operator policy for the same transaction. Production passes its
+        settings. A refusal raises `BudgetExhausted` before any mutation.
 
     Returns
     -------
@@ -347,34 +347,26 @@ async def try_acquire_ask_call_slot(
         )
 
     month_count: int | None = None
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(statement, parameters)
-            granted = cursor.rowcount == 1
-            if granted:
-                await conn.commit()
-            else:
-                await conn.rollback()
-            guild_count, user_count = await _read_counts(
-                conn, guild_id=guild_id, user_id=user_id, day=day
-            )
-            if month_days is not None and month_cap is not None:
-                async with conn.execute(
-                    _COUNT_MONTH_SQL,
-                    (
-                        guild_id,
-                        month_days[0],
-                        month_days[1],
-                        guild_id,
-                        month_days[0],
-                        month_days[1],
-                    ),
-                ) as month_cursor:
-                    month_row = await month_cursor.fetchone()
-                month_count = int(month_row[0]) if month_row else 0
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with budgeted_write(conn, day=day, ledger=Ledger.ASK, budget=budget):
+        cursor = await conn.execute(statement, parameters)
+        granted = cursor.rowcount == 1
+        guild_count, user_count = await _read_counts(
+            conn, guild_id=guild_id, user_id=user_id, day=day
+        )
+        if month_days is not None and month_cap is not None:
+            async with conn.execute(
+                _COUNT_MONTH_SQL,
+                (
+                    guild_id,
+                    month_days[0],
+                    month_days[1],
+                    guild_id,
+                    month_days[0],
+                    month_days[1],
+                ),
+            ) as month_cursor:
+                month_row = await month_cursor.fetchone()
+            month_count = int(month_row[0]) if month_row else 0
 
     if granted:
         outcome = AskCallOutcome.GRANTED

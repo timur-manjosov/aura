@@ -84,17 +84,17 @@ async def _care_rows(
         source=SuggestionSource.JUDGE,
         now=NOW,
     )
-    suggestion = await record_suggestion(
-        conn,
-        guild_id=guild_id,
-        kind=SuggestionKind.REPLACE,
-        older_fact_id=older,
-        newer_fact_id=newer,
-        digest=digest,
-        source=SuggestionSource.JUDGE,
-        now=NOW,
-        reasoning="invented",
-    )
+    # Preserve coverage of overlapping reviews from the original 6h schema.
+    # New scans cannot create these rows through record_suggestion.
+    async with conn.execute(
+        """INSERT INTO care_suggestions
+           (guild_id, kind, older_fact_id, newer_fact_id, pair_digest, source,
+            status, created_at, reasoning)
+           VALUES (?, 'replace', ?, ?, ?, 'judge', 'open', ?, 'invented')""",
+        (guild_id, older, newer, digest, NOW.isoformat()),
+    ) as cursor:
+        suggestion = cursor.lastrowid
+    await conn.commit()
     assert await try_acquire_care_call_slot(
         conn, guild_id=guild_id, daily_cap=10, care_daily_cap=10, now=NOW
     )

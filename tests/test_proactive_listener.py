@@ -22,13 +22,15 @@ from fastembed import TextEmbedding
 
 from aura.billing import PlanGate
 from aura.config import CrossGuildBudgetMode, Settings
+from aura.db.models import Fact
 from aura.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
 from aura.db.proactive_signals import GateVerdict, GracePeriodOutcome, get_recent_signals
 from aura.db.proactive_state import count_escalations_on, try_acquire_escalation_slot, utc_day
 from aura.db.repository import get_active_facts, init_schema
 from aura.facts_service import add_fact
+from aura.proactive import listener, responder
 from aura.proactive.gate import ProactiveGateConfig
-from aura.proactive.grace import GraceRegistry
+from aura.proactive.grace import GraceRegistry, GraceWaitOutcome, _PendingGrace
 from aura.proactive.listener import handle_message, should_classify
 from aura.proactive.question_detector import QuestionDetector
 from aura.synthesis import SynthesisResult
@@ -45,12 +47,7 @@ CONFIG = ProactiveGateConfig(
     cross_guild_budget_mode=CrossGuildBudgetMode.WARN,
 )
 
-# 0.0 rather than a small positive number: asyncio.sleep(0.0) still yields
-# control once (so the grace-period machinery genuinely runs) but adds no
-# real wall-clock delay, keeping every test that isn't specifically about
-# grace-period timing exactly as fast as it was before Phase 2b-1. The
-# dedicated grace-period tests below override this per-call with a real
-# short duration and control timing explicitly with asyncio.sleep/gather.
+# Real zero-duration waits except where the test explicitly controls expiry.
 _INSTANT_GRACE_PERIOD = 0.0
 
 
@@ -852,6 +849,13 @@ class TestLLMFailureModesEndToEnd:
         assert signal.synthesis_posted is False
 
 
+async def _answer_from_this_guild(
+    facts: list[Fact], *args: object, **kwargs: object
+) -> SynthesisResult:
+    """The second guild has a different primary key, even for identical text."""
+    return _CONFIDENT_RESULT.model_copy(update={"used_fact_ids": [facts[0].id]})
+
+
 class TestEconomicDoSWithResponderLive:
     """The daily cap and per-guild isolation still hold with real posting attached."""
 
@@ -895,7 +899,7 @@ class TestEconomicDoSWithResponderLive:
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
-            AsyncMock(return_value=_CONFIDENT_RESULT),
+            _answer_from_this_guild,
         ):
             await asyncio.gather(
                 *(_handle(m, db=conn, settings=_configured_settings()) for m in messages)
@@ -1350,6 +1354,24 @@ def _signal_for(signals: list, message_id: int):
     return next(s for s in signals if s.message_id == message_id)
 
 
+class _ControlledGrace(GraceRegistry):
+    """Expose the exact wait boundary and expire only when released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def _race_sleep_against_cancellation(
+        self, pending: _PendingGrace, seconds: float
+    ) -> GraceWaitOutcome:
+        self.entered.set()
+        await self.release.wait()
+        if pending.cancel_event.is_set():
+            return GraceWaitOutcome.CANCELLED_BY_HUMAN
+        return GraceWaitOutcome.EXPIRED
+
+
 class TestGracePeriodExpiry:
     """Phase 2b-1's plain happy path: nobody answers, the timer expires, Aura posts."""
 
@@ -1376,15 +1398,18 @@ class TestGracePeriodExpiry:
     ) -> None:
         await _seed_matching_fact(conn)
         message = _make_postable_message(channel_id=11, message_id=22)
+        registry = _ControlledGrace()
         settings = _configured_settings(grace_period_seconds=0.3)
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
             AsyncMock(return_value=_CONFIDENT_RESULT),
         ):
-            task = asyncio.create_task(_handle(message, db=conn, settings=settings))
+            task = asyncio.create_task(
+                _handle(message, db=conn, settings=settings, registry=registry)
+            )
             try:
-                await asyncio.sleep(0.05)
+                await registry.entered.wait()
 
                 [signal] = await get_recent_signals(conn, guild_id=GUILD_A, limit=10)
                 assert signal.verdict is GateVerdict.ELIGIBLE
@@ -1395,8 +1420,7 @@ class TestGracePeriodExpiry:
                 assert signal.synthesis_posted is None
                 message.channel.send.assert_not_called()  # nothing posted yet
             finally:
-                # Let the pending task finish cleanly rather than abandoning
-                # it -- an orphaned task here would leak past this test.
+                registry.release.set()
                 await task
 
         message.channel.send.assert_awaited_once()
@@ -1407,18 +1431,39 @@ class TestGracePeriodExpiry:
 class TestGracePeriodCancellationEndToEnd:
     """A different human answering first must stand the pending answer down."""
 
+    @pytest.mark.parametrize("bot", [True, False])
+    async def test_a_humans_attachment_reply_stands_down_without_scoring_files(
+        self, conn: aiosqlite.Connection, bot: bool
+    ) -> None:
+        registry = GraceRegistry()
+        detector = _stub_detector()
+        reply = _make_message(
+            content="",
+            channel_id=11,
+            message_id=23,
+            author_is_bot=bot,
+            message_type=discord.MessageType.reply,
+        )
+        reply.attachments = [MagicMock()]
+        reply.author.id = 2
+        with registry.watch_answer(channel_id=11, asker_id=1, message_id=22) as watch:
+            await _handle(reply, db=conn, registry=registry, detector=detector)
+            assert bool(watch.stale_reason(deadline_seconds=60)) == (not bot)
+        detector.question_likeness.assert_not_awaited()
+
     async def test_a_different_humans_message_cancels_and_nothing_is_posted(
         self, conn: aiosqlite.Connection
     ) -> None:
         await _seed_matching_fact(conn)
         asker_message = _make_postable_message(channel_id=11, message_id=22)
         other_message = _make_message(channel_id=11, message_id=23)
+        registry = _ControlledGrace()
         settings = _configured_settings(grace_period_seconds=0.3)
-        registry = GraceRegistry()
 
         async def other_human_answers_shortly_after() -> None:
-            await asyncio.sleep(0.05)
+            await registry.entered.wait()
             await _handle(other_message, db=conn, settings=settings, registry=registry)
+            registry.release.set()
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
@@ -1444,12 +1489,13 @@ class TestGracePeriodCancellationEndToEnd:
         asker_message = _make_postable_message(channel_id=11, message_id=22)
         followup_message = _make_message(channel_id=11, message_id=23)
         followup_message.author = asker_message.author  # the same person, a new message
+        registry = _ControlledGrace()
         settings = _configured_settings(grace_period_seconds=0.15)
-        registry = GraceRegistry()
 
         async def own_followup_shortly_after() -> None:
-            await asyncio.sleep(0.03)
+            await registry.entered.wait()
             await _handle(followup_message, db=conn, settings=settings, registry=registry)
+            registry.release.set()
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
@@ -1475,12 +1521,13 @@ class TestGracePeriodCancellationEndToEnd:
         # message arriving twice, not a reply to it.
         await _seed_matching_fact(conn)
         message = _make_postable_message(channel_id=11, message_id=22)
+        registry = _ControlledGrace()
         settings = _configured_settings(grace_period_seconds=0.15)
-        registry = GraceRegistry()
 
         async def redelivery_shortly_after() -> None:
-            await asyncio.sleep(0.03)
+            await registry.entered.wait()
             await _handle(message, db=conn, settings=settings, registry=registry)
+            registry.release.set()
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
@@ -1505,20 +1552,23 @@ class TestFreshnessRecheckOnWake:
     ) -> None:
         await _seed_matching_fact(conn)
         message = _make_postable_message(channel_id=11, message_id=22)
+        registry = _ControlledGrace()
         settings = _configured_settings(grace_period_seconds=0.15)
 
         async def disable_the_channel_mid_wait() -> None:
-            await asyncio.sleep(0.05)
+            await registry.entered.wait()
             await set_channel_enabled(
                 conn, guild_id=GUILD_A, channel_id=11, enabled=False, updated_by_id=1
             )
+            registry.release.set()
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
             AsyncMock(return_value=_CONFIDENT_RESULT),
         ) as synth:
             await asyncio.gather(
-                _handle(message, db=conn, settings=settings), disable_the_channel_mid_wait()
+                _handle(message, db=conn, settings=settings, registry=registry),
+                disable_the_channel_mid_wait(),
             )
 
         # Stood down BEFORE the paid call -- not just before the post, which
@@ -1543,10 +1593,11 @@ class TestFreshnessRecheckOnWake:
         # exists to catch.
         await _seed_matching_fact(conn)
         message = _make_postable_message(channel_id=11, message_id=22)
+        registry = _ControlledGrace()
         settings = _configured_settings(grace_period_seconds=0.15)
 
         async def grant_a_competing_escalation() -> None:
-            await asyncio.sleep(0.05)
+            await registry.entered.wait()
             await try_acquire_escalation_slot(
                 conn,
                 guild_id=GUILD_A,
@@ -1556,13 +1607,15 @@ class TestFreshnessRecheckOnWake:
                 daily_cap=CONFIG.daily_cap,
                 now=datetime.now(UTC),
             )
+            registry.release.set()
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
             AsyncMock(return_value=_CONFIDENT_RESULT),
         ) as synth:
             await asyncio.gather(
-                _handle(message, db=conn, settings=settings), grant_a_competing_escalation()
+                _handle(message, db=conn, settings=settings, registry=registry),
+                grant_a_competing_escalation(),
             )
 
         synth.assert_not_awaited()
@@ -1582,12 +1635,13 @@ class TestGracePeriodDeletionAndEdit:
     ) -> None:
         await _seed_matching_fact(conn)
         message = _make_postable_message(channel_id=11, message_id=22)
+        registry = _ControlledGrace()
         settings = _configured_settings(grace_period_seconds=0.3)
-        registry = GraceRegistry()
 
         async def delete_the_message_mid_wait() -> None:
-            await asyncio.sleep(0.05)
+            await registry.entered.wait()
             registry.notice_message_gone(channel_id=11, message_id=22)
+            registry.release.set()
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
@@ -1629,7 +1683,7 @@ class TestGracePeriodConcurrencyAcrossChannelsAndGuilds:
 
         with patch(
             "aura.proactive.responder.synthesize_answer",
-            AsyncMock(return_value=_CONFIDENT_RESULT),
+            _answer_from_this_guild,
         ):
             await asyncio.gather(
                 *(
@@ -1643,3 +1697,123 @@ class TestGracePeriodConcurrencyAcrossChannelsAndGuilds:
         # Every wait resolved and cleaned up after itself -- nothing left
         # pointing at a channel whose grace period has already ended.
         assert registry._pending == {}
+
+
+@pytest.mark.parametrize("rescued", [True, False])
+async def test_retry_preserves_first_failure_independently_of_the_final_outcome(
+    conn: aiosqlite.Connection, rescued: bool
+) -> None:
+    from aura.llm_failures import note_cut_off_reply
+
+    await _seed_matching_fact(conn)
+    message = _make_postable_message(channel_id=11, message_id=22)
+    calls = 0
+
+    async def synthesize(*args: object, **kwargs: object) -> SynthesisResult | None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            note_cut_off_reply()
+            return None
+        if not rescued:
+            raise TimeoutError
+        return _CONFIDENT_RESULT
+
+    with patch("aura.proactive.responder.synthesize_answer", synthesize):
+        await _handle(message, db=conn, settings=_configured_settings())
+    [signal] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+    assert calls == 2 and signal.answer_retried
+    assert signal.synthesis_posted is rescued
+    assert signal.call_failure_kind == (None if rescued else "timeout")
+    assert signal.first_failure_kind == "cut_off"
+
+
+async def test_retry_budget_stop_is_not_reported_as_an_actual_retry(
+    conn: aiosqlite.Connection,
+) -> None:
+    from aura.llm_failures import note_cut_off_reply
+
+    await _seed_matching_fact(conn)
+    message = _make_postable_message(channel_id=11, message_id=22)
+    settings = _configured_settings().model_copy(
+        update={
+            "cross_guild_budget_mode": CrossGuildBudgetMode.HARD,
+            "cross_guild_daily_budget_usd": 0.0173,
+        }
+    )
+
+    async def cut_off(*args: object, **kwargs: object) -> None:
+        note_cut_off_reply()
+
+    synth = AsyncMock(side_effect=cut_off)
+    with patch("aura.proactive.responder.synthesize_answer", synth):
+        await _handle(message, db=conn, settings=settings)
+    synth.assert_awaited_once()
+    message.channel.send.assert_not_awaited()
+    [signal] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+    assert signal.delivery_stop == "retry_budget"
+    assert signal.call_cut_off and signal.answer_retried is False
+
+
+@pytest.mark.parametrize("when", ["admission", "classifier", "recheck", "synthesis", "handoff"])
+@pytest.mark.parametrize("withdraw", [False, True])
+async def test_no_blind_interval_before_the_first_send(
+    conn: aiosqlite.Connection, when: str, withdraw: bool
+) -> None:
+    await _seed_matching_fact(conn)
+    message = _make_postable_message(channel_id=11, message_id=22)
+    registry = GraceRegistry()
+    entered, resume = asyncio.Event(), asyncio.Event()
+    owner, method = {
+        "admission": (listener, "_admitted_channel"),
+        "classifier": (listener, "evaluate_message"),
+        "recheck": (listener, "_still_fresh_enough_for_synthesis"),
+        "synthesis": (responder, "synthesize_answer"),
+        "handoff": (responder, "facts_still_current"),
+    }[when]
+    synth = AsyncMock(return_value=_CONFIDENT_RESULT)
+    with patch.object(responder, "synthesize_answer", synth):
+        original = getattr(owner, method)
+
+        async def paused(*args: object, **kwargs: object) -> object:
+            entered.set()
+            await resume.wait()
+            return await original(*args, **kwargs)
+
+        with patch.object(owner, method, paused):
+            async with asyncio.timeout(10):
+                task = asyncio.create_task(
+                    _handle(message, db=conn, settings=_configured_settings(), registry=registry)
+                )
+                await entered.wait()
+                if withdraw:
+                    registry.notice_message_gone(channel_id=11, message_id=22)
+                else:
+                    registry.notice_human_message(
+                        channel_id=11, author_id=message.author.id + 1, message_id=23
+                    )
+                resume.set()
+                await task
+    message.channel.send.assert_not_awaited()
+    if when in ("admission", "classifier", "recheck"):
+        synth.assert_not_awaited()
+    [signal] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+    assert signal.synthesis_posted is False
+    assert not registry._pending
+
+
+async def test_source_change_has_its_own_diagnostic_stop(conn: aiosqlite.Connection) -> None:
+    await _seed_matching_fact(conn)
+    message = _make_postable_message(channel_id=11, message_id=22)
+
+    async def correct(*args: object, **kwargs: object) -> SynthesisResult:
+        await conn.execute("UPDATE facts SET content = 'Rules moved.'")
+        await conn.commit()
+        return _CONFIDENT_RESULT
+
+    with patch.object(responder, "synthesize_answer", correct):
+        await _handle(message, db=conn, settings=_configured_settings())
+    [signal] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+    assert signal.delivery_stop == "facts_changed"
+    assert signal.synthesis_posted is False
+    message.channel.send.assert_not_awaited()

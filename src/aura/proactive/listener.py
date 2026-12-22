@@ -54,10 +54,10 @@ from aura.db.proactive_signals import (
     update_synthesis_outcome,
 )
 from aura.db.proactive_state import (
-    extra_answer_calls,
     is_still_freshest_escalation,
     mark_escalation_stood_down,
 )
+from aura.embeddings import message_embeddings
 from aura.plans.answers import ProactiveAllowance, proactive_allowance, proactive_answer_allowed
 from aura.proactive.channels import governing_channel_id, thread_parent_id
 from aura.proactive.gate import ProactiveGateConfig, evaluate_message
@@ -111,6 +111,17 @@ def _has_visible_content(content: str) -> bool:
     )
 
 
+def _human_post(message: discord.Message) -> bool:
+    """Accept human guild posts and replies, including those without text."""
+    return (
+        message.guild is not None
+        and not message.author.bot
+        and message.webhook_id is None
+        and message.interaction_metadata is None
+        and message.type in _CLASSIFIABLE_MESSAGE_TYPES
+    )
+
+
 def should_classify(message: discord.Message) -> bool:
     """Report whether a message is human-written guild text worth scoring.
 
@@ -130,31 +141,11 @@ def should_classify(message: discord.Message) -> bool:
     Pure and side-effect free, and deliberately independent of any client state,
     so each exclusion can be verified on its own.
     """
-    if message.guild is None:
-        # A DM. Proactive relief is a server-scoped idea -- there is no
-        # shared channel to relieve and no guild to attribute the signal to.
-        return False
-
-    if message.author.bot or message.webhook_id is not None:
-        # Other bots, webhook integrations, and Aura itself (its own author
-        # is a bot user, so this covers the bot's own messages and its edits
-        # of them without needing to know its own ID here).
-        return False
-
-    if message.interaction_metadata is not None:
-        # A response to a slash command or context menu. That path already
-        # has its own explicit, user-invoked trigger; scoring it would count
-        # Aura's own answers as questions asked.
-        return False
-
-    if message.type not in _CLASSIFIABLE_MESSAGE_TYPES:
-        return False
-
     # Attachment-only, sticker-only, or embed-only messages carry no text to
     # score. Whitespace-only content is the same case wearing a disguise --
     # and so, per _has_visible_content, is content built entirely from
     # Unicode format characters that render as nothing.
-    return _has_visible_content(message.content)
+    return _human_post(message) and _has_visible_content(message.content)
 
 
 def _log_reference(message: discord.Message) -> str:
@@ -236,110 +227,122 @@ async def handle_message(
     """
     try:
         if not should_classify(message):
+            # A human reply can be a screenshot or a voice note. Never
+            # classify the file, but give its sender the conversation.
+            if (
+                message.type is discord.MessageType.reply
+                and _human_post(message)
+                and (message.attachments or message.stickers)
+            ):
+                grace_registry.notice_human_message(
+                    channel_id=message.channel.id,
+                    author_id=message.author.id,
+                    message_id=message.id,
+                )
             return
 
         assert message.guild is not None  # guaranteed by should_classify
 
-        # Phase 2b-1: could this message be a different human answering
-        # someone else's still-pending question in this same channel? Checked
-        # unconditionally, before any other gate, and independent of whatever
-        # THIS message's own pipeline goes on to decide -- a message that
-        # itself fails Stage 1, or arrives in a channel that isn't proactive-
-        # enabled, can still be the human answer that cancels another
-        # message's pending grace period. Free: a miss is one dict lookup.
-        grace_registry.notice_human_message(
-            channel_id=message.channel.id,
-            author_id=message.author.id,
-            message_id=message.id,
-        )
-
-        now = utc_now()
-        try:
-            config_channel_id = await _admitted_channel(
-                message, db=db, settings=settings, plan_gate=plan_gate, intake=intake, now=now
-            )
-        finally:
-            if intake is not None:
-                await intake.flush_if_due(db, now=now)
-        if config_channel_id is None:
-            return
-
-        decision = await evaluate_message(
-            db,
-            model,
-            detector,
-            guild_id=message.guild.id,
-            # The governing channel, not the thread: a followed thread shares
-            # its parent's cooldown, so following threads cannot multiply how
-            # often Aura speaks up in one channel.
-            channel_id=config_channel_id,
-            message_id=message.id,
-            content=question_text(message.content, settings),
-            config=config,
-            # One clock read for the whole decision, taken here rather than
-            # inside the gate so the cooldown cutoff and the daily-cap day key
-            # are derived from the same instant -- two reads could straddle
-            # midnight and file a row under one day using another day's window.
-            now=utc_now(),
-        )
-
-        # Record the gate trail immediately, BEFORE the seconds-long synthesis
-        # call. If synthesis later fails or a redelivered duplicate arrives
-        # while it runs, the ELIGIBLE trail is already on the row and cannot be
-        # overwritten by a DUPLICATE_DELIVERY artefact (see
-        # update_synthesis_outcome).
-        await record_signal(
-            db,
-            guild_id=message.guild.id,
-            channel_id=message.channel.id,
-            message_id=message.id,
-            decision=decision,
-        )
-
-        if decision.would_escalate:
-            # Behind the ELIGIBLE verdict only, and behind a slot that has
-            # already been spent: wait out the grace period, then hand off to
-            # the responder if nothing stood it down, then record what it
-            # decided onto the same trail row so the full decision -- gate,
-            # grace period AND synthesis -- is visible to a moderator.
-            outcome = await _wait_then_respond(
-                message,
-                db=db,
-                model=model,
-                settings=settings,
-                grace_registry=grace_registry,
-                plan_gate=plan_gate,
-                config_channel_id=config_channel_id,
-            )
-            if not outcome.posted:
-                # Stufe 6g: a silence interrupts nobody, so it holds the
-                # channel only for the silent cooldown. Marked before the
-                # diagnostic update, and never for a post.
-                await mark_escalation_stood_down(
-                    db, channel_id=config_channel_id, message_id=message.id, now=utc_now()
+        # Classifying, checking eligibility and persisting outcomes all await.
+        # Keep the registration across every one of these boundaries.
+        with (
+            message_embeddings(message),
+            grace_registry.observe(
+                channel_id=message.channel.id,
+                asker_id=message.author.id,
+                message_id=message.id,
+            ) as owner,
+        ):
+            if not owner:
+                return
+            now = utc_now()
+            try:
+                config_channel_id = await _admitted_channel(
+                    message, db=db, settings=settings, plan_gate=plan_gate, intake=intake, now=now
                 )
-            if outcome.posted and tiers_on(plan_gate):
-                # Stufe 6a: the monthly quota counts a proactive answer once
-                # it is posted, and only then. Written before the diagnostic
-                # update below so a failure there cannot leave a post
-                # uncounted.
-                await record_proactive_post(db, guild_id=message.guild.id, now=utc_now())
-            await update_synthesis_outcome(
+            finally:
+                if intake is not None:
+                    await intake.flush_if_due(db, now=now)
+            if config_channel_id is None:
+                return
+
+            decision = await evaluate_message(
                 db,
+                model,
+                detector,
+                guild_id=message.guild.id,
+                # The governing channel, not the thread: a followed thread shares
+                # its parent's cooldown, so following threads cannot multiply how
+                # often Aura speaks up in one channel.
+                channel_id=config_channel_id,
+                message_id=message.id,
+                content=question_text(message.content, settings),
+                config=config,
+                # One clock read for the whole decision, taken here rather than
+                # inside the gate so the cooldown cutoff and the daily-cap day key
+                # are derived from the same instant -- two reads could straddle
+                # midnight and file a row under one day using another day's window.
+                now=utc_now(),
+            )
+
+            # Record the gate trail immediately, BEFORE the seconds-long synthesis
+            # call. If synthesis later fails or a redelivered duplicate arrives
+            # while it runs, the ELIGIBLE trail is already on the row and cannot be
+            # overwritten by a DUPLICATE_DELIVERY artefact (see
+            # update_synthesis_outcome).
+            await record_signal(
+                db,
+                guild_id=message.guild.id,
                 channel_id=message.channel.id,
                 message_id=message.id,
-                answers_question=outcome.answers_question,
-                posted=outcome.posted,
-                outcome=outcome.outcome,
-                call_failure_kind=outcome.call_failure_kind,
-                call_cut_off=outcome.call_cut_off,
-                answer_retried=await extra_answer_calls(
-                    db, channel_id=config_channel_id, message_id=message.id
-                )
-                > 0,
+                decision=decision,
             )
-            if outcome.posted:
-                logger.info("Aura posted a proactive answer to message %s", _log_reference(message))
+
+            if decision.would_escalate:
+                # Behind the ELIGIBLE verdict only, and behind a slot that has
+                # already been spent: wait out the grace period, then hand off to
+                # the responder if nothing stood it down, then record what it
+                # decided onto the same trail row so the full decision -- gate,
+                # grace period AND synthesis -- is visible to a moderator.
+                outcome = await _wait_then_respond(
+                    message,
+                    db=db,
+                    model=model,
+                    settings=settings,
+                    grace_registry=grace_registry,
+                    plan_gate=plan_gate,
+                    config_channel_id=config_channel_id,
+                )
+                if not outcome.posted:
+                    # Stufe 6g: a silence interrupts nobody, so it holds the
+                    # channel only for the silent cooldown. Marked before the
+                    # diagnostic update, and never for a post.
+                    await mark_escalation_stood_down(
+                        db, channel_id=config_channel_id, message_id=message.id, now=utc_now()
+                    )
+                if outcome.posted and tiers_on(plan_gate):
+                    # Stufe 6a: the monthly quota counts a proactive answer once
+                    # it is posted, and only then. Written before the diagnostic
+                    # update below so a failure there cannot leave a post
+                    # uncounted.
+                    await record_proactive_post(db, guild_id=message.guild.id, now=utc_now())
+                await update_synthesis_outcome(
+                    db,
+                    channel_id=message.channel.id,
+                    message_id=message.id,
+                    answers_question=outcome.answers_question,
+                    posted=outcome.posted,
+                    outcome=outcome.outcome,
+                    call_failure_kind=outcome.call_failure_kind,
+                    call_cut_off=outcome.call_cut_off,
+                    answer_retried=outcome.answer_retried,
+                    first_failure_kind=outcome.first_failure_kind,
+                    delivery_stop=outcome.delivery_stop,
+                )
+                if outcome.posted:
+                    logger.info(
+                        "Aura posted a proactive answer to message %s", _log_reference(message)
+                    )
     except Exception:
         logger.exception("Proactive pipeline failed for message %s", _log_reference(message))
 

@@ -216,12 +216,24 @@ class TestExtraAnswerCalls:
     async def test_an_extra_call_is_counted_on_its_slot(self, conn: aiosqlite.Connection) -> None:
         await _acquire(conn, message_id=1, now=NOON)
 
-        assert await record_extra_answer_call(conn, channel_id=CHANNEL, message_id=1)
+        assert await record_extra_answer_call(
+            conn,
+            channel_id=CHANNEL,
+            message_id=1,
+            now=NOON,
+            budget=Settings(_env_file=None, discord_token="fake-token"),
+        )
         async with conn.execute("SELECT extra_answer_calls FROM proactive_escalations") as cursor:
             assert await cursor.fetchone() == (1,)
 
     async def test_no_slot_means_no_call(self, conn: aiosqlite.Connection) -> None:
-        assert not await record_extra_answer_call(conn, channel_id=CHANNEL, message_id=7)
+        assert not await record_extra_answer_call(
+            conn,
+            channel_id=CHANNEL,
+            message_id=7,
+            now=NOON,
+            budget=Settings(_env_file=None, discord_token="fake-token"),
+        )
 
 
 class TestMigration:

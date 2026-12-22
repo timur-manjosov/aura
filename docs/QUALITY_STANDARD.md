@@ -22,16 +22,20 @@ plays that admin's day, measured before and after:
 
 ## 2. No silent failure
 
-Every path that ends without an answer leaves a content-free trace that names
-why (`synthesis_outcome`, `call_failure_kind`, cut-off and retry flags), and an
-admin can see that reason (`/aura-debug-signals`, the diagnosis tool). A
-success that has no effect is a failure.
+Every silent path needs a content-free reason visible in diagnostics. For
+proactive answers, keep the first retry cause (`first_failure_kind`), extra
+attempt count (`answer_retried`, zero or one), terminal call failure
+(`call_failure_kind`, `call_cut_off`) and decision (`delivery_stop` or
+`synthesis_outcome`) separate. Check both `/aura-debug-signals` and the
+diagnosis tool. A success that has no effect is a failure.
 
 ## 3. Nothing false, invented or outdated
 
 More answers must come from fewer losses and better hits, never from a looser
 bar on truth. Every answer rests only on the server's facts, every statement is
-checked, and a known-outdated fact is never offered as current. The attack set
+checked, and a known-outdated fact is never offered as current. Re-read all
+cited sources together immediately before dispatch, including fallback sends.
+Do not hold a database lock across a Discord call. The attack set
 (`--cases attack`: injections, sarcasm, outdated and conflicting facts, banter)
 must post no more wrong answers after a change than before.
 

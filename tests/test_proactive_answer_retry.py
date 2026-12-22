@@ -8,7 +8,8 @@ is made, and counted by both spend brakes.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import asyncio
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import aiosqlite
@@ -17,7 +18,7 @@ import pytest
 from aura.config import CrossGuildBudgetMode, Settings
 from aura.db.connection import utc_day
 from aura.db.cross_guild_budget import Ledger, get_cross_guild_status
-from aura.db.proactive_state import try_acquire_escalation_slot
+from aura.db.proactive_state import record_extra_answer_call, try_acquire_escalation_slot
 from aura.db.repository import init_schema
 from aura.llm_failures import (
     FailureLabel,
@@ -34,7 +35,8 @@ NOW = datetime(2026, 7, 24, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture
-async def conn():
+async def conn(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("aura.proactive.responder.utc_now", lambda: NOW)
     connection = await aiosqlite.connect(":memory:")
     await init_schema(connection)
     await try_acquire_escalation_slot(
@@ -189,6 +191,26 @@ class TestWhenItDoesNot:
         assert attempts.result is None
         assert await _extra_calls(conn) == 0
 
+    async def test_a_human_response_during_reservation_stops_the_retry(
+        self, conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from aura.proactive.grace import GraceRegistry
+
+        registry = GraceRegistry()
+
+        async def reserve(*args: Any, **kwargs: Any) -> bool:
+            granted = await record_extra_answer_call(*args, **kwargs)
+            registry.notice_human_message(channel_id=CHANNEL, author_id=2, message_id=MESSAGE + 1)
+            return granted
+
+        monkeypatch.setattr("aura.proactive.responder.record_extra_answer_call", reserve)
+        script = _Script("cut_off", "ok")
+        with registry.watch_answer(channel_id=CHANNEL, asker_id=1, message_id=MESSAGE) as watch:
+            attempts = await _run(conn, script, freshness=watch)
+        assert script.outcomes == ["ok"]
+        assert not attempts.retried and attempts.trace.cut_off
+        assert await _extra_calls(conn) == 1
+
     async def test_without_a_slot_there_is_no_second_call(self, conn: aiosqlite.Connection) -> None:
         script = _Script("cut_off", "ok")
 
@@ -224,3 +246,42 @@ class TestTheBrakesCountIt:
 
         assert before > 0
         assert after == pytest.approx(2 * before)
+
+
+async def test_a_retry_requires_a_second_unit_of_operator_budget(
+    conn: aiosqlite.Connection,
+) -> None:
+    script = _Script("cut_off", "ok")
+    result = await _run(
+        conn,
+        script,
+        settings=_settings(cross_guild_budget_mode="hard", cross_guild_daily_budget_usd=0.034599),
+    )
+    assert result.result is None and not result.retried
+    assert script.outcomes == ["ok"]
+    assert result.delivery_stop == "retry_budget"
+    assert result.trace.cut_off
+    assert await _extra_calls(conn) == 0
+
+
+async def test_concurrent_retries_for_one_slot_are_charged_at_most_once(
+    conn: aiosqlite.Connection,
+) -> None:
+    barrier = asyncio.Barrier(6)
+
+    async def retry() -> bool:
+        await barrier.wait()
+        attempt = await _run(conn, _Script("transport", "ok"))
+        return attempt.retried
+
+    assert sum(await asyncio.gather(*(retry() for _ in range(6)))) == 1
+    assert await _extra_calls(conn) == 1
+
+
+async def test_a_retry_never_debits_a_previous_utc_day(
+    conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("aura.proactive.responder.utc_now", lambda: NOW + timedelta(days=1))
+    attempt = await _run(conn, _Script("transport", "ok"))
+    assert not attempt.retried
+    assert await _extra_calls(conn) == 0

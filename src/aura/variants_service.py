@@ -45,8 +45,8 @@ from litellm.types.utils import ModelResponse
 from pydantic import BaseModel, ValidationError
 
 from aura.config import ModelComponent, load_settings
-from aura.db.connection import utc_day, utc_now
-from aura.db.cross_guild_budget import enforce_cross_guild_budget
+from aura.db.connection import utc_now
+from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.fact_variants import FactVariant, store_fact_variants
 from aura.db.models import Fact
 from aura.db.variant_state import try_acquire_variant_call_slot
@@ -499,31 +499,22 @@ async def generate_variants_for_fact(
         # cross-guild total against a slot claimed under another.
         now = utc_now()
 
-        # Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-        # daily cap below -- see aura.db.cross_guild_budget. A HARD-mode
-        # refusal here degrades to "zero variants stored", the exact same
-        # outcome this function's own docstring already documents for every
-        # other refusal in this function.
-        if not await enforce_cross_guild_budget(
-            conn,
-            day=utc_day(now),
-            budget_usd=settings.cross_guild_daily_budget_usd,
-            mode=settings.cross_guild_budget_mode,
-        ):
+        try:
+            attempt = await try_acquire_variant_call_slot(
+                conn,
+                guild_id=fact.guild_id,
+                fact_id=fact.id,
+                daily_cap=settings.variant_daily_cap,
+                now=now,
+                budget=settings,
+            )
+        except BudgetExhausted:
             logger.warning(
                 "Not generating variants for fact %s: the operator's cross-guild "
                 "daily budget is exceeded (mode=hard)",
                 fact.id,
             )
             return []
-
-        attempt = await try_acquire_variant_call_slot(
-            conn,
-            guild_id=fact.guild_id,
-            fact_id=fact.id,
-            daily_cap=settings.variant_daily_cap,
-            now=now,
-        )
         if not attempt.granted:
             logger.warning(
                 "Not generating variants for fact %s: guild %s has spent %d of %d "

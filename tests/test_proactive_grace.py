@@ -5,10 +5,9 @@ per CLAUDE.md's testing principle -- what is under test here is the
 cancellation and timing logic itself, not how the listener wires it up (see
 test_proactive_listener.py for that).
 
-Real, short asyncio.sleep durations are used throughout rather than mocking
-the clock: this module's entire job is racing two coroutines against each
-other, and a mocked clock would test the mock's model of that race, not the
-real one.
+An event acknowledges each registration. The timer only starts once the
+test permits it. The production race between expiry and cancellation stays
+intact without guesses about scheduler speed.
 """
 
 from __future__ import annotations
@@ -25,6 +24,29 @@ ASKER = 1001
 OTHER_HUMAN = 2002
 
 
+class _RegisteredGrace(GraceRegistry):
+    """Wait for every expected registration before releasing real timers."""
+
+    def __init__(self, expected: int = 1) -> None:
+        super().__init__()
+        self._remaining = expected
+        self._ready = asyncio.Event()
+        self._start = asyncio.Event()
+
+    async def registered(self) -> None:
+        await self._ready.wait()
+        self._start.set()
+
+    async def _race_sleep_against_cancellation(
+        self, pending: _PendingGrace, seconds: float
+    ) -> GraceWaitOutcome:
+        self._remaining -= 1
+        if not self._remaining:
+            self._ready.set()
+        await self._start.wait()
+        return await super()._race_sleep_against_cancellation(pending, seconds)
+
+
 class TestNoticeHumanMessage:
     """Cancellation is opt-in: only a genuinely different human, in the right channel, counts."""
 
@@ -34,11 +56,11 @@ class TestNoticeHumanMessage:
         registry.notice_human_message(channel_id=CHANNEL_A, author_id=OTHER_HUMAN, message_id=1)
 
     async def test_the_original_askers_own_message_does_not_cancel(self) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace()
         wait_task = asyncio.create_task(
-            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0.2)
+            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         registry.notice_human_message(channel_id=CHANNEL_A, author_id=ASKER, message_id=2)
 
@@ -46,11 +68,11 @@ class TestNoticeHumanMessage:
         assert outcome is GraceWaitOutcome.EXPIRED
 
     async def test_a_redelivery_of_the_original_message_does_not_cancel(self) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace()
         wait_task = asyncio.create_task(
-            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0.2)
+            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         # Same message_id as the one being waited on, even though the author
         # argument claims to be someone else -- this is what a gateway replay
@@ -61,11 +83,11 @@ class TestNoticeHumanMessage:
         assert outcome is GraceWaitOutcome.EXPIRED
 
     async def test_a_genuinely_different_human_cancels(self) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace()
         wait_task = asyncio.create_task(
             registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=5.0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         registry.notice_human_message(channel_id=CHANNEL_A, author_id=OTHER_HUMAN, message_id=2)
 
@@ -73,11 +95,11 @@ class TestNoticeHumanMessage:
         assert outcome is GraceWaitOutcome.CANCELLED_BY_HUMAN
 
     async def test_a_different_human_in_a_different_channel_does_not_cancel(self) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace()
         wait_task = asyncio.create_task(
-            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0.2)
+            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         registry.notice_human_message(channel_id=CHANNEL_B, author_id=OTHER_HUMAN, message_id=99)
 
@@ -91,11 +113,11 @@ class TestNoticeMessageGone:
     async def test_deleting_the_watched_message_cancels_even_though_no_author_is_given(
         self,
     ) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace()
         wait_task = asyncio.create_task(
             registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=5.0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         registry.notice_message_gone(channel_id=CHANNEL_A, message_id=1)
 
@@ -103,11 +125,11 @@ class TestNoticeMessageGone:
         assert outcome is GraceWaitOutcome.CANCELLED_BY_HUMAN
 
     async def test_a_different_messages_deletion_does_not_cancel(self) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace()
         wait_task = asyncio.create_task(
-            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0.2)
+            registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         registry.notice_message_gone(channel_id=CHANNEL_A, message_id=999)
 
@@ -147,12 +169,26 @@ class TestExpiry:
 class TestSupersession:
     """At most one grace period is ever pending per channel."""
 
-    async def test_a_second_registration_in_the_same_channel_cancels_the_first(self) -> None:
+    async def test_delayed_older_classifier_cannot_cancel_a_newer_answer(self) -> None:
         registry = GraceRegistry()
+        with (
+            registry.observe(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1),
+            registry.observe(channel_id=CHANNEL_A, asker_id=ASKER, message_id=2),
+            registry.watch_answer(channel_id=CHANNEL_A, asker_id=ASKER, message_id=2) as newer,
+        ):
+            result = await registry.wait(
+                channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0
+            )
+            assert result is GraceWaitOutcome.CANCELLED_BY_HUMAN
+            assert newer.stale_reason(deadline_seconds=60) is None
+        assert not registry._pending and not registry._observed
+
+    async def test_a_second_registration_in_the_same_channel_cancels_the_first(self) -> None:
+        registry = _RegisteredGrace()
         first = asyncio.create_task(
             registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=5.0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         second = asyncio.create_task(
             registry.wait(channel_id=CHANNEL_A, asker_id=2, message_id=2, seconds=0.05)
@@ -164,11 +200,11 @@ class TestSupersession:
         assert second_outcome is GraceWaitOutcome.EXPIRED
 
     async def test_superseding_does_not_leak_the_first_waits_dict_entry(self) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace()
         first = asyncio.create_task(
             registry.wait(channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=5.0)
         )
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         await registry.wait(channel_id=CHANNEL_A, asker_id=2, message_id=2, seconds=0.05)
         await asyncio.wait_for(first, timeout=1.0)
@@ -196,14 +232,14 @@ class TestNoLeaksUnderConcurrency:
         assert registry._pending == {}
 
     async def test_cancellations_only_affect_their_own_channel(self) -> None:
-        registry = GraceRegistry()
+        registry = _RegisteredGrace(2)
         tasks = {
             channel: asyncio.create_task(
                 registry.wait(channel_id=channel, asker_id=ASKER, message_id=channel, seconds=5.0)
             )
             for channel in (CHANNEL_A, CHANNEL_B)
         }
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         registry.notice_human_message(channel_id=CHANNEL_A, author_id=OTHER_HUMAN, message_id=99999)
 
@@ -219,14 +255,14 @@ class TestNoLeaksUnderConcurrency:
         # Half the channels get a human answer, half just time out -- proving
         # the "no orphaned task" guarantee holds for both exit paths at once,
         # not just whichever one happens to be exercised alone above.
-        registry = GraceRegistry()
+        registry = _RegisteredGrace(20)
         tasks = {
             channel: asyncio.create_task(
-                registry.wait(channel_id=channel, asker_id=ASKER, message_id=channel, seconds=0.3)
+                registry.wait(channel_id=channel, asker_id=ASKER, message_id=channel, seconds=0)
             )
             for channel in range(2000, 2020)
         }
-        await asyncio.sleep(0.05)
+        await registry.registered()
 
         for channel in range(2000, 2010):
             registry.notice_human_message(
@@ -261,3 +297,43 @@ class TestRestartIsARegistryWithNoState:
             channel_id=CHANNEL_A, asker_id=ASKER, message_id=1, seconds=0.01
         )
         assert outcome is GraceWaitOutcome.EXPIRED
+
+
+async def test_observation_survives_speaker_switches_and_replay_until_the_last_handler_exits() -> (
+    None
+):
+    registry = GraceRegistry()
+    with registry.observe(channel_id=1, asker_id=101, message_id=1) as first:
+        assert first
+        with registry.observe(channel_id=1, asker_id=102, message_id=2) as second:
+            assert second
+            with registry.observe(channel_id=1, asker_id=101, message_id=1) as replay:
+                assert not replay
+            # A replay of the first dispatch does not cancel the second.
+            with registry.watch_answer(channel_id=1, asker_id=102, message_id=2) as watch:
+                assert watch.stale_reason(deadline_seconds=30) is None
+        with registry.observe(channel_id=1, asker_id=101, message_id=3):
+            assert (
+                await registry.wait(channel_id=1, asker_id=101, message_id=1, seconds=0)
+                is GraceWaitOutcome.CANCELLED_BY_HUMAN
+            )
+            with registry.watch_answer(channel_id=1, asker_id=101, message_id=3) as active:
+                assert active.stale_reason(deadline_seconds=30) is None
+    assert not registry._observed and not registry._pending
+
+
+async def test_cancelled_classifier_leaves_no_registration() -> None:
+    registry = GraceRegistry()
+    started = asyncio.Event()
+
+    async def classify() -> None:
+        with registry.observe(channel_id=1, asker_id=101, message_id=1):
+            started.set()
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(classify())
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not registry._observed and not registry._pending

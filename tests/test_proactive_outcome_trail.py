@@ -184,7 +184,12 @@ class TestTheOutcomeOfEveryPath:
     async def test_the_channel_switched_off_mid_flight(self, conn: aiosqlite.Connection) -> None:
         fact_id = await _seed_fact(conn)
         await _enable(conn)
-        disabled = AsyncMock(return_value=False)
+
+        async def disable(**_kwargs: object) -> GroundingOutcome:
+            await conn.execute("UPDATE proactive_channel_config SET proactive_enabled = 0")
+            await conn.commit()
+            return GroundingOutcome.GROUNDED
+
         with (
             patch(
                 "aura.proactive.responder.synthesize_answer",
@@ -192,9 +197,8 @@ class TestTheOutcomeOfEveryPath:
             ),
             patch(
                 "aura.proactive.responder.verify_answer_grounded",
-                AsyncMock(return_value=GroundingOutcome.GROUNDED),
+                disable,
             ),
-            patch("aura.proactive.responder.is_channel_enabled", disabled),
         ):
             outcome = await _respond(conn, _make_message(), _configured_settings())
         assert outcome.outcome is SynthesisOutcome.CHANNEL_DISABLED

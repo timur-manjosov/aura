@@ -5,12 +5,9 @@ whole project exists to serve. Unlike every other command so far, this has
 no permission gate; it's explicitly open to any member.
 
 **Every paid answer is bounded.** A question that matches at least one fact
-claims a slot in the guild's daily /aura-ask ledger (aura.db.ask_state) right
-before synthesis, after the operator-wide brake (aura.db.cross_guild_budget)
-has agreed. Which caps apply is the plan gate's answer at that moment. When a
-cap or the brake says no, the asker is not refused: they get, visible only to
-them, a note that today's AI answers are used up and up to three of the facts
-retrieval already found -- no model call, no slot, no cost.
+reserves a guild slot and its estimated operator cost together before
+synthesis. When a cap or the brake says no, the asker gets a private
+notice and up to three retrieved facts at no model cost.
 
 **Which facts an answer is built from** is decided by aura.retrieval.hybrid:
 every active fact is scored by embedding similarity (find_similar_facts, asked
@@ -19,8 +16,8 @@ and a fact qualifies on either. A keyword, an inflected form or a compound
 finds the fact that contains it even where the embedding scores it as noise.
 
 **Two answer formats** (ANSWER_FORMAT). LEGACY, the default, is the free-text
-answer of aura.synthesis checked by aura.grounding; every message it sends is
-exactly what it was before the setting existed. V2 is the structured answer
+answer of aura.synthesis checked by aura.grounding. Both paths use a
+fixed notice for missing citations. V2 is the structured answer
 contract (aura.answer_contract), checked statement by statement
 (aura.answer_check) and sent as an answer card (aura.answer_card) -- and every
 other reply of this command (no information, possibly related, the daily limit,
@@ -61,9 +58,10 @@ from aura.billing.plan_gate import tiers_on
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
-from aura.db.connection import utc_day, utc_now
-from aura.db.cross_guild_budget import enforce_cross_guild_budget
+from aura.db.connection import utc_now
+from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.models import Fact
+from aura.db.repository import facts_still_current
 from aura.discord_context import channel_display_name, fact_channel_names
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
 from aura.grounding import (
@@ -168,26 +166,9 @@ async def _claim_paid_answer(
 
     Notes
     -----
-    The brake comes first and claims nothing, the same order as at every other
-    ledger's call site (see aura.db.cross_guild_budget). The plan is read here,
-    at the moment of the call, so a plan change takes effect on the next
-    question while the answers already spent today keep counting. An
-    unenforced gate (BILLING_MODE=disabled) and a complimentary guild are Pro,
-    exactly as the gate says.
+    The plan is read for each question. The daily operator budget and
+    the guild's own limits are reserved together before any paid work.
     """
-    if not await enforce_cross_guild_budget(
-        db,
-        day=utc_day(now),
-        budget_usd=settings.cross_guild_daily_budget_usd,
-        mode=settings.cross_guild_budget_mode,
-    ):
-        logger.warning(
-            "/aura-ask in guild %s answered without a model call: the operator's "
-            "cross-guild daily budget is exceeded (mode=hard)",
-            _guild_log_label(guild_id),
-        )
-        return AskCallOutcome.GUILD_CAP_REACHED
-
     if settings.plan_tiers_enabled and tiers_on(plan_gate):
         return await _claim_paid_answer_on_plan(
             db,
@@ -218,9 +199,18 @@ async def _claim_paid_answer(
     else:
         guild_cap, user_cap = settings.ask_daily_cap_free, settings.ask_user_daily_cap_free
 
-    attempt = await try_acquire_ask_call_slot(
-        db, guild_id=guild_id, user_id=user_id, guild_cap=guild_cap, user_cap=user_cap, now=now
-    )
+    try:
+        attempt = await try_acquire_ask_call_slot(
+            db,
+            guild_id=guild_id,
+            user_id=user_id,
+            guild_cap=guild_cap,
+            user_cap=user_cap,
+            now=now,
+            budget=settings,
+        )
+    except BudgetExhausted:
+        return AskCallOutcome.GUILD_CAP_REACHED
     logger.info(
         "/aura-ask in guild %s: %s (guild %d of %d today, member %d of %s)",
         _guild_log_label(guild_id),
@@ -295,7 +285,10 @@ async def _claim_paid_answer_on_plan(
             now=now,
             month_cap=limits.monthly_answers,
             month_days=(window.first_day, window.last_day),
+            budget=settings,
         )
+    except BudgetExhausted:
+        return AskCallOutcome.GUILD_CAP_REACHED
     except Exception:
         logger.exception(
             "/aura-ask in guild %s: the plan check failed; answering from the fact list",
@@ -410,8 +403,38 @@ def _fact_list_embed(note: str, facts: list[Fact]) -> discord.Embed:
     )
 
 
+async def _sources_ready(
+    interaction: discord.Interaction[AuraClient],
+    sources: list[Fact],
+    *,
+    ephemeral: bool = False,
+) -> bool:
+    """Compare every source in one snapshot immediately before a send.
+
+    A deferred public answer must be removed before the private notice.
+    No database lock is held during the Discord request.
+    """
+    guild_id = interaction.guild_id
+    db = interaction.client.db
+    assert guild_id is not None and db is not None
+    try:
+        if await facts_still_current(db, guild_id=guild_id, facts=sources):
+            return True
+    except Exception as exc:
+        # Both SQLite drivers may fail here. Never log inputs or driver text.
+        logger.warning("/aura-ask evidence_check_failed (%s)", type(exc).__name__)
+        key = "ask_error"
+    else:
+        logger.info("/aura-ask in guild %s: facts_changed", _guild_log_label(guild_id))
+        key = "ask_facts_changed"
+    if not ephemeral:
+        await _remove_public_deferral(interaction)
+    await interaction.followup.send(t(key, str(interaction.locale)), ephemeral=True)
+    return False
+
+
 async def _send_free_answer(
-    interaction: discord.Interaction[AuraClient], embed: discord.Embed
+    interaction: discord.Interaction[AuraClient], embed: discord.Embed, sources: list[Fact]
 ) -> None:
     """Send the no-model reply so that only the asker sees it.
 
@@ -421,6 +444,8 @@ async def _send_free_answer(
         The deferred interaction.
     embed
         The reply built by `_free_answer_embed`.
+    sources
+        Facts displayed in the reply.
 
     Returns
     -------
@@ -437,7 +462,8 @@ async def _send_free_answer(
     the channel's members could already ask about.
     """
     await _remove_public_deferral(interaction)
-    await interaction.followup.send(embed=embed, ephemeral=True)
+    if await _sources_ready(interaction, sources, ephemeral=True):
+        await interaction.followup.send(embed=embed, ephemeral=True)
 
 
 async def _remove_public_deferral(interaction: discord.Interaction[AuraClient]) -> None:
@@ -472,6 +498,7 @@ async def _send_card(
     *,
     style: CardStyle,
     ephemeral: bool = False,
+    sources: list[Fact] | None = None,
 ) -> None:
     """Send a v2 card in the configured style, falling back to plain text if Discord refuses it.
 
@@ -485,6 +512,8 @@ async def _send_card(
         ANSWER_CARD_STYLE: a classic embed or a Components V2 container.
     ephemeral
         Whether only the asker may see it (the daily-limit answer).
+    sources
+        Facts to revalidate before each attempt. None for a notice.
 
     Returns
     -------
@@ -498,6 +527,8 @@ async def _send_card(
     the same content then goes out once more as plain text, so the asker still
     gets the answer. Any other failure propagates, as in the legacy format.
     """
+    if sources is not None and not await _sources_ready(interaction, sources, ephemeral=ephemeral):
+        return
     no_mentions = discord.AllowedMentions.none()
     if style is CardStyle.CONTAINER and not components_v2_available():
         logger.warning(
@@ -527,6 +558,10 @@ async def _send_card(
         logger.warning(
             "/aura-ask: Discord refused a %s card (HTTP 400); sending it as plain text", style.value
         )
+        if sources is not None and not await _sources_ready(
+            interaction, sources, ephemeral=ephemeral
+        ):
+            return
         await interaction.followup.send(
             card_to_plain_text(card), ephemeral=ephemeral, allowed_mentions=no_mentions, **extra
         )
@@ -714,6 +749,7 @@ async def _answer_in_v2(
             privacy_line=settings.privacy_info_enabled,
         ),
         style=style,
+        sources=[facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
     )
 
 
@@ -860,9 +896,12 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
                     )
                 ),
                 style=settings.answer_card_style,
+                sources=retrieval.related_facts if retrieval.related else None,
             )
             return
         if retrieval.related:
+            if not await _sources_ready(interaction, retrieval.related_facts):
+                return
             await interaction.followup.send(
                 embed=_fact_list_embed(t("ask_no_info_related", locale), retrieval.related_facts)
             )
@@ -913,10 +952,13 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
                 ),
                 style=settings.answer_card_style,
                 ephemeral=True,
+                sources=relevant_facts[:_FREE_ANSWER_FACT_LIMIT],
             )
             return
         await _send_free_answer(
-            interaction, _free_answer_embed(relevant_facts, outcome, locale, now=now)
+            interaction,
+            _free_answer_embed(relevant_facts, outcome, locale, now=now),
+            relevant_facts[:_FREE_ANSWER_FACT_LIMIT],
         )
         return
 
@@ -976,16 +1018,20 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # reader who has to be able to follow them.
     cited_facts = [fact for fact in synthesis_facts if fact.id in result.used_fact_ids]
 
-    # The independent grounding check, and the last thing that runs before this
-    # command speaks. It reads the answer synthesis just wrote against the facts
-    # that answer says it drew from, and returns a verdict only -- nothing it
-    # produces can reach the text below, which is why the embed is built after
-    # it rather than handed to it (see aura.grounding).
-    #
-    # Both refusal branches reply rather than falling silent: someone explicitly
-    # asked, and "I have nothing to say and will not tell you why" is a worse
-    # answer than an honest one. That is the opposite of Trigger 2's policy for
-    # the same two outcomes, deliberately -- see the proactive responder.
+    if not cited_facts or set(result.used_fact_ids) != {fact.id for fact in cited_facts}:
+        # Even a confident model cannot turn a missing citation into evidence.
+        if cards_on:
+            await _send_card(
+                interaction,
+                build_notice_card(MessageKind.RELATED, t("ask_no_info", locale), question=question),
+                style=settings.answer_card_style,
+            )
+        else:
+            await interaction.followup.send(
+                embed=discord.Embed(description=t("ask_no_info", locale))
+            )
+        return
+    # Only independently checked model text can reach the source recheck.
     grounding = await verify_answer_grounded(
         answer=result.answer,
         cited_facts=cited_facts,
@@ -1029,6 +1075,7 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
                 privacy_line=settings.privacy_info_enabled,
             ),
             style=settings.answer_card_style,
+            sources=cited_facts,
         )
         return
 
@@ -1047,7 +1094,8 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # A normal, visible message -- not ephemeral. Unlike the moderator
     # debug tools, a good answer has value to everyone who can see the
     # channel it was asked in.
-    await interaction.followup.send(embed=embed)
+    if await _sources_ready(interaction, cited_facts):
+        await interaction.followup.send(embed=embed)
 
 
 ask_command.error(_handle_ask_command_error)

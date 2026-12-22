@@ -25,13 +25,14 @@ re-fetching every message from Discord at flush time.
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from datetime import datetime, timedelta
 
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_iso
+from aura.db.connection import connection_lock, utc_iso, write_transaction
 
 # Upper bound on the batch window, mirroring MAX_COOLDOWN_SECONDS in
 # aura.db.proactive_state and existing for the same reason: the cutoff is
@@ -111,6 +112,7 @@ async def enqueue_message(
     message_created_at: datetime,
     now: datetime,
     author_id: int | None = None,
+    withdrawn: asyncio.Event | None = None,
 ) -> bool:
     """Add one message to its channel's pending batch.
 
@@ -131,11 +133,13 @@ async def enqueue_message(
         When it was queued.
     author_id
         The message's author (P7a).
+    withdrawn
+        Set synchronously on edit or deletion while intake is in flight.
 
     Returns
     -------
     bool
-        True if a row was added; False if this message was already queued.
+        True if added. False for replay or withdrawal.
 
     Notes
     -----
@@ -154,7 +158,10 @@ async def enqueue_message(
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
 
-    async with connection_lock(conn):
+    async with write_transaction(conn):
+        # A later withdrawal takes this same lock to remove the row.
+        if withdrawn is not None and withdrawn.is_set():
+            return False
         cursor = await conn.execute(
             """
             INSERT INTO extraction_queue
@@ -174,7 +181,6 @@ async def enqueue_message(
                 author_id,
             ),
         )
-        await conn.commit()
     return cursor.rowcount == 1
 
 
@@ -212,12 +218,11 @@ async def remove_queued_message(
     never queued at all", which are worth being able to tell apart when
     reading why an expected fact never appeared.
     """
-    async with connection_lock(conn):
+    async with write_transaction(conn):
         cursor = await conn.execute(
             "DELETE FROM extraction_queue WHERE channel_id = ? AND message_id = ?",
             (channel_id, message_id),
         )
-        await conn.commit()
     return cursor.rowcount > 0
 
 
@@ -364,12 +369,11 @@ async def clear_batch(
         return 0
 
     placeholders = ",".join("?" for _ in message_ids)
-    async with connection_lock(conn):
+    async with write_transaction(conn):
         cursor = await conn.execute(
             f"DELETE FROM extraction_queue WHERE channel_id = ? AND message_id IN ({placeholders})",
             (channel_id, *message_ids),
         )
-        await conn.commit()
     return cursor.rowcount
 
 

@@ -266,14 +266,13 @@ nothing needs a migration: the new tables stay and are read again the next
 time the switch is on, so a trial already given is never given twice and the
 once-per-server import stays used.
 
-**When to set `CROSS_GUILD_BUDGET_MODE=hard`.** Stufe 6a raises the
-cross-guild estimator's per-call costs to the measured ceilings, so its
-estimate is now an upper bound. Leave the mode at `warn` while plans are first
-switched on, and watch the `Cross-guild operator budget exceeded` warnings for a week.
-Once `CROSS_GUILD_DAILY_BUDGET_USD` sits comfortably above a normal day,
-switching to `hard` is an operator step of its own: append
-`CROSS_GUILD_BUDGET_MODE=hard` and restart the bot. From then on a day over the
-budget gives every server only the fact list until 00:00 UTC.
+**Daily admission.** In `warn` mode, review the projected
+`Cross-guild operator budget exceeded` warnings against real invoices.
+The operator can set `CROSS_GUILD_BUDGET_MODE=hard` and restart the bot.
+Each reservation, including a retry, must then fit the remaining
+`CROSS_GUILD_DAILY_BUDGET_USD` across seven ledgers in one transaction.
+Exact fits pass. A smaller call may still fit after a larger one is refused.
+The UTC day resets at midnight. Fixed estimates cannot cap a vendor invoice.
 
 ## Proactive diagnosis and threads (Stufe 6c): `PROACTIVE_FOLLOW_THREADS`
 
@@ -350,6 +349,21 @@ restores the old cooldown; `PROACTIVE_ANSWER_RETRIES=0` turns the retry off.
 The prompt change is rolled back only with the code. The added columns stay
 and are harmless to older code.
 
+## Dispatch and retrieval (6g.1)
+
+The bot adds two nullable columns to `proactive_signals`. Old rows retain
+unknown retry causes. Check `first_failure_kind` even on successful retries
+and `delivery_stop` for changed evidence or a blocked retry. No new switch.
+The bot watches conversations from receipt, checks every cited source at
+dispatch and keeps ordinary chat silent on conflicting evidence.
+
+The vector index is local to each open database. Temporary SQLite triggers
+invalidate guilds on changes. Other connections' commits invalidate all
+entries. At most 64 guilds and an estimated 128 MiB of completed indexes
+stay cached per connection. Allow extra space for two concurrent builds
+and active readers. Restarting clears the cache. Use
+`python scripts/benchmark_similarity.py --hot-path` on synthetic data.
+
 ## Knowledge care (Stufe 6h)
 
 Knowledge care is on with the defaults (`CARE_SCAN_ENABLED=true`), because it
@@ -371,7 +385,10 @@ What changes with the defaults:
   supersession budget (`SUPERSESSION_DAILY_CAP` with plans off, the plan's
   `PLAN_*_SUPERSESSION_DAILY_HINTS` with plans on), at most
   `CARE_DAILY_JUDGEMENTS` (20) of them, and are counted in the cross-guild
-  budget as their own ledger. A pair of fact texts is judged once, ever.
+  budget as their own ledger. Care and extraction claim the shared limit
+  atomically. A recorded verdict avoids judging the same pair again.
+  The event date and the next day are protected. A dated one-off event
+  can first be suggested for retirement two days after the event.
 - **A server with existing facts has a backlog.** The newest facts are judged
   first, so new problems are found the day they arrive; older pairs follow at
   the daily number. On an invented server, about 1.5 candidate pairs per fact.

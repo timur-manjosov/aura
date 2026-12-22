@@ -26,7 +26,11 @@ from aura.db.care import (
 from aura.db.models import FactStatus
 from aura.db.pending_facts import (
     FactCategory,
+    PendingFactStatus,
+    ReplacementChangedError,
     SupersessionRelationship,
+    confirm_pending_fact,
+    get_pending_fact,
     record_relationship_judgement,
     stage_pending_fact,
 )
@@ -403,6 +407,45 @@ class TestConfirmAndReplace:
         assert status is FactStatus.SUPERSEDED and successor is not None
         assert [fact.id for fact in await get_active_facts(conn, GUILD)] == [successor]
 
+    async def test_competing_replacements_leave_only_the_winning_successor_active(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        old, first = await self._candidate(conn, None)
+        second = await stage_pending_fact(
+            conn,
+            guild_id=GUILD,
+            channel_id=CHANNEL,
+            message_id=78,
+            content="The raid is off.",
+            embedding=EMBEDDING,
+            category=FactCategory.EVENT,
+            similar_fact_id=old,
+            similar_fact_score=0.8,
+        )
+        assert second is not None
+        start = asyncio.Barrier(2)
+
+        async def replace(candidate: int, moderator: int) -> int | None:
+            await start.wait()
+            try:
+                fact = await confirm_pending_fact(
+                    conn,
+                    guild_id=GUILD,
+                    pending_id=candidate,
+                    resolved_by_id=moderator,
+                    replace_fact_id=old,
+                )
+            except ReplacementChangedError:
+                return None
+            return fact.id
+
+        results = await asyncio.gather(replace(first, MOD), replace(second.id, OTHER_MOD))
+        assert results.count(None) == 1
+        (winner,) = await get_active_facts(conn, GUILD)
+        assert winner.id in results
+        assert await _status(conn, old) == (FactStatus.SUPERSEDED, winner.id)
+        await self._still_pending(conn, (first, second.id)[results.index(None)])
+
     @pytest.mark.parametrize(
         "relationship",
         [SupersessionRelationship.COMPLEMENTARY, SupersessionRelationship.INDEPENDENT],
@@ -421,10 +464,10 @@ class TestConfirmAndReplace:
         _, view = await _open_review(conn)
         assert f"Confirm and replace #{old}" in [item.label for item in view.children]
 
-    async def test_the_old_fact_changed_meanwhile_keeps_the_confirmation(
+    async def test_the_old_fact_changed_meanwhile_rolls_back_confirmation(
         self, conn: aiosqlite.Connection
     ) -> None:
-        old, _ = await self._candidate(conn, SupersessionRelationship.SUPERSESSION)
+        old, candidate = await self._candidate(conn, SupersessionRelationship.SUPERSESSION)
         _, view = await _open_review(conn)
         other = await _fact(conn, "Der Raid fällt aus.")
         await supersede_fact_with_existing_successor(
@@ -435,5 +478,46 @@ class TestConfirmAndReplace:
         message = press.response.edit_message.call_args.kwargs.get("content") or str(
             press.response.edit_message.call_args
         )
-        assert "was not retired" in message
+        assert [f.id for f in await get_active_facts(conn, GUILD)] == [other]
+        await self._still_pending(conn, candidate)
+        assert "still pending" in message
         assert await _status(conn, old) == (FactStatus.SUPERSEDED, other)
+
+    async def _still_pending(self, conn: aiosqlite.Connection, candidate: int) -> None:
+        row = await get_pending_fact(conn, guild_id=GUILD, pending_id=candidate)
+        assert row is not None and row.status is PendingFactStatus.PENDING
+        assert row.confirmed_fact_id is row.resolved_by_id is row.resolved_at is None
+        assert not conn.in_transaction
+
+    @pytest.mark.parametrize("isolation_level", ["", None], ids=["default", "explicit"])
+    async def test_failure_retiring_old_fact_rolls_back_insert_and_claim(
+        self, isolation_level: str | None
+    ) -> None:
+        async with aiosqlite.connect(":memory:", isolation_level=isolation_level) as db:
+            await init_schema(db)
+            old, candidate = await self._candidate(db, None)
+            _, view = await _open_review(db)
+            await db.execute(
+                """CREATE TRIGGER stop_retirement BEFORE UPDATE OF status ON facts
+                   BEGIN SELECT RAISE(ABORT, 'retire failed'); END"""
+            )
+            with pytest.raises(aiosqlite.IntegrityError, match="retire failed"):
+                await _button(view, f"Confirm and replace #{old}").callback(_interaction(db))
+            await self._still_pending(db, candidate)
+            assert [f.id for f in await get_active_facts(db, GUILD)] == [old]
+
+    async def test_late_complementary_judgement_cancels_the_replacement(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        old, candidate = await self._candidate(conn, None)
+        _, view = await _open_review(conn)
+        await record_relationship_judgement(
+            conn,
+            guild_id=GUILD,
+            pending_id=candidate,
+            relationship=SupersessionRelationship.COMPLEMENTARY,
+            reasoning="Different series",
+        )
+        await _button(view, f"Confirm and replace #{old}").callback(_interaction(conn))
+        await self._still_pending(conn, candidate)
+        assert [f.id for f in await get_active_facts(conn, GUILD)] == [old]

@@ -548,6 +548,32 @@ class TestCrossGuildBudget:
     """Phase 4a-2's operator-wide brake, checked ahead of this guild's own
     per-guild daily_cap -- see aura.db.cross_guild_budget."""
 
+    @pytest.mark.parametrize(
+        ("budget", "grants"), [(0, 0), (0.0172999, 0), (0.0173, 1), (0.0346, 2)]
+    )
+    async def test_hard_cap_includes_the_next_call_under_contention(
+        self, conn: aiosqlite.Connection, budget: float, grants: int
+    ) -> None:
+        model = await _seed_scored_facts(conn, [0.9])
+        config = CONFIG.model_copy(
+            update={
+                "cross_guild_budget_mode": CrossGuildBudgetMode.HARD,
+                "cross_guild_daily_budget_usd": budget,
+            }
+        )
+        barrier = asyncio.Barrier(8)
+
+        async def reserve(i: int) -> bool:
+            await barrier.wait()
+            result = await _evaluate(
+                conn, model, _stub_detector(0.5), channel_id=i + 1, message_id=i + 1, config=config
+            )
+            return result.would_escalate
+
+        assert sum(await asyncio.gather(*(reserve(i) for i in range(8)))) == grants
+        assert await count_escalations_on(conn, guild_id=GUILD_A, day="2026-07-24") == grants
+        assert not conn.in_transaction
+
     async def test_hard_mode_over_budget_is_reported_as_daily_cap_reached(
         self, conn: aiosqlite.Connection
     ) -> None:
