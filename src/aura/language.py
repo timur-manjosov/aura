@@ -21,20 +21,46 @@ _KANA: Final = re.compile(r"[ぁ-んァ-ヺ]")
 _JAPANESE: Final = re.compile(r"[ぁ-んァ-ヺ一-鿿]")
 _HANGUL: Final = re.compile(r"[가-힣]")
 _LATIN_WORD: Final = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĀ-ž]{2,}")
-_MASK_NAME: Final = re.compile(r"[#@]\S+|\x60[^\x60]*\x60")
+# A Discord mention ends at ">" even when the next word has no leading space.
+_MASK_NAME: Final = re.compile(r"<(?:#|@[!&]?)\d+>|[#@]\S+|\x60[^\x60]*\x60")
 _MIN_PROSE_WORDS: Final = 3
 _MIN_DENSE_LETTERS: Final = 2
 _MAX_SAMPLE: Final = 1000
 # Look for a request, never just a foreign title, name or product code.
 _MARKERS: Final = {
-    "en-US": r"when|what|who|where|why|which|how|can i|do i|is there|are there|^(?:is|are|may) [^\W\d_]+",
-    "es-ES": r"cuándo|cuando|dónde|donde|qué|a que hora|cuánt[oa]s?|cuál|puedo|necesito",
-    "pt-BR": r"quando|onde|quant[oa]s?|posso|podem|preciso|qual|quais|(?:que|q) horas|ainda é",
-    "de": r"wann|wo|wer|wie|welche[nrsm]?|darf|dürfen|ist (?:der|die|das)|kann ich|gibt es|was (?:muss|soll|ist|kostet|gibt)",
-    "fr": r"quand|où|comment|combien|quel(?:le)?s?|puis-je|est-ce|faut-il|qui|(?:est|sont|peut|peuvent)-(?:ils?|elles?)",
-    "tr": r"ne zaman|nerede|nereye|nasıl|hangi|ka[çc](?:ta)?|ne kadar|ne gerekiyor|kim|\w+ (?:mi|mı|mu|mü|ne)(?=\s*[?？]?\s*$)",
-    "pl": r"kiedy|gdzie|kt[óo]r(?:y|a|e|ej|ym|ych)|czy|jak(?:i|a|ie|ich|im)?|^ile|mogę|można",
+    "en-US": (
+        r"when|what|who|where|why|which|how|can i|do (?:i|we|you|they)|is there|are there|"
+        r"^(?:is|are|may|could|should|must|does) [^\W\d_]+"
+    ),
+    "es-ES": (
+        r"cuándo|cuando|dónde|donde|qué|a que hora|cuánt[oa]s?|cuál|puedo|pueden?|"
+        r"necesito|qui[eé]n(?:es)?"
+    ),
+    "pt-BR": (
+        r"quando|onde|quem|quant[oa]s?|posso|podem|preciso|qual|quais|(?:que|q) horas|"
+        r"ainda é|^é (?:obrigatório|permitido|necessário)"
+    ),
+    "de": (
+        r"wann|wo|wer|wie|welche[nrsm]?|darf|dürfen|ist (?:der|die|das)|gibt es|"
+        r"(?:kann|muss) (?:ich|man)|(?:können|müssen) wir|was (?:muss|soll|ist|kostet|gibt)"
+    ),
+    "fr": (
+        r"quand|où|comment|combien|quel(?:le)?s?|puis-je|est-ce|faut-il|qui|"
+        r"(?:est|sont|peut|peuvent)-(?:ils?|elles?)|(?:peut|doit)-on|dois-je|pouvons-nous|pouvez-vous"
+    ),
+    "tr": (
+        r"ne zaman|nerede|nereye|nas[ıi]l|hangi|ka[çc](?:ta)?|ne kadar|ne gerekiyor|"
+        r"\w+ (?:mi|mı|mu|mü|ne)(?=\s*[?？]?\s*$)"
+    ),
+    "pl": (
+        r"kiedy|gdzie|kto|co (?:mam|trzeba|jest|nale[zż]y)|kt[óo]r(?:y|a|e|ej|ym|ych)|"
+        r"czy|jak(?:i|a|ie|ich|im)?|^ile|mog[ęe]|mo[żz]na"
+    ),
 }
+# "Can" and "Kim" can be names. Prefer explicit questions. Otherwise look
+# for a subject and verb after "can", or a Turkish predicate near "kim".
+_ENGLISH_CAN: Final = re.compile(r"^can [^\W\d_]+ [^\W\d_]+")
+_TURKISH_WHO: Final = re.compile(r"\bkim (?:\w+ ){0,3}\w+(?:[aeıiöouü]r|[dt][ıiuü]|[ae]c[ae]k)\b")
 _ASK: Final = {locale: re.compile(rf"\b(?:{words})\b") for locale, words in _MARKERS.items()}
 _EAST_ASIAN: Final = {"ko": _HANGUL, "ja": _JAPANESE}
 _TOPIC: Final = re.compile(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*")
@@ -49,7 +75,10 @@ def question_locale(question: str, fallback: str) -> str:
     quoted fragment or formatting marker is insufficient to switch languages.
     """
     default = fallback if fallback in SUPPORTED_LOCALES else DEFAULT_LOCALE
-    text = _MASK_NAME.sub(" ", comparable(question[:_MAX_SAMPLE])).strip()
+    # Unicode case folding maps Turkish capital İ to i + a combining dot,
+    # splitting words at a regex boundary. Keep other accents distinctive.
+    folded = comparable(question[:_MAX_SAMPLE]).replace("i\u0307", "i")
+    text = " ".join(_MASK_NAME.sub(" ", folded).split())
     languages = {locale for locale, pattern in _ASK.items() if pattern.search(text)}
     if text.lstrip().startswith("¿"):
         return "es-ES"
@@ -59,6 +88,11 @@ def question_locale(question: str, fallback: str) -> str:
         languages.add("ja")
     if len(languages) == 1:
         return next(iter(languages))
+    if not languages:
+        if _ENGLISH_CAN.search(text):
+            return "en-US"
+        if _TURKISH_WHO.search(text):
+            return "tr"
     return default
 
 

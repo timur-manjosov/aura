@@ -137,3 +137,68 @@ def test_foreign_names_do_not_change_short_rule_language(source: str, candidate:
     from aura.language import translated_prose
 
     assert not translated_prose(source, candidate)
+
+
+@pytest.mark.parametrize(
+    ("locale", "message"),
+    [
+        ("en-US", "Can guests come?"),
+        ("en-US", "Do we need a pass?"),
+        ("es-ES", "Quién puede venir?"),
+        ("es-ES", "Pueden entrar niños?"),
+        ("pt-BR", "Quem pode entrar?"),
+        ("pt-BR", "É necessário levar documento?"),
+        ("de", "Muss ich mich anmelden?"),
+        ("de", "Kann man mitmachen?"),
+        ("fr", "Peut-on y participer ?"),
+        ("fr", "Dois-je apporter un billet ?"),
+        ("tr", "KİM KATILABİLİR?"),
+        ("tr", "NASIL KAYIT OLURUZ?"),
+        ("tr", "Derslere nasil kaydolurum?"),
+        ("tr", "Toplantıya kim katılır?"),
+        ("tr", "Kim geliyor?"),
+        ("tr", "Kim başvuru yapabilir?"),
+        ("pl", "Kto może przyjść?"),
+        ("pl", "Co trzeba przyniesc?"),
+        ("ja", "<#12345678>の集合は何時？"),
+        ("ja", "<@!12345678>この部屋は何時に開く？"),
+        ("ko", "<@12345678>금요일몇시야?"),
+        ("ko", "<@&12345678>오늘몇시에만나요？"),
+    ],
+)
+def test_an_invitation_question_survives_a_different_server_locale(
+    locale: str, message: str
+) -> None:
+    """Question form, case and adjacent Discord tags should not change the answer language."""
+    from aura.i18n import SUPPORTED_LOCALES
+    from aura.language import question_locale
+
+    assert {question_locale(message, default) for default in SUPPORTED_LOCALES} == {locale}
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Kim?", "pl"),
+        ("Kim Possible?", "pl"),
+        ("Can nerede?", "tr"),
+        ("Can bugün nerede?", "tr"),
+        ("Can Yılmaz?", "pl"),
+        ("Can", "pl"),
+        ("@kim", "pl"),
+        ("<#12345678>", "pl"),
+        ("#お知らせ", "pl"),
+        ("<@!12345678> #문의", "pl"),
+        ("Wann kommt Kim?", "de"),
+        ("Where is Kim?", "en-US"),
+        ("Can Kim bring guests?", "en-US"),
+        ("Kim peut-elle participer ?", "fr"),
+        ("Do kiedy można się zapisać?", "pl"),
+    ],
+)
+def test_personal_names_are_not_a_stronger_signal_than_the_question(
+    question: str, expected: str
+) -> None:
+    from aura.language import question_locale
+
+    assert question_locale(question, "pl") == expected
