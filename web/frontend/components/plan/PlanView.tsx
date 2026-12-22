@@ -35,7 +35,7 @@ import {
   type PlanName,
   type RedirectTarget,
 } from "@/lib/api";
-import { changePlan, fetchPlanPage, type PlanChange } from "@/lib/planApi";
+import { REFRESH_AFTER_CHANGE_ERROR, changePlan, fetchPlanPage, type PlanChange } from "@/lib/planApi";
 import { PLAN_CALM_CODES, planErrorKey } from "@/lib/planErrors";
 import { BILLING_INTERVALS, type PlanOffer, type PlanPage } from "@/lib/planShapes";
 import { PLAN_ITEM_KEYS, PLAN_NAME_KEYS, formatAmount, formatDay, planDescription } from "@/lib/planText";
@@ -62,7 +62,7 @@ type Pending =
   | { kind: "concurrent"; minutes: number }
   | { kind: "busy" }
   | { kind: "done"; key: string; params?: Record<string, string> }
-  | { kind: "error"; code: string };
+  | { kind: "error"; code: string; change?: PlanChange };
 
 export function PlanView({ guildId }: { guildId: string }) {
   const { locale, translate } = useTranslation();
@@ -99,7 +99,12 @@ export function PlanView({ guildId }: { guildId: string }) {
       setPending({ kind: "busy" });
       const result = await changePlan(guildId, change);
       if (result.kind === "error") {
-        setPending({ kind: "error", code: result.code });
+        setPending({ kind: "error", code: result.code, change });
+        // A timeout can occur between creating the schedule and setting its phases.
+        // Refresh the page state, never replay the write.
+        if (REFRESH_AFTER_CHANGE_ERROR.has(result.code)) {
+          await reload();
+        }
         return;
       }
       const outcome = result.value;
@@ -174,6 +179,18 @@ type SectionsProps = {
   onCancelSubscription: () => void;
 };
 
+/** A schedule exists but its switch to Pro has not been confirmed. */
+function unfinishedSwitch(page: PlanPage, pending: Pending): boolean {
+  return (
+    page.actions.cancel_downgrade &&
+    page.own_subscription?.pending_change === null &&
+    (pending.kind === "idle" ||
+      (pending.kind === "error" &&
+        (pending.change === "downgrade" || pending.change === "downgrade_cancel") &&
+        REFRESH_AFTER_CHANGE_ERROR.has(pending.code)))
+  );
+}
+
 function PlanSections(props: SectionsProps) {
   const { page, locale, translate, interval, onInterval, pending } = props;
   const current: PlanName = page.plan.plan;
@@ -206,6 +223,9 @@ function PlanSections(props: SectionsProps) {
               date: formatDay(own.pending_change.at, locale),
             })}
           </p>
+        )}
+        {pending.kind === "idle" && unfinishedSwitch(page, pending) && (
+          <Notice tone="info">{translate("plan_incomplete_downgrade")}</Notice>
         )}
         {own?.upgrade_payment_pending && <Notice tone="info">{translate("plan_upgrade_payment_pending")}</Notice>}
         {page.own_subscription_unavailable && <Notice tone="info">{translate("plan_own_unavailable")}</Notice>}
@@ -312,6 +332,9 @@ function PendingNotice({ page, locale, translate, interval, pending, onConfirm, 
     );
   }
   if (pending.kind === "error") {
+    if (unfinishedSwitch(page, pending)) {
+      return <Notice tone="warning" live>{translate("plan_incomplete_downgrade")}</Notice>;
+    }
     return (
       <Notice tone="danger" live>
         {translate(planErrorKey(pending.code))}
@@ -338,7 +361,7 @@ function PendingNotice({ page, locale, translate, interval, pending, onConfirm, 
         ? translate("plan_confirm_upgrade")
         : pending.change === "downgrade"
           ? translate("plan_confirm_downgrade", { date })
-          : translate("plan_confirm_keep");
+          : translate(own?.pending_change ? "plan_confirm_keep" : "plan_cancel_incomplete");
     const button =
       pending.change === "upgrade"
         ? "plan_upgrade_now"
@@ -392,7 +415,6 @@ function PlanCard({
 }: SectionsProps & { plan: PlanName; current: PlanName; busy: boolean }) {
   const offer = plan === "free" ? null : offerFor(page, plan, interval);
   const isCurrent = plan === current;
-  const pendingChange = page.own_subscription?.pending_change ?? null;
 
   let action = null;
   if (plan !== "free" && page.actions.buy && offer !== null) {
@@ -413,7 +435,7 @@ function PlanCard({
         {translate("plan_downgrade_button")}
       </Button>
     );
-  } else if (isCurrent && pendingChange !== null && page.actions.cancel_downgrade) {
+  } else if (plan === "pro_plus" && page.actions.cancel_downgrade) {
     action = (
       <Button size="small" variant="secondary" disabled={busy} onClick={() => onAsk("downgrade_cancel")}>
         {translate("plan_keep_button", { plan: translate(PLAN_NAME_KEYS[plan]) })}

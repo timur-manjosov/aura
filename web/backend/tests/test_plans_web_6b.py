@@ -1035,6 +1035,64 @@ class TestDowngrading:
         assert done.status_code == 200
         assert len(stack.stripe.schedules) == 1
 
+    @pytest.mark.parametrize("price", [PLUS_MONTH, PLUS_YEAR])
+    async def test_interrupted_switch_can_be_retried_or_released(
+        self, make_stack: StackFactory, price: str
+    ) -> None:
+        stack = await make_stack()
+        sub = stack.subscribe(price)
+        payer = await stack.browser("5000")
+        stack.stripe.fail_schedule_update_status = 500
+        assert (await change(payer, DOWNGRADE)).status_code == 503
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert page["own_subscription"]["pending_change"] is None
+        assert page["actions"]["downgrade"]
+        assert page["actions"]["cancel_downgrade"]
+        assert (await change(payer, CANCEL_DOWNGRADE)).status_code == 200
+        assert sub.schedule is None and sub.price_id == price
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert page["actions"]["downgrade"]
+        assert not page["actions"]["cancel_downgrade"]
+        assert (await change(payer, CANCEL_DOWNGRADE)).status_code == 409
+        assert sub.price_id == price
+
+    @pytest.mark.parametrize(
+        "variant", ["empty", "over", "overlap", "quantity", "interval", "period", "ending"]
+    )
+    async def test_only_a_matching_period_and_price_can_be_confirmed(
+        self, make_stack: StackFactory, variant: str
+    ) -> None:
+        stack = await make_stack()
+        sub = stack.subscribe(PLUS_MONTH)
+        payer = await stack.browser("5000")
+        assert (await change(payer, DOWNGRADE)).status_code == 200
+        assert sub.schedule is not None
+        view = stack.stripe.schedules[sub.schedule]
+        current, future = view["phases"]
+        if variant == "empty":
+            view["phases"] = []
+        elif variant == "over":
+            current["end_date"] = int(time.time()) - 1
+            view["phases"] = [current]
+        elif variant == "overlap":
+            view["phases"] = [current, current]
+        elif variant == "quantity":
+            future["items"][0]["quantity"] = 2
+        elif variant == "interval":
+            future["items"][0]["price"] = PRO_YEAR
+        elif variant == "period":
+            future["start_date"] += 1
+        else:
+            view["end_behavior"] = "cancel"
+        events = stripe_writes(stack.stripe)
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert not page["actions"]["downgrade"]
+        assert not page["actions"]["cancel_downgrade"]
+        assert (await change(payer, DOWNGRADE)).status_code == 409
+        assert (await change(payer, CANCEL_DOWNGRADE)).status_code == 409
+        assert sub.price_id == PLUS_MONTH
+        assert stripe_writes(stack.stripe) == events
+
     async def test_a_schedule_aura_did_not_make_is_never_overwritten(self, make_stack):
         stack = await make_stack()
         subscription = stack.subscribe(PLUS_MONTH)
@@ -1062,6 +1120,9 @@ class TestDowngrading:
         }
         subscription.schedule = foreign_id
         payer = await stack.browser("5000")
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert not page["actions"]["downgrade"]
+        assert not page["actions"]["cancel_downgrade"]
         assert (await change(payer, DOWNGRADE)).json() == {"error": "plan_change_conflict"}
         assert (await change(payer, CANCEL_DOWNGRADE)).json() == {"error": "no_planned_change"}
         assert stack.stripe.schedules[foreign_id]["status"] == "active"
@@ -1211,3 +1272,37 @@ async def test_existing_customer_sees_their_interval_and_actual_change_price(
     assert offers["pro_plus"]["amounts"]["usd"] == 10_000
     assert offers["pro"].get("founder", False) is (price == FOUNDER_YEAR)
     assert "price_" not in json.dumps(page)
+
+
+async def test_two_downgrades_share_the_confirmed_period(make_stack: StackFactory) -> None:
+    """Let one request finish between the other's subscription and schedule reads."""
+    from aura_web.stripe_schedules import ScheduleView
+
+    stack = await make_stack()
+    sub = stack.subscribe(PLUS_MONTH)
+    payer = await stack.browser("5000")
+    client = stack.app.state.context.stripe
+    create = client.create_schedule_from_subscription
+    first_ready, resume = asyncio.Event(), asyncio.Event()
+
+    async def paired(**kwargs: str) -> ScheduleView:
+        if not first_ready.is_set():
+            first_ready.set()
+            await resume.wait()
+        return await create(**kwargs)
+
+    with patch.object(client, "create_schedule_from_subscription", side_effect=paired):
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            delayed = group.create_task(change(payer, DOWNGRADE))
+            await first_ready.wait()
+            first = await change(payer, DOWNGRADE)
+            resume.set()
+    assert first.status_code == delayed.result().status_code == 200
+    assert (
+        first.json()
+        == delayed.result().json()
+        == {"status": "downgrade_planned", "at": sub.current_period_end}
+    )
+    assert len(stack.stripe.schedules) == 1
+    assert len(stack.stripe.idempotency) == 2
+    assert sub.price_id == PLUS_MONTH

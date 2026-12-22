@@ -184,6 +184,17 @@ class TestThePlanPageAnswer:
 
 @node_only
 class TestWhatTheBrowserSends:
+    def test_only_uncertain_or_outdated_changes_require_a_refresh(self, client_dir: Path) -> None:
+        outcome = run(client_dir, [], "[...plan.REFRESH_AFTER_CHANGE_ERROR]")
+        assert set(outcome["result"]) == {  # type: ignore[arg-type]
+            "payment_provider_unavailable",
+            "payment_provider_error",
+            "network_unreachable",
+            "plan_change_conflict",
+            "no_planned_change",
+        }
+        assert outcome["calls"] == []
+
     @pytest.mark.parametrize(
         ("change", "path"),
         [
