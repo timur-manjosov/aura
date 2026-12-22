@@ -76,3 +76,20 @@ def fact_channel_names(guild: discord.Guild | None, channel_ids: set[int]) -> di
         )
         for channel_id in channel_ids
     }
+
+
+def can_post_summary(channel: discord.TextChannel) -> bool:
+    """Check all channel permissions needed by the primary and fallback formats.
+
+    Notes
+    -----
+    A live text channel must also support fallback to an embed. Adapters
+    without a Discord permission cache validate access on resolution.
+    """
+    if not hasattr(channel, "permissions_for"):
+        return True
+    member = channel.guild.me
+    if member is None:
+        return False
+    permissions = channel.permissions_for(member)
+    return bool(permissions.view_channel and permissions.send_messages and permissions.embed_links)

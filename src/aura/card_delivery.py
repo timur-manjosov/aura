@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 import discord
@@ -38,6 +39,53 @@ _BAD_REQUEST = 400
 
 def _use_container(style: CardStyle) -> bool:
     return style is CardStyle.CONTAINER and components_v2_available()
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedMessage:
+    """A complete message and its optional Components V2 presentation.
+
+    Notes
+    -----
+    Finish all rendering before a durable handoff. A preview uses these
+    exact objects, including line omissions and the footer.
+    """
+
+    embed: discord.Embed
+    container: discord.ui.LayoutView | None = None
+    actions: discord.ui.View | None = None
+
+    @classmethod
+    def from_card(cls, card: AnswerCard, style: CardStyle) -> PreparedMessage:
+        return cls(
+            card_to_embed(card),
+            card_to_layout_view(card) if _use_container(style) else None,
+            card_actions_view(card),
+        )
+
+    async def send(
+        self,
+        channel: discord.abc.Messageable,
+        *,
+        can_fallback: Callable[[], Awaitable[bool]] | None = None,
+    ) -> bool:
+        """Return False if a rejected container's fallback is no longer valid."""
+        mentions = discord.AllowedMentions.none()
+        if self.container is not None:
+            try:
+                await channel.send(view=self.container, allowed_mentions=mentions)
+                return True
+            except discord.HTTPException as exc:
+                if exc.status != _BAD_REQUEST:
+                    raise
+            if can_fallback is not None and not await can_fallback():
+                return False
+            logger.warning("Discord refused a container. Sending the prepared embed.")
+        if self.actions is None:
+            await channel.send(embed=self.embed, allowed_mentions=mentions)
+        else:
+            await channel.send(embed=self.embed, allowed_mentions=mentions, view=self.actions)
+        return True
 
 
 async def send_card_to_channel(
@@ -70,24 +118,7 @@ async def send_card_to_channel(
         When the send fails for any reason other than a refused container (the
         caller's own failure path handles it, exactly as for the classic embed).
     """
-    mentions = discord.AllowedMentions.none()
-    if _use_container(style):
-        try:
-            await channel.send(view=card_to_layout_view(card), allowed_mentions=mentions)
-            return
-        except discord.HTTPException as exc:
-            if exc.status != _BAD_REQUEST:
-                raise
-            if can_fallback is not None and not await can_fallback():
-                return
-            logger.warning(
-                "Discord refused a %s card as a container; sending it as an embed", card.kind.value
-            )
-    actions = card_actions_view(card)
-    if actions is None:
-        await channel.send(embed=card_to_embed(card), allowed_mentions=mentions)
-        return
-    await channel.send(embed=card_to_embed(card), allowed_mentions=mentions, view=actions)
+    await PreparedMessage.from_card(card, style).send(channel, can_fallback=can_fallback)
 
 
 async def reply_with_card(

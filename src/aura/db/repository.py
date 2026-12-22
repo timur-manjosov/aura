@@ -32,6 +32,7 @@ from pathlib import Path
 import aiosqlite
 
 from aura.db.connection import connection_lock, utc_now_iso, write_transaction
+from aura.db.digest_state import install_digest_handoffs
 from aura.db.models import Fact, FactStatus
 from aura.db.proactive_posts import install_post_reservations
 from aura.db.vector_sources import install_vector_triggers
@@ -212,12 +213,14 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     # Debian's SQLite build already defaults to this; set explicitly so the
     # promise does not depend on how a given SQLite was compiled.
     await conn.execute("PRAGMA secure_delete = ON")
-    await conn.execute("PRAGMA journal_mode = WAL")
+    # Consume the result before DDL. SQLCipher can otherwise hold an old schema snapshot.
+    await conn.execute_fetchall("PRAGMA journal_mode = WAL")
     schema_sql = await asyncio.to_thread(_SCHEMA_PATH.read_text, encoding="utf-8")
     await conn.executescript(schema_sql)
     await conn.commit()
     await install_vector_triggers(conn)
     await install_post_reservations(conn)
+    await install_digest_handoffs(conn)
 
 
 async def insert_fact_within_transaction(

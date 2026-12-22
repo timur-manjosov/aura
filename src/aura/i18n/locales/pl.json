@@ -560,5 +560,17 @@
     "fact_detail_not_found": "Ten serwer nie ma faktu #{fact_id}.",
     "fact_reactivate_button": "Przywróć",
     "fact_reactivated": "Fakt #{fact_id} znów jest aktywny. Odpowiedzi mogą go używać od następnego pytania.",
-    "fact_reactivate_failed": "Nie udało się przywrócić faktu #{fact_id}: w międzyczasie się zmienił."
+    "fact_reactivate_failed": "Nie udało się przywrócić faktu #{fact_id}: w międzyczasie się zmienił.",
+    "digest_preview_off": "Najpierw włącz i zapisz kanał podsumowań.",
+    "digest_preview_empty": "Nie ma jeszcze zmian. Aura pomija puste podsumowania.",
+    "digest_preview_plan": "W tym planie podsumowania są wstrzymane. Ustawienia są zachowane.",
+    "digest_preview_changed": "Podsumowanie mogło się zmienić. Otwórz podgląd ponownie.",
+    "health_digest_failed": "Podsumowanie · Wysyłka nie powiodła się. Sprawdź uprawnienia kanału. Aura ponowi próbę przy następnej kontroli.",
+    "health_digest_unconfirmed": "Podsumowanie · Brak potwierdzenia wysyłki. Sprawdź kanał. Aby uniknąć duplikatów, Aura nie wyśle tego okresu ponownie.",
+    "digest_option_channel": "Kanał podsumowań",
+    "digest_option_interval": "Częstotliwość publikacji",
+    "digest_option_enabled": "Włącz lub wyłącz podsumowanie, zachowując ustawienia",
+    "digest_option_preview": "Prywatny podgląd zapisanego podsumowania bez zmiany harmonogramu",
+    "digest_preview_only": "Użyj samego podglądu. Zmiany zapisz osobno.",
+    "digest_request_failed": "Aura nie mogła wykonać polecenia. Sprawdź /aura-health i spróbuj ponownie."
 }

@@ -18,7 +18,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import aiosqlite
 import discord
@@ -566,12 +566,12 @@ class TestPostFailures:
         assert len(gateway.sent) == 1
         assert "Movie night is on Fridays." in str(gateway.sent[0].embed.fields[0].value)
 
-    async def test_a_send_that_raises_releases_the_window(
+    async def test_a_rejected_send_releases_the_window(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
         gateway = FakeGateway()
         channel = await ready_guild(conn, gateway)
-        channel.raises = RuntimeError("Discord returned 503")
+        channel.raises = discord.HTTPException(MagicMock(status=400, reason="invalid"), "refused")
 
         with caplog.at_level(logging.ERROR):
             assert (
@@ -615,7 +615,7 @@ class TestPostFailures:
         # retry re-opens the window and none of them posts.
         gateway = FakeGateway()
         channel = await ready_guild(conn, gateway)
-        channel.raises = RuntimeError("send forbidden")
+        channel.raises = discord.Forbidden(MagicMock(status=403, reason="forbidden"), "refused")
 
         for hour in range(5):
             await send_due_digests(

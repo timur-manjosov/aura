@@ -560,5 +560,17 @@
     "fact_detail_not_found": "Ce serveur n'a pas de fait #{fact_id}.",
     "fact_reactivate_button": "Réactiver",
     "fact_reactivated": "Le fait #{fact_id} est de nouveau actif. Les réponses peuvent l'utiliser dès la prochaine question.",
-    "fact_reactivate_failed": "Impossible de réactiver le fait #{fact_id} : il a changé entre-temps."
+    "fact_reactivate_failed": "Impossible de réactiver le fait #{fact_id} : il a changé entre-temps.",
+    "digest_preview_off": "Activez et enregistrez d’abord un salon pour le résumé.",
+    "digest_preview_empty": "Aucun changement pour le moment. Aura ignore les résumés vides.",
+    "digest_preview_plan": "Les résumés sont en pause avec cette offre. Vos paramètres sont conservés.",
+    "digest_preview_changed": "Le résumé a peut-être changé. Rouvrez l’aperçu.",
+    "health_digest_failed": "Résumé · Échec de l’envoi. Vérifiez les permissions du salon. Aura réessaiera au prochain contrôle.",
+    "health_digest_unconfirmed": "Résumé · Envoi non confirmé. Vérifiez le salon. Pour éviter un doublon, Aura ne renverra pas ce résumé.",
+    "digest_option_channel": "Salon du résumé",
+    "digest_option_interval": "Fréquence de publication",
+    "digest_option_enabled": "Activer ou désactiver le résumé en gardant les réglages",
+    "digest_option_preview": "Voir le résumé enregistré en privé sans changer le calendrier",
+    "digest_preview_only": "Utilisez l’aperçu seul. Enregistrez les modifications séparément.",
+    "digest_request_failed": "Aura n’a pas pu traiter la demande. Vérifiez /aura-health et réessayez."
 }

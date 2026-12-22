@@ -29,8 +29,9 @@ import discord
 from aura.db.models import Fact
 from aura.digest.builder import DigestChange, DigestContent
 from aura.digest.intervals import describe_interval
+from aura.display_safety import summary_text
 from aura.i18n import DEFAULT_LOCALE, t
-from aura.rendering import discord_timestamp, fit_lines, inline_fact_text, source_link
+from aura.rendering import ITEM_TEXT_LIMIT, discord_timestamp, fit_lines, source_link
 
 # How many entries one section lists before collapsing the rest into a count.
 # Ten is what fits the field budget above at roughly full-length sentences, and
@@ -77,12 +78,17 @@ def digest_locale(guild: discord.Guild | None) -> str:
     return str(preferred) if preferred else DEFAULT_LOCALE
 
 
+def _linked(fact: Fact) -> str:
+    """Omit the link when the original reference has been erased."""
+    text = summary_text(fact.content, ITEM_TEXT_LIMIT)
+    if min(fact.guild_id, fact.channel_id, fact.message_id) <= 0:
+        return text
+    return f"[{text}]({source_link(fact)})"
+
+
 def _fact_line(fact: Fact) -> str:
-    """One new fact as a single bulleted line: the sentence, linked, plus its date."""
-    return (
-        f"• [{inline_fact_text(fact.content)}]({source_link(fact)}) · "
-        f"{discord_timestamp(fact.created_at)}"
-    )
+    """One fact with a complete source and client-side date."""
+    return f"• {_linked(fact)} · {discord_timestamp(fact.created_at)}"
 
 
 def _change_line(change: DigestChange, locale: str) -> str:
@@ -94,22 +100,22 @@ def _change_line(change: DigestChange, locale: str) -> str:
     steps is named rather than hidden, so the digest never implies a single tidy
     edit where there was a series of corrections.
     """
-    previous = inline_fact_text(change.previous.content)
-    current = inline_fact_text(change.current.content)
-    line = (
-        f"• {previous}\n"
-        f"→ [{current}]({source_link(change.current)}) · "
-        f"{discord_timestamp(change.changed_at)}"
-    )
+    previous = summary_text(change.previous.content, ITEM_TEXT_LIMIT)
+    current = _linked(change.current)
+    line = f"• {previous}\n→ {current} · {discord_timestamp(change.changed_at)}"
     if change.collapsed_steps > 0:
         line += " " + t("digest_change_collapsed", locale, count=change.collapsed_steps)
     return line
 
 
-def _fit_lines(lines: list[str], locale: str) -> str:
+def _fit_lines(lines: list[str], locale: str, total: int) -> str:
     """Join as many rendered lines as fit for one digest field. See aura.rendering.fit_lines."""
     return fit_lines(
-        lines, locale, max_items=_MAX_ITEMS_PER_SECTION, more_items_key="digest_more_items"
+        lines,
+        locale,
+        max_items=_MAX_ITEMS_PER_SECTION,
+        more_items_key="digest_more_items",
+        total=total,
     )
 
 
@@ -159,21 +165,36 @@ def build_digest_embed(
         embed.add_field(
             name=f"{_MILESTONE_ICON} "
             + t("digest_milestones_label", locale, count=len(content.milestones)),
-            value=_fit_lines([_fact_line(fact) for fact in content.milestones], locale),
+            value=_fit_lines(
+                [_fact_line(fact) for fact in content.milestones[:_MAX_ITEMS_PER_SECTION]],
+                locale,
+                len(content.milestones),
+            ),
             inline=False,
         )
 
     if content.new_facts:
         embed.add_field(
             name=t("digest_new_facts_label", locale, count=len(content.new_facts)),
-            value=_fit_lines([_fact_line(fact) for fact in content.new_facts], locale),
+            value=_fit_lines(
+                [_fact_line(fact) for fact in content.new_facts[:_MAX_ITEMS_PER_SECTION]],
+                locale,
+                len(content.new_facts),
+            ),
             inline=False,
         )
 
     if content.changes:
         embed.add_field(
             name=t("digest_changes_label", locale, count=len(content.changes)),
-            value=_fit_lines([_change_line(change, locale) for change in content.changes], locale),
+            value=_fit_lines(
+                [
+                    _change_line(change, locale)
+                    for change in content.changes[:_MAX_ITEMS_PER_SECTION]
+                ],
+                locale,
+                len(content.changes),
+            ),
             inline=False,
         )
 

@@ -560,5 +560,17 @@
     "fact_detail_not_found": "Bu sunucuda #{fact_id} numaralı bilgi yok.",
     "fact_reactivate_button": "Yeniden etkinleştir",
     "fact_reactivated": "#{fact_id} bilgisi yeniden etkin. Yanıtlar bir sonraki sorudan itibaren onu kullanabilir.",
-    "fact_reactivate_failed": "#{fact_id} bilgisi yeniden etkinleştirilemedi: bu arada değişti."
+    "fact_reactivate_failed": "#{fact_id} bilgisi yeniden etkinleştirilemedi: bu arada değişti.",
+    "digest_preview_off": "Önce bir özet kanalı seçip etkinleştirin ve kaydedin.",
+    "digest_preview_empty": "Henüz değişiklik yok. Aura boş özet göndermez.",
+    "digest_preview_plan": "Bu planda özetler duraklatıldı. Ayarlarınız kayıtlı.",
+    "digest_preview_changed": "Özet değişmiş olabilir. Önizlemeyi yeniden açın.",
+    "health_digest_failed": "Özet · Gönderilemedi. Kanal izinlerini kontrol edin. Aura bir sonraki kontrolde tekrar deneyecek.",
+    "health_digest_unconfirmed": "Özet · Teslim onaylanmadı. Kanalı kontrol edin. Aura aynı özeti iki kez göndermemek için bu dönemi tekrarlamayacak.",
+    "digest_option_channel": "Özet kanalı",
+    "digest_option_interval": "Gönderim sıklığı",
+    "digest_option_enabled": "Ayarları koruyarak özeti açın veya kapatın",
+    "digest_option_preview": "Zamanlamayı değiştirmeden kayıtlı özeti özel olarak önizleyin",
+    "digest_preview_only": "Önizlemeyi tek başına kullanın. Değişiklikleri ayrı kaydedin.",
+    "digest_request_failed": "Aura isteği tamamlayamadı. /aura-health ile kontrol edip tekrar deneyin."
 }

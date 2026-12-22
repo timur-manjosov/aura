@@ -560,5 +560,17 @@
     "fact_detail_not_found": "Este servidor não tem o fato #{fact_id}.",
     "fact_reactivate_button": "Reativar",
     "fact_reactivated": "O fato #{fact_id} está ativo de novo. As respostas podem usá-lo a partir da próxima pergunta.",
-    "fact_reactivate_failed": "Não deu para reativar o fato #{fact_id}: ele mudou nesse meio-tempo."
+    "fact_reactivate_failed": "Não deu para reativar o fato #{fact_id}: ele mudou nesse meio-tempo.",
+    "digest_preview_off": "Primeiro ative e salve um canal para o resumo.",
+    "digest_preview_empty": "Ainda não há mudanças. A Aura não publica resumos vazios.",
+    "digest_preview_plan": "Os resumos estão pausados neste plano. Suas configurações foram mantidas.",
+    "digest_preview_changed": "O resumo pode ter mudado. Abra a prévia novamente.",
+    "health_digest_failed": "Resumo · Falha no envio. Confira as permissões do canal. A Aura tentará de novo na próxima verificação.",
+    "health_digest_unconfirmed": "Resumo · Envio sem confirmação. Confira o canal. Para evitar duplicatas, a Aura não reenviará este período.",
+    "digest_option_channel": "Canal para o resumo",
+    "digest_option_interval": "Frequência de publicação",
+    "digest_option_enabled": "Ative ou desative o resumo sem perder as configurações",
+    "digest_option_preview": "Veja a prévia privada do resumo salvo sem alterar o agendamento",
+    "digest_preview_only": "Use a prévia sem outras opções. Salve as alterações separadamente.",
+    "digest_request_failed": "A Aura não conseguiu concluir o pedido. Confira /aura-health e tente novamente."
 }

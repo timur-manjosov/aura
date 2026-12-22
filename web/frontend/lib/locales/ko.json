@@ -557,5 +557,14 @@
   "setup_now_heading": "지금 적용 중인 설정",
   "setup_now_channels": "채널: {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "변경 사항 확인"
+  "setup_review_jump": "변경 사항 확인",
+  "digest_preview_off": "먼저 요약을 보낼 채널을 활성화하고 저장하세요.",
+  "digest_preview_empty": "아직 변경 사항이 없어요. 내용이 없는 요약은 보내지 않아요.",
+  "digest_preview_plan": "이 요금제에서는 요약이 일시 중지돼요. 설정은 유지돼요.",
+  "digest_preview_changed": "요약이 변경되었을 수 있어요. 미리보기를 다시 열어 주세요.",
+  "health_digest_failed": "요약 · 전송에 실패했어요. 채널 권한을 확인하세요. 다음 점검 때 다시 시도해요.",
+  "health_digest_unconfirmed": "요약 · 전송 여부를 확인할 수 없어요. 채널을 확인하세요. 중복 방지를 위해 이 기간의 요약은 다시 보내지 않아요.",
+  "digest_preview_button": "저장된 요약 미리보기",
+  "digest_preview_note": "현재까지의 미리보기예요. 나만 볼 수 있고 게시되지 않아요.",
+  "digest_preview_unavailable": "미리보기를 사용할 수 없어요. Discord에서 /aura-digest의 미리보기를 켜 보세요."
 }

@@ -560,5 +560,17 @@
     "fact_detail_not_found": "Dieser Server hat keinen Fakt #{fact_id}.",
     "fact_reactivate_button": "Wieder aktivieren",
     "fact_reactivated": "Fakt #{fact_id} ist wieder aktiv. Antworten können ihn ab der nächsten Frage nutzen.",
-    "fact_reactivate_failed": "Fakt #{fact_id} konnte nicht wieder aktiviert werden: Er wurde inzwischen geändert."
+    "fact_reactivate_failed": "Fakt #{fact_id} konnte nicht wieder aktiviert werden: Er wurde inzwischen geändert.",
+    "digest_preview_off": "Aktiviere und speichere zuerst einen Kanal für die Zusammenfassung.",
+    "digest_preview_empty": "Bisher keine Änderungen. Aura überspringt leere Zusammenfassungen.",
+    "digest_preview_plan": "Die Zusammenfassung pausiert in diesem Tarif. Deine Einstellungen bleiben gespeichert.",
+    "digest_preview_changed": "Die Zusammenfassung könnte sich geändert haben. Öffne die Vorschau erneut.",
+    "health_digest_failed": "Zusammenfassung · Versand fehlgeschlagen. Prüfe die Kanalrechte. Aura versucht es beim nächsten Durchlauf erneut.",
+    "health_digest_unconfirmed": "Zusammenfassung · Zustellung unbestätigt. Prüfe den Kanal. Um Doppelposts zu vermeiden, sendet Aura diesen Zeitraum kein zweites Mal.",
+    "digest_option_channel": "Kanal für die Zusammenfassung",
+    "digest_option_interval": "Wie oft Aura die Zusammenfassung sendet",
+    "digest_option_enabled": "Zusammenfassung ein- oder ausschalten und Einstellungen behalten",
+    "digest_option_preview": "Gespeicherte Zusammenfassung privat ansehen, ohne den Zeitplan zu ändern",
+    "digest_preview_only": "Nutze die Vorschau ohne weitere Optionen. Speichere Änderungen separat.",
+    "digest_request_failed": "Aura konnte die Anfrage nicht abschließen. Prüfe /aura-health und versuche es erneut."
 }

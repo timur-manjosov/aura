@@ -54,6 +54,7 @@ import { inviteUrl } from "@/lib/site";
 
 import { ChannelChecklist } from "./ChannelChecklist";
 import { ChannelSelect } from "./ChannelSelect";
+import { DigestPreview } from "./DigestPreview";
 import { ServerHealth } from "./ServerHealth";
 import { SetupNow } from "./SetupNow";
 import { SetupSection, type SectionStatus } from "./SetupSection";
@@ -431,6 +432,13 @@ export function GuildSetup({ guildId }: { guildId: string }) {
                   </select>
                 </div>
               </div>
+            )}
+            {draft.digestOn && changeCount === 0 && !applying && view.state.digest_channel_id !== null && (
+              view.plan.allowed_features.includes("digest") ? (
+                <DigestPreview key={view.revision} guildId={guildId} />
+              ) : (
+                <p className={styles.muted}>{translate("digest_preview_plan")}</p>
+              )
             )}
           </SetupSection>
 

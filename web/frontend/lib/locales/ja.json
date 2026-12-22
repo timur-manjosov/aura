@@ -557,5 +557,14 @@
   "setup_now_heading": "現在の設定",
   "setup_now_channels": "チャンネル：{count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "変更を確認"
+  "setup_review_jump": "変更を確認",
+  "digest_preview_off": "まずダイジェストの投稿先を有効にして保存してください。",
+  "digest_preview_empty": "まだ変更はありません。空のダイジェストは投稿しません。",
+  "digest_preview_plan": "このプランではダイジェストは一時停止中です。設定は保持されます。",
+  "digest_preview_changed": "内容が変わった可能性があります。プレビューを開き直してください。",
+  "health_digest_failed": "ダイジェスト · 送信できませんでした。チャンネル権限を確認してください。次の確認時に再試行します。",
+  "health_digest_unconfirmed": "ダイジェスト · 送信の確認が取れません。チャンネルを確認してください。重複防止のため、この期間の再送はしません。",
+  "digest_preview_button": "保存したダイジェストをプレビュー",
+  "digest_preview_note": "現時点のプレビューです。自分にだけ表示され、投稿されません。",
+  "digest_preview_unavailable": "プレビューを表示できません。Discord で /aura-digest のプレビューを有効にしてください。"
 }

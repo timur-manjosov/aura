@@ -36,10 +36,13 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
+from aura.commands.metadata import command_text
 from aura.commands.notices import send_confirmation
 from aura.commands.plan import send_pro_refusal, setup_change_refusal
+from aura.db.connection import utc_now
 from aura.db.digest_config import get_digest_config, set_digest_config
 from aura.digest.intervals import DigestInterval, describe_interval
+from aura.digest.scheduler import preview_digest
 from aura.i18n import t
 from aura.setup_flow import ChangeKind, SetupChange
 
@@ -55,17 +58,20 @@ logger = logging.getLogger(__name__)
 # the context for.
 _DEFAULT_INTERVAL = DigestInterval.WEEKLY
 
-# Choice labels are English, like every other slash-command name and description
-# in this project. Localizing command METADATA needs discord.py's own
-# app_commands.Translator machinery, which is a different mechanism from the
-# t()-based lookup used for every reply below, and it is deferred project-wide
-# (see the comment in aura.main.create_client). The digest itself -- the thing
-# server members actually read -- is fully localized.
+# Use the same cadence keys for the command picker and its confirmation.
 _INTERVAL_CHOICES = [
-    app_commands.Choice(name="Daily", value=int(DigestInterval.DAILY)),
-    app_commands.Choice(name="Weekly", value=int(DigestInterval.WEEKLY)),
-    app_commands.Choice(name="Every two weeks", value=int(DigestInterval.BIWEEKLY)),
-    app_commands.Choice(name="Every 30 days", value=int(DigestInterval.MONTHLY)),
+    app_commands.Choice(
+        name=command_text("digest_interval_daily"), value=int(DigestInterval.DAILY)
+    ),
+    app_commands.Choice(
+        name=command_text("digest_interval_weekly"), value=int(DigestInterval.WEEKLY)
+    ),
+    app_commands.Choice(
+        name=command_text("digest_interval_biweekly"), value=int(DigestInterval.BIWEEKLY)
+    ),
+    app_commands.Choice(
+        name=command_text("digest_interval_monthly"), value=int(DigestInterval.MONTHLY)
+    ),
 ]
 
 
@@ -88,7 +94,13 @@ async def _handle_digest_command_error(
             await interaction.response.send_message(message, ephemeral=True)
         return
 
-    logger.error("Unhandled error in /aura-digest", exc_info=error)
+    logger.error("Digest request failed (%s)", type(error).__name__)
+    send = (
+        interaction.followup.send
+        if interaction.response.is_done()
+        else interaction.response.send_message
+    )
+    await send(t("digest_request_failed", str(interaction.locale)), ephemeral=True)
 
 
 def _cannot_post_in(channel: discord.TextChannel) -> bool:
@@ -120,14 +132,41 @@ def _cannot_post_in(channel: discord.TextChannel) -> bool:
         return False
 
 
+async def _show_preview(interaction: discord.Interaction[AuraClient]) -> None:
+    """Send only to the manager, in the same locale and format as the schedule."""
+    locale = str(interaction.locale)
+    db, gate, guild = interaction.client.db, interaction.client.plan_gate, interaction.guild
+    if db is None or guild is None or gate is None or guild.id != interaction.guild_id:
+        await interaction.response.send_message(t("digest_preview_changed", locale), ephemeral=True)
+        return
+    await interaction.response.defer(ephemeral=True)
+    result = await preview_digest(
+        db, guild=guild, plan_gate=gate, settings=interaction.client.settings, now=utc_now()
+    )
+    mentions = discord.AllowedMentions.none()
+    if result.message is None:
+        await interaction.followup.send(
+            t(f"digest_preview_{result.status}", locale), allowed_mentions=mentions, ephemeral=True
+        )
+    elif result.message.container is not None:
+        await interaction.followup.send(
+            view=result.message.container, allowed_mentions=mentions, ephemeral=True
+        )
+    else:
+        await interaction.followup.send(
+            embed=result.message.embed, allowed_mentions=mentions, ephemeral=True
+        )
+
+
 @app_commands.command(
     name="aura-digest",
-    description="Configure Aura's periodic digest for this server (moderators only).",
+    description=command_text("help_cmd_aura_digest"),
 )
 @app_commands.describe(
-    channel="The channel the digest is posted in.",
-    interval="How often the digest is posted.",
-    enabled="Whether the digest runs at all. Turning it off keeps the channel and interval.",
+    channel=command_text("digest_option_channel"),
+    interval=command_text("digest_option_interval"),
+    enabled=command_text("digest_option_enabled"),
+    preview=command_text("digest_option_preview"),
 )
 @app_commands.choices(interval=_INTERVAL_CHOICES)
 @app_commands.guild_only()
@@ -137,6 +176,7 @@ async def digest_command(
     channel: discord.TextChannel | None = None,
     interval: app_commands.Choice[int] | None = None,
     enabled: bool | None = None,
+    preview: bool = False,
 ) -> None:
     """Set the digest's channel and/or cadence, or switch it off.
 
@@ -150,7 +190,9 @@ async def digest_command(
     interval
         One of the offered cadences, or None to keep the configured one.
     enabled
-        Turn the digest on or off, or None to leave it unchanged.
+        Turn the digest on or off. Supplying a channel or cadence enables it.
+    preview
+        Show only the saved window, privately and without editing settings.
 
     Returns
     -------
@@ -175,6 +217,15 @@ async def digest_command(
     """
     assert interaction.guild_id is not None  # guaranteed by guild_only()
     locale = str(interaction.locale)
+
+    if preview:
+        if channel is not None or interval is not None or enabled is not None:
+            await interaction.response.send_message(
+                t("digest_preview_only", locale), ephemeral=True
+            )
+            return
+        await _show_preview(interaction)
+        return
 
     if channel is None and interval is None and enabled is None:
         await interaction.response.send_message(

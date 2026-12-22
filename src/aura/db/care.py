@@ -434,10 +434,15 @@ async def count_open_suggestions(conn: aiosqlite.Connection, *, guild_id: int) -
         At least 0.
     """
     async with connection_lock(conn):
-        async with conn.execute(
-            f"SELECT COUNT(*) FROM care_suggestions s WHERE {_OPEN_AND_CURRENT}", (guild_id,)
-        ) as cursor:
-            row = await cursor.fetchone()
+        return await count_open_suggestions_locked(conn, guild_id=guild_id)
+
+
+async def count_open_suggestions_locked(conn: aiosqlite.Connection, *, guild_id: int) -> int:
+    """Read the current care count alongside a summary inside its transaction."""
+    async with conn.execute(
+        f"SELECT COUNT(*) FROM care_suggestions s WHERE {_OPEN_AND_CURRENT}", (guild_id,)
+    ) as cursor:
+        row = await cursor.fetchone()
     return int(row[0]) if row else 0
 
 

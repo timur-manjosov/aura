@@ -557,5 +557,14 @@
   "setup_now_heading": "What applies now",
   "setup_now_channels": "Channels: {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "Review changes"
+  "setup_review_jump": "Review changes",
+  "digest_preview_off": "Enable and save a digest channel first.",
+  "digest_preview_empty": "No changes yet. Aura skips empty digests.",
+  "digest_preview_plan": "Digests are paused on this plan. Your settings are saved.",
+  "digest_preview_changed": "The summary may have changed. Open the preview again.",
+  "health_digest_failed": "Digest · Delivery failed. Check the channel permissions. Aura will retry on the next check.",
+  "health_digest_unconfirmed": "Digest · Delivery unconfirmed. Check the channel. Aura will not resend this period to avoid duplicates.",
+  "digest_preview_button": "Preview saved digest",
+  "digest_preview_note": "Private preview through now. Nothing is posted.",
+  "digest_preview_unavailable": "Preview unavailable. Try /aura-digest in Discord with preview enabled."
 }

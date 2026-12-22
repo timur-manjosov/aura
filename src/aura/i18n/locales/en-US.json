@@ -560,5 +560,17 @@
     "fact_detail_not_found": "This server has no fact #{fact_id}.",
     "fact_reactivate_button": "Reactivate",
     "fact_reactivated": "Fact #{fact_id} is active again. Answers can use it from the next question on.",
-    "fact_reactivate_failed": "Fact #{fact_id} could not be reactivated: it was changed in the meantime."
+    "fact_reactivate_failed": "Fact #{fact_id} could not be reactivated: it was changed in the meantime.",
+    "digest_preview_off": "Enable and save a digest channel first.",
+    "digest_preview_empty": "No changes yet. Aura skips empty digests.",
+    "digest_preview_plan": "Digests are paused on this plan. Your settings are saved.",
+    "digest_preview_changed": "The summary may have changed. Open the preview again.",
+    "health_digest_failed": "Digest · Delivery failed. Check the channel permissions. Aura will retry on the next check.",
+    "health_digest_unconfirmed": "Digest · Delivery unconfirmed. Check the channel. Aura will not resend this period to avoid duplicates.",
+    "digest_option_channel": "Channel for the digest",
+    "digest_option_interval": "How often to post",
+    "digest_option_enabled": "Turn the digest on or off and keep its settings",
+    "digest_option_preview": "Privately preview the saved digest without changing the schedule",
+    "digest_preview_only": "Use preview by itself. Save changes separately.",
+    "digest_request_failed": "Aura could not complete this request. Check /aura-health and try again."
 }

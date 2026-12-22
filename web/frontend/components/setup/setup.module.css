@@ -604,3 +604,49 @@
   justify-content: space-between;
   gap: var(--space-2);
 }
+
+.preview {
+  min-width: 0;
+  margin-block-start: var(--space-3);
+}
+
+.preview > button {
+  scroll-margin-block: 6rem;
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.preview > div:not(:empty) {
+  margin-block-start: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.summary {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+  padding: var(--space-4);
+  border-inline-start: 3px solid var(--color-gold-300);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.summary > :first-child {
+  font-weight: 600;
+}
+
+.summary time,
+.summary del,
+.summary > :last-child {
+  color: var(--color-text-muted);
+}
+
+.summary a {
+  color: var(--color-gold-300);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}

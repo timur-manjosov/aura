@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS facts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_facts_guild_status ON facts(guild_id, status);
+CREATE INDEX IF NOT EXISTS idx_facts_active_created
+    ON facts(guild_id, created_at, id) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_facts_retired_time
+    ON facts(guild_id, superseded_at, id) WHERE status = 'superseded';
 
 -- CLAUDE.md's fourth knowledge-model component: two DIFFERENT facts a
 -- moderator decided belong in one answer. Not "the same fact worded
@@ -425,6 +429,8 @@ CREATE TABLE IF NOT EXISTS pending_facts (
 
 CREATE INDEX IF NOT EXISTS idx_pending_facts_guild_status
     ON pending_facts(guild_id, status, id);
+CREATE INDEX IF NOT EXISTS idx_pending_confirmed_category
+    ON pending_facts(guild_id, confirmed_fact_id, category) WHERE status = 'confirmed';
 
 -- The distillation call's spend ledger: one row per paid call, per guild, per
 -- UTC day. A deliberate structural twin of proactive_escalations above -- same
@@ -623,46 +629,10 @@ CREATE TABLE IF NOT EXISTS digest_config (
     updated_at TEXT NOT NULL
 );
 
--- The digest's durable bookkeeping: one row per digest window that was actually
--- evaluated, whatever came of it. This is what makes the schedule survive a
--- container restart, and it is deliberately the same append-only shape as the
--- four spend ledgers above rather than a "last_digest_at" column on
--- digest_config, for two reasons that only an append-only table gives:
---
---   * The window a digest covered is a fact about that digest, not about the
---     guild's current configuration. covered_from/covered_until make "what did
---     the members of this server actually get told about" answerable months
---     later, which a single overwritten timestamp cannot.
---   * A row is CLAIMED before the message is posted, by a guarded INSERT whose
---     WHERE clause re-checks at write time that no successful run already
---     covers this window (see try_claim_digest_run). Two sweeps in flight for
---     one guild -- overlapping ticks, or a second process on the same database
---     file -- therefore cannot both post. An UPDATE of a single column would be
---     a check-then-set race with a duplicate weekly post as its prize.
---
--- WHY outcome IS A CLOSED SET RATHER THAN A BOOLEAN. The three values are not
--- three shades of the same thing; two of them advance the schedule and one
--- deliberately does not:
---
---   'posted'        a digest message was sent. The window is consumed.
---   'skipped_empty' the window was evaluated and had no content, so nothing was
---                   sent (see CLAUDE.md: no unprompted interruption without
---                   content). The window is still consumed -- there was nothing
---                   in it to lose, and advancing keeps the cadence periodic
---                   instead of firing at an arbitrary moment after the next
---                   fact lands.
---   'post_failed'   the row was claimed and then the send failed (channel
---                   deleted, permission revoked, Discord error). The window is
---                   NOT consumed: every read that computes "where does the next
---                   digest start" ignores this outcome, so the next hourly
---                   check retries the same window rather than silently skipping
---                   a week's worth of changes.
---
--- The one interleaving this shape still loses to is a crash between a failed
--- send and the write that records the failure, which consumes the window. That
--- is the conservative direction and the same one every ledger in this file
--- chose: a missed digest is a missed message, while a double digest is Aura
--- posting something nobody asked for twice.
+-- A guarded handoff consumes (covered_from, covered_until] across restarts.
+-- posted + delivery_pending = 1 means delivery is uncertain. Only a definite
+-- refusal becomes post_failed and releases the window. An empty evaluation
+-- advances the cadence without contacting Discord.
 CREATE TABLE IF NOT EXISTS digest_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id INTEGER NOT NULL,
@@ -682,11 +652,13 @@ CREATE TABLE IF NOT EXISTS digest_runs (
     outcome TEXT NOT NULL CHECK (
         outcome IN ('posted', 'skipped_empty', 'post_failed')
     ),
-    ran_at TEXT NOT NULL
+    ran_at TEXT NOT NULL,
+    delivery_pending INTEGER NOT NULL DEFAULT 0 CHECK (delivery_pending IN (0, 1))
 );
 
 CREATE INDEX IF NOT EXISTS idx_digest_runs_guild_window
     ON digest_runs(guild_id, covered_until DESC);
+CREATE INDEX IF NOT EXISTS idx_digest_runs_latest ON digest_runs(guild_id, id DESC);
 
 -- Per-guild configuration for onboarding (CLAUDE.md's THIRD trigger): which
 -- channel a new member's summary of the current knowledge model is posted

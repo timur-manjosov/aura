@@ -557,5 +557,14 @@
   "setup_now_heading": "O que vale agora",
   "setup_now_channels": "Canais: {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "Revisar mudanças"
+  "setup_review_jump": "Revisar mudanças",
+  "digest_preview_off": "Primeiro ative e salve um canal para o resumo.",
+  "digest_preview_empty": "Ainda não há mudanças. A Aura não publica resumos vazios.",
+  "digest_preview_plan": "Os resumos estão pausados neste plano. Suas configurações foram mantidas.",
+  "digest_preview_changed": "O resumo pode ter mudado. Abra a prévia novamente.",
+  "health_digest_failed": "Resumo · Falha no envio. Confira as permissões do canal. A Aura tentará de novo na próxima verificação.",
+  "health_digest_unconfirmed": "Resumo · Envio sem confirmação. Confira o canal. Para evitar duplicatas, a Aura não reenviará este período.",
+  "digest_preview_button": "Ver resumo salvo",
+  "digest_preview_note": "Prévia privada até agora. Nada será publicado.",
+  "digest_preview_unavailable": "Prévia indisponível. Tente /aura-digest no Discord com a prévia ativada."
 }

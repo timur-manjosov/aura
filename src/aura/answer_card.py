@@ -56,6 +56,7 @@ from aura.i18n import t
 from aura.rendering import (
     collapse_display_text,
     discord_timestamp,
+    discord_units,
     escape_display_markdown,
     inline_fact_text,
     link_label,
@@ -616,7 +617,7 @@ def _sources_fields(lines: Sequence[str]) -> list[str]:
     current: list[str] = []
     for line in lines:
         candidate = "\n".join([*current, line])
-        if current and len(candidate) > EMBED_FIELD_VALUE_LIMIT:
+        if current and discord_units(candidate) > EMBED_FIELD_VALUE_LIMIT:
             values.append("\n".join(current))
             current = [line]
         else:
@@ -686,7 +687,7 @@ def _section_fields(section: CardSection) -> list[tuple[str, str]]:
     current: list[str] = []
     for line in section_lines(section, subtext=False):
         candidate = "\n".join([*current, line])
-        if current and len(candidate) > EMBED_FIELD_VALUE_LIMIT:
+        if current and discord_units(candidate) > EMBED_FIELD_VALUE_LIMIT:
             values.append("\n".join(current))
             current = [line]
         else:
@@ -756,7 +757,15 @@ def _embed_with_sections(base: discord.Embed, card: AnswerCard) -> discord.Embed
             embed.add_field(name=name, value=value, inline=False)
         if current.footer:
             embed.set_footer(text=shorten(current.footer, EMBED_FOOTER_LIMIT))
-        if len(embed) <= EMBED_TOTAL_LIMIT and len(fields) + len(source_fields) <= (
+        units = sum(
+            discord_units(name) + discord_units(value) for name, value in [*fields, *source_fields]
+        )
+        units += sum(
+            discord_units(text)
+            for text in (embed.author.name, embed.title, embed.description, embed.footer.text)
+            if text
+        )
+        if units <= EMBED_TOTAL_LIMIT and len(fields) + len(source_fields) <= (
             EMBED_FIELD_COUNT_LIMIT
         ):
             return embed
@@ -818,8 +827,8 @@ def _section_texts(card: AnswerCard) -> list[str]:
 
 def layout_text_length(card: AnswerCard) -> int:
     """Return how many text characters `card_to_layout_view` would send for `card`."""
-    return sum(len(text) for text in _layout_texts(card) if text) + sum(
-        len(text) for text in _section_texts(card)
+    return sum(discord_units(text) for text in _layout_texts(card) if text) + sum(
+        discord_units(text) for text in _section_texts(card)
     )
 
 
@@ -895,7 +904,7 @@ def _layout_view_with_sections(card: AnswerCard, *, caption: str | None) -> disc
     from the end of the longest section, one at a time, until the text is under
     4,000 characters; the section then says how many it no longer shows.
     """
-    budget = COMPONENTS_V2_TEXT_LIMIT - (len(caption) if caption else 0)
+    budget = COMPONENTS_V2_TEXT_LIMIT - (discord_units(caption) if caption else 0)
     current: AnswerCard = card
     while layout_text_length(current) > budget:
         shorter = _without_last_item(current)

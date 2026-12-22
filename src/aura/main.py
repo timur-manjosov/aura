@@ -263,6 +263,10 @@ class AuraClient(discord.Client):
                     knowledge_enabled=self.settings.internal_knowledge_api_enabled,
                     review_enabled=self.settings.internal_review_api_enabled,
                     policy=data_policy_from_settings(self.settings),
+                    digest_settings=self.settings
+                    if self.settings.internal_setup_api_enabled
+                    else None,
+                    digest_gate=plan_gate,
                 ),
                 discord=self,
             )

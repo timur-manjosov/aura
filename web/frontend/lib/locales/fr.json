@@ -557,5 +557,14 @@
   "setup_now_heading": "Ce qui s'applique maintenant",
   "setup_now_channels": "Salons : {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "Vérifier les changements"
+  "setup_review_jump": "Vérifier les changements",
+  "digest_preview_off": "Activez et enregistrez d’abord un salon pour le résumé.",
+  "digest_preview_empty": "Aucun changement pour le moment. Aura ignore les résumés vides.",
+  "digest_preview_plan": "Les résumés sont en pause avec cette offre. Vos paramètres sont conservés.",
+  "digest_preview_changed": "Le résumé a peut-être changé. Rouvrez l’aperçu.",
+  "health_digest_failed": "Résumé · Échec de l’envoi. Vérifiez les permissions du salon. Aura réessaiera au prochain contrôle.",
+  "health_digest_unconfirmed": "Résumé · Envoi non confirmé. Vérifiez le salon. Pour éviter un doublon, Aura ne renverra pas ce résumé.",
+  "digest_preview_button": "Aperçu du résumé enregistré",
+  "digest_preview_note": "Aperçu privé jusqu’à maintenant. Rien n’est publié.",
+  "digest_preview_unavailable": "Aperçu indisponible. Essayez /aura-digest dans Discord avec l’aperçu activé."
 }

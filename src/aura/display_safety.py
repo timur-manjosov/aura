@@ -58,6 +58,7 @@ __all__ = [
     "safe_plain",
     "safe_prose",
     "strip_invisible",
+    "summary_text",
 ]
 
 # A run of non-space characters longer than this gets a break opportunity. Long
@@ -229,3 +230,31 @@ def safe_prose(text: str, limit: int) -> str:
     if len(lines) > PROSE_MAX_LINES:
         lines = [*lines[: PROSE_MAX_LINES - 1], " ".join(lines[PROSE_MAX_LINES - 1 :])]
     return "\n".join(defuse_links(_escape_prose_line(break_long_runs(line))) for line in lines)
+
+
+def summary_text(text: str, limit: int) -> str:
+    """Return one safe summary label with a visible omission marker.
+
+    Notes
+    -----
+    Reserve room before escaping and constructing any Markdown. Prefer word
+    boundaries in spaced prose. In unsegmented text, keep whole code points
+    and avoid a dangling joiner, combining sequence or variation selector.
+    Bound work before normalizing a pathological input.
+    """
+    prefix = text[:limit]
+    line = collapse_display_text(strip_invisible(prefix))
+    if len(text) > limit:
+        cut = min(len(line), limit - 1)
+        if cut and not text[cut : cut + 1].isspace():
+            boundary = line.rfind(" ", 0, cut)
+            if boundary > 0 and unicodedata.east_asian_width(line[cut - 1]) not in {"W", "F"}:
+                cut = boundary
+            while cut and (
+                line[cut - 1] in _KEPT_FORMAT
+                or line[cut : cut + 1] in _KEPT_FORMAT
+                or (cut < len(line) and unicodedata.category(line[cut]).startswith("M"))
+            ):
+                cut -= 1
+        line = line[:cut].rstrip() + "…"
+    return safe_inline(line, limit, at_line_start=False)

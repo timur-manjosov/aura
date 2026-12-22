@@ -79,6 +79,7 @@ BOT_ACCOUNT = 7575
 CHANNEL = 11
 EMBEDDING = np.zeros(4, dtype=np.float32).tobytes()
 READ_PATHS = (
+    "/internal/v1/guilds/knowledge/digest-preview",
     KNOWLEDGE_FACTS_PATH,
     KNOWLEDGE_FACT_PATH,
     KNOWLEDGE_DATA_PATH,
@@ -385,6 +386,7 @@ class TestWhoMayAct:
             KNOWLEDGE_FACTS_PATH: page(actor_user_id=str(actor)),
             KNOWLEDGE_FACT_PATH: ident(actor_user_id=str(actor), fact_id=1),
             KNOWLEDGE_DATA_PATH: ident(actor_user_id=str(actor)),
+            "/internal/v1/guilds/knowledge/digest-preview": ident(actor_user_id=str(actor)),
             REVIEW_CANDIDATES_PATH: candidates(actor_user_id=str(actor)),
             REVIEW_CONFIRM_PATH: confirm(candidate.id, actor_user_id=str(actor)),
             REVIEW_DISCARD_PATH: ident(actor_user_id=str(actor), pending_id=candidate.id),
@@ -1053,3 +1055,33 @@ class TestMalformed:
 
 def test_status_values_match_the_model() -> None:
     assert {status.value for status in FactStatus} == {"active", "superseded"}
+
+
+async def test_digest_preview_is_a_gated_read_of_the_saved_window(harness: Harness) -> None:
+    from aura.config import MessageLook
+    from aura.db.connection import utc_now
+    from aura.db.digest_state import get_digest_runs
+    from tests.test_digest_scheduler import FakeGateway, add_fact, ready_guild
+    from tests.test_plans_cost_brakes import _gate as tiered_gate
+    from tests.test_plans_cost_brakes import _settings
+
+    path = "/internal/v1/guilds/knowledge/digest-preview"
+    body = {"actor_user_id": str(MANAGER), "guild_id": str(GUILD)}
+    assert (await harness.post(path, body)).status == 503
+    settings = _settings(digest_look=MessageLook.CLASSIC)
+    harness.api.digest_settings = settings
+    harness.api.digest_gate = tiered_gate(settings)
+    assert (await harness.ok(path, body))["status"] == "plan"
+    harness.api.digest_gate = _gate()
+    assert (await harness.ok(path, body))["status"] == "off"
+    await ready_guild(
+        harness.conn, FakeGateway(), guild_id=GUILD, channel_id=CHANNEL, with_content=False
+    )
+    assert (await harness.ok(path, body))["status"] == "empty"
+    await add_fact(harness.conn, guild_id=GUILD, content="Play at six.", created_at=utc_now())
+    await add_fact(harness.conn, guild_id=OTHER_GUILD, content="Separate.", created_at=utc_now())
+    result = await harness.ok(path, body)
+    assert result["guild_id"] == str(GUILD) and result["status"] == "ready"
+    assert "Play at six." in str(result["blocks"]) and "Separate." not in str(result["blocks"])
+    assert await get_digest_runs(harness.conn, guild_id=GUILD, limit=1) == []
+    assert (await harness.post(path, dict(body, actor_user_id=str(MEMBER)))).status == 403

@@ -610,6 +610,11 @@ def parse_data(body: dict[str, Any]) -> DataView:
 # --- the client ----------------------------------------------------------------------
 
 
+# One embed has at most 25 field names and values plus its frame.
+_MAX_PREVIEW_BLOCKS: Final = 2 * 25 + 4
+_MAX_PREVIEW_CHARS: Final = 6000
+
+
 class BotKnowledgeClient:
     """Calls the bot's internal knowledge and review routes with the shared secret.
 
@@ -707,6 +712,29 @@ class BotKnowledgeClient:
             {"guild_id": guild_id, "actor_user_id": actor_user_id, "fact_id": fact_id},
         )
         return parse_fact_detail(body, guild_id)
+
+    async def digest_preview(self, *, guild_id: str, actor_user_id: str) -> dict[str, object]:
+        """Accept only a bounded Discord summary of the requested server."""
+        body = await self._post(
+            "/knowledge/digest-preview",
+            {
+                "guild_id": guild_id,
+                "actor_user_id": actor_user_id,
+            },
+        )
+        blocks, status = body.get("blocks"), body.get("status")
+        if (
+            body.get("guild_id") != guild_id
+            or not isinstance(status, str)
+            or status not in {"ready", "plan", "empty", "off", "changed"}
+            or not isinstance(blocks, list)
+            or bool(blocks) != (status == "ready")
+            or len(blocks) > _MAX_PREVIEW_BLOCKS
+            or not all(isinstance(item, str) and item.strip() for item in blocks)
+            or sum(map(len, blocks)) > _MAX_PREVIEW_CHARS
+        ):
+            raise _malformed("digest preview")
+        return {"guild_id": guild_id, "status": status, "blocks": blocks}
 
     async def data(self, *, guild_id: str, actor_user_id: str) -> DataView:
         """Read the data overview of a server on behalf of one user.

@@ -557,5 +557,14 @@
   "setup_now_heading": "Co obowiązuje teraz",
   "setup_now_channels": "Kanały: {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "Sprawdź zmiany"
+  "setup_review_jump": "Sprawdź zmiany",
+  "digest_preview_off": "Najpierw włącz i zapisz kanał podsumowań.",
+  "digest_preview_empty": "Nie ma jeszcze zmian. Aura pomija puste podsumowania.",
+  "digest_preview_plan": "W tym planie podsumowania są wstrzymane. Ustawienia są zachowane.",
+  "digest_preview_changed": "Podsumowanie mogło się zmienić. Otwórz podgląd ponownie.",
+  "health_digest_failed": "Podsumowanie · Wysyłka nie powiodła się. Sprawdź uprawnienia kanału. Aura ponowi próbę przy następnej kontroli.",
+  "health_digest_unconfirmed": "Podsumowanie · Brak potwierdzenia wysyłki. Sprawdź kanał. Aby uniknąć duplikatów, Aura nie wyśle tego okresu ponownie.",
+  "digest_preview_button": "Podgląd zapisanego podsumowania",
+  "digest_preview_note": "Prywatny podgląd do tej chwili. Nic nie zostanie opublikowane.",
+  "digest_preview_unavailable": "Podgląd niedostępny. Wypróbuj /aura-digest z włączonym podglądem na Discordzie."
 }

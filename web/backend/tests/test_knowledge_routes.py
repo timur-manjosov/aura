@@ -258,7 +258,9 @@ class TestReading:
 
 
 class TestWhoMay:
-    @pytest.mark.parametrize("path", [FACTS, f"{FACTS}/2", CANDIDATES, DATA])
+    @pytest.mark.parametrize(
+        "path", [FACTS, f"{FACTS}/2", CANDIDATES, DATA, f"{BASE}/digest-preview"]
+    )
     async def test_without_a_session_nothing_is_read(
         self, app_client: httpx.AsyncClient, bot_knowledge_state: FakeBotKnowledgeState, path: str
     ) -> None:
@@ -267,7 +269,7 @@ class TestWhoMay:
         assert response.headers["cache-control"] == "no-store"
         assert bot_knowledge_state.requests == []
 
-    @pytest.mark.parametrize("path", [FACTS, CANDIDATES, DATA])
+    @pytest.mark.parametrize("path", [FACTS, CANDIDATES, DATA, f"{BASE}/digest-preview"])
     async def test_a_plain_member_sees_no_facts(
         self,
         web_settings: WebSettings,
@@ -714,3 +716,19 @@ def test_every_new_error_code_is_known() -> None:
         "contradiction_unconfirmed",
     ):
         assert ErrorCode(code)
+
+
+async def test_digest_preview_uses_the_knowledge_read_path(
+    moderator: httpx.AsyncClient,
+    bot_knowledge_state: FakeBotKnowledgeState,
+) -> None:
+    path = f"{BASE}/digest-preview"
+    response = await moderator.get(path)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "guild_id": GUILD,
+        "status": "ready",
+        "blocks": ["Summary", "Play at six."],
+    }
+    bot_knowledge_state.guilds[GUILD].admins.clear()
+    assert (await moderator.get(path)).status_code == 403

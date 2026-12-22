@@ -560,5 +560,17 @@
     "fact_detail_not_found": "Este servidor no tiene ningún hecho #{fact_id}.",
     "fact_reactivate_button": "Reactivar",
     "fact_reactivated": "El hecho #{fact_id} vuelve a estar activo. Las respuestas pueden usarlo desde la próxima pregunta.",
-    "fact_reactivate_failed": "No se pudo reactivar el hecho #{fact_id}: cambió mientras tanto."
+    "fact_reactivate_failed": "No se pudo reactivar el hecho #{fact_id}: cambió mientras tanto.",
+    "digest_preview_off": "Primero activa y guarda un canal para el resumen.",
+    "digest_preview_empty": "Aún no hay cambios. Aura omite los resúmenes vacíos.",
+    "digest_preview_plan": "Este plan pausa los resúmenes. Se conservan tus ajustes.",
+    "digest_preview_changed": "El resumen puede haber cambiado. Vuelve a abrir la vista previa.",
+    "health_digest_failed": "Resumen · No se pudo enviar. Revisa los permisos del canal. Aura lo intentará en la próxima comprobación.",
+    "health_digest_unconfirmed": "Resumen · Envío sin confirmar. Revisa el canal. Para evitar duplicados, Aura no repetirá este periodo.",
+    "digest_option_channel": "Canal para el resumen",
+    "digest_option_interval": "Frecuencia de publicación",
+    "digest_option_enabled": "Activa o desactiva el resumen sin perder los ajustes",
+    "digest_option_preview": "Vista previa privada del resumen guardado sin cambiar la programación",
+    "digest_preview_only": "Usa la vista previa sin otras opciones. Guarda los cambios por separado.",
+    "digest_request_failed": "Aura no pudo completar la solicitud. Revisa /aura-health y vuelve a intentarlo."
 }
