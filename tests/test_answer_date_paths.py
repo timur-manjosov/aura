@@ -223,3 +223,28 @@ async def test_cutting_a_question_cannot_remove_the_requested_day(
             await _ask(interaction, question)
             assert t("ask_date_gap", "en-US") in _sent(interaction)["embed"].description
     calls.assert_not_awaited()
+
+
+async def test_another_release_is_a_knowledge_gap_instead_of_a_calendar_gap(
+    conn: aiosqlite.Connection,
+) -> None:
+    _, message = await _proactive_setup(conn)
+    await conn.execute(
+        "UPDATE facts SET content = 'The login problem will be fixed in version 3.2.'"
+    )
+    await conn.commit()
+    question = "Which bugs are known in version 3.1?"
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    message.content = question
+    message.created_at = FRIDAY
+    interaction = _interaction(conn, _MatchingModel(), settings)
+    interaction.created_at = FRIDAY
+    with patch("litellm.acompletion", new_callable=AsyncMock) as calls:
+        result = await _respond(conn, message, settings)
+        await _ask(interaction, question)
+    calls.assert_not_awaited()
+    assert not result.posted and result.delivery_stop != "date_gap"
+    message.channel.send.assert_not_awaited()
+    embed = _sent(interaction)["embed"]
+    assert t("ask_no_info", "en-US") in embed.description
+    assert "3.2" not in str(embed.to_dict())

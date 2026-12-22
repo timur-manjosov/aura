@@ -604,8 +604,9 @@ async def _respond_in_v2(
     )
     synthesis_facts = clock.select(synthesis_facts)
     if not synthesis_facts:
-        logger.info("Proactive answer withheld on calendar evidence")
-        return _ended(SynthesisOutcome.NO_FACTS, delivery_stop="date_gap")
+        logger.info("Proactive answer withheld without applicable evidence")
+        reason = "date_gap" if clock.target.bounded or clock.target.ambiguous else None
+        return _ended(SynthesisOutcome.NO_FACTS, delivery_stop=reason)
     if (stale := _stale(freshness, settings, channel)) is not None:
         return _ended(stale)
 

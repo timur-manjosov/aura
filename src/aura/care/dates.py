@@ -273,8 +273,6 @@ _ISO_DATE: Final = re.compile(r"(?<!\d)(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2}
 _DOT_DATE: Final = re.compile(
     r"(?<![\d.])(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?:(?P<y>\d{4}|\d{2})(?!\d|\.\d))?"
 )
-# "Version 2.1." is a version, not the second of January.
-_VERSION_BEFORE: Final = re.compile(r"(?:\bversion|\bver\.?|\bv\.?|\brelease|\bpatch)\s*$")
 _SLASH_DATE: Final = re.compile(
     r"(?<![\d/])(?P<a>\d{1,2})/(?P<b>\d{1,2})(?:/(?P<y>\d{4}|\d{2}))?(?![\d/])"
 )
@@ -326,6 +324,16 @@ def fold_calendar_text(text: str) -> str:
     decomposed = unicodedata.normalize("NFD", lowered)
     kept = "".join(ch for ch in decomposed if unicodedata.category(ch) not in _STRIPPED_MARKS)
     return unicodedata.normalize("NFC", kept)
+
+
+# Reserve explicitly labelled version numbers before any date pattern.
+# Otherwise punctuation can turn "Wersja 3.2." into an event on February 3.
+_RELEASE: Final = re.compile(
+    fold_calendar_text(
+        r"(?:\b(?:version|versão|wersj[aieu]|sürümü?|ver\.?|v\.?|release|patch)|バージョン|버전)"
+    )
+    + r"\s*+(?P<number>\d++\.(?:x|\d++(?:\.\d++)*+))"
+)
 
 
 @dataclass(frozen=True)
@@ -398,11 +406,20 @@ def _is_lasting(folded: str, start: int, end: int) -> bool:
 
 
 def _numeric_dates(
-    folded: str, written: date, *, invalid: list[tuple[int, int]] | None = None
+    folded: str,
+    written: date,
+    *,
+    invalid: list[tuple[int, int]] | None = None,
+    releases: set[str] | None = None,
 ) -> list[tuple[int, int, date]]:
     """Return (start, end, date) for every numeric and month-name date."""
     found: list[tuple[int, int, date]] = []
     taken = bytearray(len(folded))
+    for label in _RELEASE.finditer(folded):
+        start, end = label.span("number")
+        taken[start:end] = b"\1" * (end - start)
+        if releases is not None:
+            releases.add(label["number"])
 
     def overlaps(span: tuple[int, int]) -> bool:
         return any(taken[span[0] : span[1]])
@@ -444,8 +461,6 @@ def _numeric_dates(
         day, month = int(match["d"]), int(match["m"])
         whole = match.group(0)
         if match["y"] is None and not whole.endswith("."):
-            continue
-        if _VERSION_BEFORE.search(folded[max(0, match.start() - 10) : match.start()]):
             continue
         value = (
             _explicit_date(match["y"], month, day)
@@ -542,6 +557,7 @@ class CalendarDays:
     remainder: str
     separator: str
     yearless: bool
+    releases: frozenset[str]
 
 
 _GIVEN_YEAR: Final = re.compile(r"\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2}")
@@ -560,7 +576,8 @@ def calendar_days(folded: str, anchor: date) -> CalendarDays:
     invalid: list[tuple[int, int]] = []
     rest = list(folded)
     positioned: list[tuple[int, FoundDate]] = []
-    numeric = sorted(_numeric_dates(folded, anchor, invalid=invalid))
+    releases: set[str] = set()
+    numeric = sorted(_numeric_dates(folded, anchor, invalid=invalid, releases=releases))
     for start, end, value in numeric:
         # A yearless "since January 5" cannot begin *after* the message.
         # An explicit year or a future-facing "from" keeps its usual meaning.
@@ -584,7 +601,15 @@ def calendar_days(folded: str, anchor: date) -> CalendarDays:
     ordered = tuple(dict.fromkeys(found for _, found in sorted(positioned, key=lambda x: x[0])))
     separator = folded[numeric[0][1] : numeric[1][0]].strip() if len(numeric) == 2 else ""
     yearless = len(numeric) == 1 and not _GIVEN_YEAR.search(folded[numeric[0][0] : numeric[0][1]])
-    return CalendarDays(ordered, bool(invalid), bool(relative), "".join(rest), separator, yearless)
+    return CalendarDays(
+        ordered,
+        bool(invalid),
+        bool(relative),
+        "".join(rest),
+        separator,
+        yearless,
+        frozenset(releases),
+    )
 
 
 def read_dates(text: str, written_at: datetime) -> DateReading:

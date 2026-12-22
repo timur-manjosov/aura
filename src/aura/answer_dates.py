@@ -302,6 +302,11 @@ def _stamp(day: date) -> str:
     return f"{day.isoformat()} ({_WEEK[day.weekday()]})"
 
 
+def _includes_release(labels: frozenset[str], release: str) -> bool:
+    """Only an exact label or an explicit family such as 2.x is evidence."""
+    return release in labels or f"{release.partition('.')[0]}.x" in labels
+
+
 @dataclass(frozen=True)
 class _Scope:
     """The intersection of a calendar interval, season, schedule and one-off dates."""
@@ -317,6 +322,7 @@ class _Scope:
     historical: bool = False
     recurring: bool = False
     yearless: bool = False
+    releases: frozenset[str] = frozenset()
     next_event: str | None = None
     hours: frozenset[time] = frozenset()
     period: DayPeriod = DayPeriod.UNSPECIFIED
@@ -344,9 +350,26 @@ class _Scope:
             and (self.end is None or day <= self.end)
         )
 
+    def shares_release(self, target: _Scope) -> bool:
+        """Exclude disjoint labels without assuming an ordering or a release date.
+
+        Notes
+        -----
+        Unlabelled prose still needs the semantic check. Set membership
+        keeps comparison linear in the number of labels.
+        """
+        return (
+            not self.releases
+            or not target.releases
+            or any(_includes_release(self.releases, label) for label in target.releases)
+            or any(_includes_release(target.releases, label) for label in self.releases)
+        )
+
     def matches(self, target: _Scope, today: date) -> bool:
         """Require affirmative evidence for a requested occurrence, even for a bare hour."""
         if self.ambiguous or target.ambiguous or not self.covers_period(target):
+            return False
+        if not self.shares_release(target):
             return False
         if self.historical and self.yearless:
             # A past report without a year does not establish an occurrence
@@ -584,6 +607,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
         historical=bool((_PAST_EVENT if source else _PAST_REQUEST).search(folded)),
         recurring=recurring,
         yearless=bool(days) and not relative and calendar.yearless,
+        releases=calendar.releases,
         next_event=" ".join(remainder.split())
         if announced and not unsafe and len(days) == 1 and not recurring and not relative
         else None,
@@ -812,6 +836,12 @@ class AnswerTime:
         if claim.ambiguous or not self._supports_hours(text, claim, facts):
             return False
         evidence = [self.sources[fact.id] for fact in facts]
+        if claim.releases:
+            labels = frozenset(label for scope in evidence for label in scope.releases)
+            if not claim.shares_release(self.target) or not all(
+                _includes_release(labels, release) for release in claim.releases
+            ):
+                return False
         if not any(scope.covers_period(claim) for scope in evidence):
             return False
         if not _repeating_claim(text, claim, evidence):

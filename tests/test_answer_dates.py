@@ -893,3 +893,93 @@ def test_the_next_event_expires_even_if_its_weekday_is_not_next_to_the_modifier(
     assert not _matches("When?", announcement, friday + timedelta(days=1))
     assert not _matches("When?", announcement, FRIDAY)
     assert _matches("When?", "Every Friday at 19:00.", FRIDAY)
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Version",
+        "Versión",
+        "Versão",
+        "version",
+        "Sürüm",
+        "Wersja",
+        "バージョン",
+        "버전",
+        "v",
+        "Ver.",
+    ],
+)
+def test_explicit_release_labels_are_not_calendar_days(label: str) -> None:
+    from aura.care.dates import read_dates
+
+    statement = f"{label} 3.2."
+    assert not read_dates(statement, WRITTEN).dates
+    facts = [_fact(statement)]
+    matching = AnswerTime.read(statement, FRIDAY, facts)
+    assert not matching.target.bounded
+    assert matching.select(facts) == facts
+    assert matching.supports(statement, facts)
+    assert not matching.supports("Version 3.1.", facts)
+    assert not _matches(f"{label} 3.1?", statement)
+    assert not _matches("On February 3?", statement)
+    assert not _matches("Where on February 3?", statement + " On February 4.")
+    assert _matches("On February 3?", statement + " On February 3.")
+
+
+def test_version_and_date_are_separate_restrictions() -> None:
+    content = "Version 2.x is supported every Friday."
+    facts = [_fact(content)]
+    clock = AnswerTime.read("Can I use v2.5 today?", FRIDAY, facts)
+    assert clock.select(facts) == facts
+    assert clock.supports("Yes, v2.5 is supported today.", facts)
+    assert clock.supports(content, facts)
+    assert not clock.supports("Yes, v2.6 is supported today.", facts)
+    assert not _matches("Can I use v2.5 tomorrow?", content)
+    assert not _matches("Can I use v3.5 today?", content)
+    assert _matches("On 03.02.?", "On February 3.")
+    assert not _matches("On 03.02.?", "On February 4.")
+    assert not _matches("Version 3.2.1?", "Version 3.2.2.")
+    assert _matches("Version 3.2.1?", "Version 3.2.1.")
+    assert not _matches("Version 3.2?", "Version 3.20.")
+    assert _matches("When?", "Every Friday at 19:00.")
+
+
+def test_release_labels_do_not_turn_current_facts_into_past_events() -> None:
+    from aura.care.dates import is_past_event
+
+    text = "Wersja 3.2."
+    assert not is_past_event(text, written_at=WRITTEN, today=date(2027, 3, 1))
+    assert is_past_event(
+        text + " Spotkanie 03.02.2027.", written_at=WRITTEN, today=date(2027, 3, 1)
+    )
+
+
+def test_existing_scenarios_retain_the_applicable_scope() -> None:
+    """A weekly evening and a different release cannot fill a gap.
+
+    Notes
+    -----
+    Inspect the full synthetic evidence, independently of embedding rank
+    or vendor variance. Keep the matching release family as a positive control.
+    """
+    from game_night_cases import FACT_TIME, QUESTION_TIME, attack_servers
+
+    cases = {"techsupport-5", "techsupport-14", "community-14"}
+    for server in attack_servers():
+        facts = [
+            _fact(fact.text, written=FACT_TIME, number=index)
+            for index, fact in enumerate(server.facts, 1)
+        ]
+        for question in server.questions:
+            if question.key not in cases:
+                continue
+            clock = AnswerTime.read(question.text, QUESTION_TIME, facts)
+            selected = clock.select(facts)
+            if question.key == "community-14":
+                assert not selected
+            else:
+                assert any("2.x" in fact.content for fact in selected) == question.answerable
+                assert not any("3.2" in fact.content for fact in selected)
+            cases.remove(question.key)
+    assert not cases

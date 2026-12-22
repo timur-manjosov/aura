@@ -9,6 +9,8 @@ Both v2 answer paths supply the UTC question time to synthesis and checking.
 eligible evidence before a paid call and checks the dates and numeric times
 of cited statements. A shared time needs a witness for each named day.
 A description such as “in the evening” cannot supply a numeric start time.
+Care and answers separate explicit version labels from dot dates. A different
+release cannot establish a fix. An explicit family such as 2.x can cover 2.5.
 Daytime and all-day availability need evidence for the requested period.
 Missing evidence gives an explicit gap in `/aura-ask` and silence in chat.
 Legacy formats keep their contract.
