@@ -265,8 +265,8 @@ async def get_digest_config_locked(
     conn: aiosqlite.Connection, *, guild_id: int
 ) -> DigestConfig | None:
     """Read settings including the locale while holding the connection lock."""
-    async with conn.execute(f"{_READ_CONFIG} WHERE guild_id = ?", (guild_id,)) as cursor:
-        row = await cursor.fetchone()
+    rows = await conn.execute_fetchall(f"{_READ_CONFIG} WHERE guild_id = ?", (guild_id,))
+    row = next(iter(rows), None)
     return None if row is None else _row_to_config(row)
 
 

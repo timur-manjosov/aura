@@ -379,13 +379,15 @@ async def mark_obsolete_suggestions(conn: aiosqlite.Connection, *, guild_id: int
 
 
 _OPEN_AND_CURRENT: Final = """
-    s.guild_id = ? AND s.status = 'open'
+    s.guild_id = :guild AND s.status = 'open'
     AND EXISTS (SELECT 1 FROM facts f WHERE f.id = s.older_fact_id AND f.guild_id = s.guild_id
                 AND f.status = 'active')
     AND (s.newer_fact_id IS NULL OR EXISTS (
         SELECT 1 FROM facts f WHERE f.id = s.newer_fact_id AND f.guild_id = s.guild_id
         AND f.status = 'active'))
 """
+
+OPEN_SUGGESTION_COUNT: Final = f"SELECT COUNT(*) FROM care_suggestions s WHERE {_OPEN_AND_CURRENT}"
 
 
 async def open_suggestions(
@@ -411,8 +413,8 @@ async def open_suggestions(
     async with connection_lock(conn):
         async with conn.execute(
             f"SELECT {columns} FROM care_suggestions s WHERE {_OPEN_AND_CURRENT} "
-            "ORDER BY s.created_at, s.id LIMIT ?",
-            (guild_id, max(1, limit)),
+            "ORDER BY s.created_at, s.id LIMIT :limit",
+            {"guild": guild_id, "limit": max(1, limit)},
         ) as cursor:
             rows = await cursor.fetchall()
     return [_row_to_suggestion(tuple(row)) for row in rows]
@@ -434,16 +436,8 @@ async def count_open_suggestions(conn: aiosqlite.Connection, *, guild_id: int) -
         At least 0.
     """
     async with connection_lock(conn):
-        return await count_open_suggestions_locked(conn, guild_id=guild_id)
-
-
-async def count_open_suggestions_locked(conn: aiosqlite.Connection, *, guild_id: int) -> int:
-    """Read the current care count alongside a summary inside its transaction."""
-    async with conn.execute(
-        f"SELECT COUNT(*) FROM care_suggestions s WHERE {_OPEN_AND_CURRENT}", (guild_id,)
-    ) as cursor:
-        row = await cursor.fetchone()
-    return int(row[0]) if row else 0
+        [row] = await conn.execute_fetchall(OPEN_SUGGESTION_COUNT, {"guild": guild_id})
+    return int(row[0])
 
 
 async def get_suggestion(

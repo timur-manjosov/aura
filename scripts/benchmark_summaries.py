@@ -8,8 +8,9 @@ Notes
 -----
 Use the same script and dependencies on both revisions. The setup timer
 counts SQL on a warm operation, then measures latency and the worst timer
-delay per sample with tracing off. Each guild has one channel. Sending to
-the fake Discord gateway has no network cost. Times are not pass criteria.
+delay per sample with tracing off. Each guild has one channel. Compare an
+immediate local send with a fixed delay per handoff, with the care line
+on in both sweeps. Times are observations, never pass criteria.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import aiosqlite
 import discord
+from tests.test_digest_scheduler import FakeChannel
 from tests.test_digest_scheduler import FakeGateway as DigestSink
 from tests.test_onboarding_listener import CHANNEL_A, GUILD_A, _settings, configure
 from tests.test_onboarding_listener import FakeGateway as WelcomeSink
@@ -47,6 +49,7 @@ _FACTS: Final = 2_000
 _CHANGES: Final = 200
 _IDLE: Final = 500
 _DUE: Final = 50
+_DELIVERY_MS: Final = 20
 _PER_WINDOW: Final = 5
 _JOINS: Final = 100
 _WARM_UPS: Final = 2  # one untraced, one for query counts
@@ -93,7 +96,24 @@ async def _build(db: aiosqlite.Connection) -> None:
     await _measure(db, 1, f"digest-{_FACTS}-facts-{_CHANGES}-changes", build)
 
 
-async def _scheduler(db: aiosqlite.Connection, *, due: bool) -> None:
+class _DelayedChannel(FakeChannel):
+    """Simulate waiting for Discord without connecting to a provider."""
+
+    async def send(
+        self, *, embed: discord.Embed, allowed_mentions: discord.AllowedMentions | None = None
+    ) -> None:
+        acknowledged = asyncio.Event()
+        timer = asyncio.get_running_loop().call_later(
+            timedelta(milliseconds=_DELIVERY_MS).total_seconds(), acknowledged.set
+        )
+        try:
+            await acknowledged.wait()
+        finally:
+            timer.cancel()
+        await super().send(embed=embed, allowed_mentions=allowed_mentions)
+
+
+async def _scheduler(db: aiosqlite.Connection, *, due: bool, delayed: bool = False) -> None:
     """Use consecutive periods so every timed send needs a real claim."""
     sink = DigestSink()
     gate = PlanGate.unenforced()
@@ -107,8 +127,9 @@ async def _scheduler(db: aiosqlite.Connection, *, due: bool) -> None:
         ),
     )
     if due:
+        channel = _DelayedChannel if delayed else FakeChannel
         for i in range(1, size + 1):
-            sink.add_channel(i, i)
+            sink.channels[i] = channel(i, i, sink.sent)
         await db.executemany(
             _FACT,
             (
@@ -124,10 +145,11 @@ async def _scheduler(db: aiosqlite.Connection, *, due: bool) -> None:
         if due:
             now += _INTERVAL
         sink.sent.clear()
-        count = await send_due_digests(db, sink, now=now, plan_gate=gate)
+        count = await send_due_digests(db, sink, now=now, plan_gate=gate, care_line=True)
         assert count == len(sink.sent) == (size if due else 0)
 
-    await _measure(db, size, "due" if due else "idle", sweep)
+    label = "due" if due else "idle"
+    await _measure(db, size, f"{label}-{_DELIVERY_MS}ms" if delayed else label, sweep)
 
 
 async def _welcomes(db: aiosqlite.Connection) -> None:
@@ -191,10 +213,10 @@ async def main() -> None:
     async with aiosqlite.connect(":memory:") as db:
         await init_schema(db)
         await _build(db)
-    for due in (False, True):
+    for due, delayed in ((False, False), (True, False), (True, True)):
         async with aiosqlite.connect(":memory:") as db:
             await init_schema(db)
-            await _scheduler(db, due=due)
+            await _scheduler(db, due=due, delayed=delayed)
     async with aiosqlite.connect(":memory:") as db:
         await init_schema(db)
         await _welcomes(db)

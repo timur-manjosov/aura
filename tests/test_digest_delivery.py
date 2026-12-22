@@ -381,7 +381,7 @@ async def test_bounded_summary_of_a_large_active_set(pair: DBPair) -> None:
         )
     finally:
         await db.set_trace_callback(None)
-    assert len(queries) == 2
+    assert len(queries) == 1
     assert len(summary.new_facts) == 200 and not summary.changes
     assert not any(fact.embedding for fact in summary.new_facts)
     assert [fact.content for fact in summary.new_facts] == [f"Rule {i}." for i in range(200)]
@@ -509,3 +509,59 @@ async def test_a_readable_change_can_cross_an_invisible_intermediate(pair: DBPai
     assert [f.content for f in content.new_facts] == ["Final rule."]
     [change] = content.changes
     assert (change.previous.id, change.current.id, change.collapsed_steps) == (first, current, 1)
+
+
+@pytest.mark.parametrize("with_changes", [True, False])
+async def test_care_count_and_changes_share_one_read(pair: DBPair, with_changes: bool) -> None:
+    """Even a care-only window observes one consistent, guild-local snapshot."""
+    from aura.db.care import SuggestionKind, dismiss_suggestion
+    from tests.test_care_db import _suggest
+
+    db, other = pair
+    gw = FakeGateway()
+    channel = await ready_guild(db, gw, with_content=with_changes)
+    past = NOW - 40 * DAY
+    root = await add_fact(db, content="Review this later.", created_at=past)
+    other_root = await add_fact(db, content="Another server.", guild_id=GUILD_B, created_at=past)
+    suggestion = await _suggest(db, SuggestionKind.PAST, root, None, guild=GUILD_A)
+    await _suggest(db, SuggestionKind.PAST, other_root, None, guild=GUILD_B)
+    statements: list[str] = []
+    await db.set_trace_callback(statements.append)
+    try:
+        summary = await build_digest(
+            db,
+            guild_id=GUILD_A,
+            since=utc_iso(NOW - 7 * DAY),
+            until=utc_iso(NOW),
+            include_care_count=True,
+        )
+    finally:
+        await db.set_trace_callback(None)
+    assert summary.care_open == 1
+    assert summary.is_empty != with_changes
+    assert len(statements) == 1
+
+    async def resolve(channel_id: int) -> object:
+        await dismiss_suggestion(
+            other, guild_id=GUILD_A, suggestion_id=suggestion, resolved_by_id=1, now=NOW
+        )
+        return channel
+
+    with patch.object(gw, "resolve_channel", resolve):
+        # A concurrent review changes the line between assembly and the claim.
+        assert (
+            await send_due_digests(db, gw, now=NOW, plan_gate=PlanGate.unenforced(), care_line=True)
+            == 0
+        )
+    if with_changes:
+        assert not await _outcomes(other)
+        assert (
+            await send_due_digests(
+                other, gw, now=NOW, plan_gate=PlanGate.unenforced(), care_line=True
+            )
+            == 1
+        )
+        assert "/aura-pending" not in str(gw.sent[0].embed.to_dict())
+    else:
+        assert await _outcomes(other) == ["skipped_empty"]
+    assert gw.resolve_calls == int(with_changes)
