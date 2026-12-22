@@ -983,12 +983,16 @@ class TestOpeningIsBounded:
     ) -> None:
         running = 0
         peak = 0
+        at_capacity = asyncio.Event()
+        release = asyncio.Event()
 
         async def slow_load(*_args: object, **_kwargs: object) -> SetupState:
             nonlocal running, peak
             running += 1
             peak = max(peak, running)
-            await asyncio.sleep(0.01)
+            if running == SETUP_LOAD_CONCURRENCY:
+                at_capacity.set()
+            await release.wait()
             running -= 1
             return SetupState(frozenset(), frozenset(), None, DEFAULT_DIGEST_INTERVAL_SECONDS, None)
 
@@ -1000,7 +1004,12 @@ class TestOpeningIsBounded:
             opener.guild_id = GUILD + index
             openers.append(opener)
         with patch.object(setup_ui, "load_current_setup", slow_load):
-            await asyncio.gather(*(open_setup_wizard(opener) for opener in openers))
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                for opener in openers:
+                    group.create_task(open_setup_wizard(opener))
+                await at_capacity.wait()
+                assert running == SETUP_LOAD_CONCURRENCY
+                release.set()
 
         assert peak == SETUP_LOAD_CONCURRENCY
         assert all(opener.followup.send.await_count == 1 for opener in openers)

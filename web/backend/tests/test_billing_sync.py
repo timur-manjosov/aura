@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from aura_web.billing_sync import (
     MAX_SYNC_ATTEMPTS,
     LivemodeMismatchError,
+    ReconciliationReport,
     SyncConflictError,
     SyncOutcome,
     reconcile_subscriptions,
@@ -230,14 +231,15 @@ class TestReconciliation:
 
     async def test_the_loop_survives_a_failing_pass(self, clients) -> None:
         passes = 0
+        recovered = asyncio.Event()
 
-        async def flaky(**_kwargs):
+        async def flaky(**_kwargs: object) -> ReconciliationReport:
             nonlocal passes
             passes += 1
             if passes == 1:
                 raise RuntimeError("boom")
-            from aura_web.billing_sync import ReconciliationReport
-
+            if passes == 3:
+                recovered.set()
             return ReconciliationReport()
 
         with patch("aura_web.billing_sync.reconcile_subscriptions", flaky):
@@ -250,13 +252,12 @@ class TestReconciliation:
                     first_delay_seconds=0,
                 )
             )
-            for _ in range(200):
-                if passes >= 3:
-                    break
-                await asyncio.sleep(0.005)
-            task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+            try:
+                await asyncio.wait_for(recovered.wait(), timeout=5)
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
 
         assert passes >= 3
 

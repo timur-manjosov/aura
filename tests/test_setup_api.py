@@ -516,8 +516,8 @@ class TestWhoMayAsk:
         assert await nothing_configured(harness.conn)
 
     async def test_a_member_lookup_that_hangs_refuses_in_time(self, harness: Harness) -> None:
-        async def hang() -> Any:
-            await asyncio.sleep(60)
+        async def hang() -> None:
+            await asyncio.Event().wait()
 
         harness.discord.guilds[GUILD] = _guild(members={ADMIN: hang})
 
@@ -1037,13 +1037,17 @@ class TestGuildLocks:
     async def test_a_cancelled_waiter_does_not_leak_a_user(self) -> None:
         locks = GuildLocks(wait_seconds=5)
 
+        waiting = asyncio.Event()
+
         async def wait_for_it() -> None:
+            waiting.set()
             async with locks.hold(GUILD):
-                pass
+                pytest.fail("The original holder has not released the lock")
 
         async with locks.hold(GUILD):
             waiter = asyncio.create_task(wait_for_it())
-            await asyncio.sleep(0.01)
+            await waiting.wait()
+            assert locks._users[GUILD] == 2
             waiter.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await waiter

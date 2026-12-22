@@ -323,8 +323,8 @@ class TestTheBotClient:
 
     async def test_a_bot_that_never_answers_is_given_up_on(self) -> None:
         async def handler(request: httpx.Request) -> httpx.Response:
-            await asyncio.sleep(30)
-            return httpx.Response(200, json=state_answer())
+            await asyncio.Event().wait()
+            raise AssertionError("The hanging lookup must be cancelled")
 
         with pytest.raises(BotSetupError) as caught:
             await asyncio.wait_for(

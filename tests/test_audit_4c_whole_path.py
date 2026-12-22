@@ -46,7 +46,7 @@ from aura_web.bot_billing import BotBillingClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordClient
 from aura_web.price_plans import PriceCatalog
-from aura_web.stripe_api import StripeClient
+from aura_web.stripe_api import StripeClient, SubscriptionSnapshot
 from fake_discord import (
     PERMISSION_MANAGE_GUILD,
     FakeDiscordState,
@@ -62,6 +62,8 @@ POLICY: Final = GracePolicy(
     renewal_grace=timedelta(hours=72), payment_failure_grace=timedelta(days=7)
 )
 RACE_RUNS: Final = 10
+DUPLICATE_DELIVERIES: Final = 2 * RACE_RUNS
+BARRIER_TIMEOUT: Final = 10
 
 
 def manager_client() -> MagicMock:
@@ -209,7 +211,6 @@ async def deliver_until_acknowledged(stack: Stack, event: dict[str, Any]) -> htt
         response = await deliver(stack, event)
         if response.status_code < 300:
             return response
-        await asyncio.sleep(0)
     raise AssertionError(f"event {event['id']} was never acknowledged")
 
 
@@ -343,23 +344,45 @@ class TestReorderIt:
 # --- Attack 3: race it --------------------------------------------------------
 
 
+class ConcurrentReads:
+    """Hold the first wave after version lookup until all participants arrive.
+
+    Notes
+    -----
+    Waiting here guarantees contention on the same stored version.
+    Retries must pass directly through the fake provider.
+    """
+
+    def __init__(self, width: int, *, target: str | None = None) -> None:
+        self.barrier = asyncio.Barrier(width)
+        self.target = target
+        self.arrivals = 0
+
+    async def __call__(self, subscription_id: str) -> None:
+        if self.target is not None and subscription_id != self.target:
+            return
+        self.arrivals += 1
+        if self.arrivals <= self.barrier.parties:
+            async with asyncio.timeout(BARRIER_TIMEOUT):
+                await self.barrier.wait()
+
+
 class TestRaceIt:
     @pytest.mark.parametrize("run", range(RACE_RUNS))
     async def test_one_event_delivered_twenty_times_at_once_is_applied_exactly_once(
         self, stack: Stack, run: int
     ) -> None:
-        rng = random.Random(run)
-
-        async def jitter(_: str) -> None:
-            await asyncio.sleep(rng.random() / 200)
-
-        stack.stripe.retrieve_hook = jitter
+        wave = ConcurrentReads(2 * (run + 1))
+        stack.stripe.retrieve_hook = wave
         subscription = stack.stripe.add_subscription(
             guild_id="1000", purchaser_user_id="5000", now=int(time.time())
         )
         event = stack.stripe.subscription_event("customer.subscription.created", subscription.id)
 
-        responses = await asyncio.gather(*(deliver(stack, event) for _ in range(20)))
+        responses = await asyncio.gather(
+            *(deliver(stack, event) for _ in range(DUPLICATE_DELIVERIES))
+        )
+        assert wave.arrivals >= wave.barrier.parties
 
         statuses = sorted(response.json().get("status", "error") for response in responses)
         assert statuses.count("applied") == 1, statuses
@@ -378,28 +401,47 @@ class TestRaceIt:
         renewed = stack.stripe.invoice_event("invoice.paid", subscription.id)
         failed = stack.stripe.invoice_event("invoice.payment_failed", subscription.id)
         updated = stack.stripe.subscription_event("customer.subscription.updated", subscription.id)
+        events = [renewed, failed, updated]
+        rng.shuffle(events)
+        held = 1 + run % len(events)
+        captured, release = asyncio.Event(), asyncio.Event()
+        retrieve = StripeClient.retrieve_subscription
         fetches = 0
 
-        async def jitter_and_cancel_midway(_: str) -> None:
-            # Stripe's state changes WHILE the syncs are in flight: the
-            # subscription is canceled at a random point among the fetches.
+        async def hold_initial_reads(
+            client: StripeClient, subscription_id: str
+        ) -> SubscriptionSnapshot:
             nonlocal fetches
-            fetches += 1
-            if fetches == cancel_at_fetch:
+            snapshot = await retrieve(client, subscription_id)
+            if snapshot.status == "active":
+                fetches += 1
+                if fetches == held:
+                    captured.set()
+                await release.wait()
+            return snapshot
+
+        # A later cancellation commits while the earlier responses are still
+        # in flight. They must reread the paid state on a version conflict.
+        with patch.object(StripeClient, "retrieve_subscription", hold_initial_reads):
+            async with asyncio.timeout(BARRIER_TIMEOUT), asyncio.TaskGroup() as group:
+                for event in events[:held]:
+                    group.create_task(deliver_until_acknowledged(stack, event))
+                await captured.wait()
                 subscription.status = "canceled"
-            await asyncio.sleep(rng.random() / 100)
+                deleted = stack.stripe.subscription_event(
+                    "customer.subscription.deleted", subscription.id
+                )
+                await deliver_until_acknowledged(stack, deleted)
+                assert (await stored(stack, subscription.id)).version == 1
+                release.set()
+                for event in events[held:]:
+                    group.create_task(deliver_until_acknowledged(stack, event))
 
-        cancel_at_fetch = rng.randint(1, 4)
-        stack.stripe.retrieve_hook = jitter_and_cancel_midway
-        deleted = stack.stripe.subscription_event("customer.subscription.deleted", subscription.id)
-        events = [renewed, failed, updated, deleted]
-        rng.shuffle(events)
-
-        await asyncio.gather(*(deliver_until_acknowledged(stack, event) for event in events))
-        # Stripe's own guarantee: the deletion event is emitted AFTER the
-        # cancellation. If the cancellation happened after its delivery in this
-        # simulation, a real Stripe would still be delivering it -- so redeliver.
-        subscription.status = "canceled"
+        assert fetches == held
+        assert (await stored(stack, subscription.id)).status.value == "canceled"
+        assert not stack.bot.gate.allows_pro(1000)
+        assert await count_processed_events(stack.bot.conn) == 4
+        # A later, distinct delivery must leave the settled state unchanged.
         await deliver_until_acknowledged(
             stack, stack.stripe.subscription_event("customer.subscription.deleted", subscription.id)
         )
@@ -416,18 +458,14 @@ class TestRaceIt:
     ) -> None:
         from aura_web.billing_sync import reconcile_subscriptions
 
-        rng = random.Random(2000 + run)
-
-        async def jitter(_: str) -> None:
-            await asyncio.sleep(rng.random() / 100)
-
-        stack.stripe.retrieve_hook = jitter
         subscriptions = [
             stack.stripe.add_subscription(
                 guild_id=str(1000 + index), purchaser_user_id="5000", now=int(time.time())
             )
             for index in range(5)
         ]
+        wave = ConcurrentReads(2, target=subscriptions[run].id)
+        stack.stripe.retrieve_hook = wave
         events = [
             stack.stripe.subscription_event("customer.subscription.updated", sub.id)
             for sub in subscriptions
@@ -458,6 +496,7 @@ class TestRaceIt:
                     ),
                 )
 
+        assert wave.arrivals >= wave.barrier.parties
         on_disk = {r.subscription_id: r for r in await load_subscription_records(stack.bot.conn)}
         for sub in subscriptions:
             assert on_disk[sub.id].status.value == sub.status

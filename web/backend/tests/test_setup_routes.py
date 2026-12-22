@@ -8,7 +8,6 @@ merely by the status code.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -141,12 +140,33 @@ class TestGuildList:
         assert (await app_client.get("/api/setup/guilds")).status_code == 401
 
     async def test_a_discord_outage_lists_nothing(
-        self, moderator: httpx.AsyncClient, discord_state: FakeDiscordState
+        self,
+        web_settings: WebSettings,
+        discord_state: FakeDiscordState,
+        bot_billing_state: FakeBotBillingState,
+        bot_setup_state: FakeBotSetupState,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        discord_state.fail_bot_guilds_status = 503
-        await asyncio.sleep(1.1)  # past the fixture's one-second membership cache
+        from functools import partial
 
-        response = await moderator.get("/api/setup/guilds")
+        from aura_web.bot_guilds import BotGuildCache
+
+        now = 0.0
+        monkeypatch.setattr(
+            "aura_web.app.BotGuildCache", partial(BotGuildCache, monotonic=lambda: now)
+        )
+        async with running(
+            web_settings, discord_state, bot_billing_state, bot_setup_state
+        ) as client:
+            await complete_login(client, discord_state, MODERATOR)
+            assert (await client.get("/api/setup/guilds")).status_code == 200
+            discord_state.fail_bot_guilds_status = 503
+            now += (
+                web_settings.bot_guilds_cache_ttl_seconds
+                + web_settings.bot_guilds_stale_tolerance_seconds
+                + 1
+            )
+            response = await client.get("/api/setup/guilds")
 
         assert response.status_code == 503
         assert response.json() == {"error": "discord_unavailable"}
@@ -378,8 +398,7 @@ class TestPermissionFreshness:
             discord_state.users[MODERATOR].guild_permissions[GUILD] = 2048
 
             response = await apply(client, body(extraction_channel_ids=["11"]))
-            # The write's fresh answer replaced the cached one, so reads see
-            # the lost permission from now on as well.
+            # The next read must perform its own permission check too.
             read_after = await client.get(STATE)
 
         assert (response.status_code, response.json()) == (403, {"error": "guild_not_manageable"})
