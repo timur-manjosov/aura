@@ -6,7 +6,13 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from aura.care.dates import MAX_SCANNED_CHARS, is_past_event, last_event_date, read_dates
+from aura.care.dates import (
+    MAX_SCANNED_CHARS,
+    current_for_welcome,
+    is_past_event,
+    last_event_date,
+    read_dates,
+)
 
 # A Sunday; every relative word below is read against it.
 WRITTEN = datetime(2027, 1, 10, 12, 0, tzinfo=UTC)
@@ -178,3 +184,39 @@ class TestAdversarialInput:
         except ValueError:
             return
         assert days == ["2027-01-11"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Children under 13 may attend rehearsal with an adult.",
+        "Members aged 17 may register.",
+        "People over 18 may join.",
+        "Children under-１３ may attend.",
+        "Anyone younger than 14 may not join.",
+        "May 13-year-olds vote?",
+    ],
+)
+def test_modal_age_rules_remain_available_after_may(text: str) -> None:
+    after = date(2027, 7, 1)
+    assert _days(text) == []
+    assert not is_past_event(text, written_at=WRITTEN, today=after)
+    assert current_for_welcome(text, written_at=WRITTEN, today=after)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The rehearsal on 13 May starts at noon.",
+        "Sign up by 13 May at the latest.",
+        "Practice on May 13 starts at noon.",
+        "Children under 13 may attend the event on 13 May.",
+        "Everyone under 13 may attend on May 13.",
+        "Sign up before the age cutoff of 13 May 2027.",
+        "Children under 13 May 2027.",
+        "13th of May is the deadline.",
+    ],
+)
+def test_named_day_is_preserved_including_next_to_a_rule(text: str) -> None:
+    assert _days(text) == ["2027-05-13"]
+    assert not current_for_welcome(text, written_at=WRITTEN, today=date(2027, 7, 1))

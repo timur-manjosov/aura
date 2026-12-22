@@ -288,6 +288,11 @@ _MONTH_DAY: Final = re.compile(
     rf"\b(?P<month>{MONTH_ALTERNATION})\b\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?!\d)"
     r"(?:\s*+,?\s*+(?P<y>\d{4})(?!\d))?"
 )
+_AGE_CONTEXT: Final = 40
+_AGE_LIMIT: Final = re.compile(
+    r"\b(?:under|over|above|below|aged?|ages|older than|younger than)\s*[-–]?\s*$"
+)
+_AGE_UNIT: Final = re.compile(r"[-\s]+years?[-\s]+olds?\b")
 _CJK_DATE: Final = re.compile(
     r"(?:(?P<y>\d{4})\s*[年년]\s*)?(?P<m>\d{1,2})\s*[月월]\s*(?P<d>\d{1,2})\s*[日일]"
 )
@@ -408,6 +413,26 @@ def _is_lasting(folded: str, start: int, end: int) -> bool:
     return bool(_LASTING_BEFORE.search(before) or _LASTING_AFTER.search(after))
 
 
+def _age_permission(match: re.Match[str], text: str) -> bool:
+    """Distinguish a modal verb adjacent to an age from a named calendar day.
+
+    Notes
+    -----
+    An explicit year or ordinal always wins. Only an age marker next to the
+    number can disambiguate "under 13 may attend" and "may 13-year-olds".
+    Do not mask the verb, since a real date may follow in the same sentence.
+    """
+    if match["month"] != "may" or match["y"]:
+        return False
+    start, end = match.span("d")
+    if start < match.start("month"):
+        return (
+            text[end : match.start("month")].isspace()
+            and _AGE_LIMIT.search(text[max(0, start - _AGE_CONTEXT) : start]) is not None
+        )
+    return _AGE_UNIT.match(text, end) is not None
+
+
 def _numeric_dates(
     folded: str,
     written: date,
@@ -451,7 +476,7 @@ def _numeric_dates(
     for pattern in (_DAY_MONTH, _MONTH_DAY):
         for match in pattern.finditer(folded):
             named_month = MONTHS.get(match["month"])
-            if named_month is None:
+            if named_month is None or _age_permission(match, folded):
                 continue
             day = int(match["d"])
             value = (

@@ -1036,3 +1036,17 @@ def test_dot_date_and_version_survive_turkish_clock_normalization() -> None:
     assert _matches("Am 17.03.2027?", "Sürüm 1.2.3. Am 17.03.2027 saat 14.30.")
     assert not _matches("Am 17.03.2027?", "Sürüm 1.2.3. Am 18.03.2027 saat 17.03.")
     assert not _matches("Am 29.02.2027?", "Täglich.")
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["Who can attend rehearsal?", "May 13-year-olds attend?", "May 13 year olds attend?"],
+)
+def test_modal_permission_in_a_translation_does_not_invent_a_calendar_day(question: str) -> None:
+    german = _fact("Kinder unter 13 Jahren dürfen nur mit Erwachsenen zur Chorprobe.")
+    english = "Children under 13 may attend choir rehearsal only with an adult."
+    clock = AnswerTime.read(question, FRIDAY, [german])
+    assert not clock.target.bounded
+    assert clock.supports(english, [german])
+    assert not clock.supports(english + " Rehearsal starts on 13 May.", [german])
+    assert _matches("Who can attend?", english)
