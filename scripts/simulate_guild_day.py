@@ -37,7 +37,7 @@ import sys
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from unittest.mock import AsyncMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -54,6 +54,7 @@ from aura.db.proactive_signals import get_recent_signals
 from aura.db.repository import init_schema
 from aura.grounding import GroundingOutcome
 from aura.proactive.gate import ProactiveGateConfig
+from aura.proactive.intake import IntakeCounter
 from aura.proactive.question_detector import QuestionDetector
 from aura.synthesis import SynthesisResult
 from discord_fakes import FakeAuthor, FakeMessage, fake_interaction
@@ -61,8 +62,9 @@ from game_night_acceptance import World, build_world
 from game_night_cases import GERMAN
 from proactive_funnel import START, TranscriptGrace, _oracle, generate_channel
 
-PRO_GUILD = 61_000
-FREE_GUILD = 62_000
+# build_world reserves 128 source IDs per guild in a 22-bit UTC millisecond.
+PRO_GUILD: Final = 31_000
+FREE_GUILD: Final = 32_000
 
 
 def _settings() -> Settings:
@@ -113,27 +115,26 @@ async def simulate(seed: int) -> dict[str, Any]:
     settings = _settings()
     model = TextEmbedding(settings.embedding_model)
     detector = await QuestionDetector.create(model)
-    conn = await aiosqlite.connect(":memory:")
-    await init_schema(conn)
-    plan_gate = PlanGate.from_settings(
-        settings, records=[_pro_record(START)], clock=lambda: START + timedelta(hours=12)
-    )
-    config = ProactiveGateConfig.from_settings(settings)
-    results: dict[str, Any] = {}
-    for label, guild_id in (("pro", PRO_GUILD), ("free", FREE_GUILD)):
-        world = await build_world(conn, model, GERMAN, guild_id=guild_id)
-        channel = generate_channel(GERMAN, days=1, rng=random.Random(seed))
-        results[label] = await _one_server(
-            world,
-            channel,
-            conn=conn,
-            model=model,
-            detector=detector,
-            settings=settings,
-            plan_gate=plan_gate,
-            config=config,
+    async with aiosqlite.connect(":memory:") as conn:
+        await init_schema(conn)
+        plan_gate = PlanGate.from_settings(
+            settings, records=[_pro_record(START)], clock=lambda: START + timedelta(hours=12)
         )
-    await conn.close()
+        config = ProactiveGateConfig.from_settings(settings)
+        results: dict[str, Any] = {}
+        for label, guild_id in (("pro", PRO_GUILD), ("free", FREE_GUILD)):
+            world = await build_world(conn, model, GERMAN, guild_id=guild_id)
+            channel = generate_channel(GERMAN, days=1, rng=random.Random(seed))
+            results[label] = await _one_server(
+                world,
+                channel,
+                conn=conn,
+                model=model,
+                detector=detector,
+                settings=settings,
+                plan_gate=plan_gate,
+                config=config,
+            )
     return results
 
 
@@ -161,6 +162,7 @@ async def _one_server(
     grace = TranscriptGrace(channel.messages, grace_seconds=13, answer_seconds=9, rule="any")
     answerable = {m.message_id for m in channel.messages if m.answerable}
     counts: Counter[str] = Counter()
+    counter = IntakeCounter()
     for message in channel.messages:
         fake = FakeMessage(
             id=message.message_id,
@@ -183,7 +185,12 @@ async def _one_server(
                 settings=settings,
                 grace_registry=grace,  # type: ignore[arg-type]
                 plan_gate=plan_gate,
+                intake=counter,
             )
+    # The last minute is often still buffered when a synthetic day ends.
+    await counter.flush(conn, now=START + timedelta(days=1))
+    if counter.dropped:
+        raise RuntimeError("The simulation could not account for every intake decision")
     signals = {
         row.message_id: row
         for row in await get_recent_signals(conn, guild_id=world.guild.id, limit=100_000)
@@ -194,7 +201,7 @@ async def _one_server(
         counts["answerable questions"] += 1
         signal = signals.get(message.message_id)
         if signal is None:
-            counts["proactive: not classified (plan or channel, counted in intake)"] += 1
+            counts["proactive: not classified (see intake totals)"] += 1
         elif signal.synthesis_posted:
             counts["proactive: posted"] += 1
         elif signal.verdict.value != "eligible":
