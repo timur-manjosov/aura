@@ -200,7 +200,7 @@
   "health_unknown": "Die Prüfung ist gerade nicht verfügbar. Klicke auf „{retry}“ oder nutze /aura-health in Discord.",
   "health_threads_off": "Proaktive Antworten in Threads sind aus. Teste im Hauptkanal.",
   "health_no_channels": "Keine Kanäle ausgewählt. Wähle unten aus, wo Aura lernt oder antwortet. Klicke dann auf „{apply}“.",
-  "health_no_facts": "Keine aktiven Fakten. Bestätige unter „{review}“ einen Vorschlag oder wähle in Discord im Apps-Menü einer Nachricht „Add as Aura Fact“.",
+  "health_no_facts": "Keine aktiven Fakten. Bestätige unter „{review}“ einen Vorschlag oder wähle in Discord im Apps-Menü einer Nachricht „Als Aura-Fakt hinzufügen“.",
   "health_locale": "Diese Sprache wird nicht unterstützt. Aura nutzt US-Englisch. Wähle eine Sprache in der Einrichtung.",
   "health_missing": "Kanal fehlt oder ist kein Textkanal. Entferne ihn in der Einrichtung oder wähle einen anderen.",
   "health_archived": "Ziel archiviert. Wähle in der Einrichtung einen aktiven Textkanal.",
@@ -568,5 +568,6 @@
   "digest_preview_note": "Private Vorschau bis jetzt. Es wird nichts gepostet.",
   "digest_preview_unavailable": "Vorschau nicht verfügbar. Nutze /aura-digest in Discord mit aktivierter Vorschau.",
   "health_welcome_failed": "Begrüßung · Versand fehlgeschlagen. Prüfe vor dem nächsten Beitritt den Willkommenskanal und Auras Rechte.",
-  "health_welcome_unconfirmed": "Begrüßung · Zustellung unbestätigt. Prüfe den Kanal. Aura wiederholt diese Begrüßung nicht."
+  "health_welcome_unconfirmed": "Begrüßung · Zustellung unbestätigt. Prüfe den Kanal. Aura wiederholt diese Begrüßung nicht.",
+  "site_language": "Anzeigesprache"
 }

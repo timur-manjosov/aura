@@ -1,0 +1,165 @@
+"""Language decisions for answers and single-source capture.
+
+Notes
+-----
+Only member wording may select a language. Evidence can be in any language.
+Never send a second prompt to detect a language. Prefer the configured
+locale for ambiguous, mixed or keyword-only requests. The independent
+checker judges prose where a script alone cannot identify its language.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Final
+
+from aura.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES
+from aura.text_normalization import comparable
+
+_KANA: Final = re.compile(r"[ぁ-んァ-ヺ]")
+_JAPANESE: Final = re.compile(r"[ぁ-んァ-ヺ一-鿿]")
+_HANGUL: Final = re.compile(r"[가-힣]")
+_LATIN_WORD: Final = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿĀ-ž]{2,}")
+_MASK_NAME: Final = re.compile(r"[#@]\S+|\x60[^\x60]*\x60")
+_MIN_PROSE_WORDS: Final = 3
+_MIN_DENSE_LETTERS: Final = 2
+_MAX_SAMPLE: Final = 1000
+# Look for a request, never just a foreign title, name or product code.
+_MARKERS: Final = {
+    "en-US": r"when|what|who|where|why|which|how|can i|do i|is there|are there|^(?:is|are|may) [^\W\d_]+",
+    "es-ES": r"cuándo|cuando|dónde|donde|qué|a que hora|cuánt[oa]s?|cuál|puedo|necesito",
+    "pt-BR": r"quando|onde|quant[oa]s?|posso|podem|preciso|qual|quais|(?:que|q) horas|ainda é",
+    "de": r"wann|wo|wer|wie|welche[nrsm]?|darf|dürfen|ist (?:der|die|das)|kann ich|gibt es|was (?:muss|soll|ist|kostet|gibt)",
+    "fr": r"quand|où|comment|combien|quel(?:le)?s?|puis-je|est-ce|faut-il|qui|(?:est|sont|peut|peuvent)-(?:ils?|elles?)",
+    "tr": r"ne zaman|nerede|nereye|nasıl|hangi|ka[çc](?:ta)?|ne kadar|ne gerekiyor|kim|\w+ (?:mi|mı|mu|mü|ne)(?=\s*[?？]?\s*$)",
+    "pl": r"kiedy|gdzie|kt[óo]r(?:y|a|e|ej|ym|ych)|czy|jak(?:i|a|ie|ich|im)?|^ile|mogę|można",
+}
+_ASK: Final = {locale: re.compile(rf"\b(?:{words})\b") for locale, words in _MARKERS.items()}
+_EAST_ASIAN: Final = {"ko": _HANGUL, "ja": _JAPANESE}
+_TOPIC: Final = re.compile(r"[^\W\d_]+(?:[ '’-][^\W\d_]+)*")
+
+
+def question_locale(question: str, fallback: str) -> str:
+    """Prefer one clear question language, keeping keywords in the reader's locale.
+
+    Notes
+    -----
+    Inspect only the bounded prompt input. A lone foreign channel name,
+    quoted fragment or formatting marker is insufficient to switch languages.
+    """
+    default = fallback if fallback in SUPPORTED_LOCALES else DEFAULT_LOCALE
+    text = _MASK_NAME.sub(" ", comparable(question[:_MAX_SAMPLE])).strip()
+    languages = {locale for locale, pattern in _ASK.items() if pattern.search(text)}
+    if text.lstrip().startswith("¿"):
+        return "es-ES"
+    if _HANGUL.search(text) and len(_HANGUL.findall(text)) >= _MIN_DENSE_LETTERS:
+        languages.add("ko")
+    if _KANA.search(text) and len(_JAPANESE.findall(text)) >= _MIN_DENSE_LETTERS:
+        languages.add("ja")
+    if len(languages) == 1:
+        return next(iter(languages))
+    return default
+
+
+def incompatible_script(text: str, locale: str) -> bool:
+    """Catch clear script changes locally, allowing names, times and codes.
+
+    Notes
+    -----
+    Only reject sufficiently long prose without any expected script.
+    The verifier still checks every remaining sentence, including translations
+    between Latin-script languages.
+    """
+    line = _MASK_NAME.sub(" ", unicodedata.normalize("NFKC", text))
+    expected = _EAST_ASIAN.get(locale)
+    latin = len(_LATIN_WORD.findall(line))
+    if expected:
+        other = _JAPANESE if locale == "ko" else _HANGUL
+        return not expected.search(line) and (
+            latin >= _MIN_PROSE_WORDS or len(other.findall(line)) >= _MIN_DENSE_LETTERS
+        )
+    return not latin and (
+        len(_HANGUL.findall(line)) >= _MIN_DENSE_LETTERS
+        or len(_KANA.findall(line)) >= _MIN_DENSE_LETTERS
+    )
+
+
+def switched_script(source: str, candidate: str) -> bool:
+    """Reject clear translations in extraction, including when verification is off.
+
+    Notes
+    -----
+    A channel name alone does not determine the language. Leave genuinely
+    mixed and short messages to the independent checker. A Latin script
+    here means any Latin language, never a request to translate to English.
+    """
+    text = _MASK_NAME.sub(" ", comparable(source[:_MAX_SAMPLE]))
+    kana = bool(_KANA.search(text))
+    hangul = len(_HANGUL.findall(text)) >= _MIN_DENSE_LETTERS
+    latin = len(_LATIN_WORD.findall(text)) >= _MIN_PROSE_WORDS
+    if sum((kana, hangul, latin)) != 1:
+        return False
+    expected = "ja" if kana else "ko" if hangul else DEFAULT_LOCALE
+    return incompatible_script(candidate, expected)
+
+
+# Distinct function words offer a second signal when a verifier assigns
+# the *same* language to a source and its translation. Ignore short, mixed
+# and ambiguous lines. A title, channel or product code is not prose.
+_GRAMMAR: Final = {
+    code: frozenset(words.split())
+    for code, words in {
+        "en": "the are with can only should will must is every from your",
+        "es": "el los las solo si por hay tienen pueden está se una del",
+        "pt": "os ao dos das uma pelo pela podem são não também só somente",
+        "de": "der die das ein eine nur sind ist dürfen müssen mit für im",
+        "fr": "le les une sur sont est dans avec au par du uniquement peuvent",
+        "tr": "bir ise için kadar ile veya ancak sadece yalnızca her değil ve",
+        "pl": "się jest są dla musi można tylko przy nie oraz przez lub na",
+    }.items()
+}
+_MIN_MARKERS: Final = 2
+
+
+def _grammar(text: str) -> str | None:
+    words = frozenset(_LATIN_WORD.findall(_MASK_NAME.sub(" ", comparable(text[:_MAX_SAMPLE]))))
+    if len(words) < _MIN_PROSE_WORDS:
+        return None
+    signals = [lang for lang, markers in _GRAMMAR.items() if len(markers & words) >= _MIN_MARKERS]
+    return signals[0] if len(signals) == 1 else None
+
+
+def translated_prose(source: str, candidate: str) -> bool:
+    """Check capture language without interpreting codes or isolated names.
+
+    Notes
+    -----
+    For two Latin-script sentences require independent, unambiguous
+    evidence on both sides. A missing vote never licenses a translation.
+    """
+    if switched_script(source, candidate):
+        return True
+    original = _grammar(source)
+    proposal = _grammar(candidate) if original else None
+    return proposal is not None and original != proposal
+
+
+def anchored_topic(topic: str, question: str | None, locale: str) -> bool:
+    """Allow a short label only when the member supplied it in the target script.
+
+    Notes
+    -----
+    A gap is outside the statements checked against evidence. A translated,
+    invented or mismatched label must become a local catalogue sentence.
+    """
+    if not question or not _TOPIC.fullmatch(topic):
+        return False
+    label = comparable(topic)
+    request = comparable(question[:_MAX_SAMPLE])
+    if locale in _EAST_ASIAN:
+        return bool(_EAST_ASIAN[locale].search(label)) and label in request
+    return (
+        bool(_LATIN_WORD.search(label))
+        and re.search(rf"(?<!\w){re.escape(label)}(?!\w)", request) is not None
+    )

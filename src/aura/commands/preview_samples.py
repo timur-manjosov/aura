@@ -91,12 +91,12 @@ _TEXT: Final[dict[str, _SampleText]] = {
         ),
         cup_question="Wann startet der Herbst-Cup?",
         cup_lead="Für den Herbst-Cup sind zwei Startzeiten vermerkt: 18 Uhr und 19 Uhr.",
-        code_question="Wann und wo ist die Programmier-Sprechstunde?",
+        code_question="Wann ist die Programmier-Sprechstunde und in welchem Raum?",
         code_lead=(
             "Zur Programmier-Sprechstunde sind zwei Termine vermerkt: dienstags um 17 Uhr "
             "und jeden ersten Samstag im Monat."
         ),
-        code_gap="Ort der Sprechstunde",
+        code_gap="Raum",
         related_question="Gibt es einen Kinoabend mit Snacks?",
         limit_question="Wann ist der Filmabend?",
     ),
@@ -110,12 +110,12 @@ _TEXT: Final[dict[str, _SampleText]] = {
         ),
         cup_question="When does the Autumn Cup start?",
         cup_lead="Two start times are recorded for the Autumn Cup: 18:00 and 19:00.",
-        code_question="When and where are the coding office hours?",
+        code_question="When are the coding office hours and in which room?",
         code_lead=(
             "Two schedules are recorded for the coding office hours: Tuesdays at 17:00 and "
             "the first Saturday of each month."
         ),
-        code_gap="location of the office hours",
+        code_gap="room",
         related_question="Is there a cinema night with snacks?",
         limit_question="When is movie night?",
     ),

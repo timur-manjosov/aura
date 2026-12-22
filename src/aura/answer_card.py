@@ -51,8 +51,9 @@ import discord
 
 from aura.answer_contract import AnswerPoint, ContractAnswer, RelationKind
 from aura.db.models import Fact
-from aura.display_safety import defuse_links
+from aura.display_safety import defuse_links, safe_inline
 from aura.i18n import t
+from aura.language import anchored_topic
 from aura.rendering import (
     collapse_display_text,
     discord_timestamp,
@@ -357,14 +358,16 @@ def plain_answer_text(card: AnswerCard) -> str:
     return "\n".join(lines)
 
 
-def _answer_notes(answer: ContractAnswer, locale: str) -> tuple[str, ...]:
+def _answer_notes(answer: ContractAnswer, locale: str, question: str | None) -> tuple[str, ...]:
     """Return the code-rendered notes of an answer: its caveats, then its gaps."""
     notes = [
         t(key, locale) for kind, key in _RELATION_NOTE_KEYS.items() if answer.has_relation(kind)
     ]
     if answer.not_covered_topics:
+        if not all(anchored_topic(topic, question, locale) for topic in answer.not_covered_topics):
+            return (*notes, t("answer_note_partial", locale))
         topics = t("answer_list_separator", locale).join(
-            defuse_links(escape_display_markdown(topic, at_line_start=False))
+            safe_inline(topic, len(topic) + 1, at_line_start=False)
             for topic in answer.not_covered_topics
         )
         notes.append(t("answer_not_recorded", locale, topics=topics))
@@ -391,8 +394,8 @@ def build_answer_card(
     facts
         The facts the answer was synthesized from; every cited ID must be here.
     question
-        The asker's question, shown at the top; ignored for proactive relief,
-        whose top line is its framing label.
+        The question anchors gap labels in both modes. Only a direct answer
+        displays the question itself.
     locale
         The reader's locale, for every label.
     channel_names
@@ -429,7 +432,7 @@ def build_answer_card(
     display_numbers = {fact.id: number for number, fact in enumerate(cited, start=1)}
 
     kind = MessageKind.PROACTIVE if proactive else MessageKind.ANSWER
-    notes = _answer_notes(answer, locale)
+    notes = _answer_notes(answer, locale, question)
     sources = tuple(
         _source_line(number, fact, channel_names, locale)
         for number, fact in enumerate(cited, start=1)

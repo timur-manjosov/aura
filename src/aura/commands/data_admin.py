@@ -31,6 +31,7 @@ import discord
 from discord import app_commands
 
 from aura.commands.fact_lookup import any_fact_autocomplete
+from aura.commands.metadata import command_text
 from aura.cooldown_stamps import forget_expired
 from aura.db.connection import utc_now
 from aura.db.repository import get_fact_by_id, get_guild_facts, get_guild_links
@@ -201,9 +202,9 @@ class ForgetFactView(discord.ui.View):
 
 @app_commands.command(
     name="aura-forget",
-    description="Delete one fact for good (moderators only).",
+    description=command_text("help_cmd_aura_forget"),
 )
-@app_commands.describe(fact_id="The fact's number (#N in /aura-facts).")
+@app_commands.describe(fact_id=command_text("fact_option_number"))
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
 async def forget_command(interaction: discord.Interaction[AuraClient], fact_id: int) -> None:
@@ -318,7 +319,7 @@ class DeleteServerDataModal(discord.ui.Modal):
 
 @app_commands.command(
     name="aura-delete-server-data",
-    description="Delete everything Aura stores for this server (server managers only).",
+    description=command_text("help_cmd_aura_delete_server_data"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
@@ -349,7 +350,7 @@ async def _delete_server_error(
 
 @app_commands.command(
     name="aura-export",
-    description="Export this server's facts as CSV and Markdown (server managers only).",
+    description=command_text("help_cmd_aura_export"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)

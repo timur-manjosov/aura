@@ -6,6 +6,8 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AuraMark } from "@/components/brand/AuraMark";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LinkButton } from "@/components/ui/Button";
+import { SUPPORTED_LOCALES } from "@/lib/i18n";
+import { t } from "@/lib/locales";
 import { LOGIN_PATH, REPOSITORY_URL, SECTION_IDS } from "@/lib/site";
 
 import styles from "./SiteHeader.module.css";
@@ -72,7 +74,7 @@ function useScrolledPast(): [boolean, React.RefObject<HTMLDivElement | null>] {
  * would need script and state for no gain.
  */
 export function SiteHeader({ action, mode = "site" }: SiteHeaderProps) {
-  const { translate } = useTranslation();
+  const { locale, chooseLocale, translate } = useTranslation();
   const [scrolled, sentinel] = useScrolledPast();
   const links = mode === "app" ? APP_LINKS : SITE_LINKS;
   return (
@@ -80,7 +82,7 @@ export function SiteHeader({ action, mode = "site" }: SiteHeaderProps) {
       <div ref={sentinel} className={styles.sentinel} aria-hidden="true" />
       <header className={styles.header} data-scrolled={scrolled}>
         <div className={styles.inner}>
-          <Link href="/" className={styles.brand}>
+          <Link href="/" className={styles.brand} aria-label={translate("home_link_label")}>
             <AuraMark size={26} />
             <span>{translate("app_name")}</span>
           </Link>
@@ -106,6 +108,26 @@ export function SiteHeader({ action, mode = "site" }: SiteHeaderProps) {
                 </li>
               ))}
             </ul>
+            <label className={styles.language} title={translate("site_language")}>
+              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+                strokeWidth="1.5" aria-hidden="true">
+                <circle cx="10" cy="10" r="8" />
+                <ellipse cx="10" cy="10" rx="3.5" ry="8" />
+                <path d="M2 10h16" />
+              </svg>
+              <span aria-hidden="true">{locale.slice(0, 2).toUpperCase()}</span>
+              <select
+                aria-label={translate("site_language")}
+                value={locale}
+                onChange={(event) => chooseLocale(event.target.value)}
+              >
+                {SUPPORTED_LOCALES.map((code) => (
+                  <option key={code} value={code} lang={code}>
+                    {t("setup_language_name", code)}
+                  </option>
+                ))}
+              </select>
+            </label>
           </nav>
           <div className={styles.cta}>
             {action ?? (

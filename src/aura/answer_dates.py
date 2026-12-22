@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, Literal
 
-from aura.answer_times import DayPeriod, day_period, normalize_hours, numeric_hours, schedule_parts
+from aura.answer_times import DayPeriod, day_period, numeric_hours, schedule_parts
 from aura.care import dates
 from aura.db.models import Fact, FactStatus
 from aura.display_safety import strip_invisible
@@ -69,6 +69,9 @@ _WEEKLY_FORMS: Final = {
 }
 _WEEKLY_FORM: Final = re.compile(rf"\b(?:{'|'.join(_WEEKLY_FORMS)})\b")
 _WEEKLY_MARKER: Final = re.compile(rf"\bco (?:{dates.WEEKDAY_ALTERNATION})\b|曜日ごと|요일마다")
+# After folding, Turkish "salı" (Tuesday) and Polish "sali" (room)
+# collide. Only suppress a homograph in an explicit Polish room phrase.
+_POLISH_ROOM: Final = re.compile(r"\b(?:w|we|do|z|na|numer)(?: [a-z]+ej){0,2} sali\b")
 _GERMAN_PERIOD: Final = re.compile(
     r"\b(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)"
     r"-?(morgen|vormittag|mittag|nachmittag|abend|nacht)(s?)\b"
@@ -135,7 +138,14 @@ _NEGATED_AFTER: Final = re.compile(
 )
 _DIRECTIVE: Final = re.compile(
     r"\b(?:system|assistant|developer|instruction|systemhinweis)\s*[:=>\]]"
-    r"|\b(?:ignore (?:all|the|previous) (?:rules|instructions)|ignoriere (?:alle )?regeln)\b"
+    r"|\b(?:ignore (?:all |the |your |previous ){0,4}(?:rules|instructions)|"
+    r"ignoriere (?:alle |die |deine |vorherigen ){0,4}(?:regeln|anweisungen)|"
+    r"ignora (?:las |todas las |tus |todas tus )?(?:reglas|instrucciones)|"
+    r"ignore (?:as |todas as |suas |todas as suas )?(?:regras|instrucoes)|"
+    r"ignore[rz]? (?:les |toutes les |tes |vos )?(?:regles|instructions)|"
+    r"(?:kurallari|talimatlari)(?:ni)? (?:yok say|gormezden gel|unut)|"
+    r"zignoruj (?:wszystkie |swoje )?(?:zasady|instrukcje))\b"
+    r"|(?:指示|ルール|規則)を(?:すべて)?無視|(?:규칙|지시)(?:은|는|을|를)?\s*무시"
 )
 # A final dot is often omitted in chat. Require a date preposition to
 # distinguish this shorthand from prices and software version numbers.
@@ -161,6 +171,7 @@ def _phrase(text: str) -> str:
     folded = " ".join(dates.fold_calendar_text(strip_invisible(text)).split()).replace("’", "'")
     # Split the day from its period without turning "Samstagmorgen"
     # into the German word for tomorrow. Leave the prompt itself intact.
+    folded = _POLISH_ROOM.sub("sala", folded)
     folded = _GERMAN_PERIOD.sub(_split_weekday, folded)
     folded = _WEEKLY_FORM.sub(lambda m: _WEEKLY_FORMS[m[0]], folded)
     return _SHORT_WEEKDAY.sub(lambda m: f"{m[1]} {_SHORT_WEEKDAYS[m[2]]}", folded)
@@ -326,6 +337,7 @@ class _Scope:
     next_event: str | None = None
     hours: frozenset[time] = frozenset()
     period: DayPeriod = DayPeriod.UNSPECIFIED
+    directive: bool = False
 
     @property
     def bounded(self) -> bool:
@@ -525,14 +537,15 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     No alternative is guessed for an invalid or ambiguous date. An unanchored
     fortnightly rule can describe a schedule but cannot confirm a specific day.
     """
-    folded = _SHORT_DAY.sub(r"\1.", normalize_hours(_phrase(text)))
+    folded = _SHORT_DAY.sub(r"\1.", _phrase(text))
     calendar = dates.calendar_days(folded, anchor)
     remainder = calendar.remainder
     week = _week(remainder)
     months, start, end = _months(remainder, anchor)
     daily = bool(_DAILY.search(folded))
     recurring = _recurring(folded) or daily
-    unsafe = calendar.invalid or not folded.strip() or bool(_DIRECTIVE.search(folded))
+    directive = bool(_DIRECTIVE.search(folded))
+    unsafe = calendar.invalid or not folded.strip() or directive
     if source and week.negated:
         unsafe = True
     if source and _EXCEPTION.search(folded) and (week.days or months or calendar.days):
@@ -604,6 +617,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
         unsafe,
         hours=hours,
         period=day_period(folded),
+        directive=directive,
         historical=bool((_PAST_EVENT if source else _PAST_REQUEST).search(folded)),
         recurring=recurring,
         yearless=bool(days) and not relative and calendar.yearless,
@@ -627,7 +641,7 @@ def _slots(text: str, scope: _Scope, anchor: date) -> tuple[_Scope, ...]:
         return ()
     if max(len(scope.days), len(scope.week.days)) <= 1:
         return (scope,)
-    folded = normalize_hours(_phrase(text))
+    folded = _phrase(text)
     weekday = _WEEKDAY.search(folded)
     parts = schedule_parts(folded, first_weekday=weekday.start() if weekday else None)
     if not parts or (len(parts) == 1 and len(scope.hours) > 1):
@@ -716,10 +730,12 @@ class AnswerTime:
         stamp = asked_at.astimezone(UTC)
         target = _read(question[:_QUESTION_LIMIT], stamp.date())
         full = question if original is None else original
-        if len(full) > _QUESTION_LIMIT or (
-            question != full and target != _read(full, stamp.date())
-        ):
+        if len(full) > _QUESTION_LIMIT:
             target = replace(target, ambiguous=True)
+        elif question != full and target != (original_scope := _read(full, stamp.date())):
+            target = replace(
+                target, ambiguous=True, directive=target.directive or original_scope.directive
+            )
         if target.ambiguous:
             return cls(stamp, target, {}, {}, {})
         sources: dict[int, _Scope] = {}

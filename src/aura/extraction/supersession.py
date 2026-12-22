@@ -107,6 +107,7 @@ nobody is waiting on a candidate in a review queue.
 from __future__ import annotations
 
 import logging
+from typing import Final
 
 import litellm
 from litellm.types.utils import ModelResponse
@@ -131,6 +132,7 @@ from aura.log_safety import content_free_reason
 # fence -- SUPERSESSION_MODEL ships as one of them, so a second copy of this
 # parsing that missed the fence would fail 100% of calls.
 from aura.synthesis import _parse_json_response
+from aura.text_normalization import normalize
 
 logger = logging.getLogger(__name__)
 
@@ -159,8 +161,46 @@ _MAX_REASONING_CHARS = 600
 # quotes and trailing punctuation, because "None", '"none"' and "none." all mean
 # the same thing and none of them should be read as a signal.
 _NO_CHANGE_SIGNAL = "none"
-_ABSENT_SIGNAL_SYNONYMS = frozenset({_NO_CHANGE_SIGNAL, "n/a", "null", "-", "keine", ""})
-_SIGNAL_STRIP_CHARACTERS = "\"'“”«»‚‘’.,;:!?() \t\n"
+_ABSENT_SIGNAL_SYNONYMS: Final = frozenset(
+    normalize(value)
+    for value in (
+        _NO_CHANGE_SIGNAL,
+        "no change",
+        "no change signal",
+        "n/a",
+        "null",
+        "-",
+        "—",
+        "",
+        "ninguno",
+        "ninguna",
+        "sin cambios",
+        "nenhum",
+        "nenhuma",
+        "sem alteração",
+        "sem alterações",
+        "keine",
+        "keine Änderung",
+        "keine Veränderung",
+        "aucun",
+        "aucune",
+        "pas de changement",
+        "aucun changement",
+        "yok",
+        "değişiklik yok",
+        "brak",
+        "brak zmian",
+        "brak zmiany",
+        "なし",
+        "無し",
+        "変更なし",
+        "該当なし",
+        "없음",
+        "변경 없음",
+        "해당 없음",
+    )
+)
+_SIGNAL_STRIP_CHARACTERS: Final = "\"'“”«»‚‘’「」『』。，、.,;:!?() \t\n"
 
 _RELATIONSHIP_VALUES = ", ".join(
     f'"{relationship.value}"' for relationship in SupersessionRelationship
@@ -420,7 +460,9 @@ def has_change_signal(raw_signal: str) -> bool:
     mean the same thing, and reading any of them as a signal would silently
     disable Rule 1 in exactly the cases it exists for.
     """
-    normalized = raw_signal.strip().strip(_SIGNAL_STRIP_CHARACTERS).casefold()
+    # Only a whole absence marker counts. "No longer available" and
+    # "ab sofort keine Ausnahmen" both describe an actual transition.
+    normalized = " ".join(normalize(raw_signal).split()).strip(_SIGNAL_STRIP_CHARACTERS)
     return normalized not in _ABSENT_SIGNAL_SYNONYMS
 
 

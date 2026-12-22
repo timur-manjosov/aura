@@ -568,5 +568,6 @@
   "digest_preview_note": "Private preview through now. Nothing is posted.",
   "digest_preview_unavailable": "Preview unavailable. Try /aura-digest in Discord with preview enabled.",
   "health_welcome_failed": "Welcome · Delivery failed. Check the welcome channel and Aura’s permissions before the next join.",
-  "health_welcome_unconfirmed": "Welcome · Delivery unconfirmed. Check the channel. Aura will not repeat this welcome."
+  "health_welcome_unconfirmed": "Welcome · Delivery unconfirmed. Check the channel. Aura will not repeat this welcome.",
+  "site_language": "Display language"
 }

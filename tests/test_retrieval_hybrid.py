@@ -353,3 +353,52 @@ class TestRetrieveForQuestion:
         for index, outcome in enumerate(outcomes):
             assert outcome == ([] if index % 2 else [4])
         assert await ask(after, "Sommerfest") == [4]
+
+
+@pytest.mark.parametrize(
+    ("question", "subject"),
+    [
+        (
+            "Atölye eğitimi ne zaman ve yanımda hangi belgeleri getirmeliyim?",
+            "Atölye eğitimi her pazar saat 14.00'te.",
+        ),
+        (
+            "Wo ist der Programmierkurs und welche Materialien brauche ich fürs Mittagessen?",
+            "Der Programmierkurs ist im Raum 9.",
+        ),
+        (
+            "When is the autumn fair and which materials should participants provide?",
+            "The autumn fair starts on Tuesday.",
+        ),
+        (
+            "¿Cuándo es la exposición escolar y qué materiales necesito para participar?",
+            "La exposición escolar es el jueves.",
+        ),
+    ],
+)
+async def test_two_requests_can_have_independent_support(question: str, subject: str) -> None:
+    """An unsupported second question cannot hide a documented first answer."""
+    found = await retrieve_for_question(
+        [
+            (make_fact(1, subject), 0.31),
+            (make_fact(2, "Different"), 0.31),
+            (make_fact(3, subject), 0.01),
+        ],
+        question=question,
+        guild_id=GUILD,
+        config=CONFIG,
+        cache=LexicalIndexCache(),
+    )
+    assert [f.id for f in found.facts] == [1]
+
+
+async def test_joint_topic_does_not_match_an_ordinary_conjunction() -> None:
+    """A single subject joined by 'and' must not qualify on one generic noun."""
+    found = await retrieve_for_question(
+        [(make_fact(1, "The club code"), 0.31)],
+        question="What are club rules and liability requirements?",
+        guild_id=GUILD,
+        config=CONFIG,
+        cache=LexicalIndexCache(),
+    )
+    assert not found.facts

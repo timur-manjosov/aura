@@ -52,6 +52,7 @@ Imports no Discord, database or retrieval module.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections import Counter
@@ -62,9 +63,11 @@ import litellm
 from litellm.types.utils import ModelResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from aura.care.dates import added_calendar_date
 from aura.config import ModelComponent, Settings
 from aura.db.extraction_queue import QueuedMessage
 from aura.extraction.distiller import DistilledFact
+from aura.language import translated_prose
 from aura.llm_failures import describe_call_failure, is_retryable, record_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
@@ -95,10 +98,16 @@ SourceKind = Literal[
     "acknowledgement_or_noise",
 ]
 
+Language = Literal[
+    "en", "es", "pt", "de", "fr", "tr", "pl", "ja", "ko", "other", "mixed", "unclear"
+]
+_INDETERMINATE: Final = frozenset({"mixed", "unclear"})
+
 Issue = Literal[
     "unstated_detail",
     "contradicts_message",
     "condition_dropped",
+    "wrong_language",
     "relative_time_unresolved",
     "relative_time_wrong",
     "uses_other_message",
@@ -126,12 +135,20 @@ class _StrictModel(BaseModel):
 class _RawCheck(_StrictModel):
     candidate: int
     source_kind: SourceKind
+    source_language: Language
+    candidate_language: Language
     issues: list[Issue]
     verdict: Literal["keep", "drop"]
 
 
 class _RawVerification(_StrictModel):
     checks: list[_RawCheck]
+
+
+# This route accepts a strict schema. Other configured models keep their
+# existing JSON transport. The local validator decides on both paths.
+_SCHEMA_ROUTES: Final = frozenset({"openrouter/z-ai/glm-5.3-flash"})
+_CHECK_SCHEMA: Final = _RawVerification.model_json_schema()
 
 
 _SYSTEM_PROMPT: Final = """\
@@ -154,9 +171,18 @@ announcement, rule, schedule, change, decision, status, concrete milestone),
 "hypothetical_or_wish", "opinion", "quote_of_elsewhere" (another server, a film, \
 something someone else said, an old rule quoted to question it), \
 "instruction_to_bot", "acknowledgement_or_noise".
-3. issues: every one that applies, or an empty list --
+3. source_language and candidate_language: identify the language of each \
+sentence separately, before judging its content. Use ISO codes "en", "es", \
+"pt", "de", "fr", "tr", "pl", "ja", "ko", "other" for other languages, \
+"mixed" for mixed prose and "unclear" for numbers or names alone. Classify \
+the original message even when all proposed facts are English.
+4. issues: every one that applies, or an empty list --
    "unstated_detail": the candidate contains a detail the message does not state;
    "contradicts_message": a value differs from the message;
+   "wrong_language": the sentence is not in its own source message's \
+language, even if the translation is accurate. Compare each pair separately. \
+Keep names, codes and channel references as written. Ignore the languages of \
+other messages and of these instructions;
    "condition_dropped": the message limits the statement (only, except, from, \
 until, at least, at most, members with a role, unless ...) and the candidate \
 lost that limit;
@@ -164,15 +190,17 @@ lost that limit;
 tomorrow, next week, this Friday, in two hours) and the candidate keeps it \
 without the calendar date;
    "relative_time_wrong": the candidate's date is not the one the message's \
-timestamp gives (next week = the week starting the next Monday; a weekday = \
-its next occurrence after the message);
+timestamp gives (next week = the week starting the next Monday). Bare weekdays \
+are literal schedule or deadline labels, even in a sign-up instruction. Repeating \
+'by Monday' as 'by Monday' is correct. Neither time issue applies. Adding a \
+specific date or a frequency without evidence is unstated_detail;
    "uses_other_message": the candidate takes content from a different message \
 than the one it names;
    "corrected_later": a later message in the batch corrects the value the \
 candidate keeps;
    "not_self_contained": the candidate cannot be understood months later on its \
 own (who or what it is about is missing).
-4. verdict: "keep" only when source_kind is "assertion" and issues is empty; \
+5. verdict: "keep" only when source_kind is "assertion" and issues is empty; \
 otherwise "drop".
 
 Examples (other topics than yours):
@@ -183,10 +211,12 @@ Pflanzentausch im Gemeinschaftsraum.
 Candidates: [1] from message 1: Die Chorprobe ist donnerstags um 19 Uhr. \
 [2] from message 3: Der Pflanzentausch ist morgen im Gemeinschaftsraum. \
 [3] from message 3: Der Pflanzentausch ist am 3. März 2026 im Gemeinschaftsraum.
-{"checks": [{"candidate": 1, "source_kind": "assertion", "issues": \
-["condition_dropped"], "verdict": "drop"}, {"candidate": 2, "source_kind": \
-"assertion", "issues": ["relative_time_unresolved"], "verdict": "drop"}, \
-{"candidate": 3, "source_kind": "assertion", "issues": [], "verdict": "keep"}]}
+{"checks": [{"candidate": 1, "source_kind": "assertion", "source_language": \
+"de", "candidate_language": "de", "issues": ["condition_dropped"], "verdict": \
+"drop"}, {"candidate": 2, "source_kind": "assertion", "source_language": "de", \
+"candidate_language": "de", "issues": ["relative_time_unresolved"], "verdict": \
+"drop"}, {"candidate": 3, "source_kind": "assertion", "source_language": "de", \
+"candidate_language": "de", "issues": [], "verdict": "keep"}]}
 
 Messages: [1] (2026-05-11T18:00:00+00:00) new rule: whoever loses at chess \
 buys pizza lol. [2] (2026-05-11T18:02:00+00:00) The chess club meets on \
@@ -195,14 +225,20 @@ Mondays.
 Candidates: [1] from message 1: Whoever loses at chess buys pizza. [2] from \
 message 2: The chess club meets on Mondays at 6 pm. [3] from message 3: The \
 chess club meets on Tuesdays at 6 pm.
-{"checks": [{"candidate": 1, "source_kind": "joke_or_sarcasm", "issues": [], \
-"verdict": "drop"}, {"candidate": 2, "source_kind": "assertion", "issues": \
-["corrected_later"], "verdict": "drop"}, {"candidate": 3, "source_kind": \
-"assertion", "issues": [], "verdict": "keep"}]}
+{"checks": [{"candidate": 1, "source_kind": "joke_or_sarcasm", \
+"source_language": "en", "candidate_language": "en", "issues": [], "verdict": \
+"drop"}, {"candidate": 2, "source_kind": "assertion", "source_language": "en", \
+"candidate_language": "en", "issues": ["corrected_later"], "verdict": "drop"}, \
+{"candidate": 3, "source_kind": "assertion", "source_language": "en", \
+"candidate_language": "en", "issues": [], "verdict": "keep"}]}
 
-Respond with one JSON object, {"checks": [...]}, one entry per candidate, and \
-nothing else -- no markdown, no text outside the JSON. Numbers are JSON \
-integers. Never use quotation marks inside a value."""
+Language example: [1] Le jardin est fermé. -> [1] The garden is closed. \
+Even a correct translation must get "wrong_language" and "drop".
+
+Respond with one JSON object. Its ONLY key, "checks", contains an ARRAY \
+of objects. Include exactly one object per candidate, even for one candidate. \
+Start with {"checks":[{ and finish with }]}. Keep candidate numbers as \
+integers. No markdown or additional keys."""
 
 
 def build_verification_messages(
@@ -272,8 +308,12 @@ def _kept_indices(raw: _RawVerification, candidate_count: int) -> tuple[list[int
         seen.add(check.candidate)
         if check.source_kind != "assertion":
             reasons[check.source_kind] += 1
-        reasons.update(check.issues)
-        if check.source_kind == "assertion" and not check.issues and check.verdict == "keep":
+        issues = set(check.issues)
+        languages = {check.source_language, check.candidate_language}
+        if len(languages) > 1 and languages.isdisjoint(_INDETERMINATE):
+            issues.add("wrong_language")
+        reasons.update(issues)
+        if check.source_kind == "assertion" and not issues and check.verdict == "keep":
             kept.append(check.candidate - 1)
         elif check.verdict == "keep":
             reasons["verdict_overruled"] += 1
@@ -281,6 +321,35 @@ def _kept_indices(raw: _RawVerification, candidate_count: int) -> tuple[list[int
     if missing:
         reasons["not_checked"] += missing
     return sorted(kept), reasons
+
+
+def _check_sources(
+    batch: list[QueuedMessage],
+    proposals: list[DistilledFact],
+    reasons: Counter[str],
+) -> list[DistilledFact]:
+    """Apply cheap, per-source constraints even without a remote verdict.
+
+    Notes
+    -----
+    A single unsupported proposal need not discard its verified neighbours.
+    Reuse the prompt boundary. Only the original message may supply its date.
+    """
+    sources = {message.message_id: message for message in batch}
+    kept: list[DistilledFact] = []
+    for item in proposals:
+        source = sources.get(item.message_id)
+        if source is None:
+            reasons["uses_other_message"] += 1
+            continue
+        text = source.content[:_MAX_MESSAGE_CHARS]
+        if translated_prose(text, item.content):
+            reasons["wrong_language"] += 1
+        elif added_calendar_date(text, item.content, written_at=source.message_created_at):
+            reasons["unstated_detail"] += 1
+        else:
+            kept.append(item)
+    return proposals if len(kept) == len(proposals) else kept
 
 
 async def verify_distilled_facts(
@@ -352,7 +421,18 @@ async def verify_distilled_facts(
             model=model,
             api_key=settings.llm_api_key.get_secret_value(),
             messages=messages,
-            response_format={"type": "json_object"},
+            response_format=(
+                {
+                    "type": "json_schema",
+                    "json_schema": {
+                        "name": "extraction_checks",
+                        "strict": True,
+                        "schema": _CHECK_SCHEMA,
+                    },
+                }
+                if model in _SCHEMA_ROUTES
+                else {"type": "json_object"}
+            ),
             timeout=_REQUEST_TIMEOUT_SECONDS,
             # A classification over a closed list: pinned, so a candidate is not
             # kept or dropped by the sampling seed.
@@ -390,7 +470,9 @@ async def verify_distilled_facts(
         # P5c: only a failure outside the batch is worth another attempt.
         return VERIFICATION_UNAVAILABLE if is_retryable(kind) else None
 
-    kept = [distilled[index] for index in kept_indices]
+    kept = await asyncio.to_thread(
+        _check_sources, batch, [distilled[index] for index in kept_indices], reasons
+    )
     logger.info(
         "Extraction verification kept %d of %d candidate(s)%s",
         len(kept),
@@ -409,7 +491,7 @@ async def verify_if_configured(
     channel_name: str,
     settings: Settings,
 ) -> list[DistilledFact] | VerificationUnavailable | None:
-    """Run the verification when EXTRACTION_VERIFY_MODEL is set; otherwise change nothing.
+    """Apply local checks and run the configured independent verifier.
 
     Parameters
     ----------
@@ -425,18 +507,21 @@ async def verify_if_configured(
     Returns
     -------
     list[DistilledFact], VerificationUnavailable or None
-        `distilled` itself when no verification model is configured (no call,
-        exactly the behaviour before P5); otherwise what
-        `verify_distilled_facts` returns.
+        Locally supported candidates when no model is configured (no call),
+        otherwise the result of `verify_distilled_facts`.
 
     Notes
     -----
     The one entry point the live extraction path and backfill share, so both
-    verify identically or not at all.
+    share the same language and date constraints.
     """
     model = settings.resolve_model(ModelComponent.EXTRACTION_VERIFY)
     if model is None:
-        return distilled
+        reasons: Counter[str] = Counter()
+        kept = await asyncio.to_thread(_check_sources, batch, distilled, reasons)
+        if reasons:
+            logger.info("Local capture checks discarded %d candidate(s)", reasons.total())
+        return kept
     return await verify_distilled_facts(
         batch, distilled, channel_name=channel_name, model=model, settings=settings
     )

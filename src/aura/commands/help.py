@@ -231,7 +231,13 @@ def build_help_text(
             continue
         lines.append("")
         lines.append(f"**{t(_SECTION_KEYS[audience], locale)}**")
-        lines += [f"`{entry.shown_as}` · {t(entry.description_key, locale)}" for entry in section]
+        for entry in section:
+            label = (
+                entry.shown_as
+                if entry.shown_as.startswith("/")
+                else t("fact_add_modal_title", locale)
+            )
+            lines.append(f"`{label}` · {t(entry.description_key, locale)}")
     if dashboard_url:
         lines.append("")
         lines.append(t("plan_manage_link", locale, url=dashboard_url))

@@ -114,6 +114,7 @@ from aura.grounding import (
     verify_answer_grounded,
 )
 from aura.i18n import t
+from aura.language import question_locale
 from aura.links_service import expand_with_linked_facts
 from aura.llm_failures import FailureLabel, FailureTrace, capture_call_failure
 from aura.llm_request_options import (
@@ -602,6 +603,8 @@ async def _respond_in_v2(
     clock = await asyncio.to_thread(
         AnswerTime.read, question, message.created_at, synthesis_facts, original=message.content
     )
+    if clock.target.directive:
+        return _ended(SynthesisOutcome.NOT_A_REQUEST)
     synthesis_facts = clock.select(synthesis_facts)
     if not synthesis_facts:
         logger.info("Proactive answer withheld without applicable evidence")
@@ -656,7 +659,7 @@ async def _respond_in_v2(
     card = build_answer_card(
         answer,
         synthesis_facts,
-        question=None,
+        question=question,
         locale=locale,
         channel_names=fact_channel_names(
             guild, {facts_by_id[fact_id].channel_id for fact_id in answer.used_fact_ids}
@@ -677,6 +680,7 @@ async def _respond_in_v2(
             settings=settings,
             timeout_seconds=PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
             clock=clock,
+            locale=locale,
         )
     if grounding is not GroundingOutcome.GROUNDED:
         logger.warning(
@@ -887,7 +891,7 @@ async def respond_with_synthesis(
             db=db,
             settings=settings,
             synthesis_facts=synthesis_facts,
-            locale=locale,
+            locale=question_locale(question, locale),
             proactive_model=proactive_model,
             freshness=freshness,
             question=question,

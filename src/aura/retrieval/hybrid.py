@@ -46,6 +46,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
@@ -54,6 +55,7 @@ from aura.config import Settings
 from aura.db.models import Fact
 from aura.retrieval.index_cache import LexicalIndexCache
 from aura.retrieval.stopwords import shipped_stopwords
+from aura.text_normalization import normalize
 
 logger = logging.getLogger(__name__)
 
@@ -335,6 +337,24 @@ def assemble_retrieval(
     )
 
 
+# A second independently phrased question can contain many words the
+# first source does not cover. Never split a joint subject on "and" alone.
+_JOIN: Final = re.compile(r"\s+(?:and|und|y|e|et|ve|i)\s+")
+_INTERROGATIVE: Final = re.compile(
+    r"\b(?:what|when|where|how|which|who|wann|wo|was|wie|welch(?:e|en|er|es)|"
+    r"cuando|donde|que|cuanto|quanto|quando|qual|onde|como|quand|comment|ou|"
+    r"combien|quel(?:le)?s?|ne|hangi|nerede|nasil|kiedy|gdzie|co|jak|ile)\b"
+)
+
+
+def _question_parts(question: str) -> tuple[str, ...]:
+    """Use at most two bounded lookups in the same index, with no second embedding."""
+    parts = _JOIN.split(normalize(question), maxsplit=1)
+    if len(parts) == 2 and all(_INTERROGATIVE.search(part) for part in parts):
+        return tuple(parts)
+    return (question,)
+
+
 def _retrieve_blocking(
     similarity_results: Sequence[tuple[Fact, float]],
     question: str,
@@ -347,7 +367,12 @@ def _retrieve_blocking(
         index = cache.index_for(
             guild_id, [(fact.id, fact.content) for fact, _ in similarity_results]
         )
-        coverage = index.coverage(question, shipped_stopwords())
+        stopwords = shipped_stopwords()
+        first, *rest = _question_parts(question)
+        coverage = index.coverage(first, stopwords)
+        for part in rest:
+            other = index.coverage(part, stopwords)
+            coverage = {key: max(value, other[key]) for key, value in coverage.items()}
     except Exception as error:
         logger.warning(
             "/aura-ask word matching failed (%s); answering from embedding similarity only",

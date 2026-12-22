@@ -142,8 +142,8 @@ class TestPlaceholderParity:
         data = _load_locale_json(locale)
         mismatches = {}
         for key, en_value in self._EN.items():
-            en_placeholders = set(_PLACEHOLDER_RE.findall(en_value))
-            locale_placeholders = set(_PLACEHOLDER_RE.findall(data.get(key, "")))
+            en_placeholders = sorted(_PLACEHOLDER_RE.findall(en_value))
+            locale_placeholders = sorted(_PLACEHOLDER_RE.findall(data.get(key, "")))
             if en_placeholders != locale_placeholders:
                 mismatches[key] = {
                     "expected": en_placeholders,
@@ -315,3 +315,31 @@ class TestConcurrentAccess:
 
         results = await asyncio.gather(*(lookup(i) for i in range(200)))
         assert results == [f"Hello, {i}!" for i in range(200)]
+
+
+@pytest.mark.parametrize("tag", ["de-AT", "es-419", "ja-JP", "xx-YY", "pt-PT", "es", "pt", "de-"])
+def test_only_a_supported_tag_selects_a_catalogue(tag: str) -> None:
+    assert t("setup_language_name", tag) == t("setup_language_name", DEFAULT_LOCALE)
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+def test_locale_keys_are_unique_and_translations_nonempty(locale: str) -> None:
+    content = (_LOCALES_DIR / f"{locale}.json").read_text(encoding="utf-8")
+    entries = json.loads(content, object_pairs_hook=list)
+    assert len(entries) == len(dict(entries))
+    assert all(key.strip() and value.strip() for key, value in entries)
+
+
+def test_blank_entries_follow_the_missing_entry_path(tmp_path: Path) -> None:
+    _write_locale(tmp_path, "en-US", {"hi": "Hi {name}", "blank": ""})
+    _write_locale(tmp_path, "de", {"hi": "  "})
+    translator = Translator(tmp_path, frozenset({"en-US", "de"}))
+    assert translator.t("hi", "de", name="Ina") == "Hi Ina"
+    assert translator.t("blank", "de") == "[blank]"
+
+
+def test_invalid_format_does_not_interrupt_delivery(tmp_path: Path) -> None:
+    _write_locale(tmp_path, "en-US", {"hi": "Hi {name}"})
+    _write_locale(tmp_path, "de", {"hi": "Hallo {name"})
+    translator = Translator(tmp_path, frozenset({"en-US", "de"}))
+    assert translator.t("hi", "de", name="Ina") == "Hi Ina"

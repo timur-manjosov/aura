@@ -200,7 +200,7 @@
   "health_unknown": "Kontrol yapılamıyor. “{retry}” düğmesine bas veya Discord’da /aura-health komutunu kullan.",
   "health_threads_off": "Alt başlıklarda otomatik yanıtlar kapalı. Ana kanalda dene.",
   "health_no_channels": "Kanal seçilmedi. Aşağıdan Aura’nın öğreneceği veya yanıt vereceği kanalları seçip “{apply}” düğmesine bas.",
-  "health_no_facts": "Etkin bilgi yok. “{review}” sekmesinde bir öneriyi onayla veya Discord’da bir mesajın Uygulamalar menüsünden Add as Aura Fact’i seç.",
+  "health_no_facts": "Etkin bilgi yok. “{review}” sekmesinde bir öneriyi onayla veya Discord’da bir mesajın Uygulamalar menüsünden “Aura Bilgisi Olarak Ekle” seçeneğini seç.",
   "health_locale": "Dil desteklenmiyor. Aura ABD İngilizcesi kullanıyor. Kurulumda bir dil seç.",
   "health_missing": "Kanal bulunamadı veya metin kanalı değil. Kurulumdan kaldır veya başka bir kanal seç.",
   "health_archived": "Hedef arşivlenmiş. Kurulumda etkin bir metin kanalı seç.",
@@ -568,5 +568,6 @@
   "digest_preview_note": "Şu ana kadarki özel önizleme. Hiçbir şey yayımlanmaz.",
   "digest_preview_unavailable": "Önizleme kullanılamıyor. Discord’da /aura-digest komutunda önizlemeyi açın.",
   "health_welcome_failed": "Karşılama · İleti gönderilemedi. Bir sonraki katılımdan önce karşılama kanalını ve Aura’nın izinlerini kontrol et.",
-  "health_welcome_unconfirmed": "Karşılama · Teslimat doğrulanamadı. Kanalı kontrol et. Aura bu iletiyi tekrar göndermez."
+  "health_welcome_unconfirmed": "Karşılama · Teslimat doğrulanamadı. Kanalı kontrol et. Aura bu iletiyi tekrar göndermez.",
+  "site_language": "Görüntüleme dili"
 }

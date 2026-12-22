@@ -490,3 +490,47 @@ class TestPromptInjection:
         messages = _build_messages(predecessor=content, candidate=content)
         assert len(messages) == 2
         assert messages[1]["content"]
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        "“ＮＯＮＥ。”",
+        "No change",
+        "Ninguna",
+        "Sin cambios",
+        "Nenhuma",
+        "Sem alteração",
+        "Keine Änderung",
+        "Aucune",
+        "Pas de changement",
+        "Değişiklik yok",
+        "Brak zmian.",
+        "「なし」",
+        "変更なし。",
+        "해당 없음",
+        "없\u200b음",
+    ],
+)
+async def test_localized_absence_is_not_a_transition(signal: str) -> None:
+    result = await _judge(_judgement(change_signal=signal))
+    assert result is not None
+    assert result.relationship is SupersessionRelationship.CONTRADICTION
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        "No longer in use",
+        "Ya no se permite",
+        "Não é mais aceito",
+        "Ab sofort keine Ausnahmen",
+        "N’est plus disponible",
+        "Artık yok",
+        "Od teraz brak limitu",
+        "本日から受付なし",
+        "오늘부터 제한 없음",
+    ],
+)
+def test_absence_inside_a_real_change_is_not_an_empty_vote(signal: str) -> None:
+    assert has_change_signal(signal)

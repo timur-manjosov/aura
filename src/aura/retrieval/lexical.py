@@ -16,7 +16,7 @@ language, or by a single typing error in a long word.
 
 Invariants
 ----------
-* Pure. Imports the standard library and numpy only: no Discord, no database,
+* Pure. Uses only string normalization, the standard library and numpy: no Discord, no database,
   no model, no global state. The stopword set is a parameter, never read here.
 * Total. Never raises on any string -- empty, whitespace-only, emoji-only,
   invisible-only, NUL bytes, any script. Such input simply has no content
@@ -25,7 +25,7 @@ Invariants
   `MAX_TOKEN_LENGTH` characters, so a pasted blob costs no more than a short
   question with many words.
 * Every coverage is in [0, 1].
-* `LexicalIndex.coverage` returns what `word_match` applied fact by fact
+* `LexicalIndex.coverage` returns what `word_match` applied to the indexed terms of each fact
   would give, up to floating-point rounding in the last bit; the index only
   skips word pairs that cannot match.
 """
@@ -35,12 +35,14 @@ from __future__ import annotations
 import math
 import re
 import sys
-import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
 
 import numpy as np
+
+from aura.text_normalization import UNSEGMENTED_LETTERS
+from aura.text_normalization import normalize as normalize
 
 # A token shorter than this carries too little to match on safely ("ab", "ip").
 MIN_TOKEN_LENGTH: Final = 3
@@ -76,96 +78,15 @@ MAX_QUERY_TOKENS: Final = 32
 # every n-gram of that word, matched it with coverage 1.0, and took 66 ms.
 MAX_TOKEN_LENGTH: Final = 40
 
-# Scripts written without spaces between words. A run of them is one token, so
-# it is compared by character bigrams instead of padded trigrams. Hangul is
-# written with spaces but its syllables are dense enough that bigrams match
-# inflected forms better than trigrams over two- and three-syllable words.
-_SPACELESS_CLASS: Final = "぀-ヿ㐀-䶿一-鿿가-힯"
-
 # Two alternatives, so a run that switches between a spaceless script and any
 # other word character ("毎週月曜日14時", "rulesチャンネル") splits at the switch:
 # the Latin or digit part stays comparable with Latin and digit words.
-_TOKEN_PATTERN: Final = re.compile(f"[{_SPACELESS_CLASS}]+|[^\\W{_SPACELESS_CLASS}]+")
-_SPACELESS_CHARACTER: Final = re.compile(f"[{_SPACELESS_CLASS}]")
-_NON_ASCII_RUN: Final = re.compile(r"[^\x00-\x7f]+")
+_TOKEN_PATTERN: Final = re.compile(f"[{UNSEGMENTED_LETTERS}]+|[^\\W{UNSEGMENTED_LETTERS}]+")
+_SPACELESS_CHARACTER: Final = re.compile(f"[{UNSEGMENTED_LETTERS}]")
 
 # What one Python int object costs, for the memory estimate: the values of the
 # n-gram dictionary and the fact IDs are ints too large to be shared singletons.
 _INT_OBJECT_BYTES: Final = sys.getsizeof(2**40)
-
-# Latin letters with a stroke or a ligature have no canonical decomposition, so
-# removing combining marks cannot fold them. Folded explicitly, for the same
-# reason umlauts are: people type without them ("nasil" for "nasıl", "lodz" for
-# "łódź", "oeuvre" for "œuvre").
-_UNDECOMPOSABLE_LATIN: Final[Mapping[int, str]] = str.maketrans(
-    {"ı": "i", "ł": "l", "đ": "d", "ø": "o", "ħ": "h", "ŧ": "t", "œ": "oe", "æ": "ae"}
-)
-
-
-def normalize(text: str) -> str:
-    """Return text in the one form every comparison here uses.
-
-    Parameters
-    ----------
-    text
-        Any string.
-
-    Returns
-    -------
-    str
-        `text` with invisible format characters (category Cf: zero-width
-        space, joiners, soft hyphen, BOM) removed, NFKC-normalized (full-width
-        Latin becomes ASCII), case-folded (Greek final sigma becomes sigma,
-        "ß" becomes "ss"), and with diacritics removed from Latin letters only
-        ("Ü" -> "u", "İ" -> "i", "ł" -> "l").
-
-    Notes
-    -----
-    Removing Cf characters keeps "Mentor<ZWSP>iat" one word; without it the
-    zero-width space split the word and the match dropped from 0.89 to 0.26
-    (the diagnosis' attack pass).
-
-    Marks are removed only after a Latin letter. Elsewhere a mark can carry
-    meaning, and after NFC the common ones are part of their letter anyway.
-
-    No ASCII character is a format character or a combining mark, so both
-    character-by-character steps look only at runs of non-ASCII characters;
-    German text with a few umlauts is then nearly as cheap as plain ASCII.
-    """
-    if text.isascii():
-        # Nothing below could change an ASCII string except its case.
-        return text.casefold()
-    visible = _NON_ASCII_RUN.sub(_without_format_characters, text)
-    folded = unicodedata.normalize("NFKC", visible).casefold().translate(_UNDECOMPOSABLE_LATIN)
-    decomposed = unicodedata.normalize("NFD", folded)
-    pieces: list[str] = []
-    copied_up_to = 0
-    for run in _NON_ASCII_RUN.finditer(decomposed):
-        start, end = run.span()
-        pieces.append(decomposed[copied_up_to:start])
-        # The character a mark would belong to: the last one kept. Before the
-        # run that is an ASCII character, and ASCII is never removed.
-        previous = decomposed[start - 1] if start else ""
-        for character in run.group():
-            if unicodedata.category(character) == "Mn" and previous and _is_latin(previous):
-                continue
-            pieces.append(character)
-            previous = character
-        copied_up_to = end
-    pieces.append(decomposed[copied_up_to:])
-    return unicodedata.normalize("NFC", "".join(pieces))
-
-
-def _without_format_characters(run: re.Match[str]) -> str:
-    """Return one matched run of characters without its category-Cf characters."""
-    return "".join(
-        character for character in run.group() if unicodedata.category(character) != "Cf"
-    )
-
-
-def _is_latin(character: str) -> bool:
-    """Report whether a character is a Latin letter."""
-    return unicodedata.name(character, "").startswith("LATIN")
 
 
 def is_spaceless_script(token: str) -> bool:
@@ -201,6 +122,65 @@ def tokenize(text: str) -> list[str]:
     return _TOKEN_PATTERN.findall(normalize(text))
 
 
+# Question endings are attached to the subject in chat. Strip only anchored
+# grammatical forms, never an arbitrary substring from a fact.
+_DENSE_END: Final = re.compile(
+    r"(?:[がはをの]?何時(?:から|まで)?|[がはをの]?(?:いつ|どこ|いくら|何)|"
+    r"(?:について)?教えて)(?:ですか|でしょうか|ください)?$"
+    r"|(?:은|는|이|가)?(?:몇시(?:에)?|언제|어디(?:서|에)?|얼마|뭔)"
+    r"(?:부터|까지)?(?:시작|모여|모이나|하나|인가|가|인지|해)?(?:이에요|예요|요|죠|나요)?$"
+)
+_DENSE_GRAM: Final = 2
+
+
+# Do not remove "zaman" (time) or Korean verb endings as general
+# stopwords. The surrounding question or auxiliary makes them unambiguous.
+_WHEN: Final = re.compile(r"\bne\s+zaman\b")
+_NECESSITY: Final = re.compile(r"(?<=[가-힣]{2})[가와해줘봐어아여]야(?=\s*(?:하|돼|됩|되))")
+_BOUNDARY: Final = re.compile(rf"(?<=[{UNSEGMENTED_LETTERS}])\s+(?=[{UNSEGMENTED_LETTERS}])")
+
+
+def _indexed_words(text: str) -> Iterator[str]:
+    """Index the bigram across each optional CJK space as well as both words.
+
+    Notes
+    -----
+    One extra pair per boundary supports dense queries without storing a
+    second copy of a sentence or discarding short, standalone search terms.
+    A punctuation or script boundary never contributes a pair.
+    """
+    folded = normalize(text)
+    yield from _TOKEN_PATTERN.findall(folded)
+    if not folded.isascii():
+        for gap in _BOUNDARY.finditer(folded):
+            yield folded[gap.start() - 1] + folded[gap.end()]
+
+
+def _subject_parts(token: str, stopwords: frozenset[str]) -> Iterator[str]:
+    """Break dense text at word-independent evidence boundaries.
+
+    Notes
+    -----
+    A Japanese question may be one run longer than an entire Latin word
+    budget. Probe adjacent pairs already indexed on the fact side. IDF
+    downweights common pairs, and the shared token budget still applies.
+    Keep short words and the original single-character search contract.
+    """
+    if not is_spaceless_script(token):
+        yield token
+        return
+    if token in stopwords:
+        return
+    subject = _DENSE_END.sub("", token) if stopwords else token
+    if not subject or subject in stopwords:
+        return
+    if len(subject) <= _DENSE_GRAM:
+        yield subject
+        return
+    for start in range(len(subject) - _DENSE_GRAM + 1):
+        yield subject[start : start + _DENSE_GRAM]
+
+
 def query_tokens(text: str, stopwords: frozenset[str]) -> list[str]:
     """Return the tokens of a question that can carry its subject.
 
@@ -221,7 +201,13 @@ def query_tokens(text: str, stopwords: frozenset[str]) -> list[str]:
         `MAX_QUERY_TOKENS` of them.
     """
     kept: dict[str, None] = {}
-    for token in tokenize(text):
+    folded = normalize(text)
+    if stopwords:
+        folded = _NECESSITY.sub("", _WHEN.sub(" ", folded))
+    parts = (
+        part for word in _TOKEN_PATTERN.findall(folded) for part in _subject_parts(word, stopwords)
+    )
+    for token in parts:
         if token in kept or token in stopwords or len(token) > MAX_TOKEN_LENGTH:
             continue
         if is_spaceless_script(token):
@@ -435,7 +421,7 @@ class LexicalIndex:
         word_ids: dict[str, int] = {}
         facts_of_word: list[list[int]] = []
         for position, fact_id in enumerate(fact_ids):
-            for word in dict.fromkeys(tokenize(contents[fact_id])):
+            for word in dict.fromkeys(_indexed_words(contents[fact_id])):
                 word_id = word_ids.setdefault(word, len(word_ids))
                 if word_id == len(facts_of_word):
                     facts_of_word.append([])

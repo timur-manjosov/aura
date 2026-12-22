@@ -983,3 +983,56 @@ def test_existing_scenarios_retain_the_applicable_scope() -> None:
                 assert not any("3.2" in fact.content for fact in selected)
             cases.remove(question.key)
     assert not cases
+
+
+@pytest.mark.parametrize(
+    "description",
+    [
+        "W której sali spotykają się uczestnicy?",
+        "W sali konferencyjnej.",
+        "Próba odbędzie się w dużej sali B.",
+        "Jaki jest numer sali?",
+        "Do jakiej sali trzeba przyjść?",
+        "Z głównej sali wychodzimy na patio.",
+    ],
+)
+def test_polish_room_does_not_name_a_weekday(description: str) -> None:
+    facts = [_fact("Sessions take place in room A.")]
+    clock = AnswerTime.read(description, FRIDAY, facts)
+    assert not clock.target.bounded
+    assert clock.select(facts) == facts
+    assert clock.supports("Zajęcia są w sali A.", facts)
+
+
+def test_turkish_tuesday_and_polish_weekday_are_still_binding() -> None:
+    assert _matches("SALI günü nerede?", "Her salı merkezde.")
+    assert not _matches("Her sali nerede?", "We meet on Thursdays.")
+    assert not _matches("W której sali w piątek?", "We meet on Tuesdays.")
+    assert _matches("W której sali w piątek?", "We meet on Fridays.")
+    assert not _matches("W sobotę?", "Próby są w piątek w sali B17.")
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "İki başlangıç saati kayıtlı: 17.00 ve {other}.",
+        "Başlangıç saatleri: {other}, 17.00.",
+        "Saat 17.00 ile {other} olarak kaydedilmiş.",
+        "Saatler 17.00, {other} ve 17.00.",
+    ],
+)
+def test_turkish_time_lists_require_each_witness(template: str) -> None:
+    facts = [
+        _fact("Tur her salı saat 16.00'da başlıyor."),
+        _fact("Tur her salı saat 17.00'de başlıyor.", number=2),
+    ]
+    clock = AnswerTime.read("Salı günü tur saat kaçta?", FRIDAY, facts)
+    assert clock.supports(template.format(other="16.00"), facts)
+    assert not clock.supports(template.format(other="18.00"), facts)
+    assert not clock.supports(template.format(other="16.00"), facts[:1])
+
+
+def test_dot_date_and_version_survive_turkish_clock_normalization() -> None:
+    assert _matches("Am 17.03.2027?", "Sürüm 1.2.3. Am 17.03.2027 saat 14.30.")
+    assert not _matches("Am 17.03.2027?", "Sürüm 1.2.3. Am 18.03.2027 saat 17.03.")
+    assert not _matches("Am 29.02.2027?", "Täglich.")

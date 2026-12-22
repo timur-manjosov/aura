@@ -42,11 +42,13 @@ suggestion is a question to a moderator, never a change.
 from __future__ import annotations
 
 import re
-import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final
+
+from aura.answer_times import normalize_hours
+from aura.text_normalization import normalize
 
 # How many days after an event's date the fact is still treated as current.
 # One day absorbs every time zone: a date is past only once it is over
@@ -299,11 +301,17 @@ _RELATIVE_DAYS: Final[tuple[tuple[re.Pattern[str], int], ...]] = (
         ),
         2,
     ),
-    (re.compile(r"\b(?:tomorrow|tmrw|tmr|amanha|demain|yarin|jutro)\b|明日|あした|내일"), 1),
     (
         re.compile(
-            r"\b(?:heute|today|tonight|hoy|hoje|aujourd'hui|ce\s+soir|bugun|bu\s+aksam|"
-            r"dzis|dzisiaj)\b|今日|本日|今夜|今晩|오늘"
+            r"\b(?:tomorrow|tmrw|tmr|amanha|demain|yarin(?:ki)?|jutro|"
+            r"morgig(?:e[smnr]?)?|jutrzejsz(?:y|a|e|ego|ej|ym|ych))\b|明日|あした|내일"
+        ),
+        1,
+    ),
+    (
+        re.compile(
+            r"\b(?:heute|heutig(?:e[smnr]?)?|today|tonight|hoy|hoje|aujourd'hui|ce\s+soir|bugun(?:ku)?|bu\s+aksam|"
+            r"dzis|dzisiaj|dzisiejsz(?:y|a|e|ego|ej|ym|ych))\b|今日|本日|今夜|今晩|오늘"
         ),
         0,
     ),
@@ -315,15 +323,10 @@ _GERMAN_TOMORROW_EXCLUDED: Final = re.compile(r"\b(?:am|jeden|guten|heute)\s+mor
 _SPANISH_TOMORROW: Final = re.compile(r"(?<![a-záéíóúñ])mañana\b", re.I)
 _SPANISH_MORNING: Final = re.compile(r"\b(?:la|por\s+la|de\s+la|esta|cada)\s+mañana\b", re.I)
 
-_STRIPPED_MARKS: Final = {"Mn"}
-
 
 def fold_calendar_text(text: str) -> str:
-    """Lower-case and strip Latin diacritics, keeping CJK and Hangul as they are."""
-    lowered = unicodedata.normalize("NFKC", text).casefold().replace("ı", "i").replace("ł", "l")
-    decomposed = unicodedata.normalize("NFD", lowered)
-    kept = "".join(ch for ch in decomposed if unicodedata.category(ch) not in _STRIPPED_MARKS)
-    return unicodedata.normalize("NFC", kept)
+    """Fold calendar markers like search words, preserving kana voicing."""
+    return normalize_hours(normalize(text).replace("’", "'"))
 
 
 # Reserve explicitly labelled version numbers before any date pattern.
@@ -709,6 +712,32 @@ def last_event_date(text: str, *, written_at: datetime) -> date | None:
 _DATE_SHAPE: Final = re.compile(rf"\d[-./]\d|[月월]|(?:{MONTH_ALTERNATION})\b")
 
 
+_DEADLINE: Final = re.compile(r"\b(?:by|until|bis|hasta|ate|jusqu|kadar|do)\b|まで|까지")
+_NAMED_WEEKDAY: Final = re.compile(
+    rf"\b(?:{WEEKDAY_ALTERNATION}|poniedzialku|wtorku|srody|czwartku|piatku|soboty|niedzieli)s?\b"
+    rf"|[{JA_WEEKDAYS}]曜|[{KO_WEEKDAYS}]요일"
+)
+
+
+def added_calendar_date(source: str, candidate: str, *, written_at: datetime) -> bool:
+    """Detect an invented calendar date for a standing weekday.
+
+    Notes
+    -----
+    A timestamp anchors "this Thursday" or "tomorrow". It cannot tell
+    which week a bare deadline or recurring schedule belongs to. Leave
+    other temporal arithmetic to the independent verifier.
+    """
+    proposal = fold_calendar_text(candidate[:MAX_SCANNED_CHARS])
+    if not _DATE_SHAPE.search(proposal) or not _numeric_dates(proposal, written_at.date()):
+        return False
+    original = fold_calendar_text(source[:MAX_SCANNED_CHARS])
+    if not _NAMED_WEEKDAY.search(original):
+        return False
+    reading = read_dates(source, written_at)
+    return not reading.dates and (reading.recurring or bool(_DEADLINE.search(original)))
+
+
 def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool:
     """Check that the original wording is still safe to repeat verbatim.
 
@@ -721,7 +750,9 @@ def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool
     if written_at.tzinfo is None:
         raise ValueError("written_at must be timezone-aware")
     original = text[:MAX_SCANNED_CHARS]
-    folded = original.lower() if original.isascii() else fold_calendar_text(original)
+    folded = (
+        normalize_hours(original.lower()) if original.isascii() else fold_calendar_text(original)
+    )
     anchor = written_at.date()
     if anchor != today and _relative_dates(original, folded, anchor):
         return False

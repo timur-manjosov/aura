@@ -20,7 +20,7 @@ aura.config.Settings.operator_discord_user_id) answers "is this the person
 who pays the bill" directly, without a Discord API round trip and without
 branching on team-vs-solo application ownership this project does not use.
 
-Deliberately NOT translated, unlike every other command's user-facing text.
+The budget embed is an operator log. Its public picker text is localized.
 CLAUDE.md's i18n section is about END USERS interacting with Aura in their own
 language; this view is read by exactly one person, in the same role as
 whoever reads this process's logs -- and every log line in this codebase is
@@ -48,6 +48,7 @@ from aura.answer_card import (
     card_to_layout_view,
     components_v2_available,
 )
+from aura.commands.metadata import command_text
 from aura.commands.preview_samples import (
     PreviewSample,
     ScreenSample,
@@ -172,7 +173,7 @@ async def _handle_operator_budget_error(
 
 @app_commands.command(
     name="aura-operator-budget",
-    description="Operator-only: today's estimated cross-guild spend across every ledger.",
+    description=command_text("operator_budget_description"),
 )
 @app_commands.guild_only()
 @app_commands.check(_is_operator)
@@ -314,15 +315,21 @@ async def _send_preview_sample(
 
 @app_commands.command(
     name="aura-operator-preview",
-    description="Operator-only: sample answer cards of the new format (invented facts, no AI).",
+    description=command_text("operator_preview_description"),
 )
 @app_commands.describe(
-    style="Which card style to show (default: both)",
-    samples="Which samples: the v2 answer and P5 card looks (default), or the Stufe 6d looks",
+    style=command_text("operator_option_style"),
+    samples=command_text("operator_option_samples"),
 )
 @app_commands.choices(
-    style=[app_commands.Choice(name=name, value=name) for name in _PREVIEW_STYLES],
-    samples=[app_commands.Choice(name=name, value=name) for name in _PREVIEW_SETS],
+    style=[
+        app_commands.Choice(name=command_text(f"operator_style_{name}"), value=name)
+        for name in _PREVIEW_STYLES
+    ],
+    samples=[
+        app_commands.Choice(name=command_text(f"operator_set_{name}"), value=name)
+        for name in _PREVIEW_SETS
+    ],
 )
 @app_commands.guild_only()
 @app_commands.check(_is_operator)

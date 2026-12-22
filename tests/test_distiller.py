@@ -452,3 +452,32 @@ class TestCallParameters:
         # sweeper and the batch it holds forever.
         assert kwargs["timeout"] > 0
         assert kwargs["model"] == MODEL
+
+
+@pytest.mark.parametrize(
+    ("original", "translation"),
+    [
+        ("図書館は日曜日は閉まります。", "The library closes on Sundays."),
+        ("대회는 토요일에만 열려요.", "The tournament runs only on Saturdays."),
+        ("A moderator must approve each workshop.", "각 워크숍은 운영진의 승인이 필요합니다."),
+    ],
+)
+async def test_translation_is_not_staged_even_without_a_verifier(
+    original: str, translation: str
+) -> None:
+    raw = {
+        "facts": [{"message": 1, "category": "rule", "language": "English", "content": translation}]
+    }
+    with patch("aura.extraction.distiller.litellm.acompletion", _mock_llm(raw)):
+        result = await distill_facts([_queued(1, original)], channel_name="news", model=MODEL)
+    assert result is None
+
+
+async def test_loanwords_and_names_do_not_change_source_language() -> None:
+    content = "ゲーム大会の案内は #news で Friday に公開します。"
+    raw = {
+        "facts": [{"message": 1, "category": "rule", "language": "Japanese", "content": content}]
+    }
+    with patch("aura.extraction.distiller.litellm.acompletion", _mock_llm(raw)):
+        result = await distill_facts([_queued(1, content)], channel_name="news", model=MODEL)
+    assert isinstance(result, list) and result[0].content == content

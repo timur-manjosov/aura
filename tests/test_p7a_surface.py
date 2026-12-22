@@ -25,6 +25,7 @@ from aura.answer_card import (
 )
 from aura.config import Settings
 from aura.db.models import Fact, FactStatus
+from aura.i18n import SUPPORTED_LOCALES, t
 from aura.log_safety import content_free_reason
 from aura.logging_config import CONTENT_BEARING_LOGGERS, configure_logging
 from aura.privacy.author_lookup import AuthorUnknown, LookupFailed, lookup_missing_authors
@@ -208,7 +209,8 @@ class TestLabels:
 
 
 class TestWelcomeLine:
-    def test_the_onboarding_footers_change_only_when_switched_on(self) -> None:
+    @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+    def test_the_onboarding_footers_change_only_when_switched_on(self, locale: str) -> None:
         from aura.cards import build_onboarding_card
         from aura.onboarding.builder import OnboardingContent
         from aura.onboarding.formatter import build_onboarding_embed
@@ -220,19 +222,24 @@ class TestWelcomeLine:
             other=[],
             total_eligible=1,
         )
-        card_off = build_onboarding_card(content, locale="en-US", server_name="S", channel_names={})
+        card_off = build_onboarding_card(content, locale=locale, server_name="S", channel_names={})
         card_on = build_onboarding_card(
-            content, locale="en-US", server_name="S", channel_names={}, privacy_line=True
+            content, locale=locale, server_name="S", channel_names={}, privacy_line=True
         )
-        assert (
-            card_on.footer
-            == f"{card_off.footer} Aura reads some channels here to keep the server's facts current — details: /aura-privacy"
-        )
-        embed_off = build_onboarding_embed(content, locale="en-US")
-        embed_on = build_onboarding_embed(content, locale="en-US", privacy_line=True)
-        assert embed_on.footer.text is not None and embed_off.footer.text is not None
-        assert embed_on.footer.text.startswith(embed_off.footer.text)
-        assert embed_on.footer.text.endswith("/aura-privacy")
+        notice = t("privacy_welcome_line", locale)
+        if locale == "en-US":
+            assert notice == (
+                "Aura can use messages in configured channels to keep server facts current. "
+                "Details in /aura-privacy."
+            )
+        assert notice.count("/aura-privacy") == 1
+        assert "/aura-privacy" not in card_off.footer
+        assert card_on.footer == f"{card_off.footer} {notice}"
+        embed_off = build_onboarding_embed(content, locale=locale)
+        embed_on = build_onboarding_embed(content, locale=locale, privacy_line=True)
+        assert embed_off.footer.text is not None
+        assert "/aura-privacy" not in embed_off.footer.text
+        assert embed_on.footer.text == f"{embed_off.footer.text} {notice}"
 
 
 @pytest.fixture

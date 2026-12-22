@@ -57,6 +57,7 @@ from aura.answer_dates import AnswerTime
 from aura.billing import PlanGate
 from aura.billing.plan_gate import tiers_on
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
+from aura.commands.metadata import command_text
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
 from aura.db.connection import utc_now
@@ -71,6 +72,7 @@ from aura.grounding import (
     verify_answer_grounded,
 )
 from aura.i18n import t
+from aura.language import question_locale
 from aura.links_service import expand_with_linked_facts
 from aura.plans.answers import claim_ask_on_plan
 from aura.plans.calendar import month_window
@@ -709,6 +711,7 @@ async def _answer_in_v2(
         settings=settings,
         timeout_seconds=ASK_GROUNDING_TIMEOUT_SECONDS,
         clock=clock,
+        locale=locale,
     )
     logger.info(
         "/aura-ask v2 answer in guild %s: %s (%d point(s), %d source(s), answers_question=%s)",
@@ -783,8 +786,8 @@ class _AskCooldown(app_commands.checks.Cooldown):
         return remaining
 
 
-@app_commands.command(name="aura-ask", description="Ask Aura a question about this server.")
-@app_commands.describe(question="What do you want to know?")
+@app_commands.command(name="aura-ask", description=command_text("help_cmd_aura_ask"))
+@app_commands.describe(question=command_text("ask_option_question"))
 @app_commands.guild_only()
 @app_commands.checks.dynamic_cooldown(lambda _: _AskCooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS))
 async def ask_command(interaction: discord.Interaction[AuraClient], question: str) -> None:
@@ -821,6 +824,8 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # exactly the legacy reply, and only a deployment that selects v2 takes the
     # card branches.
     answer_v2 = settings.answer_format is AnswerFormat.V2
+    if answer_v2:
+        locale = question_locale(question, locale)
     answer_component = ModelComponent.ANSWER_V2 if answer_v2 else ModelComponent.SYNTHESIS
     # Stufe 6d: ANSWER_LOOK=card draws the legacy replies as cards too -- the
     # same text, arranged as the v2 format arranges its own. Classic, the
@@ -893,6 +898,13 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
             synthesis_facts or related,
             original=original,
         )
+        if clock.target.directive:
+            await _send_card(
+                interaction,
+                build_notice_card(MessageKind.RELATED, t("ask_rephrase", locale), question=None),
+                style=settings.answer_card_style,
+            )
+            return
         synthesis_facts = clock.select(synthesis_facts)
         related = clock.select(related) if not relevant_facts else []
         relevant_facts = clock.select(relevant_facts) or synthesis_facts

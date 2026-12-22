@@ -35,11 +35,8 @@ export type Catalogues = Record<string, Catalogue>;
 /**
  * Map whatever the browser reports to one of the supported locales.
  *
- * Three steps, narrowing: an exact match, then a language match ignoring the
- * region (so `de-AT` reaches `de` and `pt-PT` reaches `pt-BR` rather than
- * falling all the way to English), then the default. Discord's own locale
- * strings use the same shapes, so the later per-user override this leaves
- * room for can feed straight into here.
+ * Only a complete supported tag selects a translation. The reader can choose
+ * another language in the header without changing the server's locale.
  */
 export function resolveLocale(requested: string | null | undefined): SupportedLocale {
   if (typeof requested !== "string" || requested.trim() === "") {
@@ -49,14 +46,7 @@ export function resolveLocale(requested: string | null | undefined): SupportedLo
   const exact = SUPPORTED_LOCALES.find(
     (locale) => locale.toLowerCase() === candidate.toLowerCase(),
   );
-  if (exact) {
-    return exact;
-  }
-  const language = candidate.split("-")[0].toLowerCase();
-  const byLanguage = SUPPORTED_LOCALES.find(
-    (locale) => locale.split("-")[0].toLowerCase() === language,
-  );
-  return byLanguage ?? DEFAULT_LOCALE;
+  return exact ?? DEFAULT_LOCALE;
 }
 
 /**
@@ -74,8 +64,9 @@ export function translate(
 ): string {
   const fallback = catalogues[DEFAULT_LOCALE] ?? {};
   const catalogue = catalogues[locale] ?? fallback;
-  const template = catalogue[key] ?? fallback[key];
-  if (typeof template !== "string") {
+  const local = catalogue[key];
+  const template = typeof local === "string" && local.trim() ? local : fallback[key];
+  if (typeof template !== "string" || !template.trim()) {
     return `[${key}]`;
   }
   return template.replace(/\{(\w+)\}/g, (whole, name: string) =>

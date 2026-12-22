@@ -216,12 +216,16 @@ class TestTheAnswerCard:
             facts,
             points=[{"text": "You sign up in #events.", "facts": [2]}],
             relations=[{"facts": [1, 2], "kind": "complementary"}],
+            question="When does it start and what is the prize?",
             not_covered_topics=["prize"],
             channel_names={501: "announcements", 502: "events"},
         )
 
         assert card.kind is MessageKind.ANSWER
-        assert card.top_line == f"{KIND_SYMBOLS[MessageKind.ANSWER]} When does it start?"
+        assert (
+            card.top_line
+            == f"{KIND_SYMBOLS[MessageKind.ANSWER]} When does it start and what is the prize?"
+        )
         assert card.paragraphs == ("The event starts at 18:00.",)
         assert card.bullets[0].startswith(
             "You sign up in #events. [²](https://discord.com/channels/"
@@ -271,11 +275,12 @@ class TestTheAnswerCard:
         card = _card(
             facts,
             relations=[{"facts": [1, 2], "kind": kind}],
-            not_covered_topics=["location"],
+            question="Was ist der Treffpunkt?",
+            not_covered_topics=["Treffpunkt"],
             locale="de",
         )
 
-        assert card.notes == (t(key, "de"), "Nicht vermerkt: location.")
+        assert card.notes == (t(key, "de"), "Nicht vermerkt: Treffpunkt.")
 
     def test_a_complementary_pair_adds_no_note(self) -> None:
         card = _card([_fact(1), _fact(2)], relations=[{"facts": [1, 2], "kind": "complementary"}])
@@ -284,10 +289,20 @@ class TestTheAnswerCard:
 
     @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
     def test_the_gap_line_renders_in_every_locale(self, locale: str) -> None:
-        card = _card([_fact(1)], not_covered_topics=["alpha", "beta"], locale=locale)
+        first, second = {"ja": ("場所", "費用"), "ko": ("위치", "요금")}.get(
+            locale, ("alpha", "beta")
+        )
+        card = _card(
+            [_fact(1)],
+            question=f"{first}, {second}?",
+            not_covered_topics=[first, second],
+            locale=locale,
+        )
 
         separator = t("answer_list_separator", locale)
-        assert card.notes == (t("answer_not_recorded", locale, topics=f"alpha{separator}beta"),)
+        assert card.notes == (
+            t("answer_not_recorded", locale, topics=f"{first}{separator}{second}"),
+        )
         assert "{" not in card.notes[0]
 
     def test_untrusted_text_cannot_become_markup(self) -> None:
@@ -444,6 +459,7 @@ class TestTheContainer:
     def test_it_has_the_accent_colour_subtext_parts_and_a_divider(self) -> None:
         card = _card(
             [_fact(1)],
+            question="When does it start and what is the prize?",
             not_covered_topics=["prize"],
             channel_names={501: "events"},
         )
@@ -534,3 +550,46 @@ def test_german_texts_use_the_informal_register() -> None:
     data = json.loads((_LOCALES_DIR / "de.json").read_text(encoding="utf-8"))
     for key in ("answer_footer", "answer_note_conflict", "answer_note_unclear"):
         assert not re.search(r"\b(Sie|Ihnen|Ihr)\b", data[key])
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+@pytest.mark.parametrize(
+    ("locale", "question", "valid"),
+    [
+        ("en-US", "Where is the event and what is the fee?", "fee"),
+        ("es-ES", "¿Dónde es el evento y cuánto cuesta la entrada?", "entrada"),
+        ("pt-BR", "Onde é o evento e quanto custa a entrada?", "entrada"),
+        ("de", "Wo ist das Treffen und wie hoch ist der Beitrag?", "Beitrag"),
+        ("fr", "Où est la réunion et quel est le tarif ?", "tarif"),
+        ("tr", "Toplantı nerede ve giriş ücreti ne kadar?", "giriş ücreti"),
+        ("pl", "Gdzie jest spotkanie i ile kosztuje wstęp?", "wstęp"),
+        ("ja", "会場と参加費を教えてください。", "参加費"),
+        ("ko", "게임의 밤은 어디서 열리고 참가비가 얼마예요?", "참가비"),
+    ],
+)
+def test_gap_requires_a_local_phrase_in_the_request(
+    proactive: bool, locale: str, question: str, valid: str
+) -> None:
+    """A model-written gloss must never leak into an otherwise localized reply."""
+
+    def notes(topic: str) -> tuple[str, ...]:
+        return _card(
+            [_fact(1)],
+            locale=locale,
+            question=question,
+            proactive=proactive,
+            not_covered_topics=[topic],
+        ).notes
+
+    assert notes(valid) == (t("answer_not_recorded", locale, topics=valid),)
+    for wrong in ("bring to game night", "hola amigo", "교통비", "not a real claim"):
+        assert notes(wrong) == (t("answer_note_partial", locale),)
+        assert wrong not in notes(wrong)[0]
+
+
+def test_short_topic_cannot_quote_a_different_word_or_a_link() -> None:
+    for label in ("fee", "[here](example)"):
+        card = _card(
+            [_fact(1)], question="What feedback goes [here](example)?", not_covered_topics=[label]
+        )
+        assert card.notes == (t("answer_note_partial", "en-US"),)

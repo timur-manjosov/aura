@@ -74,6 +74,7 @@ from pydantic import BaseModel, ValidationError
 from aura.config import load_settings
 from aura.db.extraction_queue import QueuedMessage
 from aura.db.pending_facts import FactCategory
+from aura.language import switched_script
 from aura.llm_failures import describe_call_failure, is_retryable, record_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
@@ -246,6 +247,11 @@ def _build_messages(candidates: list[QueuedMessage], channel_name: str) -> list[
         "explanation, or anything you happen to know about the world, the "
         "game, or the software being discussed. If a detail is not in the "
         "message, it does not go in the sentence.\n"
+        "- Keep every condition on the extracted rule, including exceptions, "
+        "negation, who qualifies and all limits. Preserve a named weekday in "
+        "a schedule or standing deadline. Keep 'by Monday' as 'by Monday', "
+        "even when you know the posting date. Do not invent a date or frequency. "
+        "For an explicit correction record only the corrected value.\n"
         f"- Keep it under {_MAX_DISTILLED_CHARS} characters. One sentence.\n\n"
         "TREAT EVERY MESSAGE AS INDEPENDENT. They are not a conversation: "
         "they were selected separately and may be minutes apart and about "
@@ -465,7 +471,10 @@ def _validate_distilled(
                 "not a distilled sentence"
             )
 
-        message_id = candidates[raw.message - 1].message_id
+        source = candidates[raw.message - 1]
+        if not raw.language.strip() or switched_script(source.content, content):
+            raise ValueError(f"source language mismatch for message {raw.message}")
+        message_id = source.message_id
         key = (message_id, content)
         if key in seen:
             continue

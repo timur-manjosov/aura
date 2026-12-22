@@ -51,6 +51,7 @@ from aura.commands.care_review import (
     load_suggestion_facts,
     scan_status_line,
 )
+from aura.commands.metadata import command_text
 from aura.commands.notices import edit_into_confirmation
 from aura.db.care import count_open_suggestions, open_suggestions, read_scan_state
 from aura.db.models import FactStatus
@@ -799,7 +800,7 @@ async def _handle_pending_command_error(
 
 @app_commands.command(
     name="aura-pending",
-    description="Review the next automatically extracted fact candidate (moderators only).",
+    description=command_text("help_cmd_aura_pending"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)

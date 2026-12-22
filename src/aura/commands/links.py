@@ -35,6 +35,7 @@ import discord
 from discord import app_commands
 
 from aura.commands.fact_lookup import active_fact_autocomplete, any_fact_autocomplete
+from aura.commands.metadata import command_text
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
     FactNotActiveError,
@@ -151,12 +152,11 @@ async def _handle_link_command_error(
 
 @app_commands.command(
     name="aura-link",
-    description="Mark two facts as thematically related, so Aura can cite them together "
-    "(moderators only).",
+    description=command_text("help_cmd_aura_link"),
 )
 @app_commands.describe(
-    fact_a_id="The ID (the #N shown by /aura-facts) of the first fact.",
-    fact_b_id="The ID (the #N shown by /aura-facts) of the fact it belongs with.",
+    fact_a_id=command_text("fact_option_first"),
+    fact_b_id=command_text("fact_option_second"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
@@ -235,11 +235,11 @@ async def link_command(
 
 @app_commands.command(
     name="aura-unlink",
-    description="Remove the thematic link between two facts (moderators only).",
+    description=command_text("help_cmd_aura_unlink"),
 )
 @app_commands.describe(
-    fact_a_id="The ID (the #N shown by /aura-facts) of the first fact.",
-    fact_b_id="The ID (the #N shown by /aura-facts) of the fact to unlink it from.",
+    fact_a_id=command_text("fact_option_first"),
+    fact_b_id=command_text("fact_option_second"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
