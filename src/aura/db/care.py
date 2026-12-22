@@ -32,7 +32,7 @@ from pydantic import BaseModel
 from aura.db.connection import connection_lock, utc_iso, write_transaction
 from aura.db.cross_guild_budget import BudgetPolicy
 from aura.db.models import FactStatus
-from aura.db.repository import RepositoryError, retire_fact_within_transaction
+from aura.db.repository import RepositoryError, decision_time_locked, retire_fact_within_transaction
 from aura.db.supersession_state import reserve_judgement
 
 _DIGEST_LENGTH: Final = 32
@@ -745,7 +745,7 @@ async def accept_suggestion(
     suggestion_id: int,
     resolution: Resolution,
     resolved_by_id: int,
-    now: datetime,
+    now: datetime | None = None,
 ) -> CareSuggestion:
     """Decide one open suggestion by retiring the fact the moderator chose, atomically.
 
@@ -764,7 +764,8 @@ async def accept_suggestion(
     resolved_by_id
         The moderator.
     now
-        Timezone-aware moment.
+        Optional timezone-aware simulation time. Live decisions use the
+        database write order to avoid backdating a queued action.
 
     Returns
     -------
@@ -781,12 +782,12 @@ async def accept_suggestion(
     ValueError
         If `now` is naive.
     """
-    if now.tzinfo is None:
+    if now is not None and now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
     if resolution is Resolution.KEEP:
         raise SuggestionDecisionError("invalid")
-    moment = utc_iso(now)
     async with write_transaction(conn, immediate=True):
+        moment = utc_iso(now) if now is not None else await decision_time_locked(conn, guild_id)
         async with conn.execute(
             f"SELECT {_COLUMNS} FROM care_suggestions WHERE id = ? AND guild_id = ? "
             "AND status = 'open'",

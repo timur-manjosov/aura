@@ -20,6 +20,7 @@ if __name__ == "__main__":
         run_checks(
             bot=(
                 "digest_delivery",
+                "knowledge_event_order",
                 "digest_preview",
                 "digest_presentation",
                 "digest_builder",

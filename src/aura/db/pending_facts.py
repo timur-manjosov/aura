@@ -38,6 +38,7 @@ from aura.db.connection import connection_lock, utc_now_iso, write_transaction
 from aura.db.models import Fact
 from aura.db.repository import (
     RepositoryError,
+    decision_time_locked,
     insert_fact_within_transaction,
     retire_fact_within_transaction,
 )
@@ -760,8 +761,8 @@ async def confirm_pending_fact(
     and PendingFactAlreadyResolvedError if someone else confirmed or discarded
     it first (including a concurrent caller that won this race).
     """
-    now = utc_now_iso()
-    async with write_transaction(conn):
+    async with write_transaction(conn, immediate=True):
+        now = await decision_time_locked(conn, guild_id)
         claim_cursor = await conn.execute(
             """
             UPDATE pending_facts
