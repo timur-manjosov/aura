@@ -10,10 +10,11 @@ from __future__ import annotations
 import calendar
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Final
 
+from aura.answer_times import normalize_hours, numeric_hours, schedule_parts
 from aura.care import dates
 from aura.db.models import Fact, FactStatus
 from aura.display_safety import strip_invisible
@@ -22,6 +23,8 @@ from aura.synthesis import MAX_PROMPT_FACT_CHARS
 
 _WEEK: Final = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 _MONTH_COUNT: Final = 12
+# Discord's slash-command string limit, including any locally omitted suffix.
+_QUESTION_LIMIT: Final = 6000
 _CONTEXT_CHARS: Final = 32
 _WEEKDAY: Final = re.compile(
     rf"\b(?P<word>{dates.WEEKDAY_ALTERNATION})(?:s|lar[i]?|ler[i]?)?\b"
@@ -48,6 +51,11 @@ _RANGE: Final = re.compile(
 _SINCE_MONTH: Final = re.compile(r"\b(?:seit|since|desde|depuis|od)\s*$")
 _FROM_MONTH: Final = re.compile(r"\b(?:ab|from|starting(?: in)?|a partir (?:de|du))\s*$")
 _YEAR_AFTER: Final = re.compile(r"^\s*(\d{4})(?!\d)")
+_YEAR_BEFORE: Final = re.compile(r"(?<!\d)(\d{4})\s*[年년]\s*$")
+_ALTERNATIVE: Final = re.compile(
+    r"\b(?:or|oder|ou|veya|ya da|lub|albo)\b|\bo (?=el |la |los |las |manana|pasado )"
+    r"|または|あるいは|혹은|또는|아니면"
+)
 _THIS: Final = re.compile(
     r"\b(?:diesen|kommenden|this|coming|este|esta|nesta|neste|ce|bu|w\s+ten|w\s+te)\s+$"
     r"|今週の?$|이번\s*주?\s*$"
@@ -97,52 +105,79 @@ _MONTH_CONTEXT: Final = re.compile(
 
 def _phrase(text: str) -> str:
     """Normalize once for all languages, independent of the UI locale."""
-    folded = dates.fold_calendar_text(strip_invisible(text)).replace("’", "'")
+    folded = " ".join(dates.fold_calendar_text(strip_invisible(text)).split()).replace("’", "'")
     return _SHORT_WEEKDAY.sub(lambda m: f"{m[1]} {_SHORT_WEEKDAYS[m[2]]}", folded)
 
 
+def _month_numbers(first: int, last: int, *, years: int | None = None) -> frozenset[int]:
+    """Collect at most twelve months, even for an interval lasting centuries."""
+    length = (last - first) % _MONTH_COUNT if years is None else years * _MONTH_COUNT + last - first
+    if length < 0:
+        raise ValueError("the last month precedes the first")
+    return frozenset(
+        (first - 1 + offset) % _MONTH_COUNT + 1 for offset in range(min(length + 1, _MONTH_COUNT))
+    )
+
+
 def _months(text: str, anchor: date) -> tuple[frozenset[int], date | None, date | None]:
-    """Read inclusive named month ranges, including seasons across New Year."""
+    """Read seasonal rules and whole-month intervals.
+
+    Notes
+    -----
+    Both ends can include a year, before a month in Japanese and Korean.
+    One explicit year anchors the other end across New Year. Without a year
+    a closed season repeats. An open start still needs a reference year.
+    """
     found: set[int] = set()
-    previous: tuple[int, int] | None = None
+    previous: tuple[int, int | None, int] | None = None
     beginning = ending = None
-    first_month = None
     for hit in _MONTH.finditer(text):
         start, end = hit.span()
-        # "May I join?" and Polish "maj" in ordinary prose are not dates.
+        before = text[max(0, start - _CONTEXT_CHARS) : start]
+        preceding = _YEAR_BEFORE.search(before) if hit["number"] else None
+        following = _YEAR_AFTER.match(text[end : end + _CONTEXT_CHARS]) if hit["name"] else None
+        year_marker = preceding or following
+        year = int(year_marker[1]) if year_marker else None
+        if year == 0:
+            raise ValueError("invalid year")
+        if preceding:
+            start -= len(preceding[0])
+            before = text[max(0, start - _CONTEXT_CHARS) : start]
+        if following:
+            end += len(following[0])
         if hit["name"] in {"may", "mar", "maj"} and not (
-            _MONTH_CONTEXT.search(text[max(0, start - _CONTEXT_CHARS) : start])
-            or _RANGE.match(text[end:].lstrip())
+            year
+            or _MONTH_CONTEXT.search(before)
+            or _RANGE.match(text[end : end + _CONTEXT_CHARS].lstrip())
             or text.strip(" ?.") == hit["name"]
         ):
             continue
         month = dates.MONTHS[hit["name"]] if hit["name"] else int(hit["number"])
-        before = text[max(0, start - _CONTEXT_CHARS) : start]
-        year_match = _YEAR_AFTER.match(text[end : end + _CONTEXT_CHARS])
-        year = int(year_match[1]) if year_match else None
-        if previous is not None:
-            first, pos = previous
-            if _RANGE.fullmatch(text[pos:start].strip()):
-                for offset in range((month - first) % _MONTH_COUNT):
-                    found.add((first - 1 + offset) % _MONTH_COUNT + 1)
-                first_month = first
-        if year_match and not year:
-            raise ValueError("invalid year")
-        if year:
-            beginning = date(year - int((first_month or month) > month), first_month or month, 1)
-            ending = date(year, month, calendar.monthrange(year, month)[1])
-        if not found and (_SINCE_MONTH.search(before) or _FROM_MONTH.search(before)):
-            # An open lower bound is not an annual season. "Since" looks
-            # back, "from" looks ahead when no year was specified.
-            if _SINCE_MONTH.search(before):
-                year = year or anchor.year - int(month > anchor.month)
+        if previous is not None and _RANGE.fullmatch(text[previous[2] : start].strip()):
+            first, first_year, _ = previous
+            years = None
+            if first_year or year:
+                if first_year is None:
+                    assert year is not None
+                    first_year = year - int(first > month)
+                year = year or first_year + int(month < first)
+                years = year - first_year
+                beginning = date(first_year, first, 1)
+                ending = date(year, month, calendar.monthrange(year, month)[1])
             else:
-                year = year or anchor.year + int(month < anchor.month)
-            beginning, ending = date(year, month, 1), None
+                beginning = ending = None
+            found.update(_month_numbers(first, month, years=years))
+        elif not found and (_SINCE_MONTH.search(before) or _FROM_MONTH.search(before)):
+            if _SINCE_MONTH.search(before):
+                start_year = year or anchor.year - int(month > anchor.month)
+            else:
+                start_year = year or anchor.year + int(month < anchor.month)
+            beginning, ending = date(start_year, month, 1), None
+        elif year:
+            beginning = date(year, month, 1)
+            ending = date(year, month, calendar.monthrange(year, month)[1])
         found.add(month)
-        previous = month, end
-    if first_month is not None and ending is None:
-        beginning = None
+        previous = month, year, end
     if beginning and not ending:
         found.clear()
     return frozenset(found), beginning, ending
@@ -201,6 +236,7 @@ class _Scope:
     recurring: bool = False
     yearless: bool = False
     next_event: str | None = None
+    hours: frozenset[time] = frozenset()
 
     @property
     def bounded(self) -> bool:
@@ -231,17 +267,27 @@ class _Scope:
         if target.days:
             return all(self.covers(day) for day in target.days)
         if target.start:
-            if target.end and target.months and not self.start:
-                return target.months <= self.months and not self.week.days
-            if target.end:
+            # Cover the full requested span. Its first day alone cannot
+            # establish a lasting change, even when it happens to match.
+            if self.days or not self.bounded:
+                return False
+            if self.start and self.start > target.start:
+                return False
+            if self.end and (not target.end or self.end < target.end):
+                return False
+            if self.week.days and (not target.week.days or not target.week.days <= self.week.days):
+                return False
+            if self.months:
                 return (
-                    self.start is not None
-                    and self.start <= target.start
-                    and (self.end is None or self.end >= target.end)
-                    and (not self.week.days or self.week.days == target.week.days)
-                    and (not self.months or self.months == target.months)
+                    target.end is not None
+                    and _month_numbers(
+                        target.start.month,
+                        target.end.month,
+                        years=target.end.year - target.start.year,
+                    )
+                    <= self.months
                 )
-            return self.covers(target.start)
+            return True
         if target.daily and not self.daily:
             return False
         if target.week.days and not (self.daily or target.week.days <= self.week.days):
@@ -265,11 +311,34 @@ class _Scope:
             return False
         return not self.days or (not target.week.days and max(self.days) >= today)
 
+    def supports_recurrence(self, claim: _Scope) -> bool:
+        """Keep a limited schedule qualified when a reply describes a routine.
+
+        Notes
+        -----
+        A day inside a season can answer a question about that occurrence.
+        An unqualified weekly or daily claim extends beyond that season.
+        """
+        if self.days or not self.recurring:
+            return False
+        if not self.daily and (claim.daily or self.week.days.isdisjoint(claim.week.days)):
+            return False
+        if self.months and (not claim.months or not claim.months <= self.months):
+            return False
+        if self.start and (not claim.start or claim.start < self.start):
+            return False
+        return not self.end or (claim.end is not None and claim.end <= self.end)
+
     def describe(self) -> str:
         """Only derived numbers and fixed calendar words ever enter the checker."""
         if self.days:
             return ", ".join(_stamp(day) for day in sorted(self.days))
-        flags = [_WEEK[index] for index in sorted(self.week.days)]
+        flags = [
+            ("qualified " if index in self.week.sparse else "") + _WEEK[index]
+            for index in sorted(self.week.days)
+        ]
+        if self.daily:
+            flags.append("daily")
         if self.months:
             flags.append("months " + ",".join(str(m) for m in sorted(self.months)))
         if self.start:
@@ -297,7 +366,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     No alternative is guessed for an invalid or ambiguous date. An unanchored
     fortnightly rule can describe a schedule but cannot confirm a specific day.
     """
-    folded = _SHORT_DAY.sub(r"\1.", _phrase(text))
+    folded = _SHORT_DAY.sub(r"\1.", normalize_hours(_phrase(text)))
     calendar = dates.calendar_days(folded, anchor)
     remainder = calendar.remainder
     week = _week(remainder)
@@ -317,6 +386,8 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
                 start = entry.day
             else:
                 days.add(entry.day)
+    if (len(days) > 1 or len(week.days) > 1 or len(months) > 1) and _ALTERNATIVE.search(folded):
+        unsafe = True
     relative = calendar.relative
     if days:
         if week.days and any(day.weekday() not in week.days for day in days):
@@ -348,6 +419,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
         daily,
         relative,
         unsafe,
+        hours=numeric_hours(folded),
         historical=bool((_PAST_EVENT if source else _PAST_REQUEST).search(folded)),
         recurring=recurring,
         yearless=bool(days) and not relative and calendar.yearless,
@@ -362,6 +434,40 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     )
 
 
+def _slots(text: str, scope: _Scope, anchor: date) -> tuple[_Scope, ...]:
+    """Associate clock readings with days before comparing a mixed schedule.
+
+    Notes
+    -----
+    Use the parent for a shared time or a single day. Split a mixed list
+    only at clause boundaries. An unassigned hour proves no particular
+    occurrence. The pieces are disjoint and each is read at most once.
+    """
+    if not scope.hours:
+        return ()
+    if len(scope.hours) == 1 or max(len(scope.days), len(scope.week.days)) <= 1:
+        return (scope,)
+    parts = schedule_parts(normalize_hours(_phrase(text)))
+    if len(parts) < 2:
+        return ()
+    slots = tuple(
+        _read(part, anchor, source=True, resolve_bare=not scope.recurring) for part in parts
+    )
+    if any(slot.ambiguous or not slot.bounded for slot in slots):
+        return ()
+    return slots
+
+
+def _same_occurrence(slot: _Scope, claim: _Scope, target: _Scope) -> bool:
+    """An hour on another day cannot substantiate the requested time."""
+    if days := target.days or claim.days:
+        return all(slot.covers(day) for day in days)
+    weekdays = target.week.days or claim.week.days
+    if not weekdays or slot.daily:
+        return True
+    return bool(weekdays & slot.week.days or any(day.weekday() in weekdays for day in slot.days))
+
+
 @dataclass(frozen=True)
 class AnswerTime:
     """Calendar evidence for one bounded retrieval, reused across both model calls."""
@@ -370,43 +476,60 @@ class AnswerTime:
     target: _Scope
     sources: dict[int, _Scope]
     _conflicts: dict[int, tuple[Fact, ...]] = field(repr=False)
+    _hours: dict[int, tuple[_Scope, ...]] = field(repr=False)
 
     @classmethod
-    def read(cls, question: str, asked_at: datetime, facts: Sequence[Fact]) -> AnswerTime:
+    def read(
+        cls,
+        question: str,
+        asked_at: datetime,
+        facts: Sequence[Fact],
+        *,
+        original: str | None = None,
+    ) -> AnswerTime:
         """Resolve the member's day and keep only temporally eligible sources.
 
         Notes
         -----
         Work is bounded by prompt length and the small synthesis set, never
         the server's whole history. Each source uses its own Discord time,
-        independently of the day the moderator confirmed it.
+        independently of the day the moderator confirmed it. A prompt
+        cut must not change the question's calendar. Compare the original
+        locally without adding its discarded words to either model call.
         """
         if asked_at.tzinfo is None:
             raise ValueError("the question requires an aware timestamp")
         stamp = asked_at.astimezone(UTC)
-        target = _read(question[: dates.MAX_SCANNED_CHARS], stamp.date())
+        target = _read(question[:_QUESTION_LIMIT], stamp.date())
+        full = question if original is None else original
+        if len(full) > _QUESTION_LIMIT or (
+            question != full and target != _read(full, stamp.date())
+        ):
+            target = replace(target, ambiguous=True)
+        if target.ambiguous:
+            return cls(stamp, target, {}, {}, {})
         sources: dict[int, _Scope] = {}
+        hours: dict[int, tuple[_Scope, ...]] = {}
         listings: dict[str, list[tuple[date, date, Fact]]] = {}
         for fact in facts:
-            if fact.status is not FactStatus.ACTIVE or (
-                target.bounded and len(fact.content) > MAX_PROMPT_FACT_CHARS
-            ):
+            if fact.status is not FactStatus.ACTIVE or len(fact.content) > MAX_PROMPT_FACT_CHARS:
                 continue
             written = fact_written_at(fact).astimezone(UTC)
             # A standing rule like "sign up by Thursday" can explain the
             # process. It cannot certify an arbitrary Thursday in the future.
             scope = _read(
-                fact.content[:MAX_PROMPT_FACT_CHARS],
+                fact.content,
                 written.date(),
                 source=True,
                 resolve_bare=target.bounded,
             )
-            if scope.next_event and len(fact.content) <= MAX_PROMPT_FACT_CHARS:
+            if scope.next_event:
                 listings.setdefault(scope.next_event, []).append(
                     (written.date(), next(iter(scope.days)), fact)
                 )
             if scope.matches(target, stamp.date()):
                 sources[fact.id] = scope
+                hours[fact.id] = _slots(fact.content, scope, written.date())
 
         # A date passing cannot resolve two otherwise identical announcements
         # of the *next* event. Compare only occurrences still ahead when the
@@ -417,7 +540,7 @@ class AnswerTime:
             if len({day for _, day, _ in group if day >= latest}) > 1:
                 alternatives = tuple(item for _, day, item in group if day >= latest)
                 conflicts.update((item.id, alternatives) for item in alternatives)
-        return cls(stamp, target, sources, conflicts)
+        return cls(stamp, target, sources, conflicts, hours)
 
     def conflicting_sources(self, cited: Sequence[int]) -> list[Fact]:
         """Expose a dispute only when the answer relies on a disputed occurrence.
@@ -455,6 +578,30 @@ class AnswerTime:
                 lines.append(f"[{index}] resolved day: {scope.describe()}.")
         return "\n".join(lines)
 
+    def _supports_hours(self, text: str, claim: _Scope, facts: Sequence[Fact]) -> bool:
+        """Reject a numeric time substituted for a different recorded time.
+
+        Notes
+        -----
+        Clock-free prose still needs the semantic check. For explicit
+        schedules, compare only the cited sources and retain each binding
+        between a day and an hour across translation and formatting.
+        """
+        if not claim.hours or not any(self.sources[fact.id].hours for fact in facts):
+            return True
+        parts = _slots(text, claim, self.asked_at.date())
+        for part in parts:
+            allowed = {
+                hour
+                for fact in facts
+                for slot in self._hours[fact.id]
+                if _same_occurrence(slot, part, self.target)
+                for hour in slot.hours
+            }
+            if not part.hours <= allowed:
+                return False
+        return bool(parts)
+
     def supports(self, text: str, facts: Sequence[Fact]) -> bool:
         """Refuse a wrong date or an unsupported citation even if the verifier would agree."""
         if not facts or any(fact.id not in self.sources for fact in facts):
@@ -469,25 +616,24 @@ class AnswerTime:
             sparse = self.sources[fact.id].week.sparse
             if (self.target.week.days | claim.week.days) & (sparse - claim.week.sparse):
                 return False
-        if claim.ambiguous:
+        if claim.ambiguous or not self._supports_hours(text, claim, facts):
+            return False
+        evidence = [self.sources[fact.id] for fact in facts]
+        if (
+            claim.recurring
+            and (claim.daily or claim.week.days)
+            and not claim.days
+            and not any(scope.supports_recurrence(claim) for scope in evidence)
+        ):
             return False
         if not self.target.bounded:
             # A broad request permits a qualified schedule, but never a new
             # date or a relative word shifted to the day of the answer.
-            evidence = [self.sources[fact.id] for fact in facts]
-            if claim.daily and not any(scope.daily for scope in evidence):
+            if claim.start and not any(
+                scope.matches(claim, self.asked_at.date()) for scope in evidence
+            ):
                 return False
             if claim.months and not any(claim.months <= scope.months for scope in evidence):
-                return False
-            if (
-                claim.recurring
-                and claim.week.days
-                and not any(
-                    scope.daily
-                    or (scope.recurring and not claim.week.days.isdisjoint(scope.week.days))
-                    for scope in evidence
-                )
-            ):
                 return False
             if claim.days:
                 return all(

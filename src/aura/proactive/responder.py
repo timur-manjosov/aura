@@ -599,7 +599,9 @@ async def _respond_in_v2(
     past its deadline is silence and a WARNING. Every post disables mentions.
     """
     channel = message.channel
-    clock = await asyncio.to_thread(AnswerTime.read, question, message.created_at, synthesis_facts)
+    clock = await asyncio.to_thread(
+        AnswerTime.read, question, message.created_at, synthesis_facts, original=message.content
+    )
     synthesis_facts = clock.select(synthesis_facts)
     if not synthesis_facts:
         logger.info("Proactive answer withheld on calendar evidence")

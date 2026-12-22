@@ -354,3 +354,161 @@ def test_separate_one_off_listings_do_not_manufacture_a_conflict() -> None:
     facts = [_fact("Class on December 14."), _fact("Class on December 21.", number=2)]
     clock = AnswerTime.read("When is class?", FRIDAY, facts)
     assert clock.conflicting_sources([1, 2]) == []
+
+
+@pytest.mark.parametrize(
+    ("question", "fact", "allowed"),
+    [
+        ("Wo am 1. Juli 2027?", "Juni 2027 bis August 2027 im Pavillon.", True),
+        ("Wo im Juli 2027?", "Von Juni 2027 bis August 2027 im Pavillon.", True),
+        ("Wo im Juli 2028?", "Von Juni 2027 bis August 2027 im Pavillon.", False),
+        ("Wo im Mai 2027?", "Von Juni 2027 bis August 2027 im Pavillon.", False),
+        ("When on 2026-12-30?", "From December 2026 to February 2027.", True),
+        ("When on 2027-01-30?", "From December 2026 to February.", True),
+        ("When on 2027-01-30?", "From December 2026 to February 2026.", False),
+        ("When on 2027-03-01?", "From December 2026 to February 2027.", False),
+        ("When on 2027-04-01?", "From December 2026 to February 2028.", True),
+        ("When on 2027-03-01?", "From June to August 2027.", False),
+        ("When on 2027-05-01?", "From May to August 2027.", True),
+        ("2027年7月1日?", "2027年6月から2027年8月まで", True),
+        ("2028年7月1日?", "2027年6月から2027年8月まで", False),
+        ("2028년 7월 1일?", "2027년 6월부터 2027년 8월까지", False),
+        ("Every Friday?", "This Friday at the park.", False),
+        ("Today?", "Since January 5 at the park.", True),
+        ("Wo heute?", "Seit dem 5. Januar in der Halle.", True),
+        ("Wo heute?", "Ab dem 5. Januar in der Halle.", False),
+        ("When on January 5, 2027?", "Since January 5, 2028.", False),
+        ("When from January 4?", "On January 4.", False),
+        ("When from January 4?", "From January 1 to January 10.", False),
+        ("When from January 4?", "From January 1.", True),
+        ("Where on 2026-12-18?", "On 0026-12-18.", False),
+        ("Where on 2026-12-18?", "On 18.12.26.", True),
+        ("Where on 0000-12-18?", "Every Friday.", False),
+        ("Where on Saturday?", "Tomorrow or the day after tomorrow.", False),
+        ("Where tomorrow?", "This Saturday or next Sunday.", False),
+        ("Wann am Samstag?", "Am 19. Dezember 2026 oder am 20. Dezember 2026.", False),
+        ("Where tomorrow?", "Tomorrow and the day after tomorrow.", True),
+    ],
+)
+def test_duration_year_and_alternative_boundaries(question: str, fact: str, allowed: bool) -> None:
+    facts = [_fact(fact, written=FRIDAY)]
+    assert bool(AnswerTime.read(question, FRIDAY, facts).select(facts)) is allowed
+
+
+@pytest.mark.parametrize(
+    "unsupported",
+    [
+        "From December 18, 2026 through December 21, 2026.",
+        "From 2026-12-18.",
+        "From December 2026.",
+        "Every Friday and Saturday.",
+    ],
+)
+def test_one_weekday_cannot_become_a_longer_interval(unsupported: str) -> None:
+    facts = [_fact("Every Friday.")]
+    assert not AnswerTime.read("When?", FRIDAY, facts).supports(unsupported, facts)
+
+
+@pytest.mark.parametrize(
+    ("question", "source", "allowed", "unsupported"),
+    [
+        ("Today?", "Every Friday at 17:00.", "At 5 pm.", "At 7 pm."),
+        ("Heute?", "Freitags um 17 Uhr.", "Um 17:00.", "Um 19 Uhr."),
+        ("¿Hoy?", "Cada viernes a las 17:30.", "A las 17h30.", "A las 17:00."),
+        ("Hoje?", "Toda sexta-feira às 17h30.", "17:30.", "19h30."),
+        ("Aujourd'hui ?", "Chaque vendredi à 17 h 30.", "17h30.", "19h30."),
+        ("Bugün?", "Her cuma saat 17:00.", "17:00.", "19:00."),
+        ("Dzisiaj?", "W każdy piątek o 17:00.", "17:00.", "19:00."),
+        ("今日？", "毎週金曜日の午後5時30分。", "17時30分。", "19時30分。"),
+        ("오늘?", "매주 금요일 오후 5시 30분.", "17시 30분.", "19시 30분."),
+        ("Today?", "Every Friday at 12 pm.", "12:00", "00:00"),
+        ("Today?", "Every Friday at 12:15 a.m.", "00:15", "12:15"),
+        (
+            "Today?",
+            "Every Thursday at 19:00 and every Friday at 17:00.",
+            "At 17:00.",
+            "At 19:00.",
+        ),
+        ("Morgen?", "Heute 18:00 Uhr. Morgen 19:00 Uhr.", "Um 19 Uhr.", "Um 18 Uhr."),
+        (
+            "Today?",
+            "Fridays at 17:00, Saturdays at 19:00.",
+            "Friday at 17:00.",
+            "Friday at 19:00.",
+        ),
+        ("Wann?", "Jeden Donnerstag um 17:00 Uhr.", "17 Uhr.", "19 Uhr."),
+    ],
+)
+def test_numeric_hours_follow_the_requested_slot(
+    question: str, source: str, allowed: str, unsupported: str
+) -> None:
+    facts = [_fact(source, written=FRIDAY)]
+    clock = AnswerTime.read(question, FRIDAY, facts)
+    assert clock.supports(allowed, facts)
+    assert not clock.supports(unsupported, facts)
+
+
+def test_an_hour_needs_a_matching_day_even_with_two_citations() -> None:
+    facts = [_fact("Every Friday at 17:00."), _fact("Every Saturday at 19:00.", number=2)]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert clock.supports("Friday at 17:00.", facts)
+    assert clock.supports("Saturday at 19:00.", facts)
+    assert not clock.supports("Saturday at 17:00.", facts)
+    assert not clock.supports("Friday at 19:00.", facts)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected", "incorrect"),
+    [
+        ("Starts at 12:00 am on Fridays.", "00:00", "12:00"),
+        ("Start um 12:00 am Freitag.", "12:00", "00:00"),
+        ("Start um 17:00 am 18. Dezember.", "17:00", "05:00"),
+        ("Beginn 17 Uhr am Freitag.", "17:00", "07:00"),
+        ("Freitags um 17.30 Uhr.", "17:30", "17:00"),
+        ("Her cuma saat 17.30.", "17:30", "17:00"),
+        ("Fridays at 5.30 p.m.", "17:30", "05:30"),
+        ("毎週金曜日の午後5時半。", "17:30", "17:00"),
+        ("매주 금요일 오후 5시 반.", "17:30", "17:00"),
+    ],
+)
+def test_clock_notation_does_not_change_the_time(
+    source: str, expected: str, incorrect: str
+) -> None:
+    facts = [_fact(source, written=FRIDAY)]
+    clock = AnswerTime.read("Today?", FRIDAY, facts)
+    assert clock.supports(expected, facts)
+    assert not clock.supports(incorrect, facts)
+
+
+@pytest.mark.parametrize(
+    ("source", "unsupported"),
+    [
+        ("Every Friday from 2026-12-01 to 2026-12-31.", "Every Friday."),
+        ("Fridays from June through August.", "Every Friday."),
+        ("Every Friday from January 2027.", "Every Friday."),
+        ("Daily from January 2027.", "Every day."),
+    ],
+)
+def test_a_seasonal_schedule_cannot_become_permanent(source: str, unsupported: str) -> None:
+    facts = [_fact(source)]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert clock.supports(source, facts)
+    assert not clock.supports(unsupported, facts)
+
+
+@pytest.mark.parametrize("separator", [" ", " \t\n " * 480, "\u2007" * 5900])
+@pytest.mark.parametrize("phrase", ["5. Januar", "January 5", "5 de enero"])
+def test_padding_does_not_change_the_date_or_absorb_a_year(phrase: str, separator: str) -> None:
+    assert _matches(phrase + separator + " 2027?", "On 2027-01-05.")
+    assert not _matches(phrase + separator + " 2028?", "On 2027-01-05.")
+    assert _matches(phrase + separator + "?", "On 2027-01-05.")
+
+
+def test_cutting_only_filler_keeps_the_calendar_and_never_uses_an_unseen_qualifier() -> None:
+    facts = [_fact("Every Friday.")]
+    clock = AnswerTime.read("Today?…", FRIDAY, facts, original="Today? " + "x" * 2500)
+    assert clock.select(facts) == facts
+    assert not AnswerTime.read("Today? " + "x" * 6000 + " or tomorrow?", FRIDAY, facts).select(
+        facts
+    )
+    assert not _matches("When?", "Every Friday." + " " * 1000 + "Except this week.")

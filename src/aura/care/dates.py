@@ -260,9 +260,13 @@ _LASTING_BEFORE: Final = re.compile(
     r"\bas\s+of|\beffective(?:\s+from)?|\bfrom|\bdesde(?:\s+el)?|\ba\s+partir\s+(?:de|del|do|da)|"
     r"\bdepuis(?:\s+le)?|\ba\s+partir\s+du|\bdes\s+le|\bod(?:\s+dnia)?)\s*$"
 )
+_SINCE_BEFORE: Final = re.compile(
+    r"\b(?:seit(?: dem)?|since|desde(?: el)?|depuis(?: le)?|od(?: dnia)?)\s*$"
+)
+_SINCE_AFTER: Final = re.compile(r"^\s*(?:'?(?:den|dan|ten|tan)\s+beri|以来|이래)")
 _LASTING_AFTER: Final = re.compile(
     r"^\s*(?:'?(?:den|dan|ten|tan)\s+itibaren|'?(?:den|dan|ten|tan)\s+beri|itibaren|"
-    r"から|以降|より|부터|이후|이래)"
+    r"から|以降|より|以来|부터|이후|이래)"
 )
 
 _ISO_DATE: Final = re.compile(r"(?<!\d)(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})(?!\d)")
@@ -274,13 +278,15 @@ _VERSION_BEFORE: Final = re.compile(r"(?:\bversion|\bver\.?|\bv\.?|\brelease|\bp
 _SLASH_DATE: Final = re.compile(
     r"(?<![\d/])(?P<a>\d{1,2})/(?P<b>\d{1,2})(?:/(?P<y>\d{4}|\d{2}))?(?![\d/])"
 )
+# A year is optional. Consume each whitespace run once so an absent
+# year never tries all partitions of the same padding around the comma.
 _DAY_MONTH: Final = re.compile(
     r"(?<!\d)(?<!\d[:h])(?P<d>\d{1,2})(?:\.|er|st|nd|rd|th|º|o)?\s*(?:de\s+|of\s+)?"
-    rf"(?P<month>{MONTH_ALTERNATION})\b\.?(?:\s*(?:de\s+)?,?\s*(?P<y>\d{{4}})(?!\d))?"
+    rf"(?P<month>{MONTH_ALTERNATION})\b\.?(?:\s*+(?:de\s++)?,?\s*+(?P<y>\d{{4}})(?!\d))?"
 )
 _MONTH_DAY: Final = re.compile(
     rf"\b(?P<month>{MONTH_ALTERNATION})\b\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?!\d)"
-    r"(?:\s*,?\s*(?P<y>\d{4})(?!\d))?"
+    r"(?:\s*+,?\s*+(?P<y>\d{4})(?!\d))?"
 )
 _CJK_DATE: Final = re.compile(
     r"(?:(?P<y>\d{4})\s*[年년]\s*)?(?P<m>\d{1,2})\s*[月월]\s*(?P<d>\d{1,2})\s*[日일]"
@@ -374,12 +380,10 @@ def _resolve_year(month: int, day: int, written: date) -> date | None:
     return best[1] if best else None
 
 
-def _explicit_date(year: int, month: int, day: int) -> date | None:
-    """Return the date, or None when it does not exist."""
-    if year < 100:
-        year += 2000
+def _explicit_date(year: str, month: int, day: int) -> date | None:
+    """Expand only two-digit years. A literal 0000 must stay invalid."""
     try:
-        return date(year, month, day)
+        return date(int("20" + year if len(year) == 2 else year), month, day)
     except ValueError:
         return None
 
@@ -415,11 +419,11 @@ def _numeric_dates(
         found.append((span[0], span[1], value))
 
     for match in _ISO_DATE.finditer(folded):
-        keep(match, _explicit_date(int(match["y"]), int(match["m"]), int(match["d"])))
+        keep(match, _explicit_date(match["y"], int(match["m"]), int(match["d"])))
     for match in _CJK_DATE.finditer(folded):
         month, day = int(match["m"]), int(match["d"])
         value = (
-            _explicit_date(int(match["y"]), month, day)
+            _explicit_date(match["y"], month, day)
             if match["y"]
             else _resolve_year(month, day, written)
         )
@@ -431,7 +435,7 @@ def _numeric_dates(
                 continue
             day = int(match["d"])
             value = (
-                _explicit_date(int(match["y"]), named_month, day)
+                _explicit_date(match["y"], named_month, day)
                 if match["y"]
                 else _resolve_year(named_month, day, written)
             )
@@ -444,7 +448,7 @@ def _numeric_dates(
         if _VERSION_BEFORE.search(folded[max(0, match.start() - 10) : match.start()]):
             continue
         value = (
-            _explicit_date(int(match["y"]), month, day)
+            _explicit_date(match["y"], month, day)
             if match["y"]
             else _resolve_year(month, day, written)
         )
@@ -459,7 +463,7 @@ def _numeric_dates(
             keep(match, None)
             continue  # ambiguous between day-first and month-first: ignored
         value = (
-            _explicit_date(int(match["y"]), month, day)
+            _explicit_date(match["y"], month, day)
             if match["y"]
             else _resolve_year(month, day, written)
         )
@@ -540,6 +544,9 @@ class CalendarDays:
     yearless: bool
 
 
+_GIVEN_YEAR: Final = re.compile(r"\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2}")
+
+
 def calendar_days(folded: str, anchor: date) -> CalendarDays:
     """Resolve literal dates and relative day words on an explicit clock.
 
@@ -555,6 +562,17 @@ def calendar_days(folded: str, anchor: date) -> CalendarDays:
     positioned: list[tuple[int, FoundDate]] = []
     numeric = sorted(_numeric_dates(folded, anchor, invalid=invalid))
     for start, end, value in numeric:
+        # A yearless "since January 5" cannot begin *after* the message.
+        # An explicit year or a future-facing "from" keeps its usual meaning.
+        if (
+            value > anchor
+            and not _GIVEN_YEAR.search(folded[start:end])
+            and (
+                _SINCE_BEFORE.search(folded[max(0, start - 24) : start])
+                or _SINCE_AFTER.search(folded[end : end + 16])
+            )
+        ):
+            value = value.replace(year=value.year - 1)
         positioned.append((start, FoundDate(value, _is_lasting(folded, start, end))))
         rest[start:end] = " " * (end - start)
     # Day names in these two languages can also mean "morning". Reuse
@@ -565,9 +583,7 @@ def calendar_days(folded: str, anchor: date) -> CalendarDays:
         positioned.append((start, FoundDate(day, lasting)))
     ordered = tuple(dict.fromkeys(found for _, found in sorted(positioned, key=lambda x: x[0])))
     separator = folded[numeric[0][1] : numeric[1][0]].strip() if len(numeric) == 2 else ""
-    yearless = len(numeric) == 1 and not re.search(
-        r"\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2}", folded[numeric[0][0] : numeric[0][1]]
-    )
+    yearless = len(numeric) == 1 and not _GIVEN_YEAR.search(folded[numeric[0][0] : numeric[0][1]])
     return CalendarDays(ordered, bool(invalid), bool(relative), "".join(rest), separator, yearless)
 
 

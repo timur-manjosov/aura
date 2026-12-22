@@ -64,8 +64,9 @@ async def test_an_uncovered_day_costs_no_ask_slot_and_never_prompts(
 
 
 @pytest.mark.parametrize("proactive", [False, True])
-async def test_a_wrong_weekday_in_an_otherwise_citable_lead_never_reaches_a_member(
-    conn: aiosqlite.Connection, proactive: bool
+@pytest.mark.parametrize("lead", ["Sunday at 16:00.", "At 18:00."])
+async def test_a_wrong_time_in_an_otherwise_citable_lead_never_reaches_a_member(
+    conn: aiosqlite.Connection, proactive: bool, lead: str
 ) -> None:
     fact, message = await _proactive_setup(conn)
     await conn.execute("UPDATE facts SET content = 'Every Saturday at 16:00.'")
@@ -80,7 +81,7 @@ async def test_a_wrong_weekday_in_an_otherwise_citable_lead_never_reaches_a_memb
     with (
         patch(
             path + ".synthesize_contract_answer",
-            return_value=_contract_for(fact, lead="Sunday at 16:00."),
+            return_value=_contract_for(fact, lead=lead),
         ) as synthesis,
         patch("litellm.acompletion", new_callable=AsyncMock) as checker,
     ):
@@ -90,7 +91,8 @@ async def test_a_wrong_weekday_in_an_otherwise_citable_lead_never_reaches_a_memb
             message.channel.send.assert_not_awaited()
         else:
             await _ask(interaction, question)
-            assert "Sunday" not in str(_sent(interaction)["embed"].to_dict())
+            assert lead not in str(_sent(interaction)["embed"].to_dict())
+            assert t("ask_grounding_rejected", "en-US") in _sent(interaction)["embed"].description
     checker.assert_not_awaited()
     synthesis.assert_awaited_once()
     assert synthesis.await_args.kwargs["clock"].asked_at == FRIDAY.astimezone(UTC)
@@ -181,3 +183,27 @@ async def test_two_active_next_dates_remain_a_conflict_after_one_date_passes(
             assert "December 14" in text and "December 21" in text
             assert text.count("discord.com/channels/") == 2
     checker.assert_not_awaited()
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+async def test_cutting_a_question_cannot_remove_the_requested_day(
+    conn: aiosqlite.Connection, proactive: bool
+) -> None:
+    _, message = await _proactive_setup(conn)
+    await conn.execute("UPDATE facts SET content = 'Every Friday at 17:00.'")
+    await conn.commit()
+    question = "What time " + "x" * 1000 + " on Saturday?"
+    message.created_at = FRIDAY
+    message.content = question
+    settings = _settings(answer_format="v2", proactive_answer_format="v2", plan_tiers_enabled=True)
+    interaction = _interaction(conn, _MatchingModel(), settings)
+    interaction.created_at = FRIDAY
+    with patch("litellm.acompletion", new_callable=AsyncMock) as calls:
+        if proactive:
+            result = await _respond(conn, message, settings)
+            assert result.delivery_stop == "date_gap"
+            message.channel.send.assert_not_awaited()
+        else:
+            await _ask(interaction, question)
+            assert t("ask_date_gap", "en-US") in _sent(interaction)["embed"].description
+    calls.assert_not_awaited()

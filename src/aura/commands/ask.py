@@ -849,6 +849,7 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # retrieval matched is the question the model reads.
     # Stufe 6a: with plans on, the cut is PLAN_MESSAGE_PROMPT_CHARS and never
     # splits a character (aura.plans.text_limit); off, it is the plain slice.
+    original = question
     if settings.plan_tiers_enabled and tiers_on(client.plan_gate):
         question = cut_message(question, settings.plan_message_prompt_chars)
     else:
@@ -886,7 +887,11 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         # Apply the same date to linked evidence, free lists and the paid
         # path. A calendar gap consumes no paid slot or checker call.
         clock = await asyncio.to_thread(
-            AnswerTime.read, question, interaction.created_at, synthesis_facts or related
+            AnswerTime.read,
+            question,
+            interaction.created_at,
+            synthesis_facts or related,
+            original=original,
         )
         synthesis_facts = clock.select(synthesis_facts)
         related = clock.select(related) if not relevant_facts else []
