@@ -1,10 +1,9 @@
 """The 14-day trial's one row per server (Stufe 6a), never deleted.
 
 A guild gets the trial once per guild ID, and only while its knowledge base is
-empty (aura.plans.trials decides when). This module owns the table: one
-`INSERT OR IGNORE` keyed on the guild ID, so a doubled join event, a join and
-the start-up pass racing each other, or a second process cannot create a second
-trial or move an existing one.
+empty. A conditional insert keyed on the guild ID orders concurrent joins
+against the first fact or candidate. Repeated joins and the startup pass
+cannot start a second trial or move an existing one.
 
 THE ROWS OUTLIVE purge_guild ON PURPOSE. They hold a guild ID and two
 timestamps -- no member, no message, nothing about the server's content -- and
@@ -18,18 +17,49 @@ Imports only aura.db.connection.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_iso
+from aura.db.connection import connection_lock, utc_iso, write_transaction
 
 # Discord snowflakes are positive and fit SQLite's signed 64-bit integer.
 _MAX_GUILD_ID: Final = 2**63 - 1
 
-_START_TRIAL_SQL: Final = """
-INSERT OR IGNORE INTO guild_trials (guild_id, started_at, ends_at) VALUES (?, ?, ?)
+_KNOWLEDGE_ROWS_SQL: Final = """
+SELECT EXISTS (SELECT 1 FROM facts WHERE guild_id = ?)
+    OR EXISTS (SELECT 1 FROM pending_facts WHERE guild_id = ?)
+"""
+
+
+async def knowledge_base_is_empty(conn: aiosqlite.Connection, *, guild_id: int) -> bool:
+    """Report whether a guild has no fact and no candidate at all.
+
+    Parameters
+    ----------
+    conn
+        Open database connection.
+    guild_id
+        The guild.
+
+    Returns
+    -------
+    bool
+        True only when neither table holds a row for it, whatever its status:
+        a superseded fact or a discarded candidate is still knowledge Aura
+        gathered for this server.
+    """
+    async with connection_lock(conn):
+        async with conn.execute(_KNOWLEDGE_ROWS_SQL, (guild_id, guild_id)) as cursor:
+            row = await cursor.fetchone()
+    return not (row is not None and bool(row[0]))
+
+
+_START_TRIAL_SQL: Final = f"""
+INSERT INTO guild_trials (guild_id, started_at, ends_at)
+SELECT ?, ?, ? WHERE NOT ({_KNOWLEDGE_ROWS_SQL})
+ON CONFLICT(guild_id) DO NOTHING
 """
 
 
@@ -90,7 +120,7 @@ async def has_trial_record(conn: aiosqlite.Connection, *, guild_id: int) -> bool
 async def start_trial(
     conn: aiosqlite.Connection, *, guild_id: int, now: datetime, days: int
 ) -> datetime | None:
-    """Create a guild's trial unless it has one already.
+    """Give an empty guild its first trial.
 
     Parameters
     ----------
@@ -106,8 +136,7 @@ async def start_trial(
     Returns
     -------
     datetime or None
-        When the new trial ends, or None when the guild already had one (the
-        stored row is never changed).
+        End of the new trial, or None if knowledge or a trial already exists.
 
     Raises
     ------
@@ -116,8 +145,8 @@ async def start_trial(
 
     Notes
     -----
-    Atomic: `INSERT OR IGNORE` on the primary key, so concurrent callers
-    create at most one row and exactly one of them is told the end date.
+    One statement orders the trial against both the first fact and other
+    joins. A day always means 24 hours even if the caller uses local time.
     """
     if not 0 < guild_id <= _MAX_GUILD_ID:
         raise ValueError("guild_id must be a real Discord ID")
@@ -125,15 +154,10 @@ async def start_trial(
         raise ValueError(f"days must be at least 1, got {days}")
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
-    ends_at = now + timedelta(days=days)
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                _START_TRIAL_SQL, (guild_id, utc_iso(now), utc_iso(ends_at))
-            )
+    ends_at = now.astimezone(UTC) + timedelta(days=days)
+    async with write_transaction(conn):
+        async with conn.execute(
+            _START_TRIAL_SQL, (guild_id, utc_iso(now), utc_iso(ends_at), guild_id, guild_id)
+        ) as cursor:
             created = cursor.rowcount == 1
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
     return ends_at if created else None

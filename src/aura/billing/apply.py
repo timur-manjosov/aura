@@ -10,7 +10,6 @@ the two halves separately.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections import OrderedDict
 from datetime import datetime, timedelta
@@ -19,6 +18,7 @@ from typing import Final
 import aiosqlite
 
 from aura.billing.plan_gate import PlanGate
+from aura.db.connection import write_through
 from aura.db.subscriptions import (
     ApplyOutcome,
     ApplyResult,
@@ -140,7 +140,7 @@ async def apply_snapshot(
     table while the process runs. A duplicate or conflicting event changes
     neither.
     """
-    task = asyncio.create_task(
+    return await write_through(
         _commit_and_publish(
             conn,
             gate,
@@ -151,13 +151,6 @@ async def apply_snapshot(
             now=now,
         )
     )
-    try:
-        return await asyncio.shield(task)
-    except asyncio.CancelledError:
-        # A disconnected caller must not interrupt gate publication between
-        # a successful SQLite commit and the next request.
-        await asyncio.shield(task)
-        raise
 
 
 async def _commit_and_publish(

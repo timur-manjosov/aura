@@ -405,3 +405,76 @@ async def test_tell_the_longest_reset_when_two_limits_apply(pair: DBPair, brake:
     now = END - timedelta(days=2)
     await _seed(pair[0], FREE_A, 100, now - timedelta(days=1))
     assert await _claim(pair[1], settings, FREE_A, now=now) is AskCallOutcome.MONTH_CAP_REACHED
+
+
+async def test_trial_and_first_fact_are_ordered_at_the_write(pair: DBPair) -> None:
+    from aura.db.guild_trials import load_trials, start_trial
+    from aura.db.repository import create_fact
+
+    await create_fact(
+        pair[1],
+        guild_id=FREE_A,
+        channel_id=2,
+        message_id=3,
+        content="First entry",
+        embedding=b"example",
+    )
+    assert await start_trial(pair[0], guild_id=FREE_A, now=END, days=14) is None
+    assert await load_trials(pair[1]) == {}
+    results = await asyncio.gather(
+        *(start_trial(db, guild_id=FREE_B, now=END, days=14) for db in pair)
+    )
+    assert results.count(END + timedelta(days=14)) == 1
+    assert results.count(None) == 1
+    assert await load_trials(pair[1]) == {FREE_B: END + timedelta(days=14)}
+
+
+async def test_one_trial_lasts_fourteen_utc_days_across_the_clock_change(pair: DBPair) -> None:
+    from zoneinfo import ZoneInfo
+
+    from aura.billing.plan_gate import PlanGate
+    from aura.db.guild_trials import load_trials
+    from aura.plans.trials import start_trial_if_eligible
+
+    joined = datetime(2026, 3, 21, 14, tzinfo=ZoneInfo("Europe/Berlin"))
+    now = joined.astimezone(UTC)
+    end = now + timedelta(days=14)
+    settings = _settings()
+    gate = PlanGate.from_settings(settings, records=[], clock=lambda: now)
+    assert await start_trial_if_eligible(pair[0], gate, guild_id=FREE_A, now=joined, days=14) == end
+    now = end - timedelta(microseconds=1)
+    assert gate.allows_pro(FREE_A)
+    assert await load_trials(pair[1]) == {FREE_A: end}
+    now = end
+    assert not gate.allows_pro(FREE_A)
+    assert await start_trial_if_eligible(pair[1], gate, guild_id=FREE_A, now=now, days=14) is None
+
+
+async def test_trial_remains_visible_if_join_is_cancelled_after_commit(pair: DBPair) -> None:
+    from unittest.mock import patch
+
+    from aura.db.guild_trials import load_trials
+    from aura.plans.trials import start_trial_if_eligible
+
+    db, other = pair
+    gate = _gate(_settings())
+    original = db.commit
+    committed, release = asyncio.Event(), asyncio.Event()
+
+    async def hold_return() -> None:
+        await original()
+        committed.set()
+        await release.wait()
+
+    with patch.object(db, "commit", hold_return):
+        join = asyncio.create_task(
+            start_trial_if_eligible(db, gate, guild_id=FREE_A, now=END, days=14)
+        )
+        await committed.wait()
+        join.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await join
+    assert await load_trials(other) == {FREE_A: END + timedelta(days=14)}
+    assert gate.trial_ends_at(FREE_A) == END + timedelta(days=14)
+    assert await start_trial_if_eligible(other, gate, guild_id=FREE_A, now=NEW, days=14) is None

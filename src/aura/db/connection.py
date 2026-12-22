@@ -35,7 +35,7 @@ in-memory database) gets its own lock tied to whichever loop actually uses it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from weakref import WeakKeyDictionary
@@ -114,6 +114,24 @@ async def write_transaction(
         except BaseException:
             await conn.rollback()
             raise
+
+
+async def write_through[T](operation: Coroutine[object, object, T]) -> T:
+    """Finish a database write and its in-memory publication together.
+
+    Notes
+    -----
+    A cancellation can arrive after the SQLite worker committed but before
+    its caller sees the result. Keep a strong reference and join the local
+    operation before propagating cancellation. The operation must acquire
+    its own lock and must never wait for an external service.
+    """
+    task = asyncio.create_task(operation)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.shield(task)
+        raise
 
 
 def utc_iso(moment: datetime) -> str:
