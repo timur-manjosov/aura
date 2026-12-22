@@ -37,8 +37,8 @@ or anything in the scorer raises -- the question is answered from similarity
 alone, which is exactly the selection before this module existed, and one
 WARNING is logged. It never turns into an error reply.
 
-Imports aura.config (settings only), aura.db.models (the Fact type) and the
-rest of this package; no Discord, no database connection, no LLM.
+Accepts immutable vector scores or pre-scored facts. Never opens a
+connection or calls Discord or a language model.
 """
 
 from __future__ import annotations
@@ -51,11 +51,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+import numpy as np
+
 from aura.config import Settings
 from aura.db.models import Fact
 from aura.retrieval.index_cache import LexicalIndexCache
+from aura.retrieval.lexical import LexicalIndex
 from aura.retrieval.stopwords import shipped_stopwords
 from aura.text_normalization import normalize
+from aura.vector_index import SimilarityScores
 
 logger = logging.getLogger(__name__)
 
@@ -289,8 +293,59 @@ class AskRetrieval:
         return [scored.fact for scored in self.related]
 
 
+def _rank_snapshot(
+    field: SimilarityScores,
+    coverage: Mapping[int, float],
+    config: HybridRetrievalConfig,
+    *,
+    lexical_available: bool,
+) -> AskRetrieval:
+    """Apply the scalar selection contract to a complete semantic snapshot.
+
+    Notes
+    -----
+    For F facts and M eligible rows this takes O(F + M log M) time and
+    O(F) numeric space. Keep the two float64 operations separate for exact
+    ties. Only the winning rows become Python fact objects. The scalar
+    implementation is the reference for callers with pre-scored pairs.
+    """
+    similarities = field.values
+    words = np.fromiter(
+        (coverage.get(fid, 0.0) for fid, _ in field.terms), dtype=np.float64, count=len(field)
+    )
+    finite = np.isfinite(similarities)
+    above_floor = finite & (similarities >= config.similarity_floor)
+    by_similarity = finite & (similarities >= config.similarity_threshold)
+    by_words = above_floor & (words >= config.coverage_threshold)
+
+    def winners(mask: np.ndarray, limit: int) -> list[ScoredFact]:
+        positions = np.flatnonzero(mask)
+        if not len(positions) or limit <= 0:
+            return []
+        scores = similarities[positions] + config.ranking_weight * words[positions]
+        order = np.lexsort((field.ids[positions], -scores))[:limit]
+        return [
+            ScoredFact(field.copy_at(i), float(similarities[i]), float(words[i]))
+            for i in positions[order].tolist()
+        ]
+
+    selected = winners(by_similarity | by_words, config.fact_limit)
+    related = (
+        []
+        if selected
+        else winners(above_floor & (words >= RELATED_COVERAGE_THRESHOLD), RELATED_FACT_LIMIT)
+    )
+    return AskRetrieval(
+        selected=selected,
+        related=related,
+        active_fact_count=len(field),
+        found_by_words_only=sum(s.similarity < config.similarity_threshold for s in selected),
+        lexical_available=lexical_available,
+    )
+
+
 def assemble_retrieval(
-    similarity_results: Sequence[tuple[Fact, float]],
+    similarity_results: Sequence[tuple[Fact, float]] | SimilarityScores,
     coverage: Mapping[int, float],
     config: HybridRetrievalConfig,
     *,
@@ -314,6 +369,10 @@ def assemble_retrieval(
     AskRetrieval
         The selection, and the related facts when nothing was selected.
     """
+    if isinstance(similarity_results, SimilarityScores):
+        return _rank_snapshot(
+            similarity_results, coverage, config, lexical_available=lexical_available
+        )
     scored = [
         ScoredFact(fact=fact, similarity=similarity, coverage=coverage.get(fact.id, 0.0))
         for fact, similarity in similarity_results
@@ -367,8 +426,19 @@ def _question_parts(question: str) -> tuple[str, ...]:
     return (question,)
 
 
+def question_coverage(index: LexicalIndex, question: str) -> dict[int, float]:
+    """Score each independent request the same way in production and evaluations."""
+    stopwords = shipped_stopwords()
+    first, *rest = _question_parts(question)
+    coverage = index.coverage(first, stopwords)
+    for part in rest:
+        other = index.coverage(part, stopwords)
+        coverage = {key: max(value, other[key]) for key, value in coverage.items()}
+    return coverage
+
+
 def _retrieve_blocking(
-    similarity_results: Sequence[tuple[Fact, float]],
+    similarity_results: Sequence[tuple[Fact, float]] | SimilarityScores,
     question: str,
     guild_id: int,
     config: HybridRetrievalConfig,
@@ -376,15 +446,13 @@ def _retrieve_blocking(
 ) -> AskRetrieval:
     """Score the words, then assemble. All of it CPU work, run in a worker thread."""
     try:
-        index = cache.index_for(
-            guild_id, [(fact.id, fact.content) for fact, _ in similarity_results]
+        terms = (
+            similarity_results.terms
+            if isinstance(similarity_results, SimilarityScores)
+            else [(fact.id, fact.content) for fact, _ in similarity_results]
         )
-        stopwords = shipped_stopwords()
-        first, *rest = _question_parts(question)
-        coverage = index.coverage(first, stopwords)
-        for part in rest:
-            other = index.coverage(part, stopwords)
-            coverage = {key: max(value, other[key]) for key, value in coverage.items()}
+        index = cache.index_for(guild_id, terms)
+        coverage = question_coverage(index, question)
     except Exception as error:
         logger.warning(
             "/aura-ask word matching failed (%s); answering from embedding similarity only",
@@ -396,7 +464,7 @@ def _retrieve_blocking(
 
 
 async def retrieve_for_question(
-    similarity_results: Sequence[tuple[Fact, float]],
+    similarity_results: Sequence[tuple[Fact, float]] | SimilarityScores,
     *,
     question: str,
     guild_id: int,
@@ -408,8 +476,8 @@ async def retrieve_for_question(
     Parameters
     ----------
     similarity_results
-        EVERY active fact of the guild with its embedding similarity, as
-        aura.embeddings.find_similar_facts returns them when asked for all.
+        Every active fact of the guild with its embedding similarity, as a
+        snapshot from score_active_facts or equivalent explicit pairs.
     question
         The question, as it was embedded.
     guild_id

@@ -1,7 +1,7 @@
 """Offline evaluation of /aura-ask's fact retrieval through the production code path. Free.
 
 * `cases` -- labelled question sets and the metrics computed over them.
-* `production_path` -- runs questions through aura.embeddings.find_similar_facts
+* `production_path` -- runs questions through aura.embeddings.score_active_facts
   and aura.retrieval.hybrid exactly as /aura-ask does, and through the
   similarity-only selection /aura-ask used before, for comparison.
 * `scale_corpus` -- a deterministic, invented server of any size up to a few

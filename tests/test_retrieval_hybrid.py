@@ -413,3 +413,81 @@ async def test_joint_topic_does_not_match_an_ordinary_conjunction() -> None:
         cache=LexicalIndexCache(),
     )
     assert not found.facts
+
+
+def test_all_score_views_match_pair_selection_even_at_exact_boundaries() -> None:
+    """Compare the vector path with the scalar definition, including fallback lists."""
+    from dataclasses import replace
+
+    import numpy as np
+
+    from aura.vector_index import SimilarityScores
+
+    rng = random.Random(12)
+    values = (0.0, 0.0499, 0.05, 0.39, 0.40, 0.41, 0.8, 1.0, float("nan"), float("inf"), -0.3)
+    weights = (0.0, 0.24, 0.25, 0.49, 0.5, 0.9, 1.0)
+    for count in (0, 1, 5, 40, 500):
+        facts = tuple(make_fact(i) for i in rng.sample(range(1, 1000), count))
+        for _ in range(10):
+            scores = [rng.choice(values) for _ in facts]
+            batch = SimilarityScores(
+                tuple((f.id, f.content) for f in facts),
+                np.array([f.id for f in facts], dtype=np.int64),
+                np.array(scores, dtype=np.float64),
+                facts,
+            )
+            pairs = list(zip(facts, scores, strict=True))
+            for limit in (-1, 0, 1, 5, 16):
+                config = replace(CONFIG, fact_limit=limit)
+                for coverage in ({}, {f.id: rng.choice(weights) for f in facts}):
+                    result = assemble_retrieval(
+                        batch, coverage, config, lexical_available=bool(coverage)
+                    )
+                    expected = assemble_retrieval(
+                        pairs, coverage, config, lexical_available=bool(coverage)
+                    )
+                    assert result == expected
+
+
+async def test_score_view_keeps_stable_related_facts_and_similarity_fallback() -> None:
+    """A missing lexical index must still use the original semantic field."""
+    import numpy as np
+
+    from aura.vector_index import VectorIndex
+
+    vector = np.array([1.0, 0.0], dtype=np.float32)
+    facts = [
+        make_fact(i, "Festival" if i != 3 else "Painting").model_copy(
+            update={
+                "embedding": np.array(
+                    [1.0, 5.0] if i != 3 else [0.0, 1.0], dtype=np.float32
+                ).tobytes()
+            }
+        )
+        for i in (4, 3, 2, 1)
+    ]
+    silence = np.zeros_like(vector).tobytes()
+    facts.extend(
+        make_fact(i, "Other").model_copy(update={"embedding": silence}) for i in range(5, 25)
+    )
+    index = VectorIndex.build(facts, (), vector.size)
+    snapshot = index.compare_all(vector)
+    assert not snapshot.values.flags.writeable
+    assert snapshot.terms is index.terms
+    cache = LexicalIndexCache()
+    uncertain = await retrieve_for_question(
+        snapshot, question="Festival food", guild_id=GUILD, config=CONFIG, cache=cache
+    )
+    assert [f.id for f in uncertain.related_facts] == [1, 2, 4]
+    uncertain.related_facts[0].content = "Unrelated"
+    with patch.object(cache, "index_for", side_effect=RuntimeError):
+        fallback = await retrieve_for_question(
+            index.compare_all(np.array([0.0, 1.0])),
+            question="Festival",
+            guild_id=GUILD,
+            config=CONFIG,
+            cache=cache,
+        )
+    assert not fallback.lexical_available
+    assert [f.id for f in fallback.facts] == [3, 1, 2, 4]
+    assert fallback.facts[1].content == "Festival"

@@ -705,7 +705,7 @@ class TestQuestionLength:
         find = AsyncMock(return_value=[(fact, 0.9)])
         synth, ground = _paid_mocks()
         with (
-            patch("aura.commands.ask.find_similar_facts", find),
+            patch("aura.commands.ask.score_active_facts", find),
             patch("aura.commands.ask.synthesize_answer", synth),
             patch("aura.commands.ask.verify_answer_grounded", ground),
         ):

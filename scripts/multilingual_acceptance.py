@@ -35,7 +35,7 @@ from pydantic import SecretStr
 from aura.answer_dates import AnswerTime
 from aura.config import Settings
 from aura.db.repository import get_facts_by_ids, init_schema
-from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
+from aura.embeddings import SYNTHESIS_FACT_LIMIT, score_active_facts
 from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 from game_night_acceptance import World, build_world
 from game_night_cases import QUESTION_TIME
@@ -122,9 +122,7 @@ async def measure(
     guild_id = world.guild.id
 
     async def lookup(question: str) -> tuple[str, ...]:
-        scores = await find_similar_facts(
-            db, model, guild_id=guild_id, query=question, top_k=sys.maxsize
-        )
+        scores = await score_active_facts(db, model, guild_id=guild_id, query=question)
         result = await retrieve_for_question(
             scores, question=question, guild_id=guild_id, config=config
         )

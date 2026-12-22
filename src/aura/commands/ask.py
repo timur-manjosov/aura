@@ -10,8 +10,8 @@ synthesis. When a cap or the brake says no, the asker gets a private
 notice and up to three retrieved facts at no model cost.
 
 **Which facts an answer is built from** is decided by aura.retrieval.hybrid:
-every active fact is scored by embedding similarity (find_similar_facts, asked
-for all of them) and by how much of the question's own wording it contains,
+every active fact is scored by embedding similarity (score_active_facts)
+and by how much of the question's own wording it contains,
 and a fact qualifies on either. A keyword, an inflected form or a compound
 finds the fact that contains it even where the embedding scores it as noise.
 
@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
@@ -65,7 +64,7 @@ from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.models import Fact
 from aura.db.repository import facts_still_current
 from aura.discord_context import channel_display_name, fact_channel_names
-from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
+from aura.embeddings import SYNTHESIS_FACT_LIMIT, score_active_facts
 from aura.grounding import (
     ASK_GROUNDING_TIMEOUT_SECONDS,
     GroundingOutcome,
@@ -110,13 +109,6 @@ _FREE_ANSWER_FACT_LIMIT: Final = 3
 # How much of a guild ID a log line may carry: enough to tell a handful of
 # guilds apart while reading the log, not enough to identify one.
 _LOGGED_GUILD_ID_DIGITS: Final = 4
-
-# find_similar_facts' top_k for "every active fact". The hybrid gate needs each
-# fact's similarity, not only the five most similar: a fact that ranks sixth by
-# embedding may be the one that contains the asked word. find_similar_facts
-# already scores every fact and only then cuts the list, so asking for all of
-# them costs nothing extra.
-_EVERY_ACTIVE_FACT: Final = sys.maxsize
 
 
 def _truncate(content: str, limit: int) -> str:
@@ -867,11 +859,10 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     else:
         question = question[:_MAX_QUESTION_CHARS]
 
-    results = await find_similar_facts(
-        db, model, guild_id=interaction.guild_id, query=question, top_k=_EVERY_ACTIVE_FACT
-    )
+    # The whole field participates in ranking. Do not retain it across
+    # synthesis, where the model and network can keep a task open for minutes.
     retrieval = await retrieve_for_question(
-        results,
+        await score_active_facts(db, model, guild_id=interaction.guild_id, query=question),
         question=question,
         guild_id=interaction.guild_id,
         config=HybridRetrievalConfig.from_settings(settings, fact_limit=SYNTHESIS_FACT_LIMIT),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sys
 import threading
 from collections import OrderedDict
 from collections.abc import Iterable, Sequence
@@ -27,6 +28,29 @@ _BUILD_ATTEMPTS: Final = 3
 _CONCURRENT_BUILDS: Final = 2
 
 
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class SimilarityScores:
+    """All active scores before any top-k cut, without exporting mutable facts.
+
+    Notes
+    -----
+    Texts and IDs belong to one immutable index generation. A search holds
+    one float64 array. Only the final selections need Pydantic copies.
+    """
+
+    terms: tuple[tuple[int, str], ...]
+    ids: np.ndarray
+    values: np.ndarray
+    _facts: tuple[Fact, ...]
+
+    def __len__(self) -> int:
+        return len(self.terms)
+
+    def copy_at(self, position: int) -> Fact:
+        """Return a caller-owned fact without copying the rest of the guild."""
+        return self._facts[position].model_copy()
+
+
 @dataclass(frozen=True, slots=True)
 class VectorIndex:
     """One immutable search snapshot. Only copies of ranked facts leave the cache.
@@ -45,6 +69,7 @@ class VectorIndex:
     matrix: np.ndarray
     norms: np.ndarray
     estimated_bytes: int
+    terms: tuple[tuple[int, str], ...]
 
     @classmethod
     def build(
@@ -87,7 +112,10 @@ class VectorIndex:
             logger.warning(
                 "Skipping %d stored vector(s) of another dimension than EMBEDDING_MODEL", missing
             )
-        return cls(tuple(facts), ids, starts, usable, matrix, norms, size)
+        # Reuse text references across searches. No second string or embedding.
+        terms = tuple((fact.id, fact.content) for fact in facts)
+        size += sys.getsizeof(terms) + sum(sys.getsizeof(pair) for pair in terms)
+        return cls(tuple(facts), ids, starts, usable, matrix, norms, size, terms)
 
     def scores(self, embedding: np.ndarray) -> np.ndarray:
         """Maximize finite cosine scores per fact. NaN means no usable representation."""
@@ -102,6 +130,12 @@ class VectorIndex:
             scores[self.usable] = np.where((self.norms == 0) | (norm == 0), 0.0, products)
         scores[~np.isfinite(scores)] = np.nan
         return np.fmax.reduceat(scores, self.starts)
+
+    def compare_all(self, embedding: np.ndarray) -> SimilarityScores:
+        """Reuse the index order until the consumer ranks the combined signals."""
+        values = self.scores(embedding)
+        values.flags.writeable = False
+        return SimilarityScores(self.terms, self.ids, values, self.facts)
 
     def best(self, embedding: np.ndarray) -> tuple[Fact | None, float]:
         """Select one finite extraction hint in linear time, ties by fact ID."""

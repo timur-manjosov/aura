@@ -284,11 +284,11 @@ class TestTheAnswerPath:
             conn, embedding_model, "Die Serverwartung ist jeden Donnerstag.", message_id=2
         )
         find = AsyncMock(return_value=[(shape_alike, 0.472), (right_topic, 0.445)])
-        with patch("aura.commands.ask.find_similar_facts", find):
+        with patch("aura.commands.ask.score_active_facts", find):
             synth = await _ask(_interaction(conn, embedding_model), "Wann ist Wartung?")
         assert _synthesized_ids(synth) == [right_topic.id, shape_alike.id]
         assert find.await_args is not None
-        assert find.await_args.kwargs["top_k"] > 10**9  # every active fact is scored
+        assert find.await_args.kwargs == {"guild_id": GUILD_A, "query": "Wann ist Wartung?"}
 
     async def test_a_paid_answer_found_by_words_claims_exactly_one_slot(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
@@ -385,7 +385,7 @@ class TestNothingQualifies:
         # Every fact just above the floor and below the bar, so only words decide.
         find = AsyncMock(return_value=[(fact, 0.1) for fact in [*facts, hostile]])
         interaction = _interaction(conn, embedding_model)
-        with patch("aura.commands.ask.find_similar_facts", find):
+        with patch("aura.commands.ask.score_active_facts", find):
             await _ask(
                 interaction, "Wer ist der Owner vom Server?", AsyncMock(side_effect=AssertionError)
             )
@@ -469,3 +469,46 @@ class TestTheRetrievalLogLine:
 
 def test_the_suite_uses_the_production_embedding_model() -> None:
     assert _settings().embedding_model == EMBEDDING_MODEL_NAME
+
+
+async def test_hybrid_materializes_only_the_final_winners(
+    conn: aiosqlite.Connection, embedding_model: TextEmbedding
+) -> None:
+    """The full semantic field stays private, including on an index hit.
+
+    Notes
+    -----
+    Count copies instead of timing a garbage collector. Every similarity
+    ties so ordering must come from the word score and the stable ID.
+    Mutating a winning object's fields must not change the next search.
+    """
+    query = "鍵はどこですか？"
+    vector = (await embed_text(embedding_model, query)).tobytes()
+    size = 200
+    await conn.executemany(
+        """INSERT INTO facts
+           (guild_id,channel_id,message_id,content,embedding,status,created_at)
+           VALUES(?,11,?,?,?,'active',?)""",
+        (
+            (
+                GUILD_A,
+                i,
+                "鍵は受付です。" if i == size else f"イベント {i}",
+                vector,
+                "2026-12-01T00:00:00.000000+00:00",
+            )
+            for i in range(1, size + 1)
+        ),
+    )
+    await conn.commit()
+    original = Fact.model_copy
+    with patch.object(Fact, "model_copy", autospec=True, side_effect=original) as copy:
+        for _ in range(2):
+            copy.reset_mock()
+            synth = await _ask(_interaction(conn, embedding_model, locale="ja"), query)
+            assert _synthesized_ids(synth) == [size, *range(1, SYNTHESIS_FACT_LIMIT)]
+            assert copy.call_count == SYNTHESIS_FACT_LIMIT
+            assert synth.await_args is not None
+            first = synth.await_args.args[0][0]
+            assert first.content == "鍵は受付です。"
+            first.content = "Temporary edit"
