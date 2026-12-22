@@ -1,6 +1,6 @@
 # Aura roadmap
 
-## Merged baseline at `c644299`
+## Merged baseline at `f8d0416`
 
 These milestones describe merged code. Live flags, deployments, vendor
 settings and launch approval require separate operator verification.
@@ -18,7 +18,7 @@ settings and launch approval require separate operator verification.
 | 6h.1 | #34 | Shared daily judge budget, atomic confirmation and replacement, exclusive suggestions, date grace and mixed vector dimensions |
 | 6g.1 | #34 | Evidence rechecks, continuous conversation tracking, retry accounting, diagnostics and cached retrieval. Run 1 closes the calendar work below. |
 
-## Run 1 · Implemented and checked locally
+## Run 1 · Merged in #35
 
 | Stage | What changed | Repeat the check |
 | --- | --- | --- |
@@ -30,9 +30,28 @@ See [status](STATUS.md) for limits and [rollout](ROLLOUT.md) for operator
 checks. Local tests establish behavior on synthetic data. Live settings,
 provider behavior and approval to deploy remain operator decisions.
 
-## Next quality reviews
+## Run 2 · Implemented and checked on synthetic data
 
-**Run 2** starts with **6k** and continues through **6l** and **6n**.
+| Stage | What changed | Repeat the check |
+| --- | --- | --- |
+| 6k · Digest | UTC windows, durable delivery decisions, visible uncertainty, bounded cards and private previews in Discord and the dashboard | `python scripts/digest_acceptance.py` |
+| 6l · Onboarding | Ranked current facts, a shared daily cap, rejoin protection and one private copy on request | `python scripts/onboarding_acceptance.py` |
+| 6n · Languages | Nine-language retrieval and calendar checks, localized v2 gaps, source-language verification and catalogue parity | `python scripts/multilingual_acceptance.py`, `tests/test_multilingual_catalogues.py` |
+
+The commands above run offline. For a separately authorized provider
+comparison use `scripts/multilingual_cases.py` with the game-night harness.
+Each language has 24 questions and six capture batches. For each question
+check the cited sources and conditions, the target language and the expected
+answer or refusal in both modes. Keep repetitions of a question together.
+For capture, count supported sources retained with their conditions. Report
+extra claims separately. Use the same cases and independent checkers on both
+revisions, then repeat on unseen cases.
+
+Native review of changed strings remains open in all nine languages.
+Cross-language recall and model behavior need continued monitoring.
+A passing sample cannot prove zero future errors.
+
+## Run 3 · Next quality reviews
 
 Follow the [quality standard](QUALITY_STANDARD.md) for every row. The former
 6f cleanup belongs to the relevant stages. Each exit check includes limits,
@@ -40,9 +59,6 @@ failure visibility, localization, erasure and regression tests where applicable.
 
 | Order | Focus | Exit check |
 | --- | --- | --- |
-| 6k | Digest | Select changes by timestamp. Verify schedules, time zones, empty periods, restart deduplication, source links, cards, preview and plan limits. |
-| 6l | Onboarding | A synthetic member learns the most important current facts. Cover join bursts, bots, exclusions, locale, delivery channel, length and privacy notice. |
-| 6n | Languages | Measure answer, extraction and word matching across nine locales including unsegmented text. Verify fallbacks and locale parity. Track native review separately. |
 | 6o | End-to-end privacy | Exercise privacy information, retention, forgetting, departure, guild purge and restoration with deletion replay. Record outstanding legal decisions for stage 7. |
 | 6m | Operations and observability | Prove alerts, resource bounds, backups and restoration, migrations, upgrades, restarts, rate limits and gateway recovery. Reconcile deployment guidance with operator-approved settings. |
 | 6p | Integrated rehearsal | Run twenty synthetic servers through all flows under load, outages and restarts. Verify isolation, correct deliveries, plan budgets and recovery. Resolve release findings privately where required. |

@@ -269,119 +269,54 @@ A `.env` that predates Phase 3b starts cleanly with all three values
 defaulted, and the two new tables are created at startup like every other one.
 Nothing runs until a moderator starts a run.
 
-## Periodic digest (Phase 3e)
+## Periodic digest (6k)
 
-The fourth trigger: a summary of what changed in the knowledge model, posted
-per guild on a cadence a moderator chooses. **It costs nothing to run** — the
-digest is assembled from data Aura already has structured (each fact's
-sentence, category, timestamp and supersession chain), so there is no LLM call
-anywhere in it, no model to configure, and no grounding check needed (nothing
-is generated, so nothing can be invented).
+Enable a server with `/aura-digest channel:#announcements interval:Weekly`
+or the dashboard. The manager needs Manage Server. Aura needs View Channel,
+Send Messages and Embed Links. On enforced tiers this requires Pro, Pro Plus
+or an active trial. Neither summaries nor their previews call a model.
 
-One new `.env` value, and it is optional:
+- Choose 1, 7, 14 or 30 elapsed UTC days. Local time can shift at DST.
+  `DIGEST_CHECK_INTERVAL_SECONDS` (default `3600`) controls the sweep.
+  The scheduler also checks for overdue windows once the gateway is ready.
+- The period starts at activation or the last covered instant, exclusive,
+  and includes the sweep timestamp. After downtime one digest covers the
+  outstanding period. Empty periods advance without a post. A pending
+  review count alone does not trigger a message.
+- `/aura-digest preview:true` privately shows changes through the current
+  instant using saved settings. The dashboard reads the same presentation
+  with both setup and knowledge reads enabled. Preview preserves the cursor.
+- A claim commits before sending. A definite refusal leaves a retryable
+  period. A timeout, restart or missing confirmation after the claim can
+  mean one missed post. The bot does not automatically resend that window.
+- `/aura-digest enabled:False` keeps the channel and cadence. Re-enabling
+  starts a fresh window.
 
-- `DIGEST_CHECK_INTERVAL_SECONDS` (default `3600`) — how often the background
-  scheduler wakes to ask which guilds are due. **Not** how often a digest is
-  posted; that is per-guild state chosen with `/aura-digest`. This value only
-  bounds how late a due digest can be.
+## Onboarding for new members (6l)
 
-Nothing else changes for an existing deployment: a `.env` that predates this
-phase starts cleanly, and the two new tables (`digest_config`, `digest_runs`)
-are created at startup by the usual `CREATE TABLE IF NOT EXISTS` — no
-migration, nothing to run by hand, no data to move.
+Enable **Server Members Intent** in the Discord Developer Portal before
+starting the bot. If Discord refuses a requested privileged intent, the
+entire gateway connection fails. Confirm the intent before restarting.
 
-**`/aura-digest`** is the opt-in, mod-gated on `manage_guild` like every other
-Aura configuration command. A server with no setting gets no digests at all.
+Use `/aura-onboarding channel:#welcome` or the dashboard. Check View
+Channel, Send Messages and Embed Links for Aura and channel visibility
+for incoming members. Under tiered plans this feature includes Free.
+`/aura-onboarding enabled:False` pauses it while retaining the channel.
 
-    /aura-digest channel:#announcements interval:Weekly   # turn it on
-    /aura-digest interval:Daily                           # change only the cadence
-    /aura-digest enabled:False                            # stop; channel/interval kept
+- Aura skips bots, system accounts and empty selections. It selects active
+  rules first, then current status and other facts. It excludes milestones
+  and expired events. `ONBOARDING_FACT_LIMIT` defaults to 15. Space limits
+  can reduce the visible count. `PRIVACY_INFO_ENABLED` controls the notice.
+- Automatic welcomes use the configured channel. One member's joins less
+  than 24 hours apart share a welcome while the receipt exists. After a
+  confirmed welcome the recipient can request one current private copy via
+  `/aura-help welcome_dm:true` if they can still read the channel history.
+- `ONBOARDING_DAILY_CAP` defaults to 20 delivery attempts per server and UTC
+  day. Both routes consume it. A failed send spends its slot and is never
+  retried automatically. The request returns a private status for closed DMs.
 
-Every option is optional and they compose: anything not named keeps its
-current value. Cadences offered are daily, weekly, every two weeks and every
-30 days. If Aura cannot post in the chosen channel (it needs **Send Messages**
-and **Embed Links**), the confirmation says so immediately rather than leaving
-the first missing digest to explain it a week later.
-
-Operational behaviour worth knowing before the first one arrives:
-
-- **The first digest covers what changes from the moment it is switched on**,
-  not the server's history — it will not repost the existing knowledge model.
-  It therefore arrives one interval after setup, not immediately.
-- **A period with nothing new posts nothing.** Silence means "nothing changed",
-  not "broken". The schedule still advances, so the cadence stays regular.
-- **Downtime is caught up exactly once.** A container that was off across a due
-  window posts one digest covering everything since the last one when it comes
-  back — never one per missed week, and never nothing. The schedule lives in
-  the database (`digest_runs`), so a restart resumes mid-interval with no
-  recovery step.
-- **A failed post is retried, not skipped.** If the channel is gone or Aura
-  cannot post, the window stays open and the next hourly check tries again;
-  fixing the channel delivers the digest that was missed, in full.
-- Re-enabling after a pause does not replay the silent period.
-
-Troubleshooting is in the checklist below.
-
-## Onboarding for new members (Phase 3d)
-
-The third trigger: when a member joins, Aura posts a summary of the currently
-active knowledge model to one configured channel — rules and policies first,
-then current status, then everything else. Milestones are deliberately
-excluded (they are retrospective, not actionable for someone with no
-context). **It also costs nothing to run in the base case**, for the same
-reason the digest does: the summary is assembled from facts already
-structured, so there is no LLM call, no model to configure, and no grounding
-check needed.
-
-Requires the **Server Members Intent** enabled in the Discord Developer
-Portal *before* deploying this feature (see the README). This is a
-privileged intent: if the code requests it and the portal setting is off,
-Discord refuses the entire gateway connection
-(`discord.errors.PrivilegedIntentsRequired`) — the **whole bot** goes down in
-a crash-loop under `restart: unless-stopped`, not just onboarding. This is
-not a hypothetical: it took production down on 2026-08-27 (see
-`reports/deployment-2026-08-27.txt`). Enable and confirm the intent before
-running the deploy, not after it fails.
-
-No new `.env` values are required; two optional ones tune it:
-
-- `ONBOARDING_FACT_LIMIT` (default `15`) — the total number of facts one
-  onboarding message may list, spent in priority order across all sections.
-- `ONBOARDING_DAILY_CAP` (default `20`) — the per-guild, per-UTC-day ceiling
-  on onboarding messages *sent*. Not a spend control (there is no LLM call) —
-  a channel-flood control for a raid, a bot pile-on, or an invite spike.
-
-The two new tables (`onboarding_config`, `onboarding_sends`) are created at
-startup the same way as every other phase's — no migration, nothing to run
-by hand.
-
-**`/aura-onboarding`** is the opt-in, mod-gated on `manage_guild`. A server
-with no setting gets no onboarding messages at all.
-
-    /aura-onboarding channel:#welcome    # turn it on
-    /aura-onboarding enabled:False       # stop; channel kept for later
-
-Both options are optional and compose, same as `/aura-digest`. If Aura cannot
-post in the chosen channel, the confirmation says so immediately.
-
-Operational behaviour worth knowing:
-
-- **Posts to a channel, never a DM.** An unsolicited private message to
-  someone who just joined is a stronger interruption than a channel post.
-- **A member who leaves and rejoins gets a fresh message.** Deliberate: a
-  returning member is exactly as context-free as a new one, and Discord gives
-  each join a distinct `joined_at`, which is what the dedup key is built on —
-  so this is not the same case as a duplicate delivery of the *same* join
-  (which is suppressed).
-- **A guild with no eligible active facts yet gets no message.** Same
-  deliberately-conservative stance as everywhere else in Aura: no empty
-  shell of headings.
-- **A failed post is not retried.** Unlike the digest, a join is a one-shot
-  event with no periodic sweep behind it — a moderator who fixes a broken
-  channel gets it right for every join from then on, but the one that failed
-  is not replayed.
-
-Troubleshooting is in the checklist below.
+Both features use additive startup migrations. No new environment variable
+is required. See [rollout](docs/ROLLOUT.md) for storage, checks and recovery.
 
 ## Linked facts (`/aura-link`)
 
@@ -578,10 +513,10 @@ points, sources with channel and recording date). Every other `/aura-ask`
 reply in this format -- no information, possibly related, the daily limit, the
 errors -- is a card of the same design.
 
-**It is off by default.** With `ANSWER_FORMAT=legacy` (the default) nothing
-changes: every prompt and every message is byte for byte what it was before.
-Proactive relief has its own switch, `PROACTIVE_ANSWER_FORMAT`, which stays
-`legacy` until the proactive path has had a calibration of its own.
+**Both v2 formats are off by default.** Direct questions use `ANSWER_FORMAT`.
+Proactive replies use `PROACTIVE_ANSWER_FORMAT`. Select each independently.
+The two direct answer formats share the same retrieval code. In v2, review
+the target language, source links, dates and missing topics together.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -644,9 +579,8 @@ as the legacy one.
 P5 measured fact extraction, the supersession judge and proactive relief on
 new models (private report `reports/p5-background-functions-<date>.md`) and gave
 the digest, onboarding, `/aura-plan` and the command confirmations a card look.
-**With every new setting at its default the bot sends byte for byte what it
-sent before**, with one deliberate exception: the background calls now carry an
-output ceiling.
+The layout settings still default to classic. Both summary layouts now use
+the same delivery, source and length checks.
 
 **Output ceilings (active by default).** Fact extraction (live and backfill),
 the supersession judge and the two variant calls send `max_tokens` from
@@ -1489,31 +1423,17 @@ again.
   `SUPERSESSION_DAILY_CAP` is spent for the day, no supersession model
   resolves, or the call failed — all three degrade to the plain hint by
   design. `docker logs aura-aura-1 | grep -i "judge"` distinguishes them.
-- **No digest ever arrives:** in order of likelihood — the guild was never
-  opted in (`/aura-digest channel:#…`), the first interval has not elapsed yet
-  (it never posts immediately), nothing changed in the period (an empty digest
-  is deliberately not posted), or Aura cannot post in the chosen channel.
-  `docker logs aura-aura-1 | grep -i digest` distinguishes all four: the
-  scheduler logs a line for a skipped-empty window and a warning for an
-  unavailable channel.
-- **A digest arrived twice:** should be impossible — the window is claimed
-  atomically before anything is sent. If it happens, check that only one
-  container is live on the token (below); two processes sharing the same
-  database file are still safe, but two processes on two *different* databases
-  are not.
-- **No onboarding message ever arrives, but the bot is otherwise up and
-  healthy:** the **Server Members Intent** being disabled is *not* this
-  case — see "Container won't start" above, since that failure takes the
-  whole bot down instead. With the container confirmed running, in order of
-  likelihood: the guild was never opted in
-  (`/aura-onboarding channel:#…`), the guild currently has no eligible active
-  facts (rules, status changes or other non-milestone facts), or Aura cannot
-  post in the chosen channel. `docker logs aura-aura-1 | grep -i onboarding`
-  distinguishes the three.
-- **An onboarding message arrived twice for the same join:** should be
-  impossible — the send is claimed atomically before anything is posted,
-  keyed on the member's actual join event. A member who left and rejoined
-  getting a second message is expected behaviour, not a bug (see above).
+- **Missing digest.** Check `/aura-health`, plan access and the target
+  permissions. Use the private preview to distinguish no changes from a
+  disabled schedule. The first interval starts at activation. For an
+  unconfirmed handoff, check the destination before taking any action.
+- **Missing welcome.** Check startup, the Server Members intent, channel
+  permissions, eligible facts, join history and daily attempts. A member
+  must see the channel. A private copy requires a confirmed channel welcome
+  for that join and access to its message history.
+- **Repeated summaries.** Check the configured target, delivery records and
+  whether another bot instance uses a different database or an older
+  snapshot. Do not remove pending claims or roll back the send history.
 - **A linked fact never shows up in an answer:** expected in two cases and a
   problem in a third. Expected: the synthesis model judged it irrelevant to
   that particular question (it is offered, never forced), or more than five

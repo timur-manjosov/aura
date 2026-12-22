@@ -46,7 +46,8 @@ In v2, both answer triggers resolve dates against the UTC question time.
 `aura.answer_dates` filters active and linked facts before synthesis and
 validates each claim against its citations, including clocks from the
 requested occurrence (`aura.answer_times`). The independent checker receives
-the same calendar. `test_answer_dates` and `test_answer_date_paths` cover
+the same calendar and the target language. Unverified gap labels use
+a translated notice. `test_answer_dates` and `test_answer_date_paths` cover
 scope, time zones, contradictory sources and unsupported dates.
 
 The answer call (either format) has a hard deadline,
@@ -69,9 +70,10 @@ asker gets a short private notice; the daily slot stays spent
 Three free gates run first: question-likeness, a fact above
 `PROACTIVE_SIMILARITY_THRESHOLD`, and the per-channel cooldown plus per-guild
 daily cap. An eligible message then waits a grace period; if another member
-writes, or the message is edited or deleted, Aura stays silent. Otherwise one
-synthesis call and the grounding check decide whether a public answer is
-posted. `/aura-debug-signals` shows the decision trail.
+writes, or the message is edited or deleted, Aura stays silent. In v2,
+obvious asides or attributed bot quotes can be declined locally. The
+synthesis result and independent verification determine whether to post.
+`/aura-debug-signals` shows the decision trail, including a bounded retry.
 
 ### 3. Onboarding
 
@@ -81,7 +83,7 @@ posted. `/aura-debug-signals` shows the decision trail.
 | Modules | `aura.onboarding.listener`, `.builder`, `.formatter`, `.gateway`; `aura.db.onboarding_config`, `aura.db.onboarding_state` |
 | Tests | `test_onboarding_*` |
 | Status | active |
-| Switches | `ONBOARDING_LOOK` (dark card look), `ONBOARDING_FACT_LIMIT`, `ONBOARDING_DAILY_CAP` |
+| Switches | `ONBOARDING_LOOK` (dark card look), `ONBOARDING_FACT_LIMIT`, `ONBOARDING_DAILY_CAP`, `PRIVACY_INFO_ENABLED` |
 | Plan | Free with tier limits, otherwise Pro |
 
 Automatic welcomes go to one configured channel. Rules come first, then
@@ -97,16 +99,18 @@ delivery never sends a DM. No LLM call. Requires Server Members.
 | | |
 |---|---|
 | Entry point | background scheduler; configured with `/aura-digest channel: interval: enabled:` |
-| Modules | `aura.digest.scheduler`, `.builder`, `.formatter`, `.gateway`, `.intervals`; `aura.db.digest_config`, `aura.db.digest_state` |
+| Modules | `aura.digest.scheduler`, `.builder`, `.formatter`, `.gateway`, `.intervals`, `aura.db.digest_config`, `aura.db.digest_state`, `aura.db.digest_source` |
 | Tests | `test_digest_*` |
 | Status | active |
-| Switches | `DIGEST_LOOK` (dark card look), `DIGEST_CHECK_INTERVAL_SECONDS` |
-| Plan | Pro |
+| Switches | `DIGEST_LOOK` (dark card look), `DIGEST_CHECK_INTERVAL_SECONDS`, `DIGEST_CARE_LINE` |
+| Plan | Pro, Pro Plus or active trial |
 
 Reports what changed in the knowledge model since the last finished window
 (daily, weekly, every 14 days or every 30 days). One catch-up message after
-downtime, never one per missed interval. No LLM call. The scheduler is an
-asyncio task, not APScheduler (the reasoning is in `aura.digest.scheduler`).
+downtime, never one per missed interval. A manager can preview the saved
+digest privately with `/aura-digest preview:true` or in web setup. The
+asyncio scheduler records handoff before sending. See [rollout](ROLLOUT.md)
+for unconfirmed delivery. No LLM call.
 
 ## Maintaining the knowledge model
 

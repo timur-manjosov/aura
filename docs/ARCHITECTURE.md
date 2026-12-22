@@ -110,7 +110,9 @@ tables are bookkeeping:
 | `proactive_posts` | Pending and confirmed handoffs in the shared monthly allowance. |
 | `guild_locale`, `plan_notices` | Server language, optional private notice destination and monthly threshold. |
 | `checkout_leases` | One expiring reservation per guild across web workers and restarts. |
-| `digest_runs`, `onboarding_sends`, `backfill_runs` | What has been posted or read, so a restart repeats nothing. |
+| `digest_runs` | Consumed windows, pending handoffs and known refusals. |
+| `onboarding_sends`, `onboarding_daily` | Join receipts, optional copy reservations and separate per-server UTC attempt totals without member identifiers. |
+| `backfill_runs` | Progress through channel history. |
 | `guild_subscriptions`, `stripe_processed_events` | Stripe subscription snapshots and applied events. Never deleted by any rule. |
 | `guild_departures` | Servers Aura has left, for the purge job. |
 
@@ -138,12 +140,17 @@ flowchart TD
     SY2 --> GC2[Grounding check]
     GC2 -->|answers the question| A2[Public reply]
 
-    J[Member joins] --> OB[Active facts, by category]
-    OB --> A3[Onboarding message<br/>no model call]
+    J[Member joins] --> OB[Current facts by category]
+    OB --> JOIN{Eligible and daily<br/>slot reserved?}
+    JOIN -->|yes| A3[Channel welcome<br/>no model call]
+    A3 -->|Recipient requests a copy| COPY[Refresh facts and verify receipt,<br/>access and remaining capacity]
+    COPY -->|reserved| DM[Private copy]
 
     T[Scheduler tick] --> DUE{Guild due?}
     DUE -->|yes| DG[Facts created or superseded<br/>since the last window]
-    DG --> A4[Digest message<br/>no model call]
+    DG --> CLAIM{Nonempty and window claimed?}
+    CLAIM -->|yes| A4[Digest message<br/>no model call]
+    PREVIEW[Private preview] --> READ[Render saved configuration<br/>without claiming a window]
 ```
 
 The knowledge model is filled by moderators ("Add as Aura Fact",
@@ -189,7 +196,7 @@ flowchart LR
 ## The web service and the bot
 
 The two processes share no code, no configuration file and no database. They
-meet at two points:
+use the following interfaces.
 
 1. **The bot token.** The web backend holds `AURA_WEB_DISCORD_BOT_TOKEN` to ask
    Discord which guilds Aura is in; the bot's database cannot answer that
@@ -211,8 +218,10 @@ meet at two points:
    dark behind `INTERNAL_KNOWLEDGE_API_ENABLED` and
    `INTERNAL_REVIEW_API_ENABLED`): `POST /internal/v1/guilds/knowledge/facts`,
    `/fact`, `/data` read a server's facts (keyset pages by ID, at most 50),
-   one fact's bounded history and links, and counts; `/guilds/review/candidates`
-   lists open candidates, and `/confirm` and `/discard` decide one with the
+   one fact's bounded history and links, and counts. `/digest-preview` renders
+   saved settings for the dashboard when both setup and knowledge reads
+   are enabled. `/guilds/review/candidates` lists open candidates.
+   `/confirm` and `/discard` decide one with the
    same functions as `/aura-pending` (`confirm_fact`, `discard_pending_fact`)
    under the per-server lock. The permission check is shared with the setup
    routes (`aura.internal_access`). No member ID and no original message text
@@ -264,11 +273,18 @@ meet at two points:
   intake reuse only identical embedding inputs within one dispatch.
   Retrieval consults the current index again after grace. A separate
   guild-scoped read validates the cited facts at the point of dispatch.
-- **Hybrid retrieval for `/aura-ask` only.** Proactive relief and extraction
-  dedup are calibrated on similarity alone (CLAUDE.md).
-- **No APScheduler.** The digest scheduler is a plain asyncio loop; the
-  difficult part (exactly one catch-up, no double posting) is solved in SQL
-  (`aura.digest.scheduler`).
+- **Hybrid retrieval for `/aura-ask` only.** Word matching and cosine ranking
+  share an immutable set of IDs and texts. Only selected facts are copied.
+  Proactive relief and extraction dedup use similarity alone.
+- **Summary delivery.** The asyncio digest sweep shares a schedule read and
+  uses at most four workers. Each guild consumes an empty period or claims
+  one catch-up window. A join wave shares one selection per server, revision
+  and UTC day. A failed channel lookup covers only existing waiters with
+  the same settings. Workers clean text and fit messages before reservation.
+  Discord views stay on the gateway loop. Each reservation rechecks
+  eligibility. Transactions end before Discord I/O. If a delivery may have
+  reached Discord, the bot records uncertainty and avoids replay. A crash
+  can therefore lose one delivery.
 - **Durable ledgers instead of in-memory counters**, so a restart never resets
   a cap.
 - **Separate web service** with its own stack and configuration, so the public

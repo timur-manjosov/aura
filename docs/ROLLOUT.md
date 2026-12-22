@@ -1,9 +1,8 @@
 # Rolling Out the Dark Switches
 
-Aura ships several features **dark**: the code is deployed, but a setting keeps
-it off, and with every setting at its default the bot sends byte for byte what
-it sent before the feature existed. This guide is for the operator who decides
-to switch them on. It covers eight settings:
+These eight settings control optional layouts and answer formats. The
+delivery, privacy and language fixes below also apply to existing summary
+layouts. The operator chooses which features to enable.
 
 | Setting | Default | Valid values | What it changes |
 |---|---|---|---|
@@ -28,6 +27,50 @@ DEPLOYMENT.md has the background of each feature ("The v2 answer format (P4)"
 and "Background functions and message looks (P5)"). This page is the order and
 the checks.
 
+## Run 2 · Digest, onboarding and languages
+
+1. **Verify offline.** Use Python 3.13 and the local embedding model.
+   Run `python scripts/digest_acceptance.py`,
+   `python scripts/onboarding_acceptance.py` and
+   `HF_HUB_OFFLINE=1 python scripts/multilingual_acceptance.py`.
+   No provider key is needed. The bot image already contains the production
+   embedding cache. This release requires no new environment setting.
+2. **Back up and rebuild.** Follow [deployment](../DEPLOYMENT.md). Keep a
+   consistent backup of the bot database and deletion ledger. Rebuild the
+   bot first, then the web backend and frontend from the same revision.
+   Run a single bot writer. Startup adds indexes, `digest_runs.delivery_pending`,
+   `onboarding_sends.delivery_state`, `onboarding_sends.dm_day` and
+   `onboarding_daily`. It preserves old windows and join records and seeds
+   the current UTC count when upgrading. Existing welcomes remain historical.
+3. **Check a test server.** Verify command sync, View Channel, Send Messages,
+   Embed Links and the Server Members intent. On Pro or trial, save a digest
+   channel and confirm a new fact. Compare `/aura-digest preview:true` with
+   the saved dashboard preview. The dashboard needs both setup and knowledge
+   reads. A preview never sends the digest or changes the period.
+4. **Inspect delivery.** With welcoming enabled, check the selected rules,
+   source links and privacy text as a new member. Request a copy only from
+   that account. Compare `/aura-health` and the dashboard. Repair a missing
+   permission before the next join or digest check. Record no member text.
+5. **Review languages.** Compare UI, summaries, dates, source labels, gap
+   notes and a question in a different language from its facts. Confirm the
+   independent checkers on the operator's approved routes. Request native
+   review in all nine locales before public release.
+
+**Recovery.** The bot commits a delivery claim before calling Discord.
+An empty period advances without posting. A definite refusal such as
+Forbidden or an explicit rate-limit refusal leaves the digest window open.
+A channel lookup timeout happens before a claim. A send timeout happens
+after it. An interruption at that point or a missing acknowledgement can
+leave a delivery unconfirmed.
+Inspect the destination. Do not clear the claim or replay the window.
+This trades possible missed delivery for protection against duplicates.
+A welcome attempt also spends its daily slot on failure.
+
+**Rollback.** Pause the affected summary from setup. Keep the bot and both
+web services on a compatible revision. Preserve the migrated database and
+delivery history. Restoring an older snapshot alone can replay older sends.
+Follow the existing deletion replay procedure before resuming a restore.
+
 ## The order
 
 Switch one thing at a time, each with its own backup, restart and check, so a
@@ -35,9 +78,8 @@ problem always has exactly one cause.
 
 1. **The card looks first**, one family per step: `NOTICE_LOOK`, then
    `PLAN_LOOK`, then `ONBOARDING_LOOK`, then `DIGEST_LOOK`. They make no model
-   call (the digest and onboarding import no model-calling module at all), so
-   the only thing that can go wrong is the look itself. The order runs from the
-   messages only moderators see to the ones the whole server sees.
+   call. Verify both the presentation and delivery status. Start with
+   messages visible only to moderators, then check those seen by members.
    Then the two answer looks of Stufe 6d, `ANSWER_LOOK` before
    `PROACTIVE_LOOK`. They change only how a legacy answer is arranged -- the
    same text, the sources as "`1` #channel · date" lines and up to three
