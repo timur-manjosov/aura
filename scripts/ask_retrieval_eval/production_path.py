@@ -166,7 +166,7 @@ async def run_questions(
         results = await score_active_facts(conn, model, guild_id=guild_id, query=case.query)
         order = np.lexsort((results.ids, -results.values))[:SYNTHESIS_FACT_LIMIT]
         baseline = tuple(
-            label(results.terms[i][0])
+            label(results.texts.pairs[i][0])
             for i in order
             if results.values[i] >= config.similarity_threshold
         )
@@ -175,7 +175,7 @@ async def run_questions(
             results, question=case.query, guild_id=guild_id, config=config, cache=cache
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
-        coverage = question_coverage(cache.index_for(guild_id, results.terms), case.query)
+        coverage = question_coverage(cache.index_for(guild_id, results.texts), case.query)
         outcomes.append(
             QuestionOutcome(
                 case_id=case.case_id,
@@ -183,7 +183,9 @@ async def run_questions(
                 baseline=baseline,
                 scores={
                     label(fid): FactScores(similarity=float(similarity), coverage=coverage[fid])
-                    for (fid, _), similarity in zip(results.terms, results.values, strict=True)
+                    for (fid, _), similarity in zip(
+                        results.texts.pairs, results.values, strict=True
+                    )
                 },
                 retrieval_ms=elapsed_ms,
             )

@@ -421,6 +421,7 @@ def test_all_score_views_match_pair_selection_even_at_exact_boundaries() -> None
 
     import numpy as np
 
+    from aura.fact_texts import FactTexts
     from aura.vector_index import SimilarityScores
 
     rng = random.Random(12)
@@ -431,7 +432,7 @@ def test_all_score_views_match_pair_selection_even_at_exact_boundaries() -> None
         for _ in range(10):
             scores = [rng.choice(values) for _ in facts]
             batch = SimilarityScores(
-                tuple((f.id, f.content) for f in facts),
+                FactTexts(tuple((f.id, f.content) for f in facts)),
                 np.array([f.id for f in facts], dtype=np.int64),
                 np.array(scores, dtype=np.float64),
                 facts,
@@ -473,7 +474,7 @@ async def test_score_view_keeps_stable_related_facts_and_similarity_fallback() -
     index = VectorIndex.build(facts, (), vector.size)
     snapshot = index.compare_all(vector)
     assert not snapshot.values.flags.writeable
-    assert snapshot.terms is index.terms
+    assert snapshot.texts is index.texts
     cache = LexicalIndexCache()
     uncertain = await retrieve_for_question(
         snapshot, question="Festival food", guild_id=GUILD, config=CONFIG, cache=cache
@@ -491,3 +492,52 @@ async def test_score_view_keeps_stable_related_facts_and_similarity_fallback() -
     assert not fallback.lexical_available
     assert [f.id for f in fallback.facts] == [3, 1, 2, 4]
     assert fallback.facts[1].content == "Festival"
+
+
+async def test_word_index_reads_unchanged_texts_once_per_snapshot() -> None:
+    """Different embeddings over the same texts need only one set fingerprint.
+
+    Notes
+    -----
+    Warm hits should not serialize the server's texts again. Two simultaneous
+    questions can hold different generations. Even a late read of the older one
+    must use its own labels without changing a later search's results.
+    """
+    import hashlib
+
+    import numpy as np
+
+    from aura.vector_index import VectorIndex
+
+    def snapshot(subject: str) -> VectorIndex:
+        facts = [
+            make_fact(i, text).model_copy(
+                update={"embedding": np.array([1.0, 5.0], dtype=np.float32).tobytes()}
+            )
+            for i, text in ((2, "Clouds"), (1, subject))
+        ]
+        return VectorIndex.build(facts, (), 2)
+
+    cache = LexicalIndexCache()
+    early, late = snapshot("Festival"), snapshot("Museum")
+
+    async def lookup(index: VectorIndex, query: str, scale: float = 1.0) -> list[int]:
+        retrieval = await retrieve_for_question(
+            index.compare_all(np.array([scale, 0.0])),
+            question=query,
+            guild_id=GUILD,
+            config=CONFIG,
+            cache=cache,
+        )
+        assert retrieval.lexical_available
+        return [f.id for f in retrieval.facts]
+
+    with patch("hashlib.blake2b", wraps=hashlib.blake2b) as fingerprint:
+        assert await lookup(early, "Festival") == [1]
+        assert await lookup(early, "Clouds", 2.0) == [2]
+        assert fingerprint.call_count == 1
+        assert await lookup(late, "Festival") == []
+        assert await lookup(early, "Festival") == [1]
+        assert await lookup(late, "Museum") == [1]
+        assert fingerprint.call_count == 2
+    assert cache.statistics().guilds == 1

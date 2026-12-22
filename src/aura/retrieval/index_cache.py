@@ -1,9 +1,7 @@
 """A bounded, thread-safe memo of each guild's lexical index.
 
-Building a guild's `LexicalIndex` tokenizes every active fact; scoring one
-question against a built index takes well under a millisecond. So the index is
-built once per version of a guild's facts and kept in memory until those facts
-change.
+Building a guild's `LexicalIndex` tokenizes every active fact. Reuse its
+inverted lists while the exact text set stays the same.
 
 **Keyed by the facts themselves, not by a guess at whether they changed.** An
 entry is stored under a digest of every (fact ID, content) pair it was built
@@ -11,21 +9,19 @@ from, and is used only for a request whose current active facts produce the
 same digest. Any change at all -- a fact added, superseded, deleted, its text
 edited by hand in the database, a fact turned active again -- changes the
 digest, so a stale index cannot be returned; there is no hook to forget and no
-counter to drift. The price is hashing the guild's fact texts once per
-question, about a millisecond at 2,000 facts, against facts the caller has
-just read from the database anyway.
+counter to drift. Immutable snapshots reuse their digest. Independent
+lists still get a fresh digest each time.
 
 **Bounded.** At most `max_guilds` guilds and `max_bytes` of estimated index
 memory are held, least recently used evicted first. A single guild whose index
 alone exceeds the byte budget is still indexed and scored -- its facts are never
 dropped -- but not kept, and that is logged once per guild per process.
 
-Imports aura.retrieval.lexical and the standard library only.
+Only the lexical index and the content digest outlive the call here.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import threading
 from collections import OrderedDict
@@ -33,6 +29,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from aura.fact_texts import FactTexts
+from aura.fact_texts import fact_set_digest as fact_set_digest
 from aura.retrieval.lexical import LexicalIndex
 
 logger = logging.getLogger(__name__)
@@ -54,34 +52,6 @@ DEFAULT_MAX_BYTES: Final = 64 * 1024 * 1024
 # How many guild IDs the "too large to cache" note remembers, so a process
 # running for months cannot grow this set without bound.
 _MAX_REMEMBERED_UNCACHED_GUILDS: Final = 1024
-
-# Digest size. 16 bytes makes an accidental collision between two versions of
-# one guild's facts practically impossible (about 2**-64 even across billions
-# of versions); the key is never exposed, so nobody can search for one.
-_DIGEST_BYTES: Final = 16
-
-
-def fact_set_digest(facts: Sequence[tuple[int, str]]) -> bytes:
-    """Return a digest identifying one exact set of (fact ID, content) pairs.
-
-    Parameters
-    ----------
-    facts
-        The pairs, in any order.
-
-    Returns
-    -------
-    bytes
-        A BLAKE2b digest of the pairs sorted by ID, each framed by its ID and
-        its content's length, so no two different sets share a byte stream.
-    """
-    hasher = hashlib.blake2b(digest_size=_DIGEST_BYTES)
-    for fact_id, content in sorted(facts):
-        encoded = content.encode("utf-8", "surrogatepass")
-        hasher.update(fact_id.to_bytes(8, "big", signed=True))
-        hasher.update(len(encoded).to_bytes(8, "big"))
-        hasher.update(encoded)
-    return hasher.digest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +126,9 @@ class LexicalIndexCache:
         self._noted_uncached_guilds: set[int] = set()
         self._lock = threading.Lock()
 
-    def index_for(self, guild_id: int, facts: Sequence[tuple[int, str]]) -> LexicalIndex:
+    def index_for(
+        self, guild_id: int, facts: Sequence[tuple[int, str]] | FactTexts
+    ) -> LexicalIndex:
         """Return the index of exactly these facts, built now or kept from before.
 
         Parameters
@@ -164,14 +136,14 @@ class LexicalIndexCache:
         guild_id
             The guild the facts belong to.
         facts
-            The guild's current active facts as (fact ID, content) pairs.
+            The current active texts as an immutable snapshot or individual pairs.
 
         Returns
         -------
         LexicalIndex
             An index built from exactly `facts`.
         """
-        digest = fact_set_digest(facts)
+        digest = facts.digest if isinstance(facts, FactTexts) else fact_set_digest(facts)
         with self._lock:
             entry = self._entries.get(guild_id)
             if entry is not None and entry.digest == digest:
@@ -179,7 +151,7 @@ class LexicalIndexCache:
                 self._hits += 1
                 return entry.index
 
-        index = LexicalIndex.build(facts)
+        index = LexicalIndex.build(facts.pairs if isinstance(facts, FactTexts) else facts)
 
         with self._lock:
             self._builds += 1

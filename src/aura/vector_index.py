@@ -19,6 +19,7 @@ from aura.db.connection import connection_lock
 from aura.db.models import Fact
 from aura.db.repository import get_active_facts
 from aura.db.vector_sources import active_variant_vectors, external_version, watch_vectors
+from aura.fact_texts import FactTexts
 
 logger = logging.getLogger(__name__)
 EMBEDDING_DTYPE: Final = np.float32
@@ -38,13 +39,13 @@ class SimilarityScores:
     one float64 array. Only the final selections need Pydantic copies.
     """
 
-    terms: tuple[tuple[int, str], ...]
+    texts: FactTexts
     ids: np.ndarray
     values: np.ndarray
     _facts: tuple[Fact, ...]
 
     def __len__(self) -> int:
-        return len(self.terms)
+        return len(self.texts.pairs)
 
     def copy_at(self, position: int) -> Fact:
         """Return a caller-owned fact without copying the rest of the guild."""
@@ -69,7 +70,7 @@ class VectorIndex:
     matrix: np.ndarray
     norms: np.ndarray
     estimated_bytes: int
-    terms: tuple[tuple[int, str], ...]
+    texts: FactTexts
 
     @classmethod
     def build(
@@ -114,8 +115,10 @@ class VectorIndex:
             )
         # Reuse text references across searches. No second string or embedding.
         terms = tuple((fact.id, fact.content) for fact in facts)
+        texts = FactTexts(terms)
         size += sys.getsizeof(terms) + sum(sys.getsizeof(pair) for pair in terms)
-        return cls(tuple(facts), ids, starts, usable, matrix, norms, size, terms)
+        size += sys.getsizeof(texts) + sys.getsizeof(vars(texts))
+        return cls(tuple(facts), ids, starts, usable, matrix, norms, size, texts)
 
     def scores(self, embedding: np.ndarray) -> np.ndarray:
         """Maximize finite cosine scores per fact. NaN means no usable representation."""
@@ -135,7 +138,7 @@ class VectorIndex:
         """Reuse the index order until the consumer ranks the combined signals."""
         values = self.scores(embedding)
         values.flags.writeable = False
-        return SimilarityScores(self.terms, self.ids, values, self.facts)
+        return SimilarityScores(self.texts, self.ids, values, self.facts)
 
     def best(self, embedding: np.ndarray) -> tuple[Fact | None, float]:
         """Select one finite extraction hint in linear time, ties by fact ID."""

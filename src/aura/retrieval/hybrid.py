@@ -311,7 +311,7 @@ def _rank_snapshot(
     """
     similarities = field.values
     words = np.fromiter(
-        (coverage.get(fid, 0.0) for fid, _ in field.terms), dtype=np.float64, count=len(field)
+        (coverage.get(fid, 0.0) for fid, _ in field.texts.pairs), dtype=np.float64, count=len(field)
     )
     finite = np.isfinite(similarities)
     above_floor = finite & (similarities >= config.similarity_floor)
@@ -447,7 +447,7 @@ def _retrieve_blocking(
     """Score the words, then assemble. All of it CPU work, run in a worker thread."""
     try:
         terms = (
-            similarity_results.terms
+            similarity_results.texts
             if isinstance(similarity_results, SimilarityScores)
             else [(fact.id, fact.content) for fact, _ in similarity_results]
         )
@@ -497,12 +497,9 @@ async def retrieve_for_question(
 
     Notes
     -----
-    Everything here is CPU work over every active fact -- hashing the facts to
-    find their index, building it when they changed, scoring, sorting -- so
-    all of it runs in a worker thread, like every embedding call, per
-    CLAUDE.md's Performance rule; the event loop only waits. If the thread
-    itself cannot be started (the executor is shutting down), the selection
-    falls back to similarity alone, in place, which is cheap.
+    Run indexing and scoring in a worker. For the production snapshot,
+    only cold word searches need the full text digest. If the executor
+    is shutting down, fall back to similarity alone.
     """
     if not similarity_results:
         return assemble_retrieval([], {}, config, lexical_available=True)
