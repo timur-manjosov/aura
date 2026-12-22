@@ -21,10 +21,12 @@ WHAT IT EXPOSES, and nothing more:
   POST /internal/v1/guilds/plan-usage         -- one guild's monthly answers (Stufe 6b)
   POST /internal/v1/guilds/billing/authorize  -- may this user change this guild's plan
                                                  (Stufe 6b; a fresh member lookup)
+  POST /internal/v1/guilds/billing/checkout   -- reserve one hosted session per guild
 
 and, registered here but implemented in aura.setup_api (dark until
-INTERNAL_SETUP_API_ENABLED is set), the web dashboard's two setup routes:
+INTERNAL_SETUP_API_ENABLED is set), the web dashboard's setup routes:
 
+  POST /internal/v1/guilds/setup/overview     -- badges for up to twelve servers
   POST /internal/v1/guilds/setup/state        -- one server's setup, for one admin
   POST /internal/v1/guilds/setup/apply        -- change it, if nothing changed since
 
@@ -87,6 +89,7 @@ from aura.billing.apply import apply_snapshot
 from aura.billing.entitlement import (
     GuildPlan,
     InvoiceStatus,
+    PlanBasis,
     PlanTier,
     SubscriptionRecord,
     SubscriptionStatus,
@@ -96,13 +99,21 @@ from aura.billing.entitlement import (
 from aura.billing.plan_gate import PlanGate
 from aura.config import require_strong_internal_api_secret
 from aura.db.ask_state import count_month_answers
+from aura.db.checkout import reserve_checkout
 from aura.db.connection import utc_now
-from aura.db.subscriptions import ApplyOutcome, SubscriptionSnapshot, get_sync_state
+from aura.db.subscriptions import (
+    ApplyOutcome,
+    SubscriptionSnapshot,
+    get_sync_state,
+    read_subscription,
+)
 from aura.internal_access import (
     MEMBER_LOOKUP_TIMEOUT_SECONDS,
+    TRANSIENT_REFUSALS,
     AccessRefusal,
     InternalDiscord,
     authorize_manager,
+    managed_servers,
 )
 from aura.internal_json import (
     MAX_SQLITE_INTEGER,
@@ -181,6 +192,8 @@ class SnapshotPayload(_RequestModel):
     cancel_at: _UnixSeconds | None
     collection_paused: StrictBool
     latest_invoice_status: InvoiceStatus | None
+    latest_is_plan_change: StrictBool = False
+    oldest_open_period_start: _UnixSeconds | None = None
     current_period_start: _UnixSeconds
     current_period_end: _UnixSeconds
     livemode: StrictBool
@@ -203,6 +216,13 @@ class SnapshotPayload(_RequestModel):
 
     @model_validator(mode="after")
     def _period_is_ordered(self) -> SnapshotPayload:
+        if self.latest_is_plan_change and self.latest_invoice_status is not None:
+            raise ValueError("a plan change invoice cannot describe the service period")
+        if self.oldest_open_period_start is not None and (
+            self.status is not SubscriptionStatus.PAST_DUE
+            or self.oldest_open_period_start > self.current_period_start
+        ):
+            raise ValueError("the open period cannot follow the past-due period")
         if self.current_period_end < self.current_period_start:
             raise ValueError("current_period_end must not precede current_period_start")
         return self
@@ -237,6 +257,10 @@ class SnapshotPayload(_RequestModel):
             cancel_at=None if self.cancel_at is None else _datetime_from_unix(self.cancel_at),
             collection_paused=self.collection_paused,
             latest_invoice_status=self.latest_invoice_status,
+            latest_is_plan_change=self.latest_is_plan_change,
+            oldest_open_period_start=None
+            if self.oldest_open_period_start is None
+            else _datetime_from_unix(self.oldest_open_period_start),
             current_period_start=_datetime_from_unix(self.current_period_start),
             current_period_end=_datetime_from_unix(self.current_period_end),
             livemode=self.livemode,
@@ -292,8 +316,24 @@ class BillingAuthorizeRequest(_RequestModel):
         return value
 
 
+class CheckoutRequest(BillingAuthorizeRequest):
+    """Only the web service chooses the offer and proposed Stripe expiry."""
+
+    offer: Annotated[str, StringConstraints(strict=True, pattern=r"^[a-f0-9]{64}$")]
+    expires_at: _UnixSeconds
+
+
 class PlansRequest(_RequestModel):
-    """Body of POST /guilds/plans."""
+    """The service may also supply the acting manager for a dashboard batch."""
+
+    actor_user_id: _Snowflake | None = None
+
+    @field_validator("actor_user_id")
+    @classmethod
+    def _actor(cls, value: str | None) -> str | None:
+        if value is not None:
+            snowflake_to_int(value)
+        return value
 
     guild_ids: Annotated[
         list[_Snowflake], Field(min_length=1, max_length=MAX_GUILD_IDS_PER_REQUEST)
@@ -318,7 +358,11 @@ def _unix_or_none(moment: datetime | None) -> int | None:
 
 
 def plan_payload(
-    plan: GuildPlan, records: tuple[SubscriptionRecord, ...], *, tiers_enabled: bool = False
+    plan: GuildPlan,
+    records: tuple[SubscriptionRecord, ...],
+    *,
+    tiers_enabled: bool = False,
+    trial_ends_at: datetime | None = None,
 ) -> dict[str, Any]:
     """Serialise one guild's plan for the web backend.
 
@@ -331,6 +375,8 @@ def plan_payload(
     tiers_enabled
         Whether three plans are in effect (PLAN_TIERS_ENABLED with billing
         enforced), so the web knows whether Pro Plus may be offered.
+    trial_ends_at
+        A trial end is shown only while the trial decides the plan.
 
     Returns
     -------
@@ -350,10 +396,14 @@ def plan_payload(
         "plan": plan.tier.value,
         "tiers_enabled": tiers_enabled,
         "basis": contract_basis(plan.basis),
+        **(
+            {"trial_ends_at": _unix_or_none(trial_ends_at)} if plan.basis is PlanBasis.TRIAL else {}
+        ),
         "standing": standing.standing.value,
         "access_until": _unix_or_none(standing.access_until),
         "paid_through": _unix_or_none(standing.paid_through),
         "in_force_subscription_count": len(standing.granting_subscription_ids),
+        **({"billing_review": True} if standing.billing_review else {}),
         "subscriptions": [
             {
                 "subscription_id": record.subscription_id,
@@ -407,6 +457,12 @@ async def _handle_sync_state(request: web.Request) -> web.Response:
     state = await get_sync_state(
         dependencies.conn, subscription_id=body.subscription_id, event_id=body.event_id
     )
+    if state.event_processed:
+        # A previous committed write can outlive its HTTP handler. Publish
+        # the latest version only, without reapplying a stale event.
+        record = await read_subscription(dependencies.conn, body.subscription_id)
+        if record is not None:
+            dependencies.gate.record_applied(record)
     return web.json_response({"event_processed": state.event_processed, "version": state.version})
 
 
@@ -444,16 +500,32 @@ async def _handle_plans(request: web.Request) -> web.Response:
         body = PlansRequest.model_validate(parsed)
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    gate = request.app[_DEPENDENCIES].gate
+    deps = request.app[_DEPENDENCIES]
+    gate = deps.gate
+    visible = body.guild_ids
+    if body.actor_user_id is not None:
+        checked = (
+            await managed_servers(deps.discord, visible, body.actor_user_id)
+            if deps.discord
+            else None
+        )
+        if checked is None:
+            return web.json_response({"error": "manager_unavailable"}, status=503)
+        visible = checked
     tiers_enabled = gate.tiers_enabled and gate.enforced
     plans = {
         guild_id: plan_payload(
             gate.plan_for(int(guild_id)),
             gate.records_for(int(guild_id)),
             tiers_enabled=tiers_enabled,
+            trial_ends_at=gate.trial_ends_at(int(guild_id)) if tiers_enabled else None,
         )
-        for guild_id in body.guild_ids
+        for guild_id in visible
     }
+    if body.actor_user_id is not None:
+        return web.json_response(
+            {"plans": plans, "denied": sorted(set(body.guild_ids) - plans.keys())}
+        )
     return web.json_response({"plans": plans})
 
 
@@ -507,26 +579,67 @@ async def _handle_billing_authorize(request: web.Request) -> web.Response:
         body = BillingAuthorizeRequest.model_validate(parsed)
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    client = request.app[_DEPENDENCIES].discord
-    if client is None:
+    refused = await _require_manager(request.app[_DEPENDENCIES], body)
+    return refused if refused is not None else web.json_response({"authorized": True})
+
+
+async def _require_manager(
+    deps: _Dependencies, body: BillingAuthorizeRequest
+) -> web.Response | None:
+    """Reject the action if current membership cannot be confirmed."""
+    if deps.discord is None:
         return web.json_response({"error": AccessRefusal.BOT_NOT_READY.value}, status=503)
     outcome = await authorize_manager(
-        client,
+        deps.discord,
         guild_id=int(body.guild_id),
         actor_user_id=int(body.actor_user_id),
         timeout_seconds=MEMBER_LOOKUP_TIMEOUT_SECONDS,
     )
     if isinstance(outcome, AccessRefusal):
-        logger.info("A plan change was refused by the bot's own check: %s", outcome.value)
-        transient = {
-            AccessRefusal.BOT_NOT_READY,
-            AccessRefusal.GUILD_UNAVAILABLE,
-            AccessRefusal.PERMISSION_CHECK_FAILED,
-        }
         return web.json_response(
-            {"error": outcome.value}, status=503 if outcome in transient else 403
+            {"error": outcome.value}, status=503 if outcome in TRANSIENT_REFUSALS else 403
         )
-    return web.json_response({"authorized": True})
+    return None
+
+
+async def _handle_checkout(request: web.Request) -> web.Response:
+    """Reserve after fresh authorization and a final in-transaction plan decision."""
+    parsed = await _read_json_object(request)
+    if isinstance(parsed, web.Response):
+        return parsed
+    try:
+        body = CheckoutRequest.model_validate(parsed)
+    except ValidationError:
+        return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
+    deps = request.app[_DEPENDENCIES]
+    refused = await _require_manager(deps, body)
+    if refused is not None:
+        return refused
+    guild_id = int(body.guild_id)
+
+    def available() -> bool:
+        plan = deps.gate.plan_for(guild_id)
+        return (
+            contract_basis(plan.basis) == "subscription"
+            and not plan.standing.granting_subscription_ids
+            and not plan.standing.billing_review
+        )
+
+    try:
+        lease = await reserve_checkout(
+            deps.conn,
+            guild_id=guild_id,
+            actor=int(body.actor_user_id),
+            offer=body.offer,
+            now=deps.clock(),
+            expires_at=body.expires_at,
+            available=available,
+        )
+    except ValueError:
+        return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
+    if lease.granted:
+        return web.json_response({"attempt": lease.attempt, "expires_at": lease.expires_at})
+    return web.json_response({"minutes": lease.minutes_left}, status=409)
 
 
 def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web.StreamResponse]]:
@@ -663,6 +776,7 @@ def create_internal_api_app(
     app.router.add_post(
         f"{INTERNAL_API_PREFIX}/guilds/billing/authorize", _handle_billing_authorize
     )
+    app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/billing/checkout", _handle_checkout)
     register_setup_routes(app, setup)
     register_knowledge_routes(app, knowledge)
     return app

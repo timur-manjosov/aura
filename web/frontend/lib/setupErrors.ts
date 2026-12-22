@@ -14,6 +14,7 @@ export const SETUP_ERROR_KEYS: Readonly<Record<string, string>> = {
   setup_unsupported: "setup_error_unsupported",
   setup_busy: "setup_error_busy",
   pro_required: "setup_error_pro_required",
+  capture_channel_limit: "setup_error_capture_limit",
   discord_unavailable: "error_discord_unavailable",
   rate_limited: "error_rate_limited",
 };

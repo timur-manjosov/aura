@@ -29,7 +29,10 @@ from aura.billing import GracePolicy, PlanGate
 from aura.billing.internal_api import InternalApiServer, start_internal_api
 from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
 from aura.db.repository import init_schema
-from aura.setup_api import SetupApi
+from aura.i18n import SUPPORTED_LOCALES
+from aura.setup_api import OVERVIEW_LIMIT, SetupApi
+from aura.setup_health import Issue
+from aura_web import bot_setup
 from aura_web.bot_setup import ApplyBody, BotSetupClient, BotSetupError, BotSetupErrorCode
 from fake_bot_setup import (
     FakeBotSetupState,
@@ -39,6 +42,7 @@ from fake_bot_setup import (
     text_channel,
 )
 from tests.test_setup_api import ADMIN, GUILD, MEMBER, STRANGER, FakeDiscord, _guild
+from tests.test_setup_health import healthy_settings
 
 SECRET = "setup-contract-internal-api-secret-" + "0" * 20
 POLICY = GracePolicy(renewal_grace=timedelta(hours=72), payment_failure_grace=timedelta(days=7))
@@ -109,7 +113,51 @@ async def code_of(call: Any) -> BotSetupErrorCode:
     return caught.value.code
 
 
+def test_server_check_and_language_vocabularies_are_closed() -> None:
+    assert {issue.value for issue in Issue} == bot_setup.HEALTH_ISSUES
+    assert set(SUPPORTED_LOCALES) == bot_setup.LOCALES
+    assert OVERVIEW_LIMIT == bot_setup.OVERVIEW_LIMIT
+
+
 class TestTheEndsAgree:
+    async def test_real_and_fake_badges_include_only_configured_features(self, ends: Ends) -> None:
+        for bot in (ends.real, ends.fake):
+            options = {"guild_id": str(GUILD), "actor_user_id": str(ADMIN)}
+            loaded = await bot.get_state(**options)
+            await bot.apply(
+                **options,
+                request=request(loaded.revision, extraction_channel_ids=["11"], locale="pl"),
+            )
+            badges = await bot.overview(guild_ids=[str(GUILD)], actor_user_id=str(ADMIN))
+            assert badges == {str(GUILD): {"tier": "pro", "trial": False, "features": 1}}
+            assert await bot.overview(guild_ids=[str(GUILD)], actor_user_id=str(MEMBER)) == {}
+
+    async def test_real_health_round_trip_includes_language_only_writes(self, ends: Ends) -> None:
+        ends.api.settings = healthy_settings()
+        ends.api.intents = discord.Intents.all()
+        options = {"guild_id": str(GUILD), "actor_user_id": str(ADMIN)}
+        loaded = await ends.real.get_state(**options)
+        assert loaded.health is not None
+        assert {"no_channels", "no_facts"} <= loaded.health["issues"].keys()
+        changed = await ends.real.apply(**options, request=request(loaded.revision, locale="ja"))
+        assert changed.outcome == "complete" and changed.results == ()
+        assert changed.health is not None and changed.health["language"] == "ja"
+        assert changed.state["locale"] == "ja"
+        assert changed.revision != loaded.revision
+        kept = await ends.real.apply(
+            **options,
+            request=ApplyBody.model_validate(
+                {
+                    "expected_revision": changed.revision,
+                    "desired": {k: v for k, v in empty_state().items() if k != "locale"},
+                }
+            ),
+        )
+        assert kept.outcome == "nothing_to_do" and kept.state["locale"] == "ja"
+        reset = await ends.real.apply(**options, request=request(kept.revision, locale=None))
+        assert reset.health is not None and reset.health["language"] == "de"
+        assert reset.revision == loaded.revision
+
     async def test_an_empty_setup_has_the_same_revision_at_both_ends(self, ends: Ends) -> None:
         real = await ends.real.get_state(guild_id=str(GUILD), actor_user_id=str(ADMIN))
         fake = await ends.fake.get_state(guild_id=str(GUILD), actor_user_id=str(ADMIN))
@@ -169,7 +217,7 @@ class TestTheEndsAgree:
         ends.api.gate = PlanGate(
             enforced=True, policy=POLICY, complimentary_guild_ids=frozenset(), records=[]
         )
-        ends.fake_state.guilds[str(GUILD)].pro_allowed = False
+        ends.fake_state.guilds[str(GUILD)].tier = "free"
         for client in (ends.real, ends.fake):
             state = await client.get_state(guild_id=str(GUILD), actor_user_id=str(ADMIN))
             call = client.apply(

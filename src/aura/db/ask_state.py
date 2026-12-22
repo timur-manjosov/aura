@@ -47,7 +47,7 @@ WHERE (
 
 # Stufe 6a (PLAN_TIERS_ENABLED): the same statement with the monthly answer
 # quota as a third ceiling. The month counts this ledger's rows AND the
-# proactive answers actually posted (proactive_posts), both by UTC day key, so
+# proactive handoffs (proactive_posts), both by UTC day key, so
 # one statement re-checks all three ceilings at write time.
 _ACQUIRE_ASK_SLOT_WITH_MONTH_SQL: Final = (
     _ACQUIRE_ASK_SLOT_SQL
@@ -64,7 +64,7 @@ _ACQUIRE_ASK_SLOT_WITH_MONTH_SQL: Final = (
 _COUNT_MONTH_SQL: Final = """
 SELECT
     (SELECT COUNT(*) FROM ask_calls WHERE guild_id = ? AND call_day BETWEEN ? AND ?)
-  + (SELECT COUNT(*) FROM proactive_posts WHERE guild_id = ? AND post_day BETWEEN ? AND ?)
+  + (SELECT COUNT(*) FROM proactive_posts WHERE guild_id = ? AND post_day BETWEEN ? AND ? {filter_pending})
 """
 
 _COUNT_GUILD_SQL: Final = "SELECT COUNT(*) FROM ask_calls WHERE guild_id = ? AND call_day = ?"
@@ -109,8 +109,8 @@ class AskCallAttempt(BaseModel):
     user_cap
         The member ceiling, or None when the plan has no per-member ceiling.
     month_count
-        AI answers this guild has spent this UTC month (/aura-ask and posted
-        proactive answers), including this attempt when granted; None when no
+        AI answers this guild has spent this UTC month (direct claims and
+        proactive reservations), including this attempt when granted; None when no
         month cap was given.
     month_cap
         The monthly ceiling, or None when none was given.
@@ -140,11 +140,10 @@ async def _read_counts(
     conn: aiosqlite.Connection, *, guild_id: int, user_id: int, day: str
 ) -> tuple[int, int]:
     """Return (guild count, member count) for one day. The caller holds the lock."""
-    async with conn.execute(_COUNT_GUILD_SQL, (guild_id, day)) as cursor:
-        guild_row = await cursor.fetchone()
-    async with conn.execute(_COUNT_USER_SQL, (guild_id, day, user_id)) as cursor:
-        user_row = await cursor.fetchone()
-    return (int(guild_row[0]) if guild_row else 0, int(user_row[0]) if user_row else 0)
+    [counts] = await conn.execute_fetchall(
+        f"SELECT ({_COUNT_GUILD_SQL}), ({_COUNT_USER_SQL})", (guild_id, day, guild_id, day, user_id)
+    )
+    return int(counts[0]), int(counts[1])
 
 
 async def count_ask_calls_on(
@@ -188,7 +187,7 @@ async def count_ask_calls_on(
 async def count_month_answers(
     conn: aiosqlite.Connection, *, guild_id: int, first_day: str, last_day: str
 ) -> int:
-    """Return the AI answers a guild spent in a UTC month: /aura-ask plus posted proactive ones.
+    """Return the AI answers a guild spent in a UTC month: direct claims and reserved proactive handoffs.
 
     Parameters
     ----------
@@ -211,11 +210,23 @@ async def count_month_answers(
     are one computation.
     """
     async with connection_lock(conn):
-        async with conn.execute(
-            _COUNT_MONTH_SQL, (guild_id, first_day, last_day, guild_id, first_day, last_day)
-        ) as cursor:
-            row = await cursor.fetchone()
-    return int(row[0]) if row else 0
+        return await count_month_locked(conn, guild_id, first_day, last_day)
+
+
+async def count_month_locked(
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    first_day: str,
+    last_day: str,
+    *,
+    confirmed_only: bool = False,
+) -> int:
+    """Read both counters under the caller's lock, including outstanding reservations by default."""
+    query = _COUNT_MONTH_SQL.format(filter_pending="AND pending = 0" if confirmed_only else "")
+    [row] = await conn.execute_fetchall(
+        query, (guild_id, first_day, last_day, guild_id, first_day, last_day)
+    )
+    return int(row[0])
 
 
 async def try_acquire_ask_call_slot(
@@ -297,6 +308,39 @@ async def try_acquire_ask_call_slot(
     actually possible again -- naming the member's day while the month is spent
     would promise an answer tomorrow that cannot come.
     """
+    async with budgeted_write(conn, day=utc_day(now), ledger=Ledger.ASK, budget=budget):
+        return await acquire_ask_locked(
+            conn,
+            guild_id=guild_id,
+            user_id=user_id,
+            guild_cap=guild_cap,
+            user_cap=user_cap,
+            now=now,
+            month_cap=month_cap,
+            month_days=month_days,
+        )
+
+
+async def acquire_ask_locked(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    user_id: int,
+    guild_cap: int,
+    user_cap: int | None,
+    now: datetime,
+    month_cap: int | None,
+    month_days: tuple[str, str] | None,
+    refusal: AskCallOutcome | None = None,
+) -> AskCallAttempt:
+    """Charge only within all ceilings and report the longest applicable pause.
+
+    Notes
+    -----
+    Read the counters even on a cost refusal. A daily brake must not
+    promise access tomorrow when the entire month has been consumed.
+    The caller owns the transaction and the operator budget decision.
+    """
     if not 0 <= guild_cap <= MAX_DAILY_CAP:
         raise ValueError(f"guild_cap must be between 0 and {MAX_DAILY_CAP}, got {guild_cap}")
     if user_cap is not None and not 0 <= user_cap <= MAX_DAILY_CAP:
@@ -347,31 +391,20 @@ async def try_acquire_ask_call_slot(
         )
 
     month_count: int | None = None
-    async with budgeted_write(conn, day=day, ledger=Ledger.ASK, budget=budget):
-        cursor = await conn.execute(statement, parameters)
-        granted = cursor.rowcount == 1
-        guild_count, user_count = await _read_counts(
-            conn, guild_id=guild_id, user_id=user_id, day=day
-        )
-        if month_days is not None and month_cap is not None:
-            async with conn.execute(
-                _COUNT_MONTH_SQL,
-                (
-                    guild_id,
-                    month_days[0],
-                    month_days[1],
-                    guild_id,
-                    month_days[0],
-                    month_days[1],
-                ),
-            ) as month_cursor:
-                month_row = await month_cursor.fetchone()
-            month_count = int(month_row[0]) if month_row else 0
+    granted = False
+    if refusal is None:
+        async with conn.execute(statement, parameters) as cursor:
+            granted = cursor.rowcount == 1
+    guild_count, user_count = await _read_counts(conn, guild_id=guild_id, user_id=user_id, day=day)
+    if month_days is not None and month_cap is not None:
+        month_count = await count_month_locked(conn, guild_id, month_days[0], month_days[1])
 
     if granted:
         outcome = AskCallOutcome.GRANTED
     elif month_cap is not None and month_count is not None and month_count >= month_cap:
         outcome = AskCallOutcome.MONTH_CAP_REACHED
+    elif refusal is not None:
+        outcome = refusal
     elif guild_count >= guild_cap:
         outcome = AskCallOutcome.GUILD_CAP_REACHED
     else:

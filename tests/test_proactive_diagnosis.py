@@ -308,3 +308,16 @@ def test_recovered_cutoff_and_changed_facts_are_distinct_from_terminal_failures(
     assert recovered.retried == recovered.posted == 1
     assert recovered.failures == {}
     assert "cut_off 1" in format_text([recovered], days=14)
+
+
+def test_quota_at_handoff_does_not_count_as_a_model_failure(database: Path) -> None:
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "UPDATE proactive_signals SET withheld_reason='monthly_quota', "
+            "call_failure_kind=NULL WHERE guild_id=? AND message_id=?",
+            (GUILD_MAIN, MEMBER_LIKE_ID + 3),
+        )
+        main, _ = diagnose(db, now=NOW, days=14)
+    assert main.outcomes["monthly_quota"] == 1
+    assert "check_failed" not in main.outcomes
+    assert main.failures == {"key_limit": 2}

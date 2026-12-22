@@ -117,7 +117,7 @@ from aura.internal_json import (
     parse_strict_json_object,
     snowflake_to_int,
 )
-from aura.setup_flow import load_current_setup
+from aura.setup_store import load_current_setup
 
 logger = logging.getLogger(__name__)
 

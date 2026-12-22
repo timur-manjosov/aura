@@ -34,7 +34,6 @@ from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
 from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
-from aura_web.checkout_intents import CheckoutIntents
 from aura_web.client_address import ClientAddressMiddleware
 from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
 from aura_web.context import ServiceContext
@@ -55,7 +54,6 @@ from aura_web.routes import (
     setup_router,
     stripe_webhook_router,
 )
-from aura_web.routes.billing import CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS
 from aura_web.sessions import OAuthStateStore, SessionStore
 from aura_web.setup_limits import SetupLimiter
 from aura_web.stripe_api import StripeClient
@@ -357,13 +355,6 @@ def create_app(
                     max_tracked_keys=settings.rate_limit_max_tracked_clients,
                 ),
                 price_book=price_book,
-                checkout_intents=CheckoutIntents(
-                    # The session's lifetime plus the idempotency window its
-                    # expiry is counted from (aura_web.routes.billing).
-                    ttl_seconds=settings.checkout_session_minutes * 60
-                    + CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS,
-                    max_entries=settings.checkout_intent_max_entries,
-                ),
                 plan_limiter=SetupLimiter(
                     user_policy=BucketPolicy(
                         burst=settings.rate_limit_plan_change_user_burst,

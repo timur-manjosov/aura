@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_now_iso
+from aura.db.connection import connection_lock, utc_now_iso, write_transaction
 
 
 async def set_extraction_enabled(
@@ -56,20 +56,50 @@ async def set_extraction_enabled(
     decision. Writes through the shared per-connection lock like every other
     writer (see aura.db.connection).
     """
-    async with connection_lock(conn):
-        await conn.execute(
-            """
-            INSERT INTO extraction_channel_config
-                (channel_id, guild_id, extraction_enabled, updated_by_id, updated_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT (channel_id) DO UPDATE SET
-                extraction_enabled = excluded.extraction_enabled,
-                updated_by_id = excluded.updated_by_id,
-                updated_at = excluded.updated_at
-            """,
-            (channel_id, guild_id, int(enabled), updated_by_id, utc_now_iso()),
+    async with write_transaction(conn):
+        await set_extraction_channels_locked(
+            conn,
+            guild_id=guild_id,
+            changes=((channel_id, enabled),),
+            updated_by_id=updated_by_id,
         )
-        await conn.commit()
+
+
+async def set_extraction_channels_locked(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    changes: tuple[tuple[int, bool], ...],
+    updated_by_id: int,
+) -> None:
+    """Persist extraction settings within the caller's transaction.
+
+    Notes
+    -----
+    A setup confirmation and a single command share this write. Only the
+    caller knows when all dependent settings are safe to commit.
+    """
+    if not changes:
+        return
+    now = utc_now_iso()
+    async with conn.executemany(
+        """
+        INSERT INTO extraction_channel_config
+            (channel_id, guild_id, extraction_enabled, updated_by_id, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (channel_id) DO UPDATE SET
+            extraction_enabled = excluded.extraction_enabled,
+            updated_by_id = excluded.updated_by_id,
+            updated_at = excluded.updated_at
+        WHERE extraction_channel_config.guild_id = excluded.guild_id
+        """,
+        (
+            (channel_id, guild_id, int(enabled), updated_by_id, now)
+            for channel_id, enabled in changes
+        ),
+    ) as cursor:
+        if cursor.rowcount != len(changes):
+            raise ValueError("Channel assignments changed during setup")
 
 
 async def is_extraction_enabled(conn: aiosqlite.Connection, *, channel_id: int) -> bool:

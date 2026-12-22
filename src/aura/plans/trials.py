@@ -23,40 +23,13 @@ from typing import Final
 import aiosqlite
 
 from aura.billing.plan_gate import PlanGate, tiers_on
-from aura.db.connection import connection_lock
-from aura.db.guild_trials import has_trial_record, start_trial
+from aura.db.connection import write_through
+from aura.db.guild_trials import knowledge_base_is_empty as knowledge_base_is_empty
+from aura.db.guild_trials import start_trial
 
 logger = logging.getLogger(__name__)
 
 _MAX_GUILD_ID: Final = 2**63 - 1
-
-_KNOWLEDGE_ROWS_SQL: Final = """
-SELECT EXISTS (SELECT 1 FROM facts WHERE guild_id = ?)
-    OR EXISTS (SELECT 1 FROM pending_facts WHERE guild_id = ?)
-"""
-
-
-async def knowledge_base_is_empty(conn: aiosqlite.Connection, *, guild_id: int) -> bool:
-    """Report whether a guild has no fact and no candidate at all.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        The guild.
-
-    Returns
-    -------
-    bool
-        True only when neither table holds a row for it, whatever its status:
-        a superseded fact or a discarded candidate is still knowledge Aura
-        gathered for this server.
-    """
-    async with connection_lock(conn):
-        async with conn.execute(_KNOWLEDGE_ROWS_SQL, (guild_id, guild_id)) as cursor:
-            row = await cursor.fetchone()
-    return not (row is not None and bool(row[0]))
 
 
 async def start_trial_if_eligible(
@@ -85,9 +58,13 @@ async def start_trial_if_eligible(
     Returns
     -------
     datetime or None
-        When the new trial ends; None when nothing was started -- plans off,
-        billing not enforced, a guild ID that is not a real ID, a trial already
-        held, or a knowledge base that is not empty.
+        Trial end or None. Skip a disabled plan gate, an invalid server ID,
+        a previous trial or a server with knowledge.
+
+    Notes
+    -----
+    The database checks eligibility as it creates the record. Cancellation
+    must never consume the one trial without updating the running bot.
     """
     if not tiers_on(gate) or not gate.enforced:
         return None
@@ -95,13 +72,12 @@ async def start_trial_if_eligible(
         return None
     if gate.trial_ends_at(guild_id) is not None:
         return None
-    if await has_trial_record(conn, guild_id=guild_id):
-        return None
-    if not await knowledge_base_is_empty(conn, guild_id=guild_id):
-        return None
-    ends_at = await start_trial(conn, guild_id=guild_id, now=now, days=days)
-    if ends_at is None:
-        return None
-    gate.record_trial(guild_id, ends_at)
-    logger.info("Started a %d-day trial for a new server", days)
-    return ends_at
+
+    async def commit_and_publish() -> datetime | None:
+        ends_at = await start_trial(conn, guild_id=guild_id, now=now, days=days)
+        if ends_at is not None:
+            gate.record_trial(guild_id, ends_at)
+            logger.info("Started a %d-day trial for a new server", days)
+        return ends_at
+
+    return await write_through(commit_and_publish())

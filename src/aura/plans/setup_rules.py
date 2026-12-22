@@ -9,13 +9,15 @@ Imports aura.billing, aura.db, aura.plans and aura.setup_flow.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Final
 
 import aiosqlite
 
+from aura.billing.entitlement import GuildPlan
 from aura.billing.plan_gate import PlanGate, tiers_on
 from aura.plans.capture import enabled_capture_channels
-from aura.plans.limits import Capability
+from aura.plans.limits import Capability, PlanLimits
 from aura.setup_flow import Feature, SetupPlanRules
 
 _FEATURE_CAPABILITIES: Final = {
@@ -50,7 +52,36 @@ async def setup_plan_rules(
     """
     if not tiers_on(gate):
         return None
-    limits = gate.safe_limits_for(guild_id)
+    enabled = frozenset(await enabled_capture_channels(conn, guild_id=guild_id))
+    return _rules(gate.safe_limits_for(guild_id), enabled)
+
+
+@dataclass(frozen=True)
+class SetupPlan:
+    """Keep the plan label, rules and limits together across a trial boundary."""
+
+    plan: GuildPlan
+    rules: SetupPlanRules
+    limits: PlanLimits | None
+
+
+def plan_for_setup(gate: PlanGate, *, guild_id: int, enabled: frozenset[int]) -> SetupPlan:
+    """Project a single plan decision onto a loaded setup.
+
+    Notes
+    -----
+    Both setup clients already read the channel set. Reuse it for preview
+    and apply so a second database read cannot mix two revisions.
+    """
+    plan, limits = gate.plan_with_limits(guild_id)
+    if limits is None:
+        allowed = frozenset(Feature) if plan.is_pro else frozenset()
+        return SetupPlan(plan, SetupPlanRules(allowed, None, enabled), None)
+    return SetupPlan(plan, _rules(limits, enabled), limits)
+
+
+def _rules(limits: PlanLimits, enabled: frozenset[int]) -> SetupPlanRules:
+    """Map the four settings to the capabilities used at runtime."""
     return SetupPlanRules(
         allowed_features=frozenset(
             feature
@@ -58,5 +89,5 @@ async def setup_plan_rules(
             if limits.includes(capability)
         ),
         capture_channel_limit=limits.capture_channels,
-        enabled_capture_channels=frozenset(await enabled_capture_channels(conn, guild_id=guild_id)),
+        enabled_capture_channels=enabled,
     )

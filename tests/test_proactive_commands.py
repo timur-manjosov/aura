@@ -1008,6 +1008,12 @@ class TestWhyNothingWasPosted:
         ("outcome", "stop"),
         [
             (SynthesisOutcome.NO_FACTS, "facts_changed"),
+            (SynthesisOutcome.NO_FACTS, "date_gap"),
+            (SynthesisOutcome.CHECK_FAILED, "monthly_quota"),
+            (SynthesisOutcome.CHECK_FAILED, "plan_excludes"),
+            (SynthesisOutcome.CHECK_FAILED, "cost_brake"),
+            (SynthesisOutcome.CHECK_FAILED, "evidence_check"),
+            (SynthesisOutcome.CHECK_FAILED, "month_changed"),
             (SynthesisOutcome.CALL_FAILED, "retry_budget"),
         ],
     )
@@ -1031,7 +1037,9 @@ class TestWhyNothingWasPosted:
         names = [o.value for o in SynthesisOutcome if o is not SynthesisOutcome.POSTED]
         names += ["key_limit", "key_invalid", "transport", "request", "timeout"]
         names += ["unusable_reply", "cut_off", "call_failed", "facts_changed", "retry_budget"]
-        for name in names:
+        from aura.db.proactive_signals import WITHHELD_REASONS
+
+        for name in [*names, *WITHHELD_REASONS]:
             assert keys.get(f"debug_signals_reason_{name}"), name
         assert "{reason}" in keys["debug_signals_reason"]
         assert "{reason}" in keys["debug_signals_reason_retried"]

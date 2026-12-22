@@ -280,11 +280,8 @@ class WebSettings(BaseSettings):
     # How far past that TTL a user's list may still be served when Discord
     # fails or rate-limits the refresh. A rejected token is never bridged.
     user_guilds_stale_tolerance_seconds: float = Field(default=60.0, ge=0)
-    # The oldest a user's guild list may be when it decides a CHANGE to a
-    # server's setup. Reads may use the cached list above; a write asks Discord
-    # again unless the list is younger than this, and never bridges a failure
-    # with an older one -- so Manage Server taken away stops writes within
-    # these seconds, not within the cache's TTL.
+    # Candidate review still uses this age limit. Setup and billing require
+    # a new lookup, possibly shared with another request still in flight.
     setup_write_permission_max_age_seconds: float = Field(default=5.0, gt=0, le=30.0)
 
     # --- Stripe (Phase 4c) ---------------------------------------------------
@@ -327,13 +324,10 @@ class WebSettings(BaseSettings):
     # get while Stripe cannot be read before nothing can be bought.
     stripe_price_cache_ttl_seconds: float = Field(default=300.0, ge=10.0, le=3600.0)
     stripe_price_max_age_seconds: float = Field(default=900.0, ge=10.0, le=24 * 3600.0)
-    # The Checkout Session's lifetime, and with it how long the "another admin
-    # is paying for this server" warning lasts. Stripe allows 30 minutes to 24
-    # hours; the expiry is derived from the 10-minute idempotency window (so a
-    # repeated click sends identical parameters), which can add up to 10
-    # minutes -- hence 1,430 at most.
+    # The hosted expiry also bounds the per-guild checkout lease. Rounding
+    # to the next ten-minute boundary must stay within Stripe's 24 hours.
     checkout_session_minutes: int = Field(default=30, ge=30, le=1430)
-    # How many servers that warning remembers at most (memory only).
+    # Compatibility only. The bot owns active leases and never evicts a live entry.
     checkout_intent_max_entries: int = Field(default=10_000, ge=1, le=1_000_000)
 
     # Where Stripe sends the browser back to. Config-only for the same reason

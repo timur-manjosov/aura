@@ -19,11 +19,10 @@ from aura.billing.entitlement import GuildPlan, PlanTier
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
 from aura.db.ask_state import count_ask_calls_on, count_month_answers
-from aura.db.connection import utc_day
-from aura.db.extraction_queue import count_queued_for_guild
+from aura.db.connection import connection_lock, utc_day
 from aura.plans.calendar import month_window, next_day_start
 from aura.plans.capture import enabled_capture_channels, review_pause_active, running_channels
-from aura.plans.cost_brake import guild_month_cost_eur
+from aura.plans.cost_brake import month_above_line
 from aura.plans.limits import PlanLimits
 
 
@@ -49,9 +48,12 @@ class PlanUsage:
         Channels capture is switched on in.
     capture_running
         Of those, the channels it runs in under this plan.
-    candidates_waiting
-        Candidate messages in the queue (held over the day's fair use, or in
-        their batch window).
+    queued_messages
+        Messages waiting for a future batch, including the current batch window.
+    review_waiting
+        Extracted candidates still waiting for a moderator.
+    capture_today
+        Batches charged to the current UTC day.
     capture_paused
         Free capture paused for lack of review.
     answers_braked
@@ -70,11 +72,35 @@ class PlanUsage:
     today_resets_at: datetime
     capture_enabled: int
     capture_running: int
-    candidates_waiting: int
+    queued_messages: int
+    review_waiting: int
+    capture_today: int
     capture_paused: bool
     answers_braked: bool
     trial_ends_at: datetime | None
     review_pause_days: int
+
+
+async def _capture_activity(
+    conn: aiosqlite.Connection, guild_id: int, day: str
+) -> tuple[int, int, int]:
+    """Distinguish queued messages, pending decisions and billed batches.
+
+    Notes
+    -----
+    Count all three on the same read snapshot with one indexed lookup per
+    counter. A queued message may produce no candidate or several.
+    """
+    async with connection_lock(conn):
+        [row] = await conn.execute_fetchall(
+            """
+            SELECT (SELECT COUNT(*) FROM extraction_queue WHERE guild_id = :guild),
+                   (SELECT COUNT(*) FROM pending_facts WHERE guild_id = :guild AND status='pending'),
+                   (SELECT COUNT(*) FROM extraction_calls WHERE guild_id = :guild AND call_day = :day)
+            """,
+            {"guild": guild_id, "day": day},
+        )
+    return int(row[0]), int(row[1]), int(row[2])
 
 
 async def read_plan_usage(
@@ -105,14 +131,18 @@ async def read_plan_usage(
     PlanUsage
         Every number /aura-plan shows. Read-only; logs no alarm.
     """
-    plan = gate.plan_for(guild_id)
-    limits = gate.safe_limits_for(guild_id)
+    plan, limits = gate.plan_with_limits(guild_id)
+    if limits is None:
+        raise RuntimeError("Plan usage requires the tier table")
     window = month_window(now)
     enabled = await enabled_capture_channels(conn, guild_id=guild_id)
     paused = limits.tier is PlanTier.FREE and await review_pause_active(
         conn, guild_id=guild_id, now=now, days=settings.plan_free_review_pause_days
     )
-    month_cost = await guild_month_cost_eur(conn, guild_id=guild_id, settings=settings, now=now)
+    braked = await month_above_line(
+        conn, guild_id=guild_id, limits=limits, settings=settings, now=now
+    )
+    queued, pending, batches = await _capture_activity(conn, guild_id, utc_day(now))
     return PlanUsage(
         plan=plan,
         limits=limits,
@@ -124,9 +154,11 @@ async def read_plan_usage(
         today_resets_at=next_day_start(now),
         capture_enabled=len(enabled),
         capture_running=len(running_channels(enabled, limits.capture_channels)),
-        candidates_waiting=await count_queued_for_guild(conn, guild_id=guild_id),
+        queued_messages=queued,
+        review_waiting=pending,
+        capture_today=batches,
         capture_paused=paused,
-        answers_braked=month_cost > settings.plan_cost_brake_factor * limits.full_use_cost_eur,
+        answers_braked=braked,
         trial_ends_at=gate.trial_ends_at(guild_id),
         review_pause_days=settings.plan_free_review_pause_days,
     )

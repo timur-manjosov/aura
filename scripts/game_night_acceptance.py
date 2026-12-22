@@ -59,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import aiosqlite
+from discord.utils import time_snowflake
 from fastembed import TextEmbedding
 
 from aura.billing import PlanGate
@@ -133,6 +134,8 @@ _HARNESS_SETTINGS: Final[dict[str, Any]] = {
     "cross_guild_daily_budget_usd": 1_000_000.0,
 }
 
+# Per synthetic guild, within the low 22 bits of the same UTC millisecond.
+_SOURCE_BLOCK: Final = 128
 _ASKER_ID: Final = 900_000_000_000_000_001
 
 
@@ -194,7 +197,13 @@ async def build_world(
     guild = FakeGuild(guild_id, server.locale)
     channel_ids: dict[str, int] = {}
     fact_ids: dict[str, int] = {}
-    message_id = guild_id * 1000
+    # The answer clock reads Discord's timestamp before the row's creation
+    # time. Small sequential IDs would date the sources to the Discord epoch.
+    message_id = time_snowflake(FACT_TIME) + guild_id * _SOURCE_BLOCK
+    if len(server.facts) > _SOURCE_BLOCK or message_id + len(server.facts) > time_snowflake(
+        FACT_TIME, high=True
+    ):
+        raise ValueError("Synthetic fact IDs exceed the fixture timestamp")
 
     def channel_for(name: str) -> int:
         if name not in channel_ids:

@@ -7,6 +7,7 @@ real amounts live in Stripe only.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -14,6 +15,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -317,23 +319,27 @@ class TestTheCheckoutBody:
 
 
 class TestBuyingAPlanAndAnInterval:
-    async def test_the_server_maps_plan_and_interval_to_the_configured_price(self, make_stack):
-        stack = await make_stack()
-        stack.bot.plans["1000"] = bot_plan()
-        admin = await stack.browser("5000")
-        for plan, interval, price in [
+    @pytest.mark.parametrize(
+        ("plan", "interval", "price"),
+        [
             ("pro", "month", PRO_MONTH),
             ("pro", "year", PRO_YEAR),
             ("pro_plus", "month", PLUS_MONTH),
             ("pro_plus", "year", PLUS_YEAR),
-        ]:
-            response = await post_json(
-                admin, CHECKOUT, {"guild_id": "1000", "plan": plan, "interval": interval}
-            )
-            assert response.status_code == 200, (plan, interval)
-            assert stack.stripe.received_forms[-1]["line_items[0][price]"] == price
-        # Four purchases, four sessions: a price is part of the idempotency key.
-        assert len(stack.stripe.checkout_sessions) == 4
+        ],
+    )
+    async def test_the_server_maps_plan_and_interval_to_the_configured_price(
+        self, make_stack, plan: str, interval: str, price: str
+    ) -> None:
+        stack = await make_stack()
+        stack.bot.plans["1000"] = bot_plan()
+        admin = await stack.browser("5000")
+        response = await post_json(
+            admin, CHECKOUT, {"guild_id": "1000", "plan": plan, "interval": interval}
+        )
+        assert response.status_code == 200
+        assert stack.stripe.received_forms[-1]["line_items[0][price]"] == price
+        assert len(stack.stripe.checkout_sessions) == 1
 
     async def test_the_phase_4c_body_still_buys_pro_monthly(self, make_stack):
         stack = await make_stack()
@@ -428,45 +434,63 @@ class TestBuyingAPlanAndAnInterval:
 
 
 class TestTwoAdminsPayingAtOnce:
-    async def test_the_second_admin_is_warned_and_may_go_on(self, make_stack):
+    async def test_parallel_administrators_share_one_checkout(self, make_stack) -> None:
         stack = await make_stack()
         stack.bot.plans["1000"] = bot_plan()
-        first = await stack.browser("5000")
-        second = await stack.browser(OTHER_ADMIN)
-        assert (await post_json(first, CHECKOUT, {"guild_id": "1000"})).status_code == 200
-
-        warned = await post_json(second, CHECKOUT, {"guild_id": "1000"})
-        assert warned.status_code == 409
-        assert warned.json() == {"error": "checkout_in_progress", "minutes": 1}
+        browsers = [await stack.browser(actor) for actor in ("5000", OTHER_ADMIN)]
+        results = await asyncio.gather(
+            *(post_json(browser, CHECKOUT, {"guild_id": "1000"}) for browser in browsers)
+        )
+        assert sorted(r.status_code for r in results) == [200, 409]
+        winner = next(i for i, result in enumerate(results) if result.status_code == 200)
+        for override in (False, True):
+            held = await post_json(
+                browsers[1 - winner],
+                CHECKOUT,
+                {"guild_id": "1000", "confirm_concurrent": override},
+            )
+            assert held.status_code == 409
+            assert held.json()["error"] == "checkout_in_progress"
+            assert 1 <= held.json()["minutes"] <= 40
+        again = await post_json(browsers[winner], CHECKOUT, {"guild_id": "1000"})
+        assert again.json() == results[winner].json()
         assert len(stack.stripe.checkout_sessions) == 1
 
-        confirmed = await post_json(
-            second,
-            CHECKOUT,
-            {"guild_id": "1000", "plan": "pro", "interval": "month", "confirm_concurrent": True},
-        )
-        assert confirmed.status_code == 200
-        assert len(stack.stripe.checkout_sessions) == 2
-
-    async def test_the_same_admin_is_never_warned_about_their_own_checkout(self, make_stack):
+    async def test_same_offer_retains_expiry_and_key_across_clock_windows(self, make_stack) -> None:
         stack = await make_stack()
         stack.bot.plans["1000"] = bot_plan()
         admin = await stack.browser("5000")
-        await post_json(admin, CHECKOUT, {"guild_id": "1000"})
-        again = await post_json(
-            admin, CHECKOUT, {"guild_id": "1000", "plan": "pro", "interval": "year"}
-        )
-        assert again.status_code == 200
+        start = time.time()
+        first = await post_json(admin, CHECKOUT, {"guild_id": "1000"})
+        with patch("aura_web.routes.billing.time.time", return_value=start + 660):
+            again = await post_json(admin, CHECKOUT, {"guild_id": "1000"})
+            changed = await post_json(
+                admin, CHECKOUT, {"guild_id": "1000", "plan": "pro", "interval": "year"}
+            )
+        assert first.status_code == again.status_code == 200
+        assert first.json() == again.json()
+        assert changed.status_code == 409
+        assert len(stack.stripe.checkout_sessions) == 1
+        expires = int(stack.stripe.received_forms[-1]["expires_at"])
+        with patch("aura_web.routes.billing.time.time", return_value=expires):
+            replaced = await post_json(
+                admin, CHECKOUT, {"guild_id": "1000", "plan": "pro", "interval": "year"}
+            )
+        assert replaced.status_code == 200
+        assert len(stack.stripe.checkout_sessions) == 2
 
-    async def test_a_refused_checkout_leaves_no_warning_behind(self, make_stack):
+    async def test_uncertain_provider_result_is_bounded_by_expiry(self, make_stack) -> None:
         stack = await make_stack()
         stack.bot.plans["1000"] = bot_plan()
         first = await stack.browser("5000")
         second = await stack.browser(OTHER_ADMIN)
         stack.stripe.fail_checkout_status = 500
-        await post_json(first, CHECKOUT, {"guild_id": "1000"})
+        failed = await post_json(first, CHECKOUT, {"guild_id": "1000"})
+        assert failed.status_code == 503
         stack.stripe.fail_checkout_status = None
-        assert (await post_json(second, CHECKOUT, {"guild_id": "1000"})).status_code == 200
+        assert (await post_json(second, CHECKOUT, {"guild_id": "1000"})).status_code == 409
+        with patch("aura_web.routes.billing.time.time", return_value=time.time() + 3600):
+            assert (await post_json(second, CHECKOUT, {"guild_id": "1000"})).status_code == 200
 
 
 # --- the plan page ----------------------------------------------------------------
@@ -500,6 +524,15 @@ class TestThePlanPage:
         # Never a price ID, a customer or a purchaser in what the browser gets.
         assert "price_" not in json.dumps(page)
         assert "cus_" not in json.dumps(page)
+
+    async def test_free_with_receipts_offers_no_cancellation(self, make_stack) -> None:
+        stack = await make_stack()
+        plan = bot_plan("free", purchaser="5000", count=0)
+        plan["subscriptions"][0].update(status="canceled", grants_access=False, plan="pro")
+        stack.bot.plans["1000"] = plan
+        page = (await (await stack.browser("5000")).get(PLAN_PAGE)).json()
+        assert page["plan"]["is_billing_owner"]
+        assert not page["actions"]["cancel"]
 
     async def test_pro_plus_is_not_offered_while_three_plans_are_off(self, make_stack):
         stack = await make_stack()
@@ -561,13 +594,12 @@ class TestThePlanPage:
         admin = await stack.browser("5000")
         assert (await admin.get(path)).status_code == 400
 
-    async def test_usage_is_left_out_when_the_bot_has_none_or_is_older(self, make_stack):
+    async def test_the_plan_page_requires_the_bots_manager_check(self, make_stack):
         stack = await make_stack()
         stack.bot.plans["1000"] = bot_plan()
         stack.bot.without_stufe_6b_routes = True
         admin = await stack.browser("5000")
-        page = (await admin.get(PLAN_PAGE)).json()
-        assert page["usage"] is None
+        assert (await admin.get(PLAN_PAGE)).status_code == 503
 
 
 # --- the founder price ------------------------------------------------------------
@@ -596,9 +628,12 @@ class TestTheFounderPrice:
         assert page["founder_until"] == int(until.timestamp())
         await post_json(admin, CHECKOUT, {"guild_id": "1000", "plan": "pro", "interval": "year"})
         assert stack.stripe.received_forms[-1]["line_items[0][price]"] == FOUNDER_YEAR
-        await post_json(
-            admin, CHECKOUT, {"guild_id": "1000", "plan": "pro_plus", "interval": "year"}
-        )
+        expiry = int(stack.stripe.received_forms[-1]["expires_at"])
+        with patch("aura_web.routes.billing.time.time", return_value=expiry):
+            next_checkout = await post_json(
+                admin, CHECKOUT, {"guild_id": "1000", "plan": "pro_plus", "interval": "year"}
+            )
+        assert next_checkout.status_code == 200
         assert stack.stripe.received_forms[-1]["line_items[0][price]"] == PLUS_YEAR
 
     async def test_after_the_window_the_founder_price_appears_nowhere(self, make_stack):
@@ -649,10 +684,36 @@ class TestUpgrading:
             "items[0][quantity]": "1",
             "proration_behavior": "always_invoice",
             "payment_behavior": "pending_if_incomplete",
+            "expand[]": "latest_invoice",
         }
         assert subscription.price_id == PLUS_MONTH
-        # The plan is not written here: the bot learns it from the webhook.
-        assert stack.bot.applied_snapshots == []
+        [update] = stack.bot.applied_snapshots
+        assert update["snapshot"]["plan"] == "pro_plus"
+        assert update["event_id"] is None
+
+    async def test_accepted_payment_with_deferred_sync_never_repeats_the_write(
+        self, make_stack
+    ) -> None:
+        from aura_web.bot_billing import BotBillingError
+
+        stack = await make_stack()
+        stack.subscribe(PRO_MONTH)
+        payer = await stack.browser("5000")
+        with patch("aura_web.routes.plans.sync_subscription", side_effect=BotBillingError("busy")):
+            result = await change(payer, UPGRADE)
+        assert result.status_code == 202
+        assert result.json() == {"status": "upgrade_sync_pending"}
+        assert len(stripe_writes(stack.stripe)) == 1
+
+    async def test_provider_payment_required_is_a_decline(self, make_stack) -> None:
+        stack = await make_stack()
+        subscription = stack.subscribe(PRO_MONTH)
+        stack.stripe.fail_update_status = 402
+        result = await change(await stack.browser("5000"), UPGRADE)
+        assert result.status_code == 402
+        assert result.json() == {"error": "upgrade_payment_failed"}
+        assert subscription.price_id == PRO_MONTH
+        assert not stack.bot.applied_snapshots
 
     async def test_a_yearly_subscription_stays_yearly(self, make_stack):
         stack = await make_stack()
@@ -870,7 +931,7 @@ class TestUpgrading:
     ):
         stack = await make_stack()
         stack.subscribe(PRO_MONTH)
-        stack.stripe.fail_update_status = 402
+        stack.stripe.fail_update_status = 400
         payer = await stack.browser("5000")
         with caplog.at_level(logging.INFO):
             response = await change(payer, UPGRADE)
@@ -974,6 +1035,64 @@ class TestDowngrading:
         assert done.status_code == 200
         assert len(stack.stripe.schedules) == 1
 
+    @pytest.mark.parametrize("price", [PLUS_MONTH, PLUS_YEAR])
+    async def test_interrupted_switch_can_be_retried_or_released(
+        self, make_stack: StackFactory, price: str
+    ) -> None:
+        stack = await make_stack()
+        sub = stack.subscribe(price)
+        payer = await stack.browser("5000")
+        stack.stripe.fail_schedule_update_status = 500
+        assert (await change(payer, DOWNGRADE)).status_code == 503
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert page["own_subscription"]["pending_change"] is None
+        assert page["actions"]["downgrade"]
+        assert page["actions"]["cancel_downgrade"]
+        assert (await change(payer, CANCEL_DOWNGRADE)).status_code == 200
+        assert sub.schedule is None and sub.price_id == price
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert page["actions"]["downgrade"]
+        assert not page["actions"]["cancel_downgrade"]
+        assert (await change(payer, CANCEL_DOWNGRADE)).status_code == 409
+        assert sub.price_id == price
+
+    @pytest.mark.parametrize(
+        "variant", ["empty", "over", "overlap", "quantity", "interval", "period", "ending"]
+    )
+    async def test_only_a_matching_period_and_price_can_be_confirmed(
+        self, make_stack: StackFactory, variant: str
+    ) -> None:
+        stack = await make_stack()
+        sub = stack.subscribe(PLUS_MONTH)
+        payer = await stack.browser("5000")
+        assert (await change(payer, DOWNGRADE)).status_code == 200
+        assert sub.schedule is not None
+        view = stack.stripe.schedules[sub.schedule]
+        current, future = view["phases"]
+        if variant == "empty":
+            view["phases"] = []
+        elif variant == "over":
+            current["end_date"] = int(time.time()) - 1
+            view["phases"] = [current]
+        elif variant == "overlap":
+            view["phases"] = [current, current]
+        elif variant == "quantity":
+            future["items"][0]["quantity"] = 2
+        elif variant == "interval":
+            future["items"][0]["price"] = PRO_YEAR
+        elif variant == "period":
+            future["start_date"] += 1
+        else:
+            view["end_behavior"] = "cancel"
+        events = stripe_writes(stack.stripe)
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert not page["actions"]["downgrade"]
+        assert not page["actions"]["cancel_downgrade"]
+        assert (await change(payer, DOWNGRADE)).status_code == 409
+        assert (await change(payer, CANCEL_DOWNGRADE)).status_code == 409
+        assert sub.price_id == PLUS_MONTH
+        assert stripe_writes(stack.stripe) == events
+
     async def test_a_schedule_aura_did_not_make_is_never_overwritten(self, make_stack):
         stack = await make_stack()
         subscription = stack.subscribe(PLUS_MONTH)
@@ -1001,6 +1120,9 @@ class TestDowngrading:
         }
         subscription.schedule = foreign_id
         payer = await stack.browser("5000")
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert not page["actions"]["downgrade"]
+        assert not page["actions"]["cancel_downgrade"]
         assert (await change(payer, DOWNGRADE)).json() == {"error": "plan_change_conflict"}
         assert (await change(payer, CANCEL_DOWNGRADE)).json() == {"error": "no_planned_change"}
         assert stack.stripe.schedules[foreign_id]["status"] == "active"
@@ -1092,3 +1214,95 @@ class TestWhatTheBotIsSent:
         snapshot = parse_subscription(payload, catalog=stack.app.state.context.stripe.catalog)
         assert snapshot.plan is None
         assert snapshot.internal_api_payload()["on_pro_price"] is False
+
+
+async def test_two_upgrades_on_one_invoice_straddling_a_clock_boundary(make_stack: Any) -> None:
+    """Only a new invoice can turn concurrent clicks into distinct attempts."""
+    from contextvars import ContextVar
+    from types import SimpleNamespace
+
+    stack = await make_stack()
+    original = stack.subscribe(PRO_MONTH)
+    payer = await stack.browser("5000")
+    client = stack.app.state.context.stripe
+    send = client.change_subscription_price
+    start = asyncio.Barrier(2)
+    clock = ContextVar[float]("time")
+    calls: list[str] = []
+
+    async def paired(**kwargs: str) -> bool:
+        calls.append(kwargs["idempotency_key"])
+        await start.wait()
+        return await send(**kwargs)
+
+    async def click(now: float) -> httpx.Response:
+        clock.set(now)
+        return await change(payer, UPGRADE)
+
+    with (
+        patch("aura_web.routes.plans.time", SimpleNamespace(time=clock.get)),
+        patch.object(client, "change_subscription_price", side_effect=paired),
+    ):
+        async with asyncio.timeout(10):
+            results = await asyncio.gather(click(1799999999.95), click(1800000000.05))
+    assert [result.status_code for result in results] == [200, 200]
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert len(stack.stripe.idempotency) == 1
+    assert original.price_id == PLUS_MONTH
+
+
+@pytest.mark.parametrize(
+    ("price", "target", "expected"),
+    [(PLUS_YEAR, "pro", 5000), (PRO_YEAR, "pro", 5000), (FOUNDER_YEAR, "pro", 3000)],
+)
+@pytest.mark.parametrize("open_window", [False, True])
+async def test_existing_customer_sees_their_interval_and_actual_change_price(
+    make_stack, price: str, target: str, expected: int, open_window: bool
+) -> None:
+    until = datetime.now(UTC) + timedelta(days=1 if open_window else -1)
+    stack = await make_stack(founder=True, stripe_founder_prices=FOUNDER, founder_until=iso(until))
+    stack.subscribe(price)
+    payer = await stack.browser("5000")
+    page = (await payer.get(PLAN_PAGE)).json()
+    assert page["own_subscription"]["interval"] == "year"
+    assert "founder_until" not in page
+    assert {o["interval"] for o in page["offers"]} == {"year"}
+    offers = {o["plan"]: o for o in page["offers"]}
+    assert offers[target]["amounts"]["eur"] == expected
+    assert offers["pro_plus"]["amounts"]["usd"] == 10_000
+    assert offers["pro"].get("founder", False) is (price == FOUNDER_YEAR)
+    assert "price_" not in json.dumps(page)
+
+
+async def test_two_downgrades_share_the_confirmed_period(make_stack: StackFactory) -> None:
+    """Let one request finish between the other's subscription and schedule reads."""
+    from aura_web.stripe_schedules import ScheduleView
+
+    stack = await make_stack()
+    sub = stack.subscribe(PLUS_MONTH)
+    payer = await stack.browser("5000")
+    client = stack.app.state.context.stripe
+    create = client.create_schedule_from_subscription
+    first_ready, resume = asyncio.Event(), asyncio.Event()
+
+    async def paired(**kwargs: str) -> ScheduleView:
+        if not first_ready.is_set():
+            first_ready.set()
+            await resume.wait()
+        return await create(**kwargs)
+
+    with patch.object(client, "create_schedule_from_subscription", side_effect=paired):
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            delayed = group.create_task(change(payer, DOWNGRADE))
+            await first_ready.wait()
+            first = await change(payer, DOWNGRADE)
+            resume.set()
+    assert first.status_code == delayed.result().status_code == 200
+    assert (
+        first.json()
+        == delayed.result().json()
+        == {"status": "downgrade_planned", "at": sub.current_period_end}
+    )
+    assert len(stack.stripe.schedules) == 1
+    assert len(stack.stripe.idempotency) == 2
+    assert sub.price_id == PLUS_MONTH

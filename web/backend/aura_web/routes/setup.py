@@ -9,12 +9,8 @@ WHO MAY DO WHAT, decided twice and both times per request:
   * POST /api/setup/guilds/{id}/apply     -- change it.
 
 This service checks the user's permission from Discord's own answer about the
-user (aura_web.permissions.has_manage_guild): for a read the short-lived cache
-of that answer is enough, for a change it must be at most
-`setup_write_permission_max_age_seconds` old and a Discord failure is never
-bridged by an older answer, so a permission taken away stops writes within
-seconds. The bot then checks the same thing again on its own side, with a
-fresh member lookup, before it reads or writes anything (aura.setup_api). The
+user (aura_web.permissions.has_manage_guild) on every read and change. The
+bot checks again before returning badges, reading or writing a setup. The
 shared secret alone never decides for whom a write happens.
 
 A CHANGE is refused before anything is asked of Discord or the bot when it
@@ -41,6 +37,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from aura_web.bot_setup import (
+    OVERVIEW_LIMIT,
     ApplyBody,
     ApplyView,
     BotSetupError,
@@ -81,6 +78,7 @@ _BOT_ERRORS: Final[Mapping[BotSetupErrorCode, tuple[ErrorCode, int]]] = {
     BotSetupErrorCode.PERMISSION_CHECK_FAILED: (ErrorCode.SETUP_UNAVAILABLE, 503),
     BotSetupErrorCode.STALE_REVISION: (ErrorCode.SETUP_STALE, 409),
     BotSetupErrorCode.PRO_REQUIRED: (ErrorCode.PRO_REQUIRED, 403),
+    BotSetupErrorCode.CAPTURE_CHANNEL_LIMIT: (ErrorCode.CAPTURE_CHANNEL_LIMIT, 403),
     BotSetupErrorCode.BUSY: (ErrorCode.SETUP_BUSY, 503),
     BotSetupErrorCode.UNREACHABLE: (ErrorCode.SETUP_UNAVAILABLE, 503),
     BotSetupErrorCode.UNSUPPORTED: (ErrorCode.SETUP_UNSUPPORTED, 503),
@@ -119,17 +117,22 @@ def state_payload(guild: PartialGuild, view: SetupStateView) -> dict[str, object
     Returns
     -------
     dict[str, object]
-        The server's name and icon, the revision, the four settings, the
-        channels with their problems, the plan's tier and whether Pro features
-        may be switched on, whether the capture notice is on, and the digest
-        cadences on offer.
+        Server identity, revision, channel and language settings, health,
+        per-channel problems, allowed features, capture notice status and
+        available digest intervals.
     """
     return {
         "guild": {"id": guild.id, "name": guild.name, "icon": guild.icon},
         "revision": view.revision,
         "state": view.state,
+        "health": view.health,
         "channels": _channels_payload(view),
-        "plan": {"tier": view.tier, "pro_allowed": view.pro_allowed},
+        "plan": {
+            "tier": view.tier,
+            "trial": view.trial,
+            "allowed_features": list(view.allowed_features),
+            "capture_channel_limit": view.capture_channel_limit,
+        },
         "capture_notice": view.capture_notice,
         "digest_intervals": list(view.digest_intervals),
     }
@@ -163,12 +166,13 @@ def apply_payload(view: ApplyView) -> dict[str, object]:
         ],
         "revision": view.revision,
         "state": view.state,
+        "health": view.health,
     }
 
 
 @router.get("/guilds")
 async def setup_guilds(
-    request: Request, context: ServiceContext = Depends(get_context)
+    request: Request, context: ServiceContext = Depends(get_context), summary: bool = False
 ) -> Response:
     """List every server the caller may manage, and whether Aura is in it.
 
@@ -178,6 +182,8 @@ async def setup_guilds(
         The incoming request.
     context
         The shared context.
+    summary
+        Request optional badges for the first page in a single bounded batch.
 
     Returns
     -------
@@ -191,7 +197,7 @@ async def setup_guilds(
     can say so. Fails closed like /api/guilds: without Aura's own membership
     list nothing is reported rather than every server as "not in it".
     """
-    caller = await resolve_caller(request, context, max_age_seconds=None)
+    caller = await resolve_caller(request, context, max_age_seconds=0)
     if isinstance(caller, Response):
         return caller
     try:
@@ -203,6 +209,21 @@ async def setup_guilds(
         (guild for guild in caller.guilds if has_manage_guild(guild.permissions)),
         key=lambda guild: (guild.name.casefold(), guild.id),
     )
+    candidates = (
+        [guild.id for guild in manageable if guild.id in bot_guild_ids][:OVERVIEW_LIMIT]
+        if summary
+        else []
+    )
+    badges: dict[str, dict[str, object]] = {}
+    fallback = "unknown"
+    if candidates and context.setup_limiter.acquire_read(caller.session.user.id) is None:
+        try:
+            badges = await context.bot_setup.overview(
+                guild_ids=candidates, actor_user_id=caller.session.user.id
+            )
+        except BotSetupError as exc:
+            if exc.code is BotSetupErrorCode.SETUP_DISABLED:
+                fallback = "disabled"
     return JSONResponse(
         [
             {
@@ -210,6 +231,7 @@ async def setup_guilds(
                 "name": guild.name,
                 "icon": guild.icon,
                 "aura_present": guild.id in bot_guild_ids,
+                **({"summary": badges.get(guild.id, fallback)} if guild.id in candidates else {}),
             }
             for guild in manageable
         ]
@@ -241,7 +263,7 @@ async def setup_state(
     canonical = canonical_guild_id(guild_id)
     if canonical is None:
         return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
-    caller = await resolve_caller(request, context, max_age_seconds=None)
+    caller = await resolve_caller(request, context, max_age_seconds=0)
     if isinstance(caller, Response):
         return caller
     guild = await managed_guild_with_aura(caller, canonical, context)
@@ -321,7 +343,7 @@ async def apply_setup(
     caller = await resolve_caller(
         request,
         context,
-        max_age_seconds=context.settings.setup_write_permission_max_age_seconds,
+        max_age_seconds=0,
     )
     if isinstance(caller, Response):
         return caller

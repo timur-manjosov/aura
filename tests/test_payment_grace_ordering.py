@@ -170,6 +170,16 @@ class InProcessStripe:
         payload = self.subscriptions[subscription_id].to_object(expand_invoice=True)
         return parse_subscription(payload, catalog=PriceCatalog.from_legacy(DEFAULT_PRICE_ID))
 
+    async def include_unpaid_periods(self, snapshot: WebSnapshot) -> WebSnapshot:
+        """This fixture exposes only the current open period.
+
+        Notes
+        -----
+        These permutations isolate the durable fold when Stripe supplies
+        no earlier lines. The HTTP contract exercises older open periods.
+        """
+        return snapshot
+
 
 class InProcessBot:
     """The bot's internal API contract, minus the socket: the same validation, the same apply."""

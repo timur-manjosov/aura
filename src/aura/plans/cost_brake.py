@@ -4,16 +4,16 @@ Both only ever stop ANSWERS -- /aura-ask falls back to the free fact list and
 proactive relief stays silent. Capture, the digest and onboarding never stop
 because of them.
 
-**The Free-wide daily brake** (`free_brake_engaged`). The estimated spend of all
+**The Free-wide daily brake** (`free_brake_locked`). The estimated spend of all
 Free guilds together on the current UTC day, priced at each ledger's per-call
 CEILING (aura.db.cross_guild_budget), against FREE_GLOBAL_DAILY_BUDGET_USD.
-Once at or past it, every Free guild gets only the fallback until the next UTC
+When the next call would exceed it, Free gets only the fallback until the next UTC
 day; Pro and Pro Plus guilds are not affected. Always enforced while plans are
 on -- it exists for the many-free-servers case nobody pays for. Which guilds
 count as Free is the plan gate's answer at the moment of the check, so a guild
 that upgraded mid-day stops counting at once.
 
-**The monthly brake per guild** (`month_brake_engaged`). One guild's estimated
+**The monthly brake per guild** (`month_brake_locked`). One guild's estimated
 spend this UTC month, priced at TYPICAL per-call costs (PLAN_TYPICAL_COST_*),
 against PLAN_COST_BRAKE_FACTOR times what its plan costs at full use. Past it,
 the guild is in the fallback for the rest of the month and the operator gets
@@ -24,9 +24,9 @@ be braked for doing nothing wrong. The brake is for a guild whose real usage is
 far from the plan's model (a bug, an abuse), not for one that uses what it pays
 for.
 
-Both are reads; neither claims anything. Like the operator-wide brake, a
-concurrent burst can overshoot by the calls that read before the line was
-crossed; the per-guild daily caps bound that.
+A slot checks the active brakes inside its write transaction. The Free line
+includes the next call. The monthly alarm describes actual estimates to date,
+so equality is allowed and the first call above the line starts the fallback.
 
 Imports aura.billing, aura.config, aura.db and aura.plans.
 """
@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from typing import Final
 
 import aiosqlite
@@ -63,50 +64,49 @@ def _guild_label(guild_id: int) -> str:
     return f"{str(guild_id)[:_LOGGED_GUILD_ID_DIGITS]}…"
 
 
+_DAILY_COUNTS: Final = (
+    " UNION ALL ".join(
+        f"SELECT guild_id, '{item.value}', {ledger_calls_expression(item)} "
+        f"FROM {table} WHERE {column} = :day GROUP BY guild_id"
+        for item in Ledger
+        for table, column in (ledger_table(item),)
+    )
+    + " ORDER BY guild_id"
+)
+_CEILINGS: Final = {item: Decimal(str(cost_per_call_usd(item))) for item in Ledger}
+
+
+async def _free_spend_locked(conn: aiosqlite.Connection, gate: PlanGate, now: datetime) -> Decimal:
+    """Sum dollar ceilings under the caller's connection lock.
+
+    Notes
+    -----
+    One indexed daily range per ledger, one plan decision per active
+    guild and bounded cursor chunks. Upgrading takes a guild out of the
+    sum immediately, without a second plan cache.
+    """
+    guild: int | None = None
+    free = False
+    total = Decimal(0)
+    async with conn.execute(_DAILY_COUNTS, {"day": utc_day(now)}) as cursor:
+        async for ident, ledger, count in cursor:
+            if guild != ident:
+                guild = int(ident)
+                free = gate.safe_limits_for(guild).tier is PlanTier.FREE
+            if free:
+                total += _CEILINGS[Ledger(ledger)] * int(count)
+    return total
+
+
 async def free_daily_spend_usd(
     conn: aiosqlite.Connection, gate: PlanGate, *, now: datetime
 ) -> float:
-    """Return today's estimated spend of every guild currently on Free, in USD.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    gate
-        Decides which guilds are on Free right now.
-    now
-        Timezone-aware moment; its UTC day is "today".
-
-    Returns
-    -------
-    float
-        Sum over all six ledgers of today's rows of Free guilds times each
-        ledger's per-call ceiling.
-    """
-    day = utc_day(now)
-    per_guild: dict[int, float] = {}
+    """Return a display estimate. Reservations use the exact decimal sum."""
     async with connection_lock(conn):
-        for ledger in Ledger:
-            table, day_column = ledger_table(ledger)
-            # Both names come from the fixed mapping in cross_guild_budget.
-            query = (
-                f"SELECT guild_id, {ledger_calls_expression(ledger)} FROM {table} "
-                f"WHERE {day_column} = ? GROUP BY guild_id"
-            )
-            async with conn.execute(query, (day,)) as cursor:
-                rows = await cursor.fetchall()
-            for guild_id, count in rows:
-                per_guild[int(guild_id)] = per_guild.get(int(guild_id), 0.0) + int(
-                    count
-                ) * cost_per_call_usd(ledger)
-    return sum(
-        spend
-        for guild_id, spend in per_guild.items()
-        if gate.safe_limits_for(guild_id).tier is PlanTier.FREE
-    )
+        return float(await _free_spend_locked(conn, gate, now))
 
 
-async def free_brake_engaged(
+async def free_brake_locked(
     conn: aiosqlite.Connection,
     gate: PlanGate,
     *,
@@ -114,31 +114,17 @@ async def free_brake_engaged(
     budget_usd: float,
     now: datetime,
 ) -> bool:
-    """Report whether a guild's answers stop because Free as a whole is over its daily budget.
+    """Include the next Free call under the reservation lock.
 
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    gate
-        The plan gate.
-    limits
-        The asking guild's limits; only a Free guild is ever braked.
-    budget_usd
-        FREE_GLOBAL_DAILY_BUDGET_USD.
-    now
-        Timezone-aware moment.
-
-    Returns
-    -------
-    bool
-        True for a Free guild while today's Free spend is at or past the
-        budget (a budget of 0 brakes every Free answer).
+    Notes
+    -----
+    Only direct queries can spend answer budget on Free. The next
+    whole reservation must fit, including its check.
     """
     if limits.tier is not PlanTier.FREE:
         return False
-    spend = await free_daily_spend_usd(conn, gate, now=now)
-    return spend >= budget_usd
+    spent = await _free_spend_locked(conn, gate, now)
+    return spent + _CEILINGS[Ledger.ASK] > Decimal(str(budget_usd))
 
 
 def _typical_costs(settings: Settings) -> dict[Ledger, float]:
@@ -153,42 +139,58 @@ def _typical_costs(settings: Settings) -> dict[Ledger, float]:
     }
 
 
+def month_threshold_eur(settings: Settings, limits: PlanLimits) -> Decimal:
+    """Apply the configured factor once to the plan's one-month reference."""
+    return Decimal(str(limits.full_use_cost_eur)) * Decimal(str(settings.plan_cost_brake_factor))
+
+
+async def _month_cost_locked(
+    conn: aiosqlite.Connection, *, guild_id: int, settings: Settings, now: datetime
+) -> Decimal:
+    """Price all applicable counters from one snapshot in euros.
+
+    Notes
+    -----
+    One indexed range per counter. Retries affect cost even when nothing
+    is posted. Never mix daily USD ceilings into the monthly EUR estimate.
+    """
+    rates = _typical_costs(settings)
+    window = month_window(now)
+    query = "SELECT " + ", ".join(
+        f"(SELECT {ledger_calls_expression(item)} FROM {table} "
+        f"WHERE guild_id = :guild AND {column} BETWEEN :first AND :last)"
+        for item in rates
+        for table, column in (ledger_table(item),)
+    )
+    [row] = await conn.execute_fetchall(
+        query, {"guild": guild_id, "first": window.first_day, "last": window.last_day}
+    )
+    return sum(
+        (Decimal(str(rate)) * int(count) for rate, count in zip(rates.values(), row, strict=True)),
+        Decimal(0),
+    )
+
+
 async def guild_month_cost_eur(
     conn: aiosqlite.Connection, *, guild_id: int, settings: Settings, now: datetime
 ) -> float:
-    """Return a guild's estimated spend this UTC month at typical per-call costs, in EUR.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        The guild.
-    settings
-        The PLAN_TYPICAL_COST_* settings.
-    now
-        Timezone-aware moment; its UTC month is counted.
-
-    Returns
-    -------
-    float
-        Sum of this month's rows in the answer, proactive, extraction,
-        supersession, care and import ledgers, each times its typical cost. Fact
-        variants are not part of any plan's model and are left out.
-    """
-    window = month_window(now)
-    total = 0.0
+    """Report the monthly estimate for display only."""
     async with connection_lock(conn):
-        for ledger, cost in _typical_costs(settings).items():
-            table, day_column = ledger_table(ledger)
-            query = (
-                f"SELECT {ledger_calls_expression(ledger)} FROM {table} "
-                f"WHERE guild_id = ? AND {day_column} BETWEEN ? AND ?"
-            )
-            async with conn.execute(query, (guild_id, window.first_day, window.last_day)) as cursor:
-                row = await cursor.fetchone()
-            total += (int(row[0]) if row else 0) * cost
-    return total
+        return float(await _month_cost_locked(conn, guild_id=guild_id, settings=settings, now=now))
+
+
+async def month_above_line(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    limits: PlanLimits,
+    settings: Settings,
+    now: datetime,
+) -> bool:
+    """Read the exact monthly brake for the plan display without logging."""
+    async with connection_lock(conn):
+        cost = await _month_cost_locked(conn, guild_id=guild_id, settings=settings, now=now)
+        return cost > month_threshold_eur(settings, limits)
 
 
 @dataclass
@@ -239,7 +241,7 @@ class MonthBrakeAlarm:
 MONTH_BRAKE_ALARM: Final = MonthBrakeAlarm()
 
 
-async def month_brake_engaged(
+async def month_brake_locked(
     conn: aiosqlite.Connection,
     *,
     guild_id: int,
@@ -269,14 +271,14 @@ async def month_brake_engaged(
         the plan's full-use cost. The first such answer per guild and month
         raises the operator alarm.
     """
-    threshold = settings.plan_cost_brake_factor * limits.full_use_cost_eur
-    cost = await guild_month_cost_eur(conn, guild_id=guild_id, settings=settings, now=now)
+    threshold = month_threshold_eur(settings, limits)
+    cost = await _month_cost_locked(conn, guild_id=guild_id, settings=settings, now=now)
     if cost <= threshold:
         return False
     MONTH_BRAKE_ALARM.note(
         guild_id=guild_id,
         month=month_window(now).first_day,
-        cost_eur=cost,
-        threshold_eur=threshold,
+        cost_eur=float(cost),
+        threshold_eur=float(threshold),
     )
     return True

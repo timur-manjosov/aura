@@ -73,6 +73,17 @@ class TestCosineSimilarity:
         assert result == 0.0
         assert not np.isnan(result)
 
+    @pytest.mark.parametrize("invalid", [np.inf, -np.inf, np.nan])
+    def test_non_finite_scores_preserve_the_search_contract(self, invalid: float) -> None:
+        contaminated = np.array([invalid, 1.0], dtype=EMBEDDING_DTYPE)
+        other = np.ones_like(contaminated)
+        zero = np.zeros_like(contaminated)
+        with np.errstate(invalid="raise", divide="raise"):
+            assert np.isnan(cosine_similarity(contaminated, other))
+            assert np.isnan(cosine_similarity(other, contaminated))
+            assert cosine_similarity(contaminated, zero) == 0.0
+            assert cosine_similarity(zero, contaminated) == 0.0
+
     def test_zero_vector_on_both_sides_returns_zero_not_nan_or_raise(self) -> None:
         zero = np.zeros(4, dtype=np.float32)
         result = cosine_similarity(zero, zero)

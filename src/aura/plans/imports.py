@@ -6,10 +6,9 @@ re-invited bot never starts a second free import). Pro and Pro Plus import
 `import_batches` per UTC calendar month, counted from the backfill ledger in the
 same month window as the answer quota (aura.plans.calendar).
 
-The result is handed to the backfill ledger as its daily cap -- the ledger
-itself is unchanged: allowing "today's rows + what is left" for today makes the
-ledger's own atomic INSERT the thing that stops the import exactly at the
-allowance.
+The derived daily cap guides scheduling. A competing worker can change
+either counter, so the backfill ledger rechecks the lifetime or monthly
+allowance in the same write transaction as the daily spend.
 
 Imports aura.db and aura.plans; no Discord, no model.
 """
@@ -116,8 +115,8 @@ async def import_daily_cap(
     Returns
     -------
     int
-        min(BACKFILL_DAILY_CAP, today's calls + batches left): the ledger's
-        guarded INSERT then grants exactly the batches still allowed today.
+        A scheduling cap based on the smaller of BACKFILL_DAILY_CAP and
+        today's calls plus remaining batches.
 
     Notes
     -----

@@ -133,38 +133,34 @@ needs no migration and loses nothing: a v2 answer writes the same single
 
 ## Web setup (Stufe 4): `INTERNAL_SETUP_API_ENABLED`
 
-The web dashboard can change a server's setup -- the four settings of
-`/aura-setup` -- through two routes of the bot's internal API. The bot setting
-`INTERNAL_SETUP_API_ENABLED` (default `false`) switches those routes on. While
-it is off the bot answers every setup request with `setup_disabled`, the web
-shows a calm "not switched on yet" notice, and nothing can be changed from the
-web. It needs `INTERNAL_API_SECRET` (the internal API does not start without
-it).
+The dashboard and `/aura-setup` share four feature choices and the
+language of automatic posts. The bot serves `overview`, `state` and `apply`
+on its internal API. The web switch defaults to `false` and depends on
+`INTERNAL_API_SECRET`. It does not disable Discord setup or `/aura-health`.
 
-Switch it on in this order, each step checked before the next:
+**6j verification**
 
-1. **Deploy the bot with the switch off.** The new routes exist and answer
-   `setup_disabled`. `/aura-setup` and every other command behave as before.
-   The log line reads `Internal billing API listening on ... (web dashboard
-   setup off)`.
-2. **Deploy the web stack.** The dashboard shows a "Set up" button per server
-   and `/setup` lists the servers; opening one shows the "not switched on yet"
-   notice. A web stack deployed before the bot shows "this version can't be
-   set up on the web yet" instead (the bot answers 404) -- harmless, but deploy
-   the bot first.
-3. **Check on the test server**, with the switch still off: sign in as an
-   admin, open the test server's setup page, confirm the notice.
-4. **Switch it on**: append `INTERNAL_SETUP_API_ENABLED=true` to the bot's
-   `.env` and restart the bot only, as in "Switching one setting on". The log
-   line now ends `(web dashboard setup on)`.
-5. **Run the click checklist of the pull request** on the test server: change
-   a setting as an admin and compare with `/aura-config`; try as a non-admin;
-   take the right away and save again; change the same setting in Discord and
-   on the web at the same time.
+1. Run `python scripts/setup_acceptance.py` and `python scripts/benchmark_setup.py`
+   locally with the bot and web test dependencies. Neither needs live services.
+2. Back up the database. Start the new bot first. It adds `guild_locale`
+   and a nullable `proactive_signals.withheld_reason`. Wait for command sync,
+   then rebuild the web backend and frontend together.
+3. On a new deployment, first check the disabled notice. When the operator
+   enables `INTERNAL_SETUP_API_ENABLED`, verify a fresh server through the
+   welcome button and a second through the dashboard. Review a channel and
+   language, confirm the first fact and ask a question with a known source.
+   Proactive answers also need access, sufficient evidence and a quiet chat.
+4. Compare `/aura-health` with the web server check. Inspect channel permissions,
+   Message Content, Server Members, any paused feature and the effective
+   language. The check sees the bot’s current Discord state. Verify settings
+   in the Developer Portal separately.
+5. Edit the same server on both surfaces. A stale save requires another review.
+   A deleted channel must be named as skipped. Simulate a storage failure
+   locally and verify that no accepted edit persists.
 
-**Rollback:** remove the line (or set it to `false`) and restart the bot. The
-web needs no change; it shows the notice again. Nothing in the database
-depends on the switch.
+**Rollback.** Turning the web switch off leaves saved settings intact. If
+reverting images, keep web and bot contracts together. Older images ignore
+the new diagnostic and language fields. Keep the backup for recovery.
 
 ## Web knowledge and review (Stufe 5): `INTERNAL_KNOWLEDGE_API_ENABLED`, `INTERNAL_REVIEW_API_ENABLED`
 
@@ -216,21 +212,36 @@ decided stay decided, as they would after `/aura-pending`.
 One bot setting, `false` by default, turns the single Pro plan into three --
 Free, Pro and Pro Plus -- with a monthly AI-answer quota, the limits in
 CONFIGURATION.md ("Plans and quotas (Stufe 6a)"), a 14-day trial for new
-servers and two cost brakes. Off, every message, every behaviour and every
-database row is what it was before. Only the bot changes; the web stack is
-not redeployed (it keeps seeing the tiers `free` and `pro`: Pro Plus reports
-as `pro`, the trial as a subscription basis).
+servers and two cost brakes. With tier limits off, the existing Free/Pro
+feature gates still follow billing enforcement. With tiers on and
+`BILLING_MODE=disabled`, all servers use Pro limits without a trial or sale.
 
-The switch has an effect only together with `BILLING_MODE=enforced`. With
-`BILLING_MODE=disabled` every server stays on Pro and simply uses the Pro rows
-of the table, and no trial starts.
+**6i rollout.** Run `python scripts/billing_acceptance.py` offline.
+Review any explicit `PLAN_*_FULL_USE_COST_EUR` overrides. Remove copied
+pre-6i defaults to let the compiled reference and the single factor apply.
+Keep intentional overrides in units of one full-use month. No price,
+tier switch or provider setting changes automatically.
+Rebuild the bot, backend and frontend together. Start the bot first to
+add `checkout_leases`, `plan_notices` and `proactive_posts.pending` before
+the web can use the new contract. Avoid running older web writers in
+parallel. Verify cancellation at period end and disable plan switching in
+the hosted portal. Check the support path for former managers.
+
+Exercise a declined card and a successful upgrade in test mode. On a
+payment confirmation with delayed sync, wait for the bot to catch up.
+Do not start a second payment. Verify the billed interval and the regular
+target price, including the loss of any founder rate. A partially prepared
+downgrade can be completed or cleared. While checkout is open, a different
+payer waits for activation or expiry. A checkout return alone proves neither.
+
+If rolling back 6i, first stop new sales and reconcile outstanding sessions,
+including any still held by the lease. The older writer does not enforce
+leases or pending answer reservations. Keep the new tables and columns.
 
 Switch it on in this order, each step checked before the next:
 
-1. **Deploy the bot with the switch off.** The new tables (`proactive_posts`,
-   `guild_trials`, `guild_import_allowance`) and one index are created
-   empty. The log shows `Aura is ready` and no `Traceback`; `/aura-plan` and
-   every other command look exactly as before.
+1. **On a new deployment, start with the switch off.** Confirm the bot
+   reports ready and both web services speak the current internal API.
 2. **On the test server, set `BILLING_MODE=enforced`** (with
    `INTERNAL_API_SECRET`, as in DEPLOYMENT.md) if it is not enforced yet, and
    restart the bot only. This is still the two-plan behaviour.
@@ -257,6 +268,10 @@ Switch it on in this order, each step checked before the next:
      the same with "tomorrow"; extraction holds further batches and
      `/aura-plan` names the messages waiting. Remove the low values afterwards
      and restart.
+   - **Optional notices:** in a manager-only text channel, deny View
+     Channel to everyone by default and allow only managers and Aura.
+     Use `/aura-plan notices:true` there. At most one 80% and one 100%
+     notice per UTC month can be sent. A failed send is never retried.
    Each `/aura-ask` writes one count-only log line naming the plan, for
    example `/aura-ask in guild 1000…: granted (free plan; month 1 of 100, ...)`.
 
@@ -351,9 +366,10 @@ and are harmless to older code.
 
 ## Dispatch and retrieval (6g.1)
 
-The bot adds two nullable columns to `proactive_signals`. Old rows retain
-unknown retry causes. Check `first_failure_kind` even on successful retries
-and `delivery_stop` for changed evidence or a blocked retry. No new switch.
+The retry history added in #34 survives this upgrade. Check
+`first_failure_kind` even on successful retries. The new `withheld_reason`
+records additional delivery stops such as a plan change or a date gap.
+Older rows fall back to `delivery_stop`. No new switch.
 The bot watches conversations from receipt, checks every cited source at
 dispatch and keeps ordinary chat silent on conflicting evidence.
 
@@ -363,6 +379,25 @@ entries. At most 64 guilds and an estimated 128 MiB of completed indexes
 stay cached per connection. Allow extra space for two concurrent builds
 and active readers. Restarting clears the cache. Use
 `python scripts/benchmark_similarity.py --hot-path` on synthetic data.
+
+### Dates in v2
+
+Both triggers use the message or interaction creation time in UTC.
+A bare weekday includes today and “next”
+means the first subsequent occurrence. A source's relative day uses the
+original Discord timestamp, with creation time as a fallback. Only resolved
+calendar information from the question reaches the checker. A missing day
+costs no direct answer slot. Expect a localized gap on `/aura-ask` and silence
+in chat. Check this with different weekdays, midnight UTC, overlapping dates,
+seasonal windows and dated exceptions. An unanchored alternating schedule
+can describe a routine but cannot confirm a specific occurrence. Test two
+distinct hours on one timetable. An answer must name the hour for the
+requested day. Keep future, seasonal and alternating qualifications intact.
+
+This is a bounded calendar grammar for the nine locales. Ambiguous dates,
+exceptions and unsupported combinations may cost recall. Keep the independent
+checker and the final active-source check enabled. No change to legacy prompts,
+model selection, defaults or schema.
 
 ## Knowledge care (Stufe 6h)
 

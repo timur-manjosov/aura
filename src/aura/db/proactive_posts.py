@@ -1,16 +1,9 @@
-"""The record of proactive answers actually posted (Stufe 6a): the quota's second half.
+"""Reserve a proactive answer before handoff and settle it without holding a lock over I/O.
 
-The monthly answer quota counts /aura-ask answers (aura.db.ask_state) and
-proactive answers that were POSTED. Neither existing proactive table records a
-post in a way the quota can rely on: proactive_escalations counts slots claimed,
-most of which are never posted, and proactive_signals is a diagnostic table
-with a retention of its own. So one row is written here, by the listener, right
-after a post succeeded, and only while PLAN_TIERS_ENABLED is on.
-
-A row holds a guild ID and the moment -- no message, channel or member -- so it
-is not personal data; purge_guild removes it with the rest of a server's rows.
-
-Imports only aura.db.connection.
+The UTC handoff day owns the reservation. Capacity includes in-flight sends
+and confirmed posts. A process loss during transport cannot be distinguished
+from a successful send. Leave uncertain capacity reserved until month reset.
+The row contains no message, channel or member and follows guild erasure.
 """
 
 from __future__ import annotations
@@ -20,14 +13,44 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.connection import connection_lock, utc_day, utc_iso, write_transaction
 
 _RECORD_POST_SQL: Final = (
     "INSERT INTO proactive_posts (guild_id, posted_at, post_day) VALUES (?, ?, ?)"
 )
-_COUNT_POSTS_SQL: Final = (
-    "SELECT COUNT(*) FROM proactive_posts WHERE guild_id = ? AND post_day BETWEEN ? AND ?"
-)
+_COUNT_POSTS_SQL: Final = "SELECT COUNT(*) FROM proactive_posts WHERE guild_id = ? AND pending = 0 AND post_day BETWEEN ? AND ?"
+
+
+async def install_post_reservations(conn: aiosqlite.Connection) -> None:
+    """Migrate older databases. Every existing row is a confirmed post."""
+    async with write_transaction(conn, immediate=True):
+        columns = await conn.execute_fetchall("PRAGMA table_info(proactive_posts)")
+        if "pending" not in {row[1] for row in columns}:
+            await conn.execute(
+                "ALTER TABLE proactive_posts ADD COLUMN pending INTEGER NOT NULL "
+                "DEFAULT 0 CHECK (pending IN (0, 1))"
+            )
+
+
+async def hold_post_locked(conn: aiosqlite.Connection, *, guild_id: int, now: datetime) -> int:
+    """Insert under the same immediate transaction that checked capacity."""
+    async with conn.execute(
+        "INSERT INTO proactive_posts (guild_id, posted_at, post_day, pending) VALUES (?, ?, ?, 1)",
+        (guild_id, utc_iso(now), utc_day(now)),
+    ) as cursor:
+        assert cursor.lastrowid is not None
+        return cursor.lastrowid
+
+
+async def settle_post(
+    conn: aiosqlite.Connection, *, guild_id: int, reservation: int, posted: bool
+) -> None:
+    """Settle only this pending handoff. Repeated settlement is harmless."""
+    query = "UPDATE proactive_posts SET pending = 0" if posted else "DELETE FROM proactive_posts"
+    async with write_transaction(conn):
+        await conn.execute(
+            query + " WHERE guild_id = ? AND id = ? AND pending = 1", (guild_id, reservation)
+        )
 
 
 async def record_proactive_post(
@@ -56,13 +79,8 @@ async def record_proactive_post(
     """
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
-    async with connection_lock(conn):
-        try:
-            await conn.execute(_RECORD_POST_SQL, (guild_id, utc_iso(now), utc_day(now)))
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
+    async with write_transaction(conn):
+        await conn.execute(_RECORD_POST_SQL, (guild_id, utc_iso(now), utc_day(now)))
 
 
 async def count_proactive_posts(

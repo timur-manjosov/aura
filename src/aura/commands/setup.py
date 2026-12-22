@@ -1,11 +1,8 @@
 """/aura-setup: the guided setup assistant, and the screens it shows.
 
-A thin Discord layer over aura.setup_flow, which holds every decision (what is
-current, what changes, which channel can take what, what applying writes).
-This module turns those decisions into four screens, a summary and a result,
-and turns clicks back into calls. The four expert commands (`/aura-config`,
-`/aura-digest`, `/aura-onboarding`, `/aura-plan`) stay exactly as they were;
-the assistant is a second way in, not a replacement.
+`aura.setup_flow` computes the changes. `aura.setup_store` validates and
+commits the settings shared by Discord and the web dashboard. This layer
+presents four steps, a review with language selection and a result.
 
 Guarantees, each enforced here rather than trusted to Discord:
 
@@ -30,7 +27,7 @@ Guarantees, each enforced here rather than trusted to Discord:
 * **No mention ever pings**: every message is an embed sent with
   `AllowedMentions.none()`, so a channel or server name cannot reach anyone.
 
-State lives only in the view (no table, no migration) and ends with it.
+Edits live in the view until Apply commits them with the current server language.
 """
 
 from __future__ import annotations
@@ -38,6 +35,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import re
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterable, Sequence
@@ -48,12 +46,15 @@ import discord
 from discord import app_commands
 
 from aura.billing.plan_gate import tiers_on
+from aura.commands.metadata import command_text
 from aura.commands.plan import plan_name, plan_refusal_text, pro_feature_refusal
+from aura.db.guild_locale import effective_locale
 from aura.digest.intervals import DigestInterval, describe_interval
+from aura.display_safety import safe_plain
 from aura.glyphs import BRAND_ACCENT, OUTLINE, SOLID
-from aura.i18n import t
+from aura.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, t
+from aura.internal_json import SNOWFLAKE_PATTERN, snowflake_to_int
 from aura.plans.limits import Capability
-from aura.plans.setup_rules import setup_plan_rules
 from aura.privacy.notices import post_capture_notice_once
 from aura.setup_discord import channel_facts
 from aura.setup_flow import (
@@ -61,23 +62,22 @@ from aura.setup_flow import (
     ApplyOutcome,
     ApplyReport,
     ChangeKind,
+    ChangeResult,
     ChangeStatus,
     ChannelProblem,
     CheckedChanges,
-    DatabaseSetupWriter,
     SetupChange,
     SetupState,
     SetupStep,
     accept_channel_selection,
-    apply_setup,
     check_changes,
     compute_changes,
     keep_current,
-    load_current_setup,
     next_step,
     previous_step,
-    step_is_editable,
+    select_page,
 )
+from aura.setup_store import apply_setup, load_current_setup
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -102,11 +102,8 @@ _NO_MENTIONS: Final = discord.AllowedMentions.none()
 # answering paths may import it (tests/test_answer_format_boundaries.py).
 EMBED_DESCRIPTION_LIMIT: Final = 4096
 
-# Opening the assistant reads two switches per text channel (up to 500
-# channels, so up to 1,000 queries) on the one database connection every guild
-# shares. One opening per server in this many seconds is plenty for real use
-# (two admins opening it together wait a moment), and it keeps one server from
-# queueing those reads back to back.
+# A single indexed read covers the whole server. Keep repeated wizard
+# openings bounded independently of how many channels the server has.
 SETUP_OPEN_COOLDOWN_SECONDS: Final = 5.0
 
 # How many openings may read their settings at the same time, across all
@@ -192,6 +189,11 @@ OPEN_GATE: Final = SetupOpenGate()
 type _Callback = Callable[[discord.Interaction[Any]], Coroutine[Any, Any, None]]
 
 _BULLET: Final = "• "
+_AUTO: Final = "auto"
+_OPTION_LIMIT: Final = 100
+# Worst-case missing-permission text in all nine languages fits with
+# the page number, language choice and plan guidance at this page size.
+_SUMMARY_PAGE_SIZE: Final = 8
 
 _PROBLEM_REASON_KEYS: Final[dict[ChannelProblem, str]] = {
     ChannelProblem.NOT_FOUND: "setup_problem_not_found",
@@ -378,6 +380,8 @@ def try_it_lines(applied: Sequence[SetupChange], locale: str) -> list[str]:
     if learning:
         steps.append(t("setup_try_learn", locale, channel=_mention(learning[0].channel_id)))
         steps.append(t("setup_try_pending", locale))
+    else:
+        steps.append(t("setup_try_manual", locale))
     steps.append(t("setup_try_ask", locale))
     return [
         f"**{t('setup_try_heading', locale)}**",
@@ -389,7 +393,6 @@ def render_step_body(
     step: SetupStep,
     *,
     locale: str,
-    editable: bool,
     pro_note: str | None,
     privacy_notice: bool,
 ) -> str:
@@ -401,8 +404,6 @@ def render_step_body(
         A settings screen (not SUMMARY).
     locale
         The admin's language.
-    editable
-        False when the screen is read-only (more channels on than a menu holds).
     pro_note
         The Free-plan note, or None on a server that may use Pro.
     privacy_notice
@@ -417,14 +418,19 @@ def render_step_body(
     lines = [progress_line(step), t(_STEP_BODY_KEYS[step], locale)]
     if step is SetupStep.LEARN and privacy_notice:
         lines.append(t("setup_learn_notice", locale))
-    if not editable:
-        lines.append(t("setup_readonly_note", locale, limit=MAX_SELECTABLE_CHANNELS))
     if pro_note is not None:
         lines.append(pro_note)
     return fit_lines(lines, locale)
 
 
-def render_summary(checked: CheckedChanges, *, locale: str, pro_note: str | None) -> str:
+def render_summary(
+    checked: CheckedChanges,
+    *,
+    locale: str,
+    pro_note: str | None,
+    language: str | None = None,
+    other_pages: bool = False,
+) -> str:
     """Return the summary screen: what will change, and what will be skipped and why.
 
     Parameters
@@ -442,13 +448,15 @@ def render_summary(checked: CheckedChanges, *, locale: str, pro_note: str | None
     str
         Within the embed limit.
     """
-    if not checked.accepted and not checked.rejected:
+    if not checked.accepted and not checked.rejected and not language:
         return t("setup_summary_nothing", locale)
     lines: list[str] = []
-    if checked.accepted:
+    if checked.accepted or language:
         lines.append(t("setup_summary_intro", locale))
+        if language:
+            lines.append(_BULLET + t("setup_language_choice", locale, language=language))
         lines += [_BULLET + describe_change(change, locale) for change in checked.accepted]
-    else:
+    elif not other_pages:
         lines.append(t("setup_summary_nothing", locale))
     if checked.rejected:
         lines.append(t("setup_summary_skipped_header", locale))
@@ -496,7 +504,7 @@ def render_result(
     Parameters
     ----------
     report
-        From `aura.setup_flow.apply_setup`.
+        From `aura.setup_store.apply_setup`.
     locale
         The admin's language.
     refusal
@@ -509,6 +517,11 @@ def render_result(
     str
         Never says "done" unless every change was applied.
     """
+    if report.outcome is ApplyOutcome.STALE:
+        return t("setup_stale", locale)
+    if report.outcome is ApplyOutcome.PARTIAL and not report.results:
+        # A failed language-only edit has no channel result to explain it.
+        return t("setup_error", locale)
     if report.outcome is ApplyOutcome.REFUSED_PRO:
         return refusal or t("plan_pro_required", locale)
     lines: list[str] = []
@@ -518,6 +531,15 @@ def render_result(
         lines.append(t("setup_result_complete", locale))
     else:
         lines.append(t("setup_result_partial", locale))
+    if report.locale_changed and report.saved is not None:
+        lines.append(
+            _BULLET
+            + t(
+                "setup_language_choice",
+                locale,
+                language=_language_name(report.saved.locale, locale),
+            )
+        )
     applied = [r for r in report.results if r.status is ChangeStatus.APPLIED]
     missed = [r for r in report.results if r.status is not ChangeStatus.APPLIED]
     if applied and missed:
@@ -529,7 +551,12 @@ def render_result(
         fix = permission_fix_line((r.problems for r in missed), locale)
         if fix is not None:
             lines.append(fix)
-    next_steps = ["", *try_it_lines([r.change for r in applied], locale), t("setup_again", locale)]
+    next_steps = [
+        "",
+        *try_it_lines([r.change for r in applied], locale),
+        t("setup_again", locale),
+        t("setup_check", locale),
+    ]
     if dashboard_url:
         next_steps.append(t("plan_manage_link", locale, url=dashboard_url))
     # The next steps are the part an admin needs most, so they survive a long
@@ -540,6 +567,37 @@ def render_result(
 
 
 # --- Discord facts ----------------------------------------------------------------
+
+
+def _language_name(code: str | None, locale: str) -> str:
+    if code is None:
+        return t("setup_language_auto", locale)
+    return t("setup_language_name", code if code in SUPPORTED_LOCALES else DEFAULT_LOCALE)
+
+
+def _values(interaction: discord.Interaction[Any]) -> list[str] | None:
+    """Missing or non-string selections cannot clear a setting."""
+    data = interaction.data
+    raw = data.get("values") if isinstance(data, dict) else None
+    if (
+        not isinstance(raw, list)
+        or len(raw) > MAX_SELECTABLE_CHANNELS
+        or not all(isinstance(v, str) for v in raw)
+    ):
+        return None
+    return raw
+
+
+def _chosen_ids(interaction: discord.Interaction[Any], maximum: int) -> frozenset[int] | None:
+    raw = _values(interaction)
+    if raw is None or any(not re.fullmatch(SNOWFLAKE_PATTERN, value) for value in raw):
+        return None
+    try:
+        return accept_channel_selection(
+            (snowflake_to_int(value) for value in raw), max_channels=maximum
+        )
+    except ValueError:
+        return None
 
 
 def _changed_channel_ids(changes: Iterable[SetupChange]) -> set[int]:
@@ -607,7 +665,9 @@ class SetupWizardView(discord.ui.View):
         self._privacy_notice = privacy_notice
         self._dashboard_url = dashboard_url
         self._step = SetupStep.LEARN
-        self._confirmed: tuple[SetupChange, ...] = ()
+        self._page = 0
+        self._review: CheckedChanges | None = None
+        self._review_note: str | None = None
         # Checked and set with no `await` in between, so two clicks dispatched
         # at once cannot both get past it.
         self._finished = False
@@ -651,42 +711,115 @@ class SetupWizardView(discord.ui.View):
         title = t(_STEP_TITLE_KEYS[self._step], self._locale)
         if self._step is SetupStep.SUMMARY:
             return _embed(title, self._render_summary(guild))
-        editable = step_is_editable(self._current, self._step)
-        if editable:
-            self._add_step_selects()
+        self._review = None
+        page_hint = self._add_step_selects(guild)
         self._add_navigation()
         body = render_step_body(
             self._step,
             locale=self._locale,
-            editable=editable,
             pro_note=self._pro_note,
             privacy_notice=self._privacy_notice,
         )
+        if page_hint:
+            body = fit_lines([body, page_hint], self._locale)
         return _embed(title, body)
 
     def _render_summary(self, guild: discord.Guild | None) -> str:
-        changes = compute_changes(self._current, self._desired)
-        facts = channel_facts(guild, _changed_channel_ids(changes)) if guild else {}
-        checked = check_changes(changes, facts)
-        self._confirmed = checked.accepted
+        """Freeze one review until Back, then check accepted targets again at Apply.
+
+        Notes
+        -----
+        A channel excluded during preview cannot join the write set on a
+        page or language click. Only entry scans all permissions. Paging
+        and language changes touch at most one page.
+        """
+        if self._review is None:
+            changes = compute_changes(self._current, self._desired)
+            facts = channel_facts(guild, _changed_channel_ids(changes)) if guild else {}
+            self._review = check_changes(changes, facts)
+            enables = any(change.leaves_feature_on for change in self._review.accepted)
+            self._review_note = self._pro_note if enables else None
+        checked = self._review
+        self.add_item(self._language_select())
+        language_changed = self._desired.locale != self._current.locale
         apply_button = self._button("setup_button_apply", discord.ButtonStyle.success, self._apply)
-        apply_button.disabled = not checked.accepted
+        apply_button.disabled = not checked.accepted and not language_changed
         self.add_item(apply_button)
         self.add_item(self._button("setup_button_back", discord.ButtonStyle.secondary, self._back))
         self.add_item(self._button("setup_button_cancel", discord.ButtonStyle.danger, self._cancel))
-        needs_pro_note = any(change.leaves_feature_on for change in checked.accepted)
-        return render_summary(
-            checked, locale=self._locale, pro_note=self._pro_note if needs_pro_note else None
+        # Keep the accepted and skipped sections in the same order as the result.
+        accepted = len(checked.accepted)
+        page = self._pages(accepted + len(checked.rejected), _SUMMARY_PAGE_SIZE)
+        start = self._page * _SUMMARY_PAGE_SIZE
+        end = start + _SUMMARY_PAGE_SIZE
+        portion = CheckedChanges(
+            checked.accepted[start:end],
+            checked.rejected[max(0, start - accepted) : max(0, end - accepted)],
         )
+        summary = render_summary(
+            portion,
+            locale=self._locale,
+            pro_note=self._review_note,
+            language=_language_name(self._desired.locale, self._locale)
+            if language_changed
+            else None,
+            other_pages=bool(page),
+        )
+        return fit_lines([page, summary], self._locale) if page else summary
+
+    def _language_select(self) -> discord.ui.Select[SetupWizardView]:
+        selected = self._desired.locale
+        choices: list[str | None] = [None, *sorted(SUPPORTED_LOCALES)]
+        menu: discord.ui.Select[SetupWizardView] = discord.ui.Select(
+            placeholder=t("setup_language", self._locale),
+            row=0,
+            options=[
+                discord.SelectOption(
+                    label=_language_name(code, self._locale),
+                    value=code or _AUTO,
+                    default=code == selected,
+                )
+                for code in choices
+            ],
+        )
+        menu.callback = self._on_language  # type: ignore[method-assign,assignment]
+        return menu
+
+    async def _on_language(self, interaction: discord.Interaction[Any]) -> None:
+        values = _values(interaction)
+        if values and len(values) == 1 and (values[0] == _AUTO or values[0] in SUPPORTED_LOCALES):
+            language = None if values[0] == _AUTO else values[0]
+            self._desired = replace(self._desired, locale=language)
+        await self._show(interaction)
+
+    def _pages(self, count: int, size: int) -> str:
+        """Attach navigation to a bounded list and clamp a shrinking final page."""
+        total = max(1, (count + size - 1) // size)
+        self._page = min(total - 1, max(0, self._page))
+        if total == 1:
+            return ""
+        for key, direction in (("setup_prev_page", -1), ("setup_next_page", 1)):
+            target = self._page + direction
+
+            async def visit(interaction: discord.Interaction[Any], index: int = target) -> None:
+                self._page = index
+                await self._show(interaction)
+
+            button = self._button(key, discord.ButtonStyle.secondary, visit, row=1)
+            button.disabled = not 0 <= target < total
+            self.add_item(button)
+        return t("setup_page", self._locale, page=self._page + 1, pages=total)
 
     def _button(
         self,
         label_key: str,
         style: discord.ButtonStyle,
         callback: _Callback,
+        *,
+        row: int = 2,
     ) -> discord.ui.Button[SetupWizardView]:
         button: discord.ui.Button[SetupWizardView] = discord.ui.Button(
-            label=t(label_key, self._locale), style=style, row=2
+            label=t(label_key, self._locale), style=style, row=row
         )
         button.callback = callback  # type: ignore[method-assign,assignment]
         return button
@@ -719,47 +852,112 @@ class SetupWizardView(discord.ui.View):
         select.callback = callback  # type: ignore[method-assign,assignment]
         return select
 
-    def _add_step_selects(self) -> None:
+    def _add_step_selects(self, guild: discord.Guild | None) -> str:
+        """Use native search for a single target, paged sets for large servers."""
         desired = self._desired
-        if self._step is SetupStep.LEARN:
+        if self._step in (SetupStep.LEARN, SetupStep.PROACTIVE):
+            learn = self._step is SetupStep.LEARN
+            selected = desired.extraction_channel_ids if learn else desired.proactive_channel_ids
+            key = "setup_placeholder_learn" if learn else "setup_placeholder_proactive"
+            channels = {c.id: c for c in guild.text_channels} if guild else {}
+            missing = sorted(selected - channels.keys())
+            ids = [*channels, *missing]
+            if len(ids) > MAX_SELECTABLE_CHANNELS or missing:
+                page = self._pages(len(ids), MAX_SELECTABLE_CHANNELS)
+                start = self._page * MAX_SELECTABLE_CHANNELS
+                group = ids[start : start + MAX_SELECTABLE_CHANNELS]
+                self._add_channel_page(group, channels, selected, learn)
+                return " ".join(
+                    filter(None, [page, t("setup_page_info", self._locale, count=len(selected))])
+                )
             self.add_item(
                 self._channel_select(
-                    "setup_placeholder_learn",
-                    desired.extraction_channel_ids,
+                    key,
+                    selected,
                     max_values=MAX_SELECTABLE_CHANNELS,
-                    callback=self._on_learn,
+                    callback=self._on_learn if learn else self._on_proactive,
                 )
             )
-        elif self._step is SetupStep.PROACTIVE:
-            self.add_item(
-                self._channel_select(
-                    "setup_placeholder_proactive",
-                    desired.proactive_channel_ids,
-                    max_values=MAX_SELECTABLE_CHANNELS,
-                    callback=self._on_proactive,
-                )
+            return ""
+        welcome = self._step is SetupStep.WELCOME
+        current = desired.onboarding_channel_id if welcome else desired.digest_channel_id
+        available = (
+            current is not None
+            and guild is not None
+            and isinstance(guild.get_channel(current), discord.TextChannel)
+        )
+        self.add_item(
+            self._channel_select(
+                "setup_placeholder_welcome" if welcome else "setup_placeholder_digest_channel",
+                [current] if current is not None and available else [],
+                max_values=1,
+                callback=self._on_welcome if welcome else self._on_digest_channel,
             )
-        elif self._step is SetupStep.WELCOME:
-            self.add_item(
-                self._channel_select(
-                    "setup_placeholder_welcome",
-                    []
-                    if desired.onboarding_channel_id is None
-                    else [desired.onboarding_channel_id],
-                    max_values=1,
-                    callback=self._on_welcome,
-                )
-            )
-        elif self._step is SetupStep.DIGEST:
-            self.add_item(
-                self._channel_select(
-                    "setup_placeholder_digest_channel",
-                    [] if desired.digest_channel_id is None else [desired.digest_channel_id],
-                    max_values=1,
-                    callback=self._on_digest_channel,
-                )
-            )
+        )
+        if not welcome:
             self.add_item(self._interval_select())
+        if current is not None and not available:
+            self.add_item(
+                self._button("setup_channel_off", discord.ButtonStyle.secondary, self._off, row=3)
+            )
+            return t("setup_channel_gone", self._locale, id=current)
+        return ""
+
+    async def _off(self, interaction: discord.Interaction[Any]) -> None:
+        if self._step is SetupStep.WELCOME:
+            self._desired = replace(self._desired, onboarding_channel_id=None)
+        elif self._step is SetupStep.DIGEST:
+            self._desired = replace(self._desired, digest_channel_id=None)
+        await self._show(interaction)
+
+    def _add_channel_page(
+        self,
+        group: list[int],
+        channels: dict[int, discord.TextChannel],
+        selected: frozenset[int],
+        learn: bool,
+    ) -> None:
+        """Bind the callback to the IDs in the menu the admin actually saw."""
+        options = []
+        for cid in group:
+            channel = channels.get(cid)
+            name = (
+                safe_plain(str(channel.name), _OPTION_LIMIT)
+                if channel is not None
+                else t("setup_channel_gone", self._locale, id=cid)
+            )
+            options.append(
+                discord.SelectOption(
+                    label=name, value=str(cid), description=str(cid), default=cid in selected
+                )
+            )
+        menu: discord.ui.Select[SetupWizardView] = discord.ui.Select(
+            placeholder=t("setup_page_select", self._locale),
+            min_values=0,
+            max_values=len(options),
+            options=options,
+            row=0,
+        )
+
+        async def change(interaction: discord.Interaction[Any]) -> None:
+            selection = _chosen_ids(interaction, len(group))
+            changed = (
+                select_page(selected, frozenset(group), selection)
+                if selection is not None
+                else None
+            )
+            if changed is None:
+                await _send_ephemeral(interaction, t("setup_error", self._locale))
+                return
+            self._desired = (
+                replace(self._desired, extraction_channel_ids=changed)
+                if learn
+                else replace(self._desired, proactive_channel_ids=changed)
+            )
+            await self._show(interaction)
+
+        menu.callback = change  # type: ignore[method-assign,assignment]
+        self.add_item(menu)
 
     def _interval_select(self) -> discord.ui.Select[SetupWizardView]:
         current = self._desired.digest_interval_seconds
@@ -816,6 +1014,13 @@ class SetupWizardView(discord.ui.View):
         if self._finished:
             await _send_ephemeral(interaction, t("setup_finished_error", self._locale))
             return False
+        data = interaction.data
+        item_id = data.get("custom_id") if isinstance(data, dict) else None
+        if item_id is not None and not any(
+            getattr(item, "custom_id", None) == item_id for item in self.children
+        ):
+            await _send_ephemeral(interaction, t("setup_finished_error", self._locale))
+            return False
         self._last_interaction = interaction
         return True
 
@@ -853,15 +1058,7 @@ class SetupWizardView(discord.ui.View):
         *,
         max_channels: int,
     ) -> None:
-        values = getattr(interaction, "data", None) or {}
-        raw_ids = values.get("values", []) if isinstance(values, dict) else []
-        try:
-            ids = [int(value) for value in raw_ids]
-        except (TypeError, ValueError):
-            ids = None
-        selection = (
-            accept_channel_selection(ids, max_channels=max_channels) if ids is not None else None
-        )
+        selection = _chosen_ids(interaction, max_channels)
         if selection is None:
             await _send_ephemeral(
                 interaction, t("setup_too_many_channels", self._locale, limit=max_channels)
@@ -899,8 +1096,7 @@ class SetupWizardView(discord.ui.View):
         )
 
     async def _on_interval(self, interaction: discord.Interaction[Any]) -> None:
-        data = getattr(interaction, "data", None) or {}
-        raw = data.get("values", []) if isinstance(data, dict) else []
+        raw = _values(interaction) or []
         allowed = {str(int(interval)): int(interval) for interval in DigestInterval}
         if len(raw) == 1 and raw[0] in allowed:
             self._desired = replace(self._desired, digest_interval_seconds=allowed[raw[0]])
@@ -910,15 +1106,18 @@ class SetupWizardView(discord.ui.View):
     # -- navigation --
 
     async def _back(self, interaction: discord.Interaction[Any]) -> None:
+        self._page = 0
         self._step = previous_step(self._step)
         await self._show(interaction)
 
     async def _next(self, interaction: discord.Interaction[Any]) -> None:
+        self._page = 0
         self._step = next_step(self._step)
         await self._show(interaction)
 
     async def _skip(self, interaction: discord.Interaction[Any]) -> None:
         self._desired = keep_current(self._desired, self._current, self._step)
+        self._page = 0
         self._step = next_step(self._step)
         await self._show(interaction)
 
@@ -936,12 +1135,12 @@ class SetupWizardView(discord.ui.View):
     # -- apply --
 
     async def _apply(self, interaction: discord.Interaction[Any]) -> None:
-        if self._finished or self._step is not SetupStep.SUMMARY:
+        review = self._review
+        if self._finished or self._step is not SetupStep.SUMMARY or review is None:
             await _send_ephemeral(interaction, t("setup_finished_error", self._locale))
             return
         self._finished = True
         self.stop()
-        confirmed = self._confirmed
         await interaction.response.edit_message(
             embed=_embed(t("setup_title_summary", self._locale), t("setup_applying", self._locale)),
             view=None,
@@ -956,23 +1155,38 @@ class SetupWizardView(discord.ui.View):
             )
             return
         gate = getattr(client, "plan_gate", None)
-        plan_rules = (
-            await setup_plan_rules(db, gate, guild_id=self._guild_id)
-            if gate is not None and tiers_on(gate)
-            else None
-        )
-        refusal = None if plan_rules is not None else pro_feature_refusal(interaction)
+        if gate is None:
+            await interaction.edit_original_response(
+                embed=_embed(t("setup_title_summary", self._locale), t("setup_error", self._locale))
+            )
+            return
         report = await apply_setup(
-            confirmed,
-            facts_by_channel=channel_facts(guild, _changed_channel_ids(confirmed)),
-            pro_allowed=refusal is None,
-            writer=DatabaseSetupWriter(db, guild_id=self._guild_id, actor_id=interaction.user.id),
-            plan_rules=plan_rules,
+            db,
+            guild_id=self._guild_id,
+            actor_id=interaction.user.id,
+            gate=gate,
+            confirmed=review.accepted,
+            resolve=lambda ids: channel_facts(guild, ids),
+            expected=self._current,
+            locale=self._desired.locale,
         )
+        # A channel already excluded at review stays excluded even if its
+        # permissions recover. Still account for it in the final status.
+        if review.rejected and report.outcome in {ApplyOutcome.COMPLETE, ApplyOutcome.PARTIAL}:
+            skipped = tuple(
+                ChangeResult(item.change, ChangeStatus.SKIPPED, item.problems)
+                for item in review.rejected
+            )
+            report = replace(
+                report, outcome=ApplyOutcome.PARTIAL, results=(*report.results, *skipped)
+            )
+        refusal = None
         if report.plan_refusal is not None:
-            # Stufe 6a: the plan's own reason -- a feature it lacks, or its
-            # capture channel limit.
-            refusal = plan_refusal_text(interaction, report.plan_refusal)
+            refusal = (
+                plan_refusal_text(interaction, report.plan_refusal)
+                if tiers_on(gate)
+                else pro_feature_refusal(interaction)
+            )
         logger.info(
             "Setup applied in a server: %s (%d change(s))",
             report.outcome.value,
@@ -999,7 +1213,9 @@ class SetupWizardView(discord.ui.View):
             if not isinstance(channel, discord.TextChannel):
                 continue
             try:
-                await post_capture_notice_once(db, channel, locale=self._guild_locale)
+                await post_capture_notice_once(
+                    db, channel, locale=effective_locale(self._desired.locale, self._guild_locale)
+                )
             except Exception as exc:
                 logger.warning("Could not record a capture notice: %s", type(exc).__name__)
 
@@ -1057,16 +1273,12 @@ async def open_setup_wizard(interaction: discord.Interaction[AuraClient]) -> Non
         await interaction.followup.send(t("setup_error", locale), ephemeral=True)
         return
     async with OPEN_GATE.loading:
-        current = await load_current_setup(
-            db,
-            guild_id=interaction.guild_id,
-            channel_ids=[channel.id for channel in guild.text_channels],
-        )
+        current = await load_current_setup(db, guild_id=interaction.guild_id)
     settings = client.settings
     view = SetupWizardView(
         current=current,
         locale=locale,
-        guild_locale=str(getattr(guild, "preferred_locale", None) or locale),
+        guild_locale=str(getattr(guild, "preferred_locale", None) or DEFAULT_LOCALE),
         invoker_id=interaction.user.id,
         guild_id=interaction.guild_id,
         pro_note=pro_feature_refusal_note(interaction),
@@ -1093,8 +1305,8 @@ def pro_feature_refusal_note(interaction: discord.Interaction[AuraClient]) -> st
     Returns
     -------
     str or None
-        A friendly note that switching on will be refused (switching off still
-        works), with the dashboard link when one is configured.
+        The plan's feature and channel limits and an optional dashboard link.
+        Turning a setting off is always available.
 
     Notes
     -----
@@ -1161,7 +1373,7 @@ async def _handle_setup_command_error(
 
 @app_commands.command(
     name="aura-setup",
-    description="Set Aura up for this server step by step (moderators only).",
+    description=command_text("help_cmd_aura_setup"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)

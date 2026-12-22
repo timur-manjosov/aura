@@ -98,9 +98,9 @@ class TestTheDefaultsAreTheAgreedTable:
         assert settings.free_global_daily_budget_usd == 3.0
         assert settings.plan_cost_brake_factor == 2.0
         assert (
-            settings.plan_free_full_use_cost_eur,
-            settings.plan_pro_full_use_cost_eur,
-            settings.plan_pro_plus_full_use_cost_eur,
+            settings.plan_free_full_use_cost_eur * settings.plan_cost_brake_factor,
+            settings.plan_pro_full_use_cost_eur * settings.plan_cost_brake_factor,
+            settings.plan_pro_plus_full_use_cost_eur * settings.plan_cost_brake_factor,
         ) == (0.80, 3.42, 10.60)
 
     def test_the_limits_are_frozen(self) -> None:

@@ -292,7 +292,7 @@ class TestResolveLocale:
 class TestEveryStandingHasASentence:
     """A standing the backend can report must be typed, described and translated in the page."""
 
-    PAGE = FRONTEND / "app" / "page.tsx"
+    PAGE = FRONTEND / "lib" / "planText.ts"
     API = FRONTEND / "lib" / "api.ts"
 
     def test_the_page_type_lists_exactly_the_standings_the_backend_accepts(self) -> None:
@@ -314,6 +314,32 @@ class TestEveryStandingHasASentence:
         for standing in cases:
             assert f'"plan_standing_{standing}"' in described
             assert f"plan_standing_{standing}" in load_catalogue(DEFAULT_LOCALE)
+
+    @pytest.mark.skipif(not node_available(), reason="node is required for catalogue execution")
+    def test_only_known_dates_and_no_forecast_of_the_next_tier(self) -> None:
+        for path in ["app/page.tsx", "components/plan/PlanView.tsx"]:
+            assert "planDescription(" in (FRONTEND / path).read_text()
+        result = run_in_node("""
+            import {planDescription} from './lib/planText.ts';
+            const plan = {basis:"subscription", standing:"canceling", plan:"pro_plus",
+                          access_until:1920000000, paid_through:1700000000};
+            const t = (key, values) => [key, values ?? {}];
+            const desc = (extra) => planDescription({...plan, ...extra}, t, 'en-US');
+            console.log(JSON.stringify([
+              desc({}), desc({standing:"active"}), desc({standing:"active", paid_through:null}),
+              desc({access_until:null}), desc({standing:"payment_pending"}),
+              desc({basis:"complimentary"}), desc({trial_ends_at:1920000000}),
+            ]));
+        """)
+        cancelling, active, no_payment, no_date, pending, complimentary, trial = json.loads(result)
+        assert cancelling[0] == "plan_standing_canceling"
+        assert set(cancelling[1]) == {"date"}
+        assert "2030" in cancelling[1]["date"]
+        assert active[0] == "plan_standing_active" and "2023" in active[1]["date"]
+        assert no_payment is no_date is None
+        assert pending == ["plan_standing_payment_pending", {}]
+        assert complimentary == ["plan_basis_complimentary", {}]
+        assert trial == ["plan_trial_until", cancelling[1]]
 
     def test_only_the_active_sentence_is_dated_with_the_paid_through_date(self) -> None:
         source = self.PAGE.read_text(encoding="utf-8")

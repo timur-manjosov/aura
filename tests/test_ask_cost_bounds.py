@@ -536,7 +536,19 @@ class TestTheFreeAnswer:
         _, kwargs = interaction.followup.send.call_args
         assert kwargs["ephemeral"] is True
 
-    async def test_a_failed_delete_still_answers(
+    async def test_a_public_deferral_cannot_display_the_private_fallback(
+        self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
+    ) -> None:
+        await _add(conn, embedding_model, "The event starts at 18:00.")
+        interaction = _interaction(conn, embedding_model, settings=_settings(ask_daily_cap_pro=0))
+        interaction.delete_original_response = AsyncMock(
+            side_effect=discord.HTTPException(MagicMock(status=503), "unavailable")
+        )
+        with _ModelTripwires():
+            await _ask(interaction)
+        interaction.followup.send.assert_not_awaited()
+
+    async def test_an_already_deleted_deferral_permits_the_private_fallback(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")

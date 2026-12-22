@@ -534,10 +534,12 @@ about 0.4 MB of memory for 2,000 ordinary facts.
 
 ## The setup assistant, `/aura-help` and the welcome message
 
-This release adds two slash commands (`/aura-setup`, `/aura-help`), a welcome
-message with a "Set up Aura" button posted when Aura first joins a server, and
-one setting, `ASK_REQUEST_TIMEOUT_SECONDS` (default 60; nothing needs to be
-added to `.env`). No database change and no new intent.
+The welcome button and `/aura-help` lead to `/aura-setup`. The wizard and
+dashboard save four features and a server language. `/aura-health` reports
+readiness privately. This build adds `guild_locale` and a nullable
+`proactive_signals.withheld_reason` on startup. See
+[rollout](docs/ROLLOUT.md) for the other additive billing changes. No
+new required setting or intent is introduced.
 
 **How the commands reach Discord.** `setup_hook` registers every command and
 then calls `self.tree.sync()` once, with no guild argument: a **global** sync of
@@ -550,16 +552,16 @@ is no per-guild sync in the code.
 
 1. Backup and deploy as in "Redeploying after a code change".
 2. Check the log: `Aura is ready`, no `Traceback` or `CRITICAL`.
-3. On a test server, before anywhere else: run `/aura-help`, run
+3. On a test server, check `/aura-help` and `/aura-health`. Run
    `/aura-setup` and cancel it, then run it again, apply one change and
    confirm with `/aura-config` that the change is the one the summary listed.
    The welcome message is posted only on a new join, so check it by inviting
    Aura to a test server it has never been in, and press its button once with an account that lacks
    Manage Server (it must refuse) and once with one that has it.
 
-**Rolling it back:** redeploy the previous image tag. The commands disappear at
-the next global sync; nothing was written that the previous version cannot
-read, because the assistant only uses the existing settings tables.
+**Rolling it back.** Restore matching service images after reconciling
+checkout and in-flight reservations. Older bots ignore the new language
+and delivery reason fields. Check command sync and health after startup.
 
 ## The v2 answer format (P4) -- ships dark
 
@@ -1020,11 +1022,11 @@ the web backend starts rewrites it for every subscription.
    | Resource | Access | Why |
    |---|---|---|
    | Checkout Sessions | Write | creates the subscription checkout |
-   | Subscriptions | Write (Read before Stufe 6b) | every webhook and every reconciliation re-fetches the subscription; since Stufe 6b an upgrade changes its price |
+   | Subscriptions | Write | Read subscriptions, update prices and create, change or release schedules. Stripe includes schedules under this permission. |
    | Invoices | Read | each of those fetches expands `latest_invoice`; without this Stripe refuses it (403), every webhook answers `503` and no paying guild ever reaches Pro |
    | Customer portal | Write | opens the payer's billing portal |
    | Prices | Read | Stufe 6b: the configured prices are read and checked at startup and shown on the plan page |
-   | Subscription schedules | Write | Stufe 6b: a downgrade is planned for the period end through a schedule |
+
 
    Nothing else — in particular no Customers, Refunds or Webhook endpoints:
    the web container holds this key. Subscriptions (write) is the one
@@ -1109,14 +1111,12 @@ it is, the live-key lock (`AURA_WEB_STRIPE_ALLOW_LIVE_MODE`) stays, Managed
 Payments stays off. No amount is written in this repository; the amounts live
 in Stripe only, and the public page says prices are announced at launch.
 
-**Deploy order: the bot first, then the web.** The Stufe 6b bot accepts both
-the Phase 4c snapshot and the new one (`plan` only for Pro Plus), adds the
-`plan_tier` column to `guild_subscriptions` at startup (additive,
-idempotent), and answers two new internal routes (`plan-usage`,
-`billing/authorize`). A Stufe 6b web in front of an older bot still sells Pro
-monthly and yearly but never Pro Plus, and refuses every plan change with
-`503` (the bot's permission check is missing). Dry-run the new bot image
-against a copy of the live database backup first, as for every schema change.
+**Deploy order.** Stop new checkouts while upgrading. Dry-run the bot
+against a copy of the database backup first. Upgrade the bot before both
+web services. The web needs the new bot routes, including
+`/internal/v1/guilds/billing/checkout`. Follow the [6i and 6j rollout
+checks](docs/ROLLOUT.md) for migrations, existing cost overrides, active
+sessions and rollback.
 
 1. **Products and prices** (Stripe Dashboard, test mode, Product catalogue).
    Two products, "Aura Pro" and "Aura Pro Plus", each with two recurring
@@ -1135,7 +1135,7 @@ against a copy of the live database backup first, as for every schema change.
    while `AURA_WEB_FOUNDER_UNTIL` lies in the future, and a subscription keeps
    its founder price for its whole life. An upgrade to Pro Plus leaves the
    founder price behind, and a later downgrade returns to the normal Pro
-   price; the plan page does not yet say so before the upgrade.
+   price. Check the warning on both the offer and the confirmation.
 4. **IDs into `web/.env`:**
 
        AURA_WEB_STRIPE_PRICES=pro:month=price_…,pro:year=price_…,pro_plus:month=price_…,pro_plus:year=price_…
@@ -1153,7 +1153,7 @@ against a copy of the live database backup first, as for every schema change.
    `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Plan changes go through the
    dashboard only, where Aura checks who may make them.
 6. **The restricted key** needs, besides the Phase 4c set, Prices (read),
-   Subscriptions (write) and Subscription schedules (write); see step 3 of
+   Subscriptions (write, including schedules). See step 3 of
    "Plans and billing (Phase 4c)". `python scripts/verify_stripe_sandbox.py`
    step A1 probes them.
 7. **Start the web.** The log shows `Stripe billing ready: pro/month price_…
@@ -1181,13 +1181,17 @@ bot.
 
 ### Two payers for one server
 
-The bot raises `OPERATOR ALARM: guild … has N subscriptions granting a paid
-plan` (an `ERROR` line, at most once per server every six hours) when two subscriptions
-grant the same server. This is warned about, not prevented: the dashboard
-asks a second admin to confirm while another checkout for the server is
-open, but two admins can still both pay (a reservation that blocks checkout
-would itself fail in ways that lock out the admin who wants to pay). The
-server keeps the higher plan of the two. To resolve it: find both
+The bot reserves one checkout per guild before the web requests a hosted
+session. With the default window, the attempt expires after 30–40 minutes.
+The same payer can reopen the same offer. Other attempts receive the time
+remaining. A second payer produces one warning per lease. A timeout does
+not prove the hosted session was never created, so the lease still expires
+at its original deadline. Do not clear it by hand.
+
+A late confirmation beyond expiry or a subscription created outside Aura
+can still overlap. The bot raises `OPERATOR ALARM: guild … has N subscriptions
+granting a paid plan` at most once per server every six hours. The higher
+plan applies. If two payments do arrive, find both
 subscriptions in the Stripe Dashboard (search the server ID in metadata
 `aura_guild_id`), agree with the admins which one stays, cancel the other
 **immediately** and refund its last invoice (see "Refunds are manual").
@@ -1197,8 +1201,11 @@ subscriptions in the Stripe Dashboard (search the server ID in metadata
 Test cards: `4242 4242 4242 4242` (succeeds), `4000 0000 0000 0341`
 (attaches, then every charge is declined), `4000 0025 0000 3155` (asks for
 3-D Secure). Use a **test clock** for anything that needs time to pass:
-create the customer on a clock in the Dashboard (Billing → Test clocks), or
-check out normally and advance the clock of the subscription's customer.
+create the customer **on that clock first**, then create the test
+subscription for that customer with the test server and payer metadata.
+Aura's normal Checkout creates a customer without a clock. A clock cannot
+be attached to that customer later. Test the normal purchase separately.
+The offline lifecycle check is `python scripts/billing_acceptance.py`.
 
 | # | Step | Expected |
 |---|---|---|
@@ -1208,10 +1215,10 @@ check out normally and advance the clock of the subscription's customer.
 | 4 | Downgrade the server from 2, then advance the test clock past the period end | Plan page shows the planned change and its date; after the clock, Pro yearly |
 | 5 | Downgrade, then "Keep Pro Plus" | Schedule released, nothing changes |
 | 6 | Cancel in the portal | "Ends on …"; after the clock, Free; facts stay |
-| 7 | Two admins: admin A opens checkout, admin B opens it within 30 minutes | B sees the warning and may go on; if both pay, the bot logs the operator alarm (see "Two payers for one server") |
+| 7 | Two admins open checkout together | One session opens. The other admin sees the remaining wait. Abandon the session and try again at expiry. |
 | 8 | Upgrade with `4000 0000 0000 0341` as the default card | Refused with the payment message; plan stays Pro; page says the change waits for its payment; after switching to `4242…` in the portal, a new upgrade succeeds |
 | 9 | Founder window open (`AURA_WEB_FOUNDER_UNTIL` in the future) | Pro offers show the founder line and the founder amount; checkout uses the founder price |
-| 10 | Founder window closed (date in the past, restart) | No founder text anywhere; Pro at the normal price; existing founder subscriptions stay Pro |
+| 10 | Founder window closed (date in the past, restart) | Standard Pro offers. Existing founder prices continue until an upgrade, which warns that the price is lost. |
 | 11 | `PLAN_TIERS_ENABLED=false` | Pro Plus is not offered and no upgrade button is shown; a downgrade of an existing Pro Plus still works |
 
 ## The web interface on the server
@@ -1370,15 +1377,12 @@ for `Internal billing API listening on 0.0.0.0:8081 (web dashboard setup off)`.
 
 ### Setting servers up from the web (Stufe 4) -- ships dark
 
-The same internal API carries two setup routes, switched off until
-`INTERNAL_SETUP_API_ENABLED=true` is in the bot's `.env`. Deploy the bot
-first (switch off), then the web stack, check the notice on the test server,
-then switch on: docs/ROLLOUT.md, "Web setup (Stufe 4)", has the steps and the
-rollback. The web backend needs no new required setting; its setup limits
-(`AURA_WEB_RATE_LIMIT_SETUP_*`, `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS`)
-have defaults. Each applied change logs one line, `Setup applied through the
-web dashboard: <outcome> (<n> applied, <n> skipped, <n> failed; <kind>=<n>
-...)`, with no server, channel or member named.
+The internal API serves setup overview, state and apply behind
+`INTERNAL_SETUP_API_ENABLED`. Deploy the bot first, then the backend and
+frontend. Follow [rollout](docs/ROLLOUT.md). No new required web setting.
+Setup uses fresh permission checks. `AURA_WEB_RATE_LIMIT_SETUP_*` still
+bounds reads and writes. `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS`
+applies only to web candidate decisions.
 
 ### Knowledge, review and data in the web (Stufe 5) -- ships dark
 

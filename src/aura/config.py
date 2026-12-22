@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 from urllib.parse import urlparse
 
 from pydantic import (
@@ -18,6 +18,10 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from aura.db.encryption import validate_database_key
+
+# The published EUR lines already include this factor. Derive a single
+# full-use reference per plan, so operator overrides always mean one unit.
+_DEFAULT_BRAKE_FACTOR: Final = 2.0
 
 ENV_EXAMPLE_HINT = "Copy .env.example to .env and fill in the required values."
 
@@ -1724,15 +1728,17 @@ class Settings(BaseSettings):
     # used up (EUR, typical cost per call). A guild whose estimated month runs
     # past PLAN_COST_BRAKE_FACTOR times this is braked (aura.plans.cost_brake).
     plan_free_full_use_cost_eur: float = Field(
-        default=0.80, gt=0.0, le=10_000.0, allow_inf_nan=False
+        default=0.80 / _DEFAULT_BRAKE_FACTOR, gt=0.0, le=10_000.0, allow_inf_nan=False
     )
     plan_pro_full_use_cost_eur: float = Field(
-        default=3.42, gt=0.0, le=10_000.0, allow_inf_nan=False
+        default=3.42 / _DEFAULT_BRAKE_FACTOR, gt=0.0, le=10_000.0, allow_inf_nan=False
     )
     plan_pro_plus_full_use_cost_eur: float = Field(
-        default=10.60, gt=0.0, le=10_000.0, allow_inf_nan=False
+        default=10.60 / _DEFAULT_BRAKE_FACTOR, gt=0.0, le=10_000.0, allow_inf_nan=False
     )
-    plan_cost_brake_factor: float = Field(default=2.0, ge=1.0, le=100.0, allow_inf_nan=False)
+    plan_cost_brake_factor: float = Field(
+        default=_DEFAULT_BRAKE_FACTOR, ge=1.0, le=100.0, allow_inf_nan=False
+    )
     # Typical (not worst-case) cost of one call, EUR, for the monthly brake's
     # estimate. Typical on purpose: at the worst-case figures an ordinary guild
     # using its plan in full would already read as twice its cost.

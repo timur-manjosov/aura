@@ -13,6 +13,7 @@
  * process boundary.
  */
 
+import type { SupportedLocale } from "./i18n";
 import {
   isSnowflake,
   parseApplyResult,
@@ -26,7 +27,7 @@ import {
 
 /**
  * A backend refusal. `minutes` is set only on `checkout_in_progress`: how
- * long ago another admin started a checkout for the same server.
+ * long the server's checkout can still be open, rounded up.
  */
 export type ApiError = { kind: "error"; code: string; minutes?: number };
 export type ApiOk<T> = { kind: "ok"; value: T };
@@ -71,10 +72,12 @@ export type GuildPlan = {
     | "canceling"
     | "payment_grace";
   access_until: number | null;
+  trial_ends_at?: number;
   /** Set only while the current period's invoice is paid; never shown as "paid through" otherwise. */
   paid_through: number | null;
   active_subscription_count: number;
   can_subscribe: boolean;
+  billing_review?: boolean;
   is_billing_owner: boolean;
 };
 
@@ -101,13 +104,22 @@ export type ChangeKind =
   | "proactive_on"
   | "proactive_off";
 
-/** A server's four settings; a null channel means the feature is off. */
+/** Four feature settings and a server language. A null channel disables the feature. */
 export type SetupState = {
   extraction_channel_ids: string[];
   proactive_channel_ids: string[];
   digest_channel_id: string | null;
   digest_interval_seconds: number;
   onboarding_channel_id: string | null;
+  /** Null follows the server language. Slash commands keep the caller's locale. */
+  locale: SupportedLocale | null;
+};
+
+export type SetupHealth = {
+  language: SupportedLocale;
+  issues: Record<string, string[]>;
+  review_days: number;
+  show_thread_hint: boolean;
 };
 
 /** A channel a setting can name, with what stops each feature there (empty: nothing). */
@@ -119,7 +131,10 @@ export type SetupChannel = {
 };
 
 /** A server the user may manage, and whether Aura is in it. */
-export type SetupGuild = ManageableGuild & { aura_present: boolean };
+export type SetupGuild = ManageableGuild & {
+  aura_present: boolean;
+  summary?: { features: number; tier: PlanName; trial: boolean } | "unknown" | "disabled";
+};
 
 /** One server's setup as the page shows it. */
 export type SetupView = {
@@ -127,8 +142,14 @@ export type SetupView = {
   /** The bot's fingerprint of the setup read; an apply against an older one is refused. */
   revision: string;
   state: SetupState;
+  health: SetupHealth | null;
   channels: SetupChannel[];
-  plan: { tier: "free" | "pro"; pro_allowed: boolean };
+  plan: {
+    tier: PlanName;
+    trial: boolean;
+    allowed_features: SetupFeature[];
+    capture_channel_limit: number | null;
+  };
   /** Whether Aura posts a one-time notice in a channel it starts learning from. */
   capture_notice: boolean;
   digest_intervals: number[];
@@ -149,6 +170,7 @@ export type ApplyResult = {
   results: ChangeResult[];
   revision: string;
   state: SetupState;
+  health: SetupHealth | null;
 };
 
 /**
@@ -287,7 +309,7 @@ export function fetchBillingGuilds(): Promise<ApiResult<BillingGuild[]>> {
 
 /** Every server the user may manage, and whether Aura is in each. */
 export function fetchSetupGuilds(): Promise<ApiResult<SetupGuild[]>> {
-  return requestParsed("/api/setup/guilds", parseSetupGuilds);
+  return requestParsed("/api/setup/guilds?summary=true", parseSetupGuilds);
 }
 
 /** The setup path of one server, or null for an ID that is not a snowflake. */
@@ -343,15 +365,13 @@ function postForRedirect(path: string, guildId: string): Promise<ApiResult<Redir
 }
 
 /** What a checkout buys: a plan and an interval, never a price -- the backend maps them. */
-export type CheckoutChoice = { plan: PaidPlan; interval: BillingInterval; confirmConcurrent: boolean };
+export type CheckoutChoice = { plan: PaidPlan; interval: BillingInterval };
 
 /**
  * Ask the backend for a Stripe-hosted checkout for one guild; the guild is re-checked server-side.
  *
  * Without a choice the body is the guild alone, which the backend reads as
- * Pro, monthly. A `checkout_in_progress` error carries `minutes`: another
- * admin started paying for this server; sending again with
- * `confirmConcurrent` goes on.
+ * Pro, monthly. A checkout already in progress must finish or expire.
  */
 export function startCheckout(guildId: string, choice?: CheckoutChoice): Promise<ApiResult<RedirectTarget>> {
   if (choice === undefined) {
@@ -364,12 +384,11 @@ export function startCheckout(guildId: string, choice?: CheckoutChoice): Promise
       guild_id: guildId,
       plan: choice.plan,
       interval: choice.interval,
-      confirm_concurrent: choice.confirmConcurrent,
     }),
   });
 }
 
-/** Ask the backend for Stripe's billing portal; only the person who paid is let through. */
+/** Request the payer's portal for a server the payer currently manages. */
 export function openBillingPortal(guildId: string): Promise<ApiResult<RedirectTarget>> {
   return postForRedirect("/api/billing/portal", guildId);
 }

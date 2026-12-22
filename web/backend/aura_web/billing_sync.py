@@ -156,6 +156,8 @@ async def sync_subscription(
                 snapshot.guild_id,
             )
 
+        if snapshot.status == "past_due":
+            snapshot = await stripe.include_unpaid_periods(snapshot)
         result = await bot.apply_snapshot(
             event_id=event_id,
             event_type=event_type,

@@ -77,9 +77,12 @@ _GUILD_TABLES: Final[tuple[tuple[str, str, bool], ...]] = (
     ("variant_calls", "called_at", False),
     ("ask_calls", "created_at", False),
     ("proactive_posts", "posted_at", False),
+    ("plan_notices", "updated_at", False),
+    ("checkout_leases", "created_at", False),
     ("digest_runs", "ran_at", False),
     ("digest_config", "updated_at", False),
     ("onboarding_config", "updated_at", False),
+    ("guild_locale", "updated_at", False),
     ("onboarding_sends", "sent_at", False),
     ("proactive_channel_config", "updated_at", False),
     ("extraction_channel_config", "updated_at", False),
@@ -98,9 +101,11 @@ _MODERATOR_COLUMNS: Final[tuple[tuple[str, str, str], ...]] = (
     ("extraction_channel_config", "updated_by_id", "updated_at"),
     ("digest_config", "updated_by_id", "updated_at"),
     ("onboarding_config", "updated_by_id", "updated_at"),
+    ("guild_locale", "updated_by_id", "updated_at"),
     ("backfill_runs", "requested_by_id", "started_at"),
     ("pending_facts", "resolved_by_id", "resolved_at"),
     ("care_suggestions", "resolved_by_id", "resolved_at"),
+    ("checkout_leases", "actor_user_id", "created_at"),
 )
 
 # Every table that marks a server as having data with Aura (billing excluded).
@@ -693,6 +698,13 @@ async def apply_retention(
     counts: Counter[str] = Counter()
     async with connection_lock(conn):
         try:
+            await _run(
+                conn,
+                counts,
+                "checkout_leases",
+                "DELETE FROM checkout_leases WHERE expires_at <= ?",
+                (int(now.timestamp()),),
+            )
             await _run(
                 conn,
                 counts,

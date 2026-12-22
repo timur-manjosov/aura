@@ -32,6 +32,7 @@ import aiosqlite
 import discord
 import numpy as np
 import pytest
+import pytest_asyncio
 from fastembed import TextEmbedding
 
 from aura.commands.ask import ask_command
@@ -73,7 +74,7 @@ async def conn():
     await connection.close()
 
 
-@pytest.fixture(scope="session")
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def detector(embedding_model: TextEmbedding) -> QuestionDetector:
     """Session-scoped for the same reason embedding_model is: the exemplar embedding is the cost."""
     return await QuestionDetector.create(embedding_model)

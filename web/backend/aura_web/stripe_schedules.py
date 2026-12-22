@@ -55,6 +55,7 @@ class SchedulePhase:
     start_date: int
     end_date: int | None
     price_ids: tuple[str, ...]
+    single_unit: bool
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class ScheduleView:
     status: str
     subscription_id: str | None
     phases: tuple[SchedulePhase, ...]
+    releases_at_end: bool
 
     @property
     def live(self) -> bool:
@@ -150,8 +152,16 @@ def parse_schedule(payload: object, *, expected_id: str | None = None) -> Schedu
                 raise InvalidScheduleError("Stripe's subscription schedule has a malformed item")
             assert isinstance(price, str)
             price_ids.append(price)
-        phases.append(SchedulePhase(start, end, tuple(price_ids)))
-    return ScheduleView(schedule_id, status, subscription_id, tuple(phases))
+        quantity = items[0].get("quantity") if len(items) == 1 else None
+        single_unit = type(quantity) is int and quantity == 1
+        phases.append(SchedulePhase(start, end, tuple(price_ids), single_unit))
+    return ScheduleView(
+        schedule_id,
+        status,
+        subscription_id,
+        tuple(phases),
+        payload.get("end_behavior") == "release",
+    )
 
 
 def _phase_plan(phase: SchedulePhase, catalog: PriceCatalog) -> PaidPlan | None:
@@ -209,17 +219,19 @@ def is_resumable_own_schedule(schedule: ScheduleView, *, current_price_id: str, 
     Returns
     -------
     bool
-        True when every phase that has not ended is on exactly the current
-        price and none starts in the future: what creating a schedule from the
-        subscription leaves before its phases are set -- the half state of a
-        downgrade whose second call failed. Such a schedule may be completed;
-        any other is someone else's and is never overwritten.
+        True for exactly one current phase at the existing price.
+
+    Notes
+    -----
+    Creating a schedule from the subscription leaves this intermediate state.
+    An empty, elapsed, overlapping or future phase set is insufficient evidence.
     """
-    if not schedule.live:
+    if schedule.status != "active" or len(schedule.phases) != 1:
         return False
-    for phase in schedule.phases:
-        if phase.end_date is not None and phase.end_date <= now:
-            continue
-        if phase.start_date > now or phase.price_ids != (current_price_id,):
-            return False
-    return True
+    (phase,) = schedule.phases
+    return (
+        phase.single_unit
+        and phase.start_date <= now
+        and (phase.end_date is None or now < phase.end_date)
+        and phase.price_ids == (current_price_id,)
+    )

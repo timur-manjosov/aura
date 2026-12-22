@@ -18,6 +18,7 @@ from typing import Final
 import aiosqlite
 
 from aura.billing.plan_gate import PlanGate
+from aura.db.connection import write_through
 from aura.db.subscriptions import (
     ApplyOutcome,
     ApplyResult,
@@ -139,6 +140,30 @@ async def apply_snapshot(
     table while the process runs. A duplicate or conflicting event changes
     neither.
     """
+    return await write_through(
+        _commit_and_publish(
+            conn,
+            gate,
+            snapshot=snapshot,
+            event_id=event_id,
+            event_type=event_type,
+            expected_version=expected_version,
+            now=now,
+        )
+    )
+
+
+async def _commit_and_publish(
+    conn: aiosqlite.Connection,
+    gate: PlanGate,
+    *,
+    snapshot: SubscriptionSnapshot,
+    event_id: str | None,
+    event_type: str | None,
+    expected_version: int,
+    now: datetime,
+) -> ApplyResult:
+    """Serialize durable changes before publishing the version to the gate."""
     result = await apply_subscription_snapshot(
         conn,
         snapshot=snapshot,

@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Final
 import discord
 from discord import app_commands
 
+from aura.commands.metadata import command_text
 from aura.commands.setup import open_setup_wizard
 from aura.config import Settings
 from aura.glyphs import BRAND_ACCENT
@@ -113,6 +114,7 @@ HELP_ENTRIES: Final[tuple[HelpEntry, ...]] = (
     _slash("aura-debug-signals", Audience.MODERATORS),
     _slash("aura-forget", Audience.MODERATORS, Registration.DATA_DELETION),
     _slash("aura-setup", Audience.ADMINS),
+    _slash("aura-health", Audience.ADMINS),
     _slash("aura-config", Audience.ADMINS),
     _slash("aura-digest", Audience.ADMINS),
     _slash("aura-onboarding", Audience.ADMINS),
@@ -235,7 +237,7 @@ def build_help_text(
     return "\n".join(lines)[:_EMBED_DESCRIPTION_LIMIT]
 
 
-@app_commands.command(name="aura-help", description="What Aura is and which commands you can use.")
+@app_commands.command(name="aura-help", description=command_text("help_cmd_aura_help"))
 @app_commands.guild_only()
 async def help_command(interaction: discord.Interaction[AuraClient]) -> None:
     """Reply privately with the overview for this member.

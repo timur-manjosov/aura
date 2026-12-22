@@ -29,6 +29,7 @@ import type {
   SetupChannel,
   SetupFeature,
   SetupGuild,
+  SetupHealth,
   SetupState,
   SetupView,
 } from "./api";
@@ -37,6 +38,7 @@ import type {
 // Each list below must name exactly its type's members; `satisfies` rejects
 // an extra one and the `Exhaustive` checks a missing one.
 const PLAN_TIERS = ["free", "pro"] as const satisfies readonly GuildPlan["tier"][];
+const MAX_PLAN_LIMIT = 1_000_000;
 const PLAN_NAMES = ["free", "pro", "pro_plus"] as const satisfies readonly GuildPlan["plan"][];
 const PLAN_BASES = [
   "billing_not_enforced",
@@ -107,6 +109,42 @@ void SETUP_LISTS_ARE_EXHAUSTIVE;
 
 /** The most channels one list may hold; the backend sends no more. */
 const MAX_SETUP_CHANNELS = 500;
+const MAX_TARGETS = 2 * MAX_SETUP_CHANNELS + 2;
+const MAX_REVIEW_DAYS = 365;
+const SERVER_LANGUAGES = ["en-US", "es-ES", "pt-BR", "de", "fr", "tr", "pl", "ja", "ko"] as const;
+const HEALTH_ISSUES = new Set([
+  "no_channels",
+  "no_facts",
+  "locale",
+  "missing",
+  "archived",
+  "view",
+  "history",
+  "send",
+  "embed",
+  "threads",
+  "content",
+  "members",
+  "capture_off",
+  "ask_off",
+  "proactive_off",
+  "plan_capture",
+  "plan_proactive",
+  "plan_digest",
+  "plan_welcome",
+  "capture_limit",
+  "review",
+  "month_brake",
+  "month_limit",
+  "ask_day",
+  "capture_day",
+  "proactive_day",
+  "welcome_day",
+  "ask_budget",
+  "capture_budget",
+  "proactive_budget",
+  "notices",
+]);
 
 /** The most digest cadences offered at once. */
 const MAX_DIGEST_INTERVAL_CHOICES = 12;
@@ -238,6 +276,8 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
     !Number.isSafeInteger(value.active_subscription_count) ||
     value.active_subscription_count < 0 ||
     typeof value.can_subscribe !== "boolean" ||
+    (value.billing_review !== undefined &&
+      (value.billing_review !== true || value.can_subscribe || value.active_subscription_count !== 0)) ||
     typeof value.is_billing_owner !== "boolean"
   ) {
     return null;
@@ -249,8 +289,14 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
   if (!isOneOf(plan, PLAN_NAMES) || typeof tiersEnabled !== "boolean" || (plan === "free") !== (value.tier === "free")) {
     return null;
   }
+  const trial = value.trial_ends_at;
+  if (trial !== undefined &&
+      (!isTimestampOrNull(trial) || trial === null || trial <= 0 || plan !== "pro" || value.active_subscription_count !== 0)) {
+    return null;
+  }
   return {
     tier: value.tier,
+    ...(trial === undefined ? {} : { trial_ends_at: trial }),
     plan,
     tiers_enabled: tiersEnabled,
     basis: value.basis,
@@ -259,6 +305,7 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
     paid_through: value.paid_through,
     active_subscription_count: value.active_subscription_count,
     can_subscribe: value.can_subscribe,
+    ...(value.billing_review ? { billing_review: true } : {}),
     is_billing_owner: value.is_billing_owner,
   };
 }
@@ -342,6 +389,10 @@ function parseSetupState(value: unknown): SetupState | null {
   if (!isRecord(value)) {
     return null;
   }
+  const language = value.locale ?? null;
+  if (language !== null && !isOneOf(language, SERVER_LANGUAGES)) {
+    return null;
+  }
   const extraction = parseIdList(value.extraction_channel_ids);
   const proactive = parseIdList(value.proactive_channel_ids);
   const digest = parseOptionalId(value.digest_channel_id);
@@ -361,7 +412,39 @@ function parseSetupState(value: unknown): SetupState | null {
     digest_channel_id: digest,
     digest_interval_seconds: value.digest_interval_seconds,
     onboarding_channel_id: onboarding,
+    locale: language,
   };
+}
+
+/** A missing check means unavailable. A malformed check never becomes a green status. */
+function parseHealth(value: unknown): SetupHealth | null | undefined {
+  if (value == null) return null;
+  if (
+    !isRecord(value) ||
+    !isOneOf(value.language, SERVER_LANGUAGES) ||
+    typeof value.show_thread_hint !== "boolean" ||
+    typeof value.review_days !== "number" ||
+    !Number.isSafeInteger(value.review_days) ||
+    value.review_days < 1 ||
+    value.review_days > MAX_REVIEW_DAYS ||
+    !isRecord(value.issues)
+  ) {
+    return undefined;
+  }
+  const issues: SetupHealth["issues"] = {};
+  for (const [code, ids] of Object.entries(value.issues)) {
+    if (
+      !HEALTH_ISSUES.has(code) ||
+      !Array.isArray(ids) ||
+      ids.length > MAX_TARGETS ||
+      !ids.every(isSnowflake) ||
+      new Set(ids).size !== ids.length
+    ) {
+      return undefined;
+    }
+    issues[code] = ids;
+  }
+  return { language: value.language, show_thread_hint: value.show_thread_hint, review_days: value.review_days, issues };
 }
 
 function parseProblems(value: unknown): ChannelProblem[] | null {
@@ -416,7 +499,27 @@ export function parseSetupGuilds(value: unknown): SetupGuild[] | null {
     if (guild === null || !isRecord(entry) || typeof entry.aura_present !== "boolean") {
       return null;
     }
-    guilds.push({ ...guild, aura_present: entry.aura_present });
+    const card: SetupGuild = { ...guild, aura_present: entry.aura_present };
+    const summary = entry.summary;
+    if (summary !== undefined) {
+      if (!entry.aura_present) return null;
+      if (summary === "unknown" || summary === "disabled") {
+        card.summary = summary;
+      } else {
+        if (
+          !isRecord(summary) ||
+          typeof summary.features !== "number" ||
+          !Number.isInteger(summary.features) ||
+          summary.features < 0 ||
+          summary.features > SETUP_FEATURES.length ||
+          !isOneOf(summary.tier, PLAN_NAMES) ||
+          typeof summary.trial !== "boolean" ||
+          (summary.trial && summary.tier !== "pro")
+        ) return null;
+        card.summary = { features: summary.features, tier: summary.tier, trial: summary.trial };
+      }
+    }
+    guilds.push(card);
   }
   return guilds;
 }
@@ -431,14 +534,26 @@ export function parseSetupView(value: unknown, guildId: string): SetupView | nul
   }
   const guild = parseGuild(value.guild);
   const state = parseSetupState(value.state);
+  const health = parseHealth(value.health);
+  if (health === undefined) return null;
   const plan = value.plan;
   if (
     guild === null ||
     guild.id !== guildId ||
     state === null ||
     !isRecord(plan) ||
-    !isOneOf(plan.tier, PLAN_TIERS) ||
-    typeof plan.pro_allowed !== "boolean" ||
+    !isOneOf(plan.tier, PLAN_NAMES) ||
+    typeof plan.trial !== "boolean" ||
+    (plan.trial && plan.tier !== "pro") ||
+    !Array.isArray(plan.allowed_features) ||
+    plan.allowed_features.length > SETUP_FEATURES.length ||
+    !plan.allowed_features.every((feature) => isOneOf(feature, SETUP_FEATURES)) ||
+    new Set(plan.allowed_features).size !== plan.allowed_features.length ||
+    (plan.capture_channel_limit !== null &&
+      (typeof plan.capture_channel_limit !== "number" ||
+        !Number.isSafeInteger(plan.capture_channel_limit) ||
+        plan.capture_channel_limit < 0 ||
+        plan.capture_channel_limit > MAX_PLAN_LIMIT)) ||
     typeof value.capture_notice !== "boolean" ||
     !Array.isArray(value.channels) ||
     value.channels.length > MAX_SETUP_CHANNELS ||
@@ -462,8 +577,14 @@ export function parseSetupView(value: unknown, guildId: string): SetupView | nul
     guild,
     revision: value.revision,
     state,
+    health,
     channels,
-    plan: { tier: plan.tier, pro_allowed: plan.pro_allowed },
+    plan: {
+      tier: plan.tier,
+      trial: plan.trial,
+      allowed_features: plan.allowed_features,
+      capture_channel_limit: plan.capture_channel_limit,
+    },
     capture_notice: value.capture_notice,
     digest_intervals: [...new Set(value.digest_intervals as number[])],
   };
@@ -505,6 +626,8 @@ export function parseApplyResult(value: unknown): ApplyResult | null {
     return null;
   }
   const state = parseSetupState(value.state);
+  const health = parseHealth(value.health);
+  if (health === undefined) return null;
   if (state === null) {
     return null;
   }
@@ -516,5 +639,5 @@ export function parseApplyResult(value: unknown): ApplyResult | null {
     }
     results.push(result);
   }
-  return { outcome: value.outcome, results, revision: value.revision, state };
+  return { outcome: value.outcome, results, revision: value.revision, state, health };
 }

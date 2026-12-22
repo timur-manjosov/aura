@@ -40,7 +40,7 @@ _SIGNAL_COLUMNS = (
     "cooldown_seconds_remaining, daily_count, daily_cap, "
     "synthesis_answers_question, synthesis_posted, grace_period_outcome, verdict, created_at, "
     "synthesis_outcome, call_failure_kind, call_cut_off, answer_retried, "
-    "first_failure_kind, delivery_stop"
+    "first_failure_kind, COALESCE(withheld_reason, delivery_stop)"
 )
 
 # The column that proves a table is the current shape rather than Phase 2a-1's:
@@ -73,6 +73,17 @@ _RETRY_COLUMNS = ("call_cut_off", "answer_retried")
 # an outcome without rewriting historical rows or accepting free-form text.
 _FIRST_FAILURES: Final = ("cut_off", "transport")
 _DELIVERY_STOPS: Final = ("facts_changed", "retry_budget")
+# Old databases enforce the two original delivery_stop labels with a CHECK.
+# Keep that constraint intact and split the extended causes at the storage boundary.
+WITHHELD_REASONS: Final = (
+    "date_gap",
+    "plan_excludes",
+    "monthly_quota",
+    "cost_brake",
+    "month_changed",
+    "evidence_check",
+)
+
 
 # The labels call_failure_kind may hold. The same strings as
 # aura.llm_failures.FailureLabel (a test keeps the two equal); spelled out here
@@ -386,6 +397,7 @@ async def verify_signal_schema(conn: aiosqlite.Connection) -> None:
         for column, values in (
             ("first_failure_kind", _FIRST_FAILURES),
             ("delivery_stop", _DELIVERY_STOPS),
+            ("withheld_reason", WITHHELD_REASONS),
         ):
             if column not in columns:
                 allowed = ", ".join(f"'{label}'" for label in values)
@@ -556,7 +568,9 @@ async def update_synthesis_outcome(
         first_failure_kind not in _FIRST_FAILURES or not answer_retried
     ):
         raise ValueError("first_failure_kind requires a retry and a known cause")
-    if delivery_stop is not None and (delivery_stop not in _DELIVERY_STOPS or posted):
+    if delivery_stop is not None and (
+        delivery_stop not in (*_DELIVERY_STOPS, *WITHHELD_REASONS) or posted
+    ):
         raise ValueError("delivery_stop requires a withheld reply and a known reason")
     if call_cut_off and call_failure_kind != "unusable_reply":
         raise ValueError("call_cut_off needs call_failure_kind 'unusable_reply'")
@@ -566,7 +580,8 @@ async def update_synthesis_outcome(
             UPDATE proactive_signals
             SET synthesis_answers_question = ?, synthesis_posted = ?,
                 synthesis_outcome = ?, call_failure_kind = ?,
-                call_cut_off = ?, answer_retried = ?, first_failure_kind = ?, delivery_stop = ?
+                call_cut_off = ?, answer_retried = ?, first_failure_kind = ?, delivery_stop = ?,
+                withheld_reason = ?
             WHERE channel_id = ? AND message_id = ?
             """,
             (
@@ -577,7 +592,8 @@ async def update_synthesis_outcome(
                 int(call_cut_off),
                 int(answer_retried),
                 first_failure_kind,
-                delivery_stop,
+                delivery_stop if delivery_stop in _DELIVERY_STOPS else None,
+                delivery_stop if delivery_stop in WITHHELD_REASONS else None,
                 channel_id,
                 message_id,
             ),

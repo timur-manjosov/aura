@@ -491,16 +491,13 @@ async def _flush_channel(
     * Clearing first would make the same crash lose the batch outright, which
       is unrecoverable rather than merely repeated.
 
-    A batch refused by the daily cap is DROPPED, not held. Holding it would
-    accumulate raw message text for the rest of the UTC day and then release a
-    flood of calls at midnight, which is not what "no more spend today" should
-    mean; and the batch window's promise -- a bounded wait, then a decision --
-    would quietly become "an unbounded wait". Extraction is best-effort by
-    design, and the manual "Add as Aura Fact" context menu is unaffected.
+    With plan tiers, keep daily refusals and operator pauses in the bounded
+    queue. A later sweep can resume without a new message. Without tiers
+    the earlier best-effort rule still ends a batch at the daily cap.
 
     A batch whose VERIFICATION call failed (P5), or whose DISTILLATION call
     failed (P5c), for a reason outside the batch -- a timeout, a provider or
-    network error, a refused key -- is the one exception: it stays queued and
+    network error, a refused key -- stays queued and
     is tried again after a growing pause, a bounded number of times
     (aura.extraction.verify_retry), because that failure says nothing about the
     messages. While it waits, this returns False without reading the ledger.
@@ -574,6 +571,10 @@ async def _flush_channel(
             budget=settings,
         )
     except BudgetExhausted:
+        if tiers_on(plan_gate):
+            await bound_held_queue(db, plan_gate, guild_id=guild_id, settings=settings, now=now)
+            logger.info("Holding a capture batch until the operator daily budget resets")
+            return False
         logger.warning(
             "Dropping a %d-message extraction batch in channel %s: the operator's "
             "cross-guild daily budget is exceeded (mode=hard)",

@@ -1,0 +1,250 @@
+"""Both v2 triggers use the original question clock and the same evidence window."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta, timezone
+from unittest.mock import AsyncMock, patch
+
+import aiosqlite
+import pytest
+
+from aura.db.repository import init_schema
+from aura.grounding import GroundingOutcome
+from aura.i18n import t
+from tests.test_answer_v2_paths import (
+    _add,
+    _ask,
+    _contract_for,
+    _interaction,
+    _MatchingModel,
+    _proactive_setup,
+    _respond,
+    _sent,
+    _settings,
+)
+
+# Locally Saturday already, but Friday on Aura's question clock.
+FRIDAY = datetime(2026, 12, 19, 1, tzinfo=timezone(timedelta(hours=2)))
+
+
+@pytest.fixture
+async def conn() -> AsyncIterator[aiosqlite.Connection]:
+    async with aiosqlite.connect(":memory:") as db:
+        await init_schema(db)
+        yield db
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What time tomorrow?",
+        "When on Saturday, December 19?",
+        "Wann geht es Samstagabend los?",
+        "Kann ich den Raum tagsüber nutzen?",
+    ],
+)
+async def test_an_uncovered_day_costs_no_ask_slot_and_never_prompts(
+    conn: aiosqlite.Connection, question: str
+) -> None:
+    _, message = await _proactive_setup(conn)
+    await conn.execute("UPDATE facts SET content = 'The event starts at 17:00 every Friday.'")
+    await conn.commit()
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    message.content = question
+    message.created_at = FRIDAY
+    interaction = _interaction(conn, _MatchingModel(), settings)
+    interaction.created_at = FRIDAY
+    with (
+        patch("aura.commands.ask._claim_paid_answer", new_callable=AsyncMock) as slot,
+        patch("litellm.acompletion", new_callable=AsyncMock) as calls,
+    ):
+        result = await _respond(conn, message, settings)
+        await _ask(interaction, question)
+    slot.assert_not_awaited()
+    calls.assert_not_awaited()
+    assert result.delivery_stop == "date_gap"
+    assert not result.posted
+    message.channel.send.assert_not_awaited()
+    embed = _sent(interaction)["embed"]
+    assert t("ask_date_gap", "en-US") in embed.description
+    assert "17:00" not in str(embed.to_dict())
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+@pytest.mark.parametrize(
+    ("source", "lead"),
+    [
+        ("Every Saturday at 16:00.", "Sunday at 16:00."),
+        ("Every Saturday at 16:00.", "At 18:00."),
+        ("Every Saturday in the hall.", "At 17:00."),
+        ("Every Saturday evening.", "Saturday at 7 pm."),
+    ],
+)
+async def test_a_wrong_time_in_an_otherwise_citable_lead_never_reaches_a_member(
+    conn: aiosqlite.Connection, proactive: bool, source: str, lead: str
+) -> None:
+    fact, message = await _proactive_setup(conn)
+    await conn.execute("UPDATE facts SET content = ?", (source,))
+    await conn.commit()
+    question = "What time tomorrow?"
+    message.created_at = FRIDAY
+    message.content = question
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    interaction = _interaction(conn, _MatchingModel(), settings)
+    interaction.created_at = FRIDAY
+    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    with (
+        patch(
+            path + ".synthesize_contract_answer",
+            return_value=_contract_for(fact, lead=lead),
+        ) as synthesis,
+        patch("litellm.acompletion", new_callable=AsyncMock) as checker,
+    ):
+        if proactive:
+            result = await _respond(conn, message, settings)
+            assert not result.posted
+            message.channel.send.assert_not_awaited()
+        else:
+            await _ask(interaction, question)
+            assert lead not in str(_sent(interaction)["embed"].to_dict())
+            assert t("ask_grounding_rejected", "en-US") in _sent(interaction)["embed"].description
+    checker.assert_not_awaited()
+    synthesis.assert_awaited_once()
+    assert synthesis.await_args.kwargs["clock"].asked_at == FRIDAY.astimezone(UTC)
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+async def test_only_the_requested_occurrence_reaches_both_models(
+    conn: aiosqlite.Connection, proactive: bool
+) -> None:
+    _, message = await _proactive_setup(conn)
+    await conn.execute("UPDATE facts SET content='Every Friday at 19:00.'")
+    await conn.commit()
+    matching = await _add(conn, _MatchingModel(), "Every Saturday at 17:00.", message_id=2)
+    question = "What time tomorrow?"
+    message.content = question
+    message.created_at = FRIDAY
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    with (
+        patch(
+            path + ".synthesize_contract_answer",
+            return_value=_contract_for(matching, lead="At 17:00."),
+        ) as synthesis,
+        patch(path + ".verify_answer_v2", return_value=GroundingOutcome.GROUNDED) as verify,
+    ):
+        if proactive:
+            assert (await _respond(conn, message, settings)).posted
+        else:
+            interaction = _interaction(conn, _MatchingModel(), settings)
+            interaction.created_at = FRIDAY
+            await _ask(interaction, question)
+            assert "17:00" in _sent(interaction)["embed"].description
+    assert synthesis.await_args.args[0] == [matching]
+    assert verify.await_args.args[1] == [matching]
+    assert synthesis.await_args.kwargs["clock"] is verify.await_args.kwargs["clock"]
+
+
+async def test_acceptance_sources_share_the_fixtures_real_calendar(
+    conn: aiosqlite.Connection,
+) -> None:
+    from aura.db.repository import get_active_facts
+    from aura.fact_time import fact_written_at
+    from game_night_acceptance import build_world
+    from game_night_cases import FACT_TIME, SERVERS
+
+    guild_id = 20_000
+    await build_world(conn, _MatchingModel(), SERVERS[0], guild_id=guild_id)
+    facts = await get_active_facts(conn, guild_id=guild_id)
+    assert facts and all(fact_written_at(fact) == FACT_TIME for fact in facts)
+    assert len({fact.message_id for fact in facts}) == len(facts)
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+async def test_two_active_next_dates_remain_a_conflict_after_one_date_passes(
+    conn: aiosqlite.Connection, proactive: bool
+) -> None:
+    _, message = await _proactive_setup(conn)
+    matching = await _add(
+        conn, _MatchingModel(), "The next rehearsal is on December 21, 2026.", message_id=2
+    )
+    await conn.execute(
+        "UPDATE facts SET content = 'The next rehearsal is on December 14, 2026.' WHERE id != ?",
+        (matching.id,),
+    )
+    await conn.execute("UPDATE facts SET created_at='2026-11-02T12:00:00.000000+00:00'")
+    await conn.commit()
+    question = "When is the next rehearsal?"
+    message.content = question
+    message.created_at = FRIDAY
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    with (
+        patch(
+            path + ".synthesize_contract_answer",
+            return_value=_contract_for(matching, lead="December 21."),
+        ),
+        patch(path + ".verify_answer_v2", return_value=GroundingOutcome.GROUNDED) as checker,
+    ):
+        if proactive:
+            assert not (await _respond(conn, message, settings)).posted
+            message.channel.send.assert_not_awaited()
+        else:
+            interaction = _interaction(conn, _MatchingModel(), settings)
+            interaction.created_at = FRIDAY
+            await _ask(interaction, question)
+            text = _sent(interaction)["embed"].description
+            assert t("answer_note_conflict", "en-US") in text
+            assert "December 14" in text and "December 21" in text
+            assert text.count("discord.com/channels/") == 2
+    checker.assert_not_awaited()
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+async def test_cutting_a_question_cannot_remove_the_requested_day(
+    conn: aiosqlite.Connection, proactive: bool
+) -> None:
+    _, message = await _proactive_setup(conn)
+    await conn.execute("UPDATE facts SET content = 'Every Friday at 17:00.'")
+    await conn.commit()
+    question = "What time " + "x" * 1000 + " on Saturday?"
+    message.created_at = FRIDAY
+    message.content = question
+    settings = _settings(answer_format="v2", proactive_answer_format="v2", plan_tiers_enabled=True)
+    interaction = _interaction(conn, _MatchingModel(), settings)
+    interaction.created_at = FRIDAY
+    with patch("litellm.acompletion", new_callable=AsyncMock) as calls:
+        if proactive:
+            result = await _respond(conn, message, settings)
+            assert result.delivery_stop == "date_gap"
+            message.channel.send.assert_not_awaited()
+        else:
+            await _ask(interaction, question)
+            assert t("ask_date_gap", "en-US") in _sent(interaction)["embed"].description
+    calls.assert_not_awaited()
+
+
+async def test_another_release_is_a_knowledge_gap_instead_of_a_calendar_gap(
+    conn: aiosqlite.Connection,
+) -> None:
+    _, message = await _proactive_setup(conn)
+    await conn.execute(
+        "UPDATE facts SET content = 'The login problem will be fixed in version 3.2.'"
+    )
+    await conn.commit()
+    question = "Which bugs are known in version 3.1?"
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    message.content = question
+    message.created_at = FRIDAY
+    interaction = _interaction(conn, _MatchingModel(), settings)
+    interaction.created_at = FRIDAY
+    with patch("litellm.acompletion", new_callable=AsyncMock) as calls:
+        result = await _respond(conn, message, settings)
+        await _ask(interaction, question)
+    calls.assert_not_awaited()
+    assert not result.posted and result.delivery_stop != "date_gap"
+    message.channel.send.assert_not_awaited()
+    embed = _sent(interaction)["embed"]
+    assert t("ask_no_info", "en-US") in embed.description
+    assert "3.2" not in str(embed.to_dict())

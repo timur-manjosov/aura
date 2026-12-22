@@ -210,11 +210,11 @@ Each switch is independent; `classic` sends the old message byte for byte.
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `BILLING_MODE` | `disabled` / `enforced` | `disabled` | — | `disabled` | **Dark switch.** `disabled` = every guild gets every feature. `enforced` = the Pro features need a subscription or a complimentary entry; requires `INTERNAL_API_SECRET`. |
+| `BILLING_MODE` | `disabled` / `enforced` | `disabled` | — | `disabled` | **Dark switch.** `disabled` grants Pro access. `enforced` uses subscriptions, complimentary access and eligible trials. Enforcement requires `INTERNAL_API_SECRET`. |
 | `INTERNAL_API_SECRET` | secret string (optional) | unset | — | empty | Shared secret of the internal billing API (at least 32 characters). Unset = the API does not start. |
 | `INTERNAL_API_HOST` | string | `127.0.0.1` | — | commented out (`127.0.0.1`) | Listen address of the internal billing API (`docker-compose.yml` sets `0.0.0.0`). |
 | `INTERNAL_API_PORT` | int | `8081` | ≥ 1, ≤ 65535 | commented out (`8081`) | Listen port of the internal billing API. |
-| `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read and change a server's setup through the internal API. Off = the setup routes answer `setup_disabled`. See ROLLOUT.md. |
+| `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Enables setup overview, state with health and apply. Off returns `setup_disabled` from the bot. Discord setup and `/aura-health` remain available. See ROLLOUT.md. |
 | `INTERNAL_KNOWLEDGE_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read a server's facts, its open candidates and its data overview through the internal API. Off = those routes answer `knowledge_disabled`. See ROLLOUT.md. |
 | `INTERNAL_REVIEW_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard confirm or discard candidates, the same decisions as `/aura-pending`. Effective only together with `INTERNAL_KNOWLEDGE_API_ENABLED`. Off = `review_disabled`. See ROLLOUT.md. |
 | `BILLING_RENEWAL_GRACE_HOURS` | float | `72.0` | ≥ 0.0, ≤ 720.0 | `72` | How long Pro survives past the paid-through date while a renewal is unconfirmed. |
@@ -224,28 +224,37 @@ Each switch is independent; `classic` sends the old message byte for byte.
 
 ### Plans and quotas (Stufe 6a)
 
-All of these take effect only with `PLAN_TIERS_ENABLED=true` **and** `BILLING_MODE=enforced`; with `BILLING_MODE=disabled` every server keeps Pro and the Pro rows apply. Every integer is bounded ≥ 0, ≤ 1,000,000 unless noted; every float rejects NaN and infinity.
+The server language is stored by setup, independently of environment settings. Automatic posts use this override or the server preference, with `en-US` as fallback. Interactive replies follow the caller. `/aura-plan notices:true` opts into private usage notices in the selected manager channel. Use `/aura-plan notices:false` to disable them.
+
+With `PLAN_TIERS_ENABLED=true`, enforced billing selects the applicable plan. Disabled billing uses Pro limits and starts no trial. Every integer is bounded ≥ 0, ≤ 1,000,000 unless noted; every float rejects NaN and infinity.
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `PLAN_TIERS_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Off = one Pro plan exactly as in Phase 4c, byte for byte. On = Free, Pro and Pro Plus with the limits below, the trial and the cost brakes. See ROLLOUT.md, "Plans and quotas (Stufe 6a)". |
+| `PLAN_TIERS_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Off uses the earlier Free/Pro gates without tier quotas. On = Free, Pro and Pro Plus with the limits below, the trial and the cost brakes. See ROLLOUT.md, "Plans and quotas (Stufe 6a)". |
 | `BILLING_COMPLIMENTARY_PLUS_GUILD_IDS` | string | empty | guild IDs only | empty | Comma-separated guild IDs on Pro Plus without a subscription. Spaces are tolerated; anything else is refused at start. |
-| `PLAN_FREE_MONTHLY_ANSWERS` / `PLAN_PRO_MONTHLY_ANSWERS` / `PLAN_PRO_PLUS_MONTHLY_ANSWERS` | int | `100` / `750` / `2500` | as above | same | AI answers per calendar month (UTC): `/aura-ask` answers when their paid slot is claimed, plus proactive answers actually posted. |
+| `PLAN_FREE_MONTHLY_ANSWERS` / `PLAN_PRO_MONTHLY_ANSWERS` / `PLAN_PRO_PLUS_MONTHLY_ANSWERS` | int | `100` / `750` / `2500` | as above | same | AI answers per calendar month (UTC): `/aura-ask` answers when their paid slot is claimed, plus proactive posts. An in-flight proactive reservation holds capacity until delivery or known failure. An uncertain handoff remains charged through reset. |
 | `PLAN_FREE_DAILY_ANSWERS` / `PLAN_PRO_DAILY_ANSWERS` / `PLAN_PRO_PLUS_DAILY_ANSWERS` | int | `10` / `100` / `300` | as above | same | `/aura-ask` answers per server per UTC day (replace `ASK_DAILY_CAP_FREE` / `_PRO` while plans are on). |
 | `PLAN_FREE_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_PLUS_MEMBER_DAILY_ANSWERS` | int | `5` / `20` / `30` | as above | same | `/aura-ask` answers per member per UTC day, counted by Discord user ID. |
 | `PLAN_FREE_CAPTURE_CHANNELS` / `PLAN_PRO_CAPTURE_CHANNELS` / `PLAN_PRO_PLUS_CAPTURE_CHANNELS` | int (optional) | `2` / unset / unset | ≥ 0, ≤ 10,000; blank = unlimited | `2` / empty / empty | Channels in which automatic fact extraction runs. More channels can stay switched on; only the first N by channel ID run. |
 | `PLAN_FREE_CAPTURE_DAILY_BATCHES` / `PLAN_PRO_CAPTURE_DAILY_BATCHES` / `PLAN_PRO_PLUS_CAPTURE_DAILY_BATCHES` | int | `5` / `12` / `35` | as above | same | Extraction batches (up to 20 candidate messages each) per server per UTC day; replace `EXTRACTION_DAILY_CAP` while plans are on. Further batches wait for the next day. |
-| `PLAN_FREE_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_PLUS_SUPERSESSION_DAILY_HINTS` | int | `2` / `3` / `8` | as above | same | Supersession judge calls per server per UTC day; replace `SUPERSESSION_DAILY_CAP` while plans are on. |
+| `PLAN_FREE_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_PLUS_SUPERSESSION_DAILY_HINTS` | int | `2` / `3` / `8` | as above | same | Shared extraction and care judge calls per server per UTC day. Replace `SUPERSESSION_DAILY_CAP` while plans are on. |
 | `PLAN_FREE_IMPORT_BATCHES_ONCE` | int | `25` | as above | `25` | Batches of older messages Free may import, once per server ID (survives leaving and re-inviting). |
 | `PLAN_PRO_IMPORT_MONTHLY_BATCHES` / `PLAN_PRO_PLUS_IMPORT_MONTHLY_BATCHES` | int | `100` / `200` | as above | same | Import batches per calendar month; `BACKFILL_DAILY_CAP` still bounds each day. |
-| `PLAN_FREE_FULL_USE_COST_EUR` / `PLAN_PRO_FULL_USE_COST_EUR` / `PLAN_PRO_PLUS_FULL_USE_COST_EUR` | float | `0.80` / `3.42` / `10.60` | > 0, ≤ 10,000 | same | A plan's typical cost at full use; the monthly cost brake's reference. |
-| `PLAN_COST_BRAKE_FACTOR` | float | `2.0` | ≥ 1, ≤ 100 | `2.0` | A server whose estimated month exceeds this times its plan's full-use cost gets only the fact list until the month ends; one operator alarm per server and month. Extraction continues. |
+| `PLAN_FREE_FULL_USE_COST_EUR` / `PLAN_PRO_FULL_USE_COST_EUR` / `PLAN_PRO_PLUS_FULL_USE_COST_EUR` | float | one full-use reference per plan | > 0, ≤ 10,000 | commented out | Apply the factor once. Default effective monthly lines in EUR are `0.80` / `3.42` / `10.60`. Remove any copied doubled defaults before rebuilding. |
+| `PLAN_COST_BRAKE_FACTOR` | float | `2.0` | ≥ 1, ≤ 100 | `2.0` | A server whose estimated month exceeds this times its plan's full-use cost gets only the fact list until the month ends; one operator alarm per server and month per process. Extraction continues. |
 | `PLAN_TYPICAL_COST_ASK_EUR`, `_PROACTIVE_EUR`, `_EXTRACTION_EUR`, `_SUPERSESSION_EUR`, `_IMPORT_EUR` | float | `0.00144`, `0.00120`, `0.00105`, `0.00161`, `0.00105` | ≥ 0, ≤ 1 | same | Typical cost of one call, used only by the monthly cost brake. |
 | `PLAN_TRIAL_DAYS` | int | `14` | ≥ 1, ≤ 90 | `14` | Pro limits for a new server whose knowledge base is empty; once per server ID. |
 | `PLAN_MESSAGE_PROMPT_CHARS` | int | `1000` | ≥ 100, ≤ 6000 | `1000` | Questions and proactive messages are cut to this many characters, ellipsis included, never inside a character. |
 | `PLAN_HELD_QUEUE_DAYS` | int | `7` | ≥ 1, ≤ 30 | `7` | Waiting extraction batches are kept at most this many days of the plan's daily allowance, and nothing older. |
 | `PLAN_FREE_REVIEW_PAUSE_DAYS` | int | `14` | ≥ 1, ≤ 365 | `14` | On Free, extraction pauses once a candidate has waited this long with no confirm or discard decision in that time. |
-| `FREE_GLOBAL_DAILY_BUDGET_USD` | float | `3.0` | ≥ 0, ≤ 100,000 | `3.0` | Estimated daily spend of all Free servers together (ceiling costs). Above it, Free servers get only the fact list until the next UTC day; Pro and Pro Plus are not affected. |
+| `FREE_GLOBAL_DAILY_BUDGET_USD` | float | `3.0` | ≥ 0, ≤ 100,000 | `3.0` | Estimated daily spend of all Free servers together (ceiling costs). A Free question that would exceed it gets the fact list until the next UTC day. Paid plans are unaffected. |
+
+The two USD day checks cover all seven ledgers, including optional variants.
+The monthly EUR estimate covers the six ledgers with configured rates. Care
+shares the supersession rate. Variants have no monthly EUR rate. A proactive
+retry increases both cost estimates without adding another delivered answer.
+When the monthly and daily lines both apply, the later reset takes priority.
+These estimates control admission. Verify actual charges with the provider.
 
 ### Data obligations (P7a)
 
@@ -323,8 +332,8 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 | `AURA_WEB_FOUNDER_UNTIL` | ISO 8601 instant with offset | empty | — | commented out | End of the founder window (exclusive). Founder prices are sold only before it; existing founder subscriptions keep their price. |
 | `AURA_WEB_STRIPE_PRICE_CACHE_TTL_SECONDS` | float | `300.0` | ≥ 10, ≤ 3600 | commented out (`300`) | How long the prices read from Stripe are reused before a refresh. |
 | `AURA_WEB_STRIPE_PRICE_MAX_AGE_SECONDS` | float | `900.0` | ≥ 10, ≤ 86400 | commented out (`900`) | Oldest price copy still shown while Stripe cannot be read; older, nothing is sold. |
-| `AURA_WEB_CHECKOUT_SESSION_MINUTES` | int | `30` | ≥ 30, ≤ 1430 | commented out (`30`) | How long a Checkout Session stays open; also how long a second admin is warned about it. |
-| `AURA_WEB_CHECKOUT_INTENT_MAX_ENTRIES` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Open checkouts remembered for the second-payer warning before the oldest is forgotten. |
+| `AURA_WEB_CHECKOUT_SESSION_MINUTES` | int | `30` | ≥ 30, ≤ 1430 | commented out (`30`) | Hosted session and bot lease minimum. The deadline rounds up to the next ten-minute boundary. |
+| `AURA_WEB_CHECKOUT_INTENT_MAX_ENTRIES` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Accepted for compatibility. Live checkout leases persist on the bot until activation or expiry. |
 | `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID` | string (optional) | unset | — | commented out | Customer-portal configuration every portal session opens with. Unset = the account default. |
 | `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` | bool | `false` | — | commented out (`false`) | **Dark switch.** Allows a live Stripe key. |
 | `AURA_WEB_STRIPE_API_BASE` | string | `https://api.stripe.com` | — | commented out (`https://api.stripe.com`) | Stripe API base URL. |
@@ -372,7 +381,7 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 | `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2.0`) | Its refill rate. |
 | `AURA_WEB_RATE_LIMIT_PLAN_READ_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Plan-page reads one signed-in user may make in a burst. |
 | `AURA_WEB_RATE_LIMIT_PLAN_READ_PER_MINUTE` | float | `20.0` | > 0, ≤ 60000.0 | commented out (`20`) | Its refill rate. |
-| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Oldest permission answer a setup change or a candidate decision may rely on; older is fetched again from Discord, and a failed fetch refuses the change. |
+| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Permission age limit for web candidate decisions. Setup and billing actions request fresh permission data independently of this setting. |
 
 ### Logging
 

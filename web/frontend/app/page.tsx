@@ -57,7 +57,7 @@ import { Notice } from "@/components/ui/Notice";
 
 import styles from "./page.module.css";
 import { cleanDisplayText } from "@/lib/displayText";
-import { DEFAULT_LOCALE } from "@/lib/locales";
+import { planDescription } from "@/lib/planText";
 import type { Translate } from "@/lib/locales";
 
 type LoadState =
@@ -96,21 +96,6 @@ const CHECKOUT_NOTICES: Record<string, string> = {
   cancelled: "checkout_cancelled_notice",
 };
 
-const MILLISECONDS_PER_SECOND = 1000;
-
-/** How a plan's dates are shown, in every locale. */
-const PLAN_DATE_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", timeStyle: "short" };
-
-/** Format a Unix timestamp in the reader's locale, or in the default one if theirs is unusable. */
-function formatDate(seconds: number, locale: string): string {
-  const moment = new Date(seconds * MILLISECONDS_PER_SECOND);
-  try {
-    return new Intl.DateTimeFormat(locale, PLAN_DATE_FORMAT).format(moment);
-  } catch {
-    return new Intl.DateTimeFormat(DEFAULT_LOCALE, PLAN_DATE_FORMAT).format(moment);
-  }
-}
-
 /** The areas each server's card links to directly; its setup is the card's main action. */
 const CARD_AREAS: readonly GuildSection[] = ["knowledge", "review", "data", "plan"];
 
@@ -123,7 +108,7 @@ const ATTENTION_STANDINGS: ReadonlySet<GuildPlan["standing"]> = new Set([
 
 /** Whether a server's plan asks for a look: a payment to settle, or more than one subscription. */
 function needsAttention(plan: GuildPlan): boolean {
-  return ATTENTION_STANDINGS.has(plan.standing) || plan.active_subscription_count > 1;
+  return plan.billing_review === true || ATTENTION_STANDINGS.has(plan.standing) || plan.active_subscription_count > 1;
 }
 
 /** The counts above the server list, from the plans already loaded. */
@@ -167,34 +152,6 @@ function displayName(user: CurrentUser): string {
 /** The page state after a failed load: not being signed in is the ordinary first visit, not a failure. */
 function stateAfterFailedLoad(code: string): LoadState {
   return code === "not_authenticated" ? { status: "anonymous" } : { status: "error", code };
-}
-
-/** The one sentence describing a plan, or null when there is nothing to add to the badge. */
-function planDescription(plan: GuildPlan, translate: Translate, locale: string): string | null {
-  if (plan.basis === "billing_not_enforced") {
-    return translate("plan_basis_not_enforced");
-  }
-  if (plan.basis === "complimentary") {
-    return translate("plan_basis_complimentary");
-  }
-  const dated = (key: string, seconds: number | null) =>
-    seconds === null ? null : translate(key, { date: formatDate(seconds, locale) });
-  switch (plan.standing) {
-    case "active":
-      return dated("plan_standing_active", plan.paid_through);
-    case "renewal_pending":
-      return dated("plan_standing_renewal_pending", plan.access_until);
-    case "payment_pending":
-      return translate("plan_standing_payment_pending");
-    case "canceling":
-      return dated("plan_standing_canceling", plan.access_until);
-    case "payment_grace":
-      return dated("plan_standing_payment_grace", plan.access_until);
-    case "ended":
-      return translate("plan_standing_ended");
-    default:
-      return null;
-  }
 }
 
 /** Ask the backend who is signed in, which servers they manage and each server's plan. */

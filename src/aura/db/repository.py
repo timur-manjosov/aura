@@ -33,6 +33,7 @@ import aiosqlite
 
 from aura.db.connection import connection_lock, utc_now_iso, write_transaction
 from aura.db.models import Fact, FactStatus
+from aura.db.proactive_posts import install_post_reservations
 from aura.db.vector_sources import install_vector_triggers
 
 logger = logging.getLogger(__name__)
@@ -216,6 +217,7 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     await conn.executescript(schema_sql)
     await conn.commit()
     await install_vector_triggers(conn)
+    await install_post_reservations(conn)
 
 
 async def insert_fact_within_transaction(

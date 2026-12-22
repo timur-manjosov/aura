@@ -21,7 +21,6 @@ from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
 from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
-from aura_web.checkout_intents import CheckoutIntents
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError, DiscordClient
 from aura_web.price_book import PriceBook
@@ -60,7 +59,6 @@ class ServiceContext:
     # "another admin is paying" hint, and the same token buckets once more for
     # plan changes (per user and per server) and plan page reads.
     price_book: PriceBook
-    checkout_intents: CheckoutIntents
     plan_limiter: SetupLimiter
 
 

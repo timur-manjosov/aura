@@ -8,7 +8,6 @@ merely by the status code.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -128,16 +127,46 @@ class TestGuildList:
             {"id": "2000", "name": "Server Without Aura", "icon": None, "aura_present": False},
         ]
 
+    async def test_one_summary_replaces_individual_setup_lookups(
+        self, moderator: httpx.AsyncClient, bot_setup_state: FakeBotSetupState
+    ) -> None:
+        response = await moderator.get("/api/setup/guilds?summary=true")
+        assert response.status_code == 200
+        assert response.json()[0]["summary"] == {"tier": "pro", "trial": False, "features": 0}
+        assert "summary" not in response.json()[1]
+        assert [path for path, _ in bot_setup_state.requests] == ["overview"]
+
     async def test_without_a_session_nothing_is_listed(self, app_client: httpx.AsyncClient) -> None:
         assert (await app_client.get("/api/setup/guilds")).status_code == 401
 
     async def test_a_discord_outage_lists_nothing(
-        self, moderator: httpx.AsyncClient, discord_state: FakeDiscordState
+        self,
+        web_settings: WebSettings,
+        discord_state: FakeDiscordState,
+        bot_billing_state: FakeBotBillingState,
+        bot_setup_state: FakeBotSetupState,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        discord_state.fail_bot_guilds_status = 503
-        await asyncio.sleep(1.1)  # past the fixture's one-second membership cache
+        from functools import partial
 
-        response = await moderator.get("/api/setup/guilds")
+        from aura_web.bot_guilds import BotGuildCache
+
+        now = 0.0
+        monkeypatch.setattr(
+            "aura_web.app.BotGuildCache", partial(BotGuildCache, monotonic=lambda: now)
+        )
+        async with running(
+            web_settings, discord_state, bot_billing_state, bot_setup_state
+        ) as client:
+            await complete_login(client, discord_state, MODERATOR)
+            assert (await client.get("/api/setup/guilds")).status_code == 200
+            discord_state.fail_bot_guilds_status = 503
+            now += (
+                web_settings.bot_guilds_cache_ttl_seconds
+                + web_settings.bot_guilds_stale_tolerance_seconds
+                + 1
+            )
+            response = await client.get("/api/setup/guilds")
 
         assert response.status_code == 503
         assert response.json() == {"error": "discord_unavailable"}
@@ -158,7 +187,12 @@ class TestReadState:
         assert payload["revision"] == revision_of(empty_state())
         assert payload["state"] == empty_state()
         assert [c["id"] for c in payload["channels"]] == ["11", "12"]
-        assert payload["plan"] == {"tier": "pro", "pro_allowed": True}
+        assert payload["plan"] == {
+            "tier": "pro",
+            "trial": False,
+            "allowed_features": ["extraction", "digest", "onboarding", "proactive"],
+            "capture_channel_limit": None,
+        }
         assert payload["digest_intervals"] == [86400, 604800, 1209600, 2592000]
 
     @pytest.mark.parametrize(
@@ -321,7 +355,7 @@ class TestApply:
     async def test_pro_is_reported(
         self, moderator: httpx.AsyncClient, bot_setup_state: FakeBotSetupState
     ) -> None:
-        bot_setup_state.guilds[GUILD].pro_allowed = False
+        bot_setup_state.guilds[GUILD].tier = "free"
 
         response = await apply(moderator, body(extraction_channel_ids=["11"]))
 
@@ -362,11 +396,9 @@ class TestPermissionFreshness:
             await complete_login(client, discord_state, MODERATOR)
             assert (await client.get(STATE)).status_code == 200
             discord_state.users[MODERATOR].guild_permissions[GUILD] = 2048
-            await asyncio.sleep(0.1)
 
             response = await apply(client, body(extraction_channel_ids=["11"]))
-            # The write's fresh answer replaced the cached one, so reads see
-            # the lost permission from now on as well.
+            # The next read must perform its own permission check too.
             read_after = await client.get(STATE)
 
         assert (response.status_code, response.json()) == (403, {"error": "guild_not_manageable"})
@@ -385,7 +417,6 @@ class TestPermissionFreshness:
             await complete_login(client, discord_state, MODERATOR)
             assert (await client.get(STATE)).status_code == 200
             discord_state.fail_user_guilds_status = 503
-            await asyncio.sleep(0.1)
 
             response = await apply(client, body(extraction_channel_ids=["11"]))
 

@@ -60,6 +60,7 @@ class ErrorCode(StrEnum):
     SETUP_BUSY = "setup_busy"
     # A change would switch a Pro feature on and the server is on Free.
     PRO_REQUIRED = "pro_required"
+    CAPTURE_CHANNEL_LIMIT = "capture_channel_limit"
     # The user manages the server, but Aura is not in it.
     AURA_NOT_IN_GUILD = "aura_not_in_guild"
     # A write without the request header only this frontend sends.

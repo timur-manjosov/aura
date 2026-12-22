@@ -737,7 +737,7 @@ class TestSynthesisOutcome:
             posted=True,
             answer_retried=True,
         )
-        for column in ("first_failure_kind", "delivery_stop"):
+        for column in ("first_failure_kind", "delivery_stop", "withheld_reason"):
             await conn.execute(f"ALTER TABLE proactive_signals DROP COLUMN {column}")
         await conn.commit()
         await verify_signal_schema(conn)
@@ -759,6 +759,22 @@ class TestSynthesisOutcome:
         assert (
             updated.first_failure_kind == "transport" and updated.delivery_stop == "facts_changed"
         )
+
+        await update_synthesis_outcome(
+            conn,
+            channel_id=1,
+            message_id=1,
+            answers_question=True,
+            posted=False,
+            delivery_stop="monthly_quota",
+        )
+        [fresh] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+        assert fresh.delivery_stop == "monthly_quota"
+        await update_synthesis_outcome(
+            conn, channel_id=1, message_id=1, answers_question=True, posted=True
+        )
+        [sent] = await get_recent_signals(conn, guild_id=GUILD_A, limit=1)
+        assert sent.delivery_stop is None
 
     @pytest.mark.parametrize("column", ["delivery_stop", "first_failure_kind"])
     async def test_diagnostics_store_only_known_labels(
@@ -893,6 +909,7 @@ class TestKnowledgeModelIsolation:
             "answer_retried",
             "first_failure_kind",
             "delivery_stop",
+            "withheld_reason",
             "verdict",
             "created_at",
         }

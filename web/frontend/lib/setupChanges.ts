@@ -8,12 +8,12 @@
  * the admin presses Apply, checks every channel again, and its answer -- one
  * result per change -- is what the page shows afterwards. A test runs this
  * module through node against the Python functions on the same inputs (see
- * web/backend/tests/test_frontend_setup_changes.py).
+ * tests/test_web_setup_changes_parity.py).
  *
  * Pure functions with only type imports, so node can run the file on its own.
  */
 
-import type { ChangeKind, ChannelProblem, SetupChannel, SetupFeature, SetupState } from "./api";
+import type { ChangeKind, ChangeResult, ChannelProblem, SetupChannel, SetupFeature, SetupState, SetupView } from "./api";
 
 /** One concrete thing applying would do, as the bot's `SetupChange`. */
 export type SetupChange = {
@@ -39,7 +39,7 @@ export const FEATURE_OF_KIND: Readonly<Record<ChangeKind, SetupFeature>> = {
   proactive_off: "proactive",
 };
 
-/** The kinds after which their feature is off; everything else needs Pro. */
+/** The kinds after which their feature is off. Other changes need the feature capability. */
 const SWITCH_OFF_KINDS: ReadonlySet<ChangeKind> = new Set([
   "extraction_off",
   "digest_off",
@@ -143,9 +143,33 @@ export function leavesFeatureOn(candidate: SetupChange): boolean {
   return !SWITCH_OFF_KINDS.has(candidate.kind);
 }
 
-/** Whether applying these changes needs Pro: at least one leaves a feature on. */
+/** Legacy rule when tiers are disabled. The live preview uses setupRefusal. */
 export function requiresPro(changes: readonly SetupChange[]): boolean {
   return changes.some(leavesFeatureOn);
+}
+
+/** Preview the accepted changes in one pass. Removing a channel is always allowed. */
+export function setupRefusal(
+  current: SetupState,
+  changes: readonly SetupChange[],
+  plan: Pick<SetupView["plan"], "allowed_features" | "capture_channel_limit">,
+): "feature" | "capture_limit" | null {
+  const enabled = new Set(current.extraction_channel_ids);
+  let added = false;
+  for (const change of changes) {
+    if (leavesFeatureOn(change) && !plan.allowed_features.includes(FEATURE_OF_KIND[change.kind])) {
+      return "feature";
+    }
+    if (change.kind === "extraction_off") {
+      enabled.delete(change.channel_id);
+    } else if (change.kind === "extraction_on" && !enabled.has(change.channel_id)) {
+      added = true;
+      enabled.add(change.channel_id);
+    }
+  }
+  return added && plan.capture_channel_limit !== null && enabled.size > plan.capture_channel_limit
+    ? "capture_limit"
+    : null;
 }
 
 /**
@@ -171,9 +195,27 @@ export function previewChanges(
   });
 }
 
+/** Never submit edits shown as skipped. Keep them for the result summary. */
+export function reviewedChanges(
+  current: SetupState,
+  previewed: readonly PreviewedChange[],
+  locale: SetupState["locale"],
+): { accepted: SetupChange[]; skipped: ChangeResult[]; desired: SetupState } {
+  const accepted: SetupChange[] = [];
+  const skipped: ChangeResult[] = [];
+  for (const change of previewed) {
+    if (change.problems.length > 0) {
+      skipped.push({ ...change, status: "skipped" });
+    } else {
+      accepted.push(change);
+    }
+  }
+  return { accepted, skipped, desired: withChanges(current, accepted, locale) };
+}
+
 /** Whether two setups make no change to each other (channel order ignored). */
 export function sameSetup(left: SetupState, right: SetupState): boolean {
-  return computeChanges(left, right).length === 0;
+  return left.locale === right.locale && computeChanges(left, right).length === 0;
 }
 
 /**
@@ -184,10 +226,14 @@ export function sameSetup(left: SetupState, right: SetupState): boolean {
  * made again on top of the setup as it is now, so neither their edits nor
  * the other person's are dropped without being shown.
  */
-export function withChanges(state: SetupState, changes: readonly SetupChange[]): SetupState {
+export function withChanges(
+  state: SetupState,
+  changes: readonly SetupChange[],
+  locale?: SetupState["locale"],
+): SetupState {
   const extraction = new Set(state.extraction_channel_ids);
   const proactive = new Set(state.proactive_channel_ids);
-  let next: SetupState = { ...state };
+  let next: SetupState = locale === undefined ? { ...state } : { ...state, locale };
   for (const candidate of changes) {
     switch (candidate.kind) {
       case "extraction_on":
@@ -227,14 +273,4 @@ export function withChanges(state: SetupState, changes: readonly SetupChange[]):
     extraction_channel_ids: [...extraction].sort(compareSnowflakes),
     proactive_channel_ids: [...proactive].sort(compareSnowflakes),
   };
-}
-
-/** How many of the four features a setup has switched on. */
-export function featuresOn(state: SetupState): number {
-  return [
-    state.extraction_channel_ids.length > 0,
-    state.digest_channel_id !== null,
-    state.onboarding_channel_id !== null,
-    state.proactive_channel_ids.length > 0,
-  ].filter(Boolean).length;
 }

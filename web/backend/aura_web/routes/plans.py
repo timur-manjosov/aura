@@ -19,17 +19,16 @@ ROUTES
 WHO MAY CHANGE A PLAN, checked on every request, in this order, cheapest
 first: a request only this site's page can send (aura_web.cross_site), a body
 that is exactly ``{"guild_id"}``, a live session, the user's own limit, the
-user's servers from Discord at most a few seconds old with Manage Server or
+user's freshly fetched servers from Discord with Manage Server or
 Administrator in this one and Aura in it, the server's limit, the bot's own
 fresh check of the same (``/guilds/billing/authorize``), and finally: the
 caller is the purchaser of record of the server's one subscription in force,
 which Stripe -- read again, not the bot's copy -- still says is theirs, active,
 paid, not ending, on one item and with no other change planned.
 
-The plan itself never changes here. Stripe's answer to a change is not
-trusted; the change reaches the bot like every other one, through the webhook
-and the reconciliation, as a snapshot the bot stores (the bot is the only
-writer of its database).
+The bot is the only writer of plan state. A paid upgrade triggers an
+immediate read and versioned sync. Webhooks and reconciliation repeat the
+same authoritative read and pick up a downgrade when the period turns.
 
 The browser names a server, nothing else: the target price is derived from
 the subscription's own plan and interval (a plan change never changes the
@@ -46,11 +45,18 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from enum import Enum, auto
 from typing import Final, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
+from aura_web.billing_sync import (
+    LivemodeMismatchError,
+    SyncConflictError,
+    SyncOutcome,
+    sync_subscription,
+)
 from aura_web.bot_billing import BotBillingError, GuildPlanView, SubscriptionView
 from aura_web.context import ServiceContext, get_context, resolve_active_session
 from aura_web.cross_site import refuse_cross_site_write
@@ -62,7 +68,7 @@ from aura_web.guild_access import (
     rate_limited_response,
     resolve_caller,
 )
-from aura_web.price_plans import PaidPlan
+from aura_web.price_plans import PriceCatalog
 from aura_web.routes.billing import browser_plan, read_guild_id
 from aura_web.stripe_api import (
     GUILD_METADATA_KEY,
@@ -82,8 +88,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/billing", tags=["plans"])
 
-# Two clicks within this window reuse one Stripe write through its
-# idempotency key, as for the checkout.
+# Fallback for changes without an invoice identity. A paid upgrade uses
+# the latest invoice so two clicks either side of a boundary still agree.
 PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS: Final = 600
 
 _PlanChange = Literal["upgrade", "downgrade", "downgrade_cancel"]
@@ -98,6 +104,62 @@ class _OwnSubscription:
     pending: PlannedChange | None
 
 
+class _Switch(Enum):
+    """What the payer can safely do with a period-end downgrade."""
+
+    AVAILABLE = auto()
+    PREPARED = auto()
+    PLANNED = auto()
+    UNAVAILABLE = auto()
+
+
+def _switch_state(
+    snapshot: SubscriptionSnapshot, schedule: ScheduleView | None, catalog: PriceCatalog, now: int
+) -> _Switch:
+    """Classify the same provider state for display, retry, confirmation and release.
+
+    Notes
+    -----
+    Only a single matching Pro Plus phase can be resumed. A completed switch
+    requires the exact Pro price for the unchanged interval at the paid boundary.
+    Other schedules remain readable but the plan page does not edit them.
+    """
+    if (
+        snapshot.plan != "pro_plus"
+        or snapshot.price_id is None
+        or snapshot.interval is None
+        or not snapshot.current_period_start <= now < snapshot.current_period_end
+    ):
+        return _Switch.UNAVAILABLE
+    if schedule is None:
+        return _Switch.AVAILABLE
+    if (
+        schedule.subscription_id != snapshot.subscription_id
+        or schedule.status != "active"
+        or not schedule.releases_at_end
+    ):
+        return _Switch.UNAVAILABLE
+    if is_resumable_own_schedule(schedule, current_price_id=snapshot.price_id, now=now):
+        if schedule.phases[0].end_date in (None, snapshot.current_period_end):
+            return _Switch.PREPARED
+        return _Switch.UNAVAILABLE
+    target = catalog.plan_change_price("pro", snapshot.interval)
+    if len(schedule.phases) != 2 or target is None:
+        return _Switch.UNAVAILABLE
+    current, future = schedule.phases
+    if (
+        current.single_unit
+        and current.price_ids == (snapshot.price_id,)
+        and current.start_date <= now
+        and current.end_date == snapshot.current_period_end == future.start_date
+        and future.single_unit
+        and future.price_ids == (target,)
+        and (future.end_date is None or future.end_date > future.start_date)
+    ):
+        return _Switch.PLANNED
+    return _Switch.UNAVAILABLE
+
+
 def plan_change_idempotency_key(
     *,
     change: _PlanChange,
@@ -106,8 +168,9 @@ def plan_change_idempotency_key(
     subscription_id: str,
     target: str,
     now: float,
+    invoice_id: str | None = None,
 ) -> str:
-    """One Stripe idempotency key per change, user, server, subscription, target and window.
+    """Identify a Stripe operation by payer, target and billing attempt.
 
     Parameters
     ----------
@@ -116,18 +179,19 @@ def plan_change_idempotency_key(
     user_id, guild_id, subscription_id
         Who changes what.
     target
-        The price moved to (for an upgrade together with the latest invoice,
-        so a retry after a declined card is a new attempt), or the schedule
-        released.
+        The price moved to or the schedule released.
     now
-        Unix time, bucketed so a double click reuses one key.
+        Fallback window for writes without a billing attempt.
+    invoice_id
+        The same invoice identifies a double click even across a clock
+        boundary. A declined attempt generates a new invoice for a retry.
 
     Returns
     -------
     str
         A hex digest: Stripe stores no readable pairing of a user and a server.
     """
-    window = int(now // PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS)
+    window = invoice_id or str(int(now // PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS))
     material = (
         f"aura-plan-change:v1:{change}:{user_id}:{guild_id}:{subscription_id}:{target}:{window}"
     ).encode()
@@ -212,16 +276,16 @@ async def guild_plan_page(
     ``offers`` is None when the prices cannot be vouched for (Stripe
     unreadable for longer than the cache's maximum age, or misconfigured):
     the page then names the plans without amounts and offers nothing to buy.
-    ``founder_until`` and an offer's ``founder: true`` are present only while
-    the founder price is on sale, so a founder offer that is off -- or over --
-    appears nowhere in the answer.
+    ``founder_until`` is present only for a new sale during its window.
+    The existing payer sees their own price and billing interval. A switch
+    always shows the regular price, even during a founder sale.
     ``own_subscription`` is the caller's own subscription only; another
     admin sees the server's plan, never who pays or what is planned.
     """
     canonical = canonical_guild_id(guild_id)
     if canonical is None or request.query_params:
         return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
-    caller = await resolve_caller(request, context, max_age_seconds=None)
+    caller = await resolve_caller(request, context, max_age_seconds=0)
     if isinstance(caller, Response):
         return caller
     guild = await managed_guild_with_aura(caller, canonical, context)
@@ -234,7 +298,10 @@ async def guild_plan_page(
         return rate_limited_response(wait)
 
     try:
-        plan = (await context.bot_billing.get_guild_plans([canonical]))[canonical]
+        visible = await context.bot_billing.get_guild_plans([canonical], actor_user_id=user_id)
+        if canonical not in visible:
+            return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+        plan = visible[canonical]
     except BotBillingError as exc:
         logger.warning("Could not read a server's plan from the bot (%s)", exc)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
@@ -246,15 +313,7 @@ async def guild_plan_page(
         usage = None
 
     now = time.time()
-    offers = await context.price_book.offers(tiers_enabled=plan.tiers_enabled, now_utc=now)
     catalog = context.stripe.catalog
-    founder_open = (
-        offers is not None
-        and catalog.founder_until is not None
-        and catalog.founder_active(datetime.fromtimestamp(now, tz=UTC))
-        and any(offer.founder for offer in offers)
-    )
-
     owned = _owned_in_force(plan, user_id)
     own: _OwnSubscription | None = None
     own_unavailable = False
@@ -265,13 +324,25 @@ async def guild_plan_page(
             logger.warning("Could not read a payer's subscription for the plan page (%s)", exc)
             own_unavailable = True
 
-    can_buy = (
-        plan.decided_by_subscription and plan.in_force_subscription_count == 0 and bool(offers)
+    price_id = own.snapshot.price_id if own is not None else None
+    offers = None
+    if not owned or price_id is not None:
+        offers = await context.price_book.offers(
+            tiers_enabled=plan.tiers_enabled, now_utc=now, owned_price_id=price_id
+        )
+    can_buy = plan.can_subscribe and bool(offers)
+    founder_open = (
+        can_buy
+        and offers is not None
+        and catalog.founder_until is not None
+        and catalog.founder_active(datetime.fromtimestamp(now, tz=UTC))
+        and any(offer.founder for offer in offers)
     )
     can_upgrade = can_downgrade = can_cancel_downgrade = False
     own_payload: dict[str, object] | None = None
     if own is not None:
         snapshot = own.snapshot
+        switch = _switch_state(snapshot, own.schedule, catalog, int(now))
         changeable = _changeable(
             snapshot,
             guild_id=canonical,
@@ -288,11 +359,16 @@ async def guild_plan_page(
                 and catalog.plan_change_price("pro_plus", interval) is not None
             )
             can_downgrade = (
-                snapshot.plan == "pro_plus"
-                and own.pending is None
+                switch in {_Switch.AVAILABLE, _Switch.PREPARED}
                 and catalog.plan_change_price("pro", interval) is not None
             )
-        can_cancel_downgrade = own.pending is not None
+        can_cancel_downgrade = (
+            switch in {_Switch.PREPARED, _Switch.PLANNED}
+            and snapshot.guild_id == canonical
+            and snapshot.purchaser_user_id == user_id
+            and snapshot.livemode == context.settings.stripe_live_mode
+            and plan.in_force_subscription_count == 1
+        )
         own_payload = {
             "plan": snapshot.plan,
             "interval": snapshot.interval,
@@ -340,7 +416,7 @@ async def guild_plan_page(
                 "upgrade": can_upgrade,
                 "downgrade": can_downgrade,
                 "cancel_downgrade": can_cancel_downgrade,
-                "cancel": bool(browser["is_billing_owner"]),
+                "cancel": plan.plan != "free" and bool(owned),
             },
         }
     )
@@ -383,7 +459,7 @@ async def _authorize_change(
     caller = await resolve_caller(
         request,
         context,
-        max_age_seconds=context.settings.setup_write_permission_max_age_seconds,
+        max_age_seconds=0,
     )
     if isinstance(caller, Response):
         return caller
@@ -441,6 +517,12 @@ async def _authorize_change(
         # is newer, and it is not this caller's (or not this server's).
         logger.warning("Refused a plan change for guild %s: Stripe's metadata disagrees", guild_id)
         return error_response(ErrorCode.NOT_BILLING_OWNER, status_code=403)
+    if snapshot.livemode != context.settings.stripe_live_mode or (
+        own.schedule is not None
+        and own.schedule.live
+        and own.schedule.subscription_id != snapshot.subscription_id
+    ):
+        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
     if change != "downgrade_cancel" and not _changeable(
         snapshot, guild_id=guild_id, user_id=user_id, live=context.settings.stripe_live_mode
     ):
@@ -482,8 +564,8 @@ async def upgrade_plan(
     Returns
     -------
     Response
-        ``{"status": "upgrade_requested"}`` once Stripe accepted the change
-        (the new plan arrives with the webhook), or a JSON error: the
+        A confirmed request after immediate bot synchronization, HTTP 202
+        for a paid change awaiting reconciliation, or a JSON error including
         refusals of every plan change (see the module docstring), 409
         `already_on_plan` for a Pro Plus subscription, 409 `plan_not_offered`
         while three plans are off, 409 `plan_change_conflict` while a change
@@ -509,10 +591,6 @@ async def upgrade_plan(
     prices = await context.price_book.current()
     if prices is None or target not in prices:
         return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
-    # A retry after a declined card is a new attempt, not a replay of the
-    # declined one: every attempt bills a new invoice, and the latest one is
-    # part of the key.
-    attempt = f"{target}@{snapshot.latest_invoice_id or '-'}"
     try:
         applied = await context.stripe.change_subscription_price(
             subscription_id=snapshot.subscription_id,
@@ -523,24 +601,38 @@ async def upgrade_plan(
                 user_id=authorized.user_id,
                 guild_id=authorized.guild_id,
                 subscription_id=snapshot.subscription_id,
-                target=attempt,
+                target=target,
+                invoice_id=snapshot.latest_invoice_id,
                 now=time.time(),
             ),
         )
     except StripeAPIError as exc:
+        if isinstance(exc, StripeRejectedError) and exc.status_code == 402:
+            return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
         return _stripe_failure("plan upgrade", authorized.guild_id, exc)
     if not applied:
         logger.info("Plan upgrade for guild %s waits for its payment", authorized.guild_id)
         return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
-    logger.info("Plan upgrade requested for guild %s (%s)", authorized.guild_id, snapshot.interval)
+    # The payment is final. A sync failure must never suggest another purchase.
+    try:
+        synced = await sync_subscription(
+            stripe=context.stripe,
+            bot=context.bot_billing,
+            subscription_id=snapshot.subscription_id,
+            event_id=None,
+            event_type=None,
+            live_mode=context.settings.stripe_live_mode,
+        )
+        applied = synced is SyncOutcome.APPLIED
+    except (StripeAPIError, BotBillingError, SyncConflictError, LivemodeMismatchError):
+        applied = False
+    if not applied:
+        logger.warning("Paid upgrade awaiting sync for guild %s", authorized.guild_id)
+        return JSONResponse({"status": "upgrade_sync_pending"}, status_code=202)
+    logger.info(
+        "Plan upgrade synchronized for guild %s (%s)", authorized.guild_id, snapshot.interval
+    )
     return JSONResponse({"status": "upgrade_requested"})
-
-
-def _current_phase_start(schedule: ScheduleView, snapshot: SubscriptionSnapshot, now: int) -> int:
-    for phase in schedule.phases:
-        if phase.start_date <= now and (phase.end_date is None or phase.end_date > now):
-            return phase.start_date
-    return snapshot.current_period_start
 
 
 @router.post("/plan/downgrade")
@@ -576,9 +668,10 @@ async def downgrade_plan(
     snapshot = own.snapshot
     if snapshot.plan == "pro":
         return error_response(ErrorCode.ALREADY_ON_PLAN, status_code=409)
-    if own.pending is not None:
-        if own.pending.plan == "pro":
-            return JSONResponse({"status": "downgrade_planned", "at": own.pending.at})
+    switch = _switch_state(snapshot, own.schedule, context.stripe.catalog, int(time.time()))
+    if switch is _Switch.PLANNED:
+        return JSONResponse({"status": "downgrade_planned", "at": snapshot.current_period_end})
+    if switch is _Switch.UNAVAILABLE:
         return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
     assert snapshot.interval is not None and snapshot.price_id is not None
     target = context.stripe.catalog.plan_change_price("pro", snapshot.interval)
@@ -590,15 +683,6 @@ async def downgrade_plan(
 
     now = int(time.time())
     schedule = own.schedule
-    if schedule is not None and not is_resumable_own_schedule(
-        schedule, current_price_id=snapshot.price_id, now=now
-    ):
-        # Someone else's schedule (made in the dashboard, say) is never
-        # overwritten from here.
-        logger.info(
-            "Refused a downgrade for guild %s: a schedule Aura did not make", authorized.guild_id
-        )
-        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
 
     def key(step: str) -> str:
         return (
@@ -629,10 +713,16 @@ async def downgrade_plan(
                     subscription_id=snapshot.subscription_id,
                     idempotency_key=key(f"-schedule-{time.time_ns()}"),
                 )
+        switch = _switch_state(snapshot, schedule, context.stripe.catalog, int(time.time()))
+        if switch is _Switch.PLANNED:
+            # An identical request finished after our subscription read.
+            return JSONResponse({"status": "downgrade_planned", "at": snapshot.current_period_end})
+        if switch is not _Switch.PREPARED:
+            return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
         updated = await context.stripe.plan_price_change_at_period_end(
             schedule_id=schedule.schedule_id,
             current_price_id=snapshot.price_id,
-            current_phase_start=_current_phase_start(schedule, snapshot, now),
+            current_phase_start=schedule.phases[0].start_date,
             period_end=snapshot.current_period_end,
             target_price_id=target,
             interval=snapshot.interval,
@@ -644,10 +734,12 @@ async def downgrade_plan(
         )
     except StripeAPIError as exc:
         return _stripe_failure("plan downgrade", authorized.guild_id, exc)
-    planned = planned_change(
-        updated, catalog=context.stripe.catalog, current_plan="pro_plus", now=now
-    )
-    at = snapshot.current_period_end if planned is None else planned.at
+    if (
+        _switch_state(snapshot, updated, context.stripe.catalog, int(time.time()))
+        is not _Switch.PLANNED
+    ):
+        return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
+    at = snapshot.current_period_end
     logger.info("Plan downgrade planned for guild %s", authorized.guild_id)
     return JSONResponse({"status": "downgrade_planned", "at": at})
 
@@ -678,17 +770,10 @@ async def cancel_planned_downgrade(
         return authorized
     own = authorized.own
     schedule = own.schedule
-    if schedule is None or not schedule.live:
+    if schedule is None or _switch_state(
+        own.snapshot, schedule, context.stripe.catalog, int(time.time())
+    ) not in {_Switch.PREPARED, _Switch.PLANNED}:
         return error_response(ErrorCode.NO_PLANNED_CHANGE, status_code=409)
-    current: PaidPlan | None = own.snapshot.plan
-    if own.pending is None or current != "pro_plus" or own.pending.plan != "pro":
-        price_id = own.snapshot.price_id
-        if price_id is not None and is_resumable_own_schedule(
-            schedule, current_price_id=price_id, now=int(time.time())
-        ):
-            pass  # the half state of a failed downgrade: released like a planned one
-        else:
-            return error_response(ErrorCode.NO_PLANNED_CHANGE, status_code=409)
     try:
         await context.stripe.release_schedule(
             schedule_id=schedule.schedule_id,

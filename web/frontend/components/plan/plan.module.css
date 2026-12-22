@@ -112,3 +112,14 @@
 [dir="rtl"] .usageFill {
   transform-origin: right center;
 }
+
+/* The page already clears the main header. Also clear the sticky server tabs. */
+.feedback {
+  scroll-margin-block: 6rem 1rem;
+  border-radius: var(--radius-md);
+}
+
+.feedback:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

@@ -94,11 +94,13 @@ from aura.answer_contract import (
     RelationKind,
     synthesize_contract_answer,
 )
+from aura.answer_dates import AnswerTime
 from aura.card_delivery import send_card_to_channel
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.connection import utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
+from aura.db.guild_locale import guild_locale
 from aura.db.models import Fact
 from aura.db.proactive_channel_config import is_channel_enabled
 from aura.db.proactive_signals import SynthesisOutcome
@@ -111,7 +113,7 @@ from aura.grounding import (
     GroundingOutcome,
     verify_answer_grounded,
 )
-from aura.i18n import DEFAULT_LOCALE, t
+from aura.i18n import t
 from aura.links_service import expand_with_linked_facts
 from aura.llm_failures import FailureLabel, FailureTrace, capture_call_failure
 from aura.llm_request_options import (
@@ -119,6 +121,7 @@ from aura.llm_request_options import (
     openrouter_extra_body,
     parse_provider_list,
 )
+from aura.plans.answers import PostReservation
 from aura.plans.text_limit import cut_message
 from aura.rendering import source_link
 from aura.synthesis import SynthesisResult, synthesize_answer
@@ -263,20 +266,6 @@ def _ended(
     )
 
 
-def _proactive_locale(guild: discord.Guild) -> str:
-    """The locale a proactive post is written and framed in.
-
-    A proactive answer has no asking user whose interaction.locale we could
-    read, so it uses the guild's own preferred locale -- the best server-scoped
-    signal available. Per-message language detection (answering each member in
-    the language they wrote in) is deliberately out of scope for this phase and
-    left for Phase 2b. Falls back to Aura's default locale if a guild somehow
-    reports none, matching t()'s own mandatory-fallback rule.
-    """
-    preferred = getattr(guild, "preferred_locale", None)
-    return str(preferred) if preferred else DEFAULT_LOCALE
-
-
 def _proactive_route(
     settings: Settings, model: str, *, reasoning: ReasoningSetting | None = None
 ) -> dict[str, object] | None:
@@ -337,6 +326,7 @@ class _AnswerAttempts[T]:
         *,
         answers_question: bool | None = None,
         trace: FailureTrace | None = None,
+        delivery_stop: str | None = None,
     ) -> ProactiveResponseOutcome:
         """Preserve the first failure independently of the final result."""
         return _ended(
@@ -344,9 +334,7 @@ class _AnswerAttempts[T]:
             answers_question=answers_question,
             trace=trace,
             first_failure_kind=self.first_failure_kind,
-            delivery_stop="facts_changed"
-            if outcome is SynthesisOutcome.NO_FACTS
-            else self.delivery_stop,
+            delivery_stop=delivery_stop or self.delivery_stop,
         )
 
 
@@ -365,13 +353,23 @@ class _DeliveryGuard:
     config_channel_id: int
     freshness: AnswerFreshness | None
     sources: list[Fact]
+    slot: PostReservation | None = None
     stop: SynthesisOutcome | None = None
+    reason: str | None = None
 
     async def ready(self) -> bool:
         """Return true only for the current conversation and evidence."""
+        self.reason = None
         guild = self.message.guild
         assert guild is not None
         try:
+            if self.slot is not None:
+                self.slot.handed_off = False
+                if not await self.slot.acquire(utc_now()):
+                    logger.info("Proactive handoff withheld on plan recheck")
+                    self.reason = self.slot.withheld_reason
+                    self.stop = SynthesisOutcome.CHECK_FAILED
+                    return False
             if not await facts_still_current(
                 self.db,
                 guild_id=guild.id,
@@ -382,13 +380,17 @@ class _DeliveryGuard:
                     self.stop = SynthesisOutcome.CHANNEL_DISABLED
                 else:
                     logger.info("Proactive answer withheld: facts_changed")
+                    self.reason = "facts_changed"
                     self.stop = SynthesisOutcome.NO_FACTS
                 return False
         except Exception as exc:
             logger.warning("Proactive evidence_check_failed (%s)", type(exc).__name__)
             self.stop = SynthesisOutcome.CHECK_FAILED
+            self.reason = "evidence_check"
             return False
         self.stop = _stale(self.freshness, self.settings, self.message.channel)
+        if self.stop is None and self.slot is not None:
+            self.slot.handed_off = True
         return self.stop is None
 
 
@@ -554,6 +556,7 @@ async def _respond_in_v2(
     freshness: AnswerFreshness | None,
     question: str,
     config_channel_id: int,
+    slot: PostReservation | None,
 ) -> ProactiveResponseOutcome:
     """Trigger 2 in the v2 answer format: the same hard code-gate, an answer card.
 
@@ -596,6 +599,16 @@ async def _respond_in_v2(
     past its deadline is silence and a WARNING. Every post disables mentions.
     """
     channel = message.channel
+    clock = await asyncio.to_thread(
+        AnswerTime.read, question, message.created_at, synthesis_facts, original=message.content
+    )
+    synthesis_facts = clock.select(synthesis_facts)
+    if not synthesis_facts:
+        logger.info("Proactive answer withheld without applicable evidence")
+        reason = "date_gap" if clock.target.bounded or clock.target.ambiguous else None
+        return _ended(SynthesisOutcome.NO_FACTS, delivery_stop=reason)
+    if (stale := _stale(freshness, settings, channel)) is not None:
+        return _ended(stale)
 
     def answer_call(reasoning: ReasoningSetting | None) -> Awaitable[ContractAnswer | None]:
         return _within_deadline(
@@ -612,6 +625,7 @@ async def _respond_in_v2(
                 # posting date so a fact about a date already past is not
                 # offered as current.
                 proactive_posted_at=message.created_at,
+                clock=clock,
                 max_output_tokens=settings.proactive_max_output_tokens,
                 timeout_seconds=settings.proactive_request_timeout_seconds,
             ),
@@ -631,6 +645,8 @@ async def _respond_in_v2(
         if attempts.trace.label is FailureLabel.TIMEOUT:
             _log_deadline_passed(channel, settings)
         return attempts.ended(SynthesisOutcome.CALL_FAILED, trace=attempts.trace)
+    if clock.conflicting_sources(answer.used_fact_ids):
+        return attempts.ended(SynthesisOutcome.CONFLICT, answers_question=answer.answers_question)
     if not answer.answers_unprompted:
         return attempts.ended(_v2_refusal(answer), answers_question=answer.answers_question)
 
@@ -660,6 +676,7 @@ async def _respond_in_v2(
             [facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
             settings=settings,
             timeout_seconds=PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
+            clock=clock,
         )
     if grounding is not GroundingOutcome.GROUNDED:
         logger.warning(
@@ -680,10 +697,13 @@ async def _respond_in_v2(
         config_channel_id,
         freshness,
         [facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
+        slot,
     )
     if not await guard.ready():
         assert guard.stop is not None
-        return attempts.ended(guard.stop, answers_question=answer.answers_question)
+        return attempts.ended(
+            guard.stop, delivery_stop=guard.reason, answers_question=answer.answers_question
+        )
 
     card = with_answer_labels(
         card,
@@ -759,6 +779,7 @@ async def respond_with_synthesis(
     settings: Settings,
     freshness: AnswerFreshness | None = None,
     config_channel_id: int | None = None,
+    slot: PostReservation | None = None,
 ) -> ProactiveResponseOutcome:
     """Synthesize an answer for an already-eligible message and post it, if confident.
 
@@ -802,7 +823,6 @@ async def respond_with_synthesis(
     guild = message.guild
     assert guild is not None  # only reached for a guild message (see should_classify)
     channel = message.channel
-    locale = _proactive_locale(guild)
     if config_channel_id is None:
         config_channel_id = channel.id
 
@@ -849,6 +869,10 @@ async def respond_with_synthesis(
     # touches the budget either -- the escalation slot was spent upstream, and
     # this adds facts to one prompt, not a second call.
     synthesis_facts = await expand_with_linked_facts(db, guild_id=guild.id, facts=relevant_facts)
+    # No settings query for ordinary chat, disabled models or an empty retrieval.
+    locale = await guild_locale(
+        db, guild_id=guild.id, preferred=getattr(guild, "preferred_locale", None)
+    )
 
     # Retrieval can yield to another gateway dispatch after the grace timer.
     if (stale := _stale(freshness, settings, channel)) is not None:
@@ -868,6 +892,7 @@ async def respond_with_synthesis(
             freshness=freshness,
             question=question,
             config_channel_id=config_channel_id,
+            slot=slot,
         )
 
     def answer_call(reasoning: ReasoningSetting | None) -> Awaitable[SynthesisResult | None]:
@@ -951,10 +976,12 @@ async def respond_with_synthesis(
             trace=check_trace if grounding is GroundingOutcome.CHECK_FAILED else None,
         )
 
-    guard = _DeliveryGuard(db, settings, message, config_channel_id, freshness, cited_facts)
+    guard = _DeliveryGuard(db, settings, message, config_channel_id, freshness, cited_facts, slot)
     if not await guard.ready():
         assert guard.stop is not None
-        return attempts.ended(guard.stop, answers_question=result.answers_question)
+        return attempts.ended(
+            guard.stop, delivery_stop=guard.reason, answers_question=result.answers_question
+        )
 
     if settings.proactive_look is MessageLook.CARD:
         card = with_answer_labels(
@@ -977,7 +1004,9 @@ async def respond_with_synthesis(
                 channel, card, style=settings.answer_card_style, can_fallback=guard.ready
             )
             if guard.stop is not None:
-                return attempts.ended(guard.stop, answers_question=result.answers_question)
+                return attempts.ended(
+                    guard.stop, delivery_stop=guard.reason, answers_question=result.answers_question
+                )
         except Exception:
             logger.exception(
                 "Proactive post failed in channel %s", getattr(channel, "id", "<unknown>")

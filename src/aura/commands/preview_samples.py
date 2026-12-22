@@ -652,7 +652,6 @@ def screen_samples(locale: str, *, dashboard_url: str | None) -> list[ScreenSamp
             render_step_body(
                 SetupStep.LEARN,
                 locale=locale,
-                editable=True,
                 pro_note=None,
                 privacy_notice=True,
             ),

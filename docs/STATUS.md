@@ -1,7 +1,67 @@
 # Project status
 
-This file records where Aura stands. It is filled in over the course of the
-`chore/state-cleanup-docs` pull request; sections still to come are marked as such.
+## Run 1 · Local verification on the branch based on `c644299` (#34)
+
+### Calendar evidence (6g.1)
+
+Both v2 answer paths supply the UTC question time to synthesis and checking.
+`aura.answer_dates` resolves relative facts at their source message, selects
+eligible evidence before a paid call and checks the dates and numeric times
+of cited statements. A shared time needs a witness for each named day.
+A description such as “in the evening” cannot supply a numeric start time.
+Care and answers separate explicit version labels from dot dates. A different
+release cannot establish a fix. An explicit family such as 2.x can cover 2.5.
+Daytime and all-day availability need evidence for the requested period.
+Missing evidence gives an explicit gap in `/aura-ask` and silence in chat.
+Legacy formats keep their contract.
+The grammar is bounded. Exceptions, ambiguous dates and unanchored alternating
+weeks can reduce recall. A passing sample cannot prove zero future errors.
+
+### Billing and quotas (6i)
+
+- `python scripts/billing_acceptance.py` exercises web, bot, a synthetic
+  provider clock and both SQLite and SQLCipher. Checkout reservations survive
+  web restarts and expire with the hosted session. The portal requires the
+  manager who paid.
+- A declined upgrade leaves the current tier intact. A paid upgrade requests
+  immediate sync. Proration does not replace the period payment record.
+  A partially created downgrade can be resumed or cleared. Recovery uses
+  the oldest open subscription period and can outlast access.
+- The monthly EUR estimate applies one factor. Daily USD checks include the
+  requested slot. Direct claims and proactive handoffs share one UTC monthly
+  allowance. Known failed posts release their slot. An uncertain handoff
+  holds capacity until reset. Private usage notices are opt-in.
+- `/aura-plan` distinguishes queued messages from suggestions for review.
+  Existing facts and settings survive a plan change. See the [limits and
+  migration notes](CONFIGURATION.md).
+
+### Setup and administration (6j)
+
+- `python scripts/setup_acceptance.py` runs invite, Discord and dashboard
+  setup, first fact, first answers, denial and recovery with local doubles.
+  Both surfaces recheck access and revision before applying one transaction.
+- `/aura-health` and the web dashboard explain missing channels, permissions,
+  intents, language fallback, first steps, plan restrictions and pauses.
+  Unknown health is separate from readiness. `/aura-debug-signals` adds
+  delivery reasons. `python scripts/benchmark_setup.py` measures query counts,
+  latency and event-loop delay on synthetic servers.
+- Automatic posts can use a server language override. Interactive replies
+  use the caller’s locale. All nine catalogs have the new keys. Native
+  language review remains open.
+
+### Operator and release work
+
+Follow [rollout](ROLLOUT.md) and [deployment](../DEPLOYMENT.md) before
+enabling changes. Verify application intents, actual Discord delivery,
+provider configuration, customer support for former managers, billing
+emails and recovery in a test deployment. No live settings or launch
+approval follow from these checks. Next are 6k, 6l and 6n, then 6o, 6m
+and 6p, targeted fixes and the stage 7 launch gates in the [roadmap](ROADMAP.md).
+
+---
+
+The dated checkpoints below describe their own revisions. Commands, counts,
+limits and open items in this archive may have been superseded above.
 
 ## Baseline (2026-12-16, `main` at `b8b5d6b`)
 
@@ -265,7 +325,7 @@ switched on: `BILLING_MODE` stays `disabled`, live keys stay locked,
 - **Web:** a "Plan" page per server (plan, month usage, the offers, buy,
   upgrade now with proration, downgrade at the period end, take a downgrade
   back, cancel in the portal). The browser sends plan and interval, never a
-  price. A second admin is warned while another checkout is open.
+  price. The original warning was superseded by the lease in 6i.
 - **Bot:** stores each subscription's plan (`plan_tier`), answers the plan
   page's usage and checks a plan change's permission itself; a double
   payment raises a rate-limited operator alarm.

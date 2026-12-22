@@ -16,9 +16,8 @@ WHO MAY DO WHAT, decided here and nowhere else:
     billing not enforced, or on a complimentary guild, paying changes nothing.
   * POST /api/billing/portal   -- Stripe's billing portal for a subscription
     THIS user paid for. Managing the guild is not enough: another admin of the
-    same server must not see the payer's card, address or invoices. Having paid
-    is also sufficient on its own -- a payer who has since lost the Manage
-    Server permission can still reach their own billing to cancel it.
+    same server cannot open the payer's portal. Both current manager status
+    and recorded ownership are required on every visit.
 
 CROSS-SITE REQUESTS. Both POST routes change state at Stripe, so both refuse
 anything a third-party page could send with the user's cookie: the body must be
@@ -135,7 +134,7 @@ class CheckoutRequest:
     guild_id: str
     plan: PaidPlan
     interval: Interval
-    # The caller saw "another admin started paying N minutes ago" and goes on.
+    # Legacy clients may still send this field. It never changes admission.
     confirm_concurrent: bool
 
 
@@ -187,14 +186,21 @@ class _Caller:
     manageable: list[ManageableGuild]
 
 
-async def _resolve_caller(request: Request, context: ServiceContext) -> _Caller | Response:
+async def _resolve_caller(
+    request: Request, context: ServiceContext, *, overview: bool = False
+) -> _Caller | Response:
     """The signed-in user and, freshly from Discord, the guilds they may manage with Aura in them."""
     try:
         resolved = await resolve_active_session(request, context)
         if resolved is None:
             return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
         token, session = resolved
-        user_guilds = await context.user_guilds.get(session.tokens.access_token)
+        # The dashboard shares the membership list with /api/guilds and
+        # filters it through the bot. Every action requires a fresh lookup.
+        age = context.settings.user_guilds_cache_ttl_seconds if overview else 0
+        user_guilds = await context.user_guilds.get(
+            session.tokens.access_token, max_age_seconds=age
+        )
         bot_guild_ids = await context.bot_guilds.get()
     except DiscordAuthError:
         context.sessions.delete(request.cookies.get(context.settings.session_cookie_name))
@@ -241,45 +247,30 @@ def browser_plan(plan: GuildPlanView, *, user_id: str) -> dict[str, object]:
         "plan": plan.plan,
         "tiers_enabled": plan.tiers_enabled,
         "basis": plan.basis,
+        **({"trial_ends_at": plan.trial_ends_at} if plan.trial_ends_at is not None else {}),
         "standing": plan.standing,
         "access_until": plan.access_until,
         "paid_through": plan.paid_through,
         "active_subscription_count": plan.in_force_subscription_count,
-        "can_subscribe": plan.decided_by_subscription and plan.in_force_subscription_count == 0,
+        "can_subscribe": plan.can_subscribe,
+        **({"billing_review": True} if plan.billing_review else {}),
         "is_billing_owner": any(
             subscription.purchaser_user_id == user_id for subscription in plan.subscriptions
         ),
     }
 
 
-def checkout_idempotency_key(*, user_id: str, guild_id: str, price_id: str, now: float) -> str:
-    """One Stripe idempotency key per user, guild, price and time window.
-
-    Parameters
-    ----------
-    user_id, guild_id
-        Who is paying for which guild.
-    price_id
-        What is being bought: a click for another plan or interval within one
-        window is another purchase, never a replay of the first.
-    now
-        Current Unix time, bucketed into a window so a double-submit inside it
-        reuses one key.
-
-    Returns
-    -------
-    str
-        A key stable for one user, guild, price and window -- so a repeated
-        submission creates one Stripe session rather than two.
+def checkout_idempotency_key(
+    *, user_id: str, guild_id: str, price_id: str, attempt: int, expires_at: int
+) -> str:
+    """Bind every retry of the reserved attempt to a single Stripe session.
 
     Notes
     -----
-    Hashed so the key Stripe stores is not a readable pairing of a Discord user
-    and a guild, and namespaced so it cannot collide with a key any other code
-    path might ever send.
+    A time bucket alone changes during a live session. The bot assigns
+    the attempt and expiry once and retains them across web restarts.
     """
-    window = int(now // CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS)
-    material = f"aura-checkout:v2:{user_id}:{guild_id}:{price_id}:{window}".encode()
+    material = f"aura-checkout:v3:{user_id}:{guild_id}:{price_id}:{attempt}:{expires_at}".encode()
     return hashlib.sha256(material).hexdigest()
 
 
@@ -332,12 +323,14 @@ async def billing_guilds(
         Plans for every guild on the caller's dashboard, possibly none; 401
         without a session.
     """
-    caller = await _resolve_caller(request, context)
+    caller = await _resolve_caller(request, context, overview=True)
     if isinstance(caller, Response):
         return caller
     guild_ids = [guild.id for guild in caller.manageable]
     try:
-        plans = await context.bot_billing.get_guild_plans(guild_ids)
+        plans = await context.bot_billing.get_guild_plans(
+            guild_ids, actor_user_id=caller.session.user.id
+        )
     except BotBillingError as exc:
         logger.warning("Could not read plans from the bot: %s", exc)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
@@ -345,6 +338,7 @@ async def billing_guilds(
         [
             {"id": guild_id, "plan": browser_plan(plans[guild_id], user_id=caller.session.user.id)}
             for guild_id in guild_ids
+            if guild_id in plans
         ]
     )
 
@@ -372,8 +366,8 @@ async def create_checkout(
         when the guild already has a subscription the bot knows about, 409
         `plan_not_offered` for Pro Plus while three plans are off (or a pair
         this deployment does not sell), 409 `checkout_in_progress` with
-        ``minutes`` when another admin started a checkout for the guild within
-        the session's lifetime and the request did not confirm going on, 503
+        ``minutes`` until the existing attempt expires for a different payer
+        or offer, 503
         when the bot's answer or the prices cannot be obtained
         (`prices_unavailable`). Every refusal is sent before a session is
         created.
@@ -404,11 +398,7 @@ async def create_checkout(
     if guild_id not in {guild.id for guild in caller.manageable}:
         # One answer for "does not exist", "you do not manage it" and "Aura is
         # not in it", so this route cannot be used to learn which is true.
-        logger.warning(
-            "Refused a checkout for guild %s by user %s: not a guild they manage with Aura in it",
-            guild_id,
-            caller.session.user.id,
-        )
+        logger.info("Checkout requires a managed server with Aura")
         return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
 
     try:
@@ -423,15 +413,9 @@ async def create_checkout(
         # The dashboard does not offer this (can_subscribe), so only a
         # hand-made request gets here -- and it would charge a real card for
         # a plan the guild already has.
-        logger.warning(
-            "Refused a checkout for guild %s by user %s: its plan is not decided by a "
-            "subscription (basis %s)",
-            guild_id,
-            caller.session.user.id,
-            plan.basis,
-        )
+        logger.warning("Refused a checkout for guild %s: plan basis %s", guild_id, plan.basis)
         return error_response(ErrorCode.NOTHING_TO_BUY, status_code=409)
-    if plan.in_force_subscription_count > 0:
+    if not plan.can_subscribe:
         return error_response(ErrorCode.ALREADY_SUBSCRIBED, status_code=409)
     if wanted.plan == "pro_plus" and not plan.tiers_enabled:
         # Pro Plus is sold only while the bot runs three plans; otherwise it
@@ -450,23 +434,41 @@ async def create_checkout(
     if prices is None or price_id not in prices:
         return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
 
-    minutes = context.checkout_intents.concurrent_minutes(guild_id, caller.session.user.id)
-    if minutes is not None and not wanted.confirm_concurrent:
-        # A warning, never a block: confirming goes on (Stufe 6b).
-        return JSONResponse(
-            {"error": str(ErrorCode.CHECKOUT_IN_PROGRESS), "minutes": minutes}, status_code=409
+    try:
+        lease = await context.bot_billing.reserve_checkout(
+            guild_id=guild_id,
+            actor_user_id=caller.session.user.id,
+            offer=hashlib.sha256(price_id.encode()).hexdigest(),
+            expires_at=checkout_expires_at(
+                now=time.time(), session_minutes=context.settings.checkout_session_minutes
+            ),
         )
-
+    except BotBillingError:
+        return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
+    if lease is None:
+        return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+    if lease.minutes:
+        return JSONResponse(
+            {"error": str(ErrorCode.CHECKOUT_IN_PROGRESS), "minutes": lease.minutes},
+            status_code=409,
+            headers={"Retry-After": str(lease.minutes * 60)},
+        )
+    if lease.attempt is None or lease.expires_at is None:
+        return error_response(ErrorCode.ALREADY_SUBSCRIBED, status_code=409)
+    if lease.expires_at <= time.time():
+        return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
     try:
         checkout = await context.stripe.create_checkout_session(
             guild_id=guild_id,
             purchaser_user_id=caller.session.user.id,
             price_id=price_id,
-            expires_at=checkout_expires_at(
-                now=now, session_minutes=context.settings.checkout_session_minutes
-            ),
+            expires_at=lease.expires_at,
             idempotency_key=checkout_idempotency_key(
-                user_id=caller.session.user.id, guild_id=guild_id, price_id=price_id, now=now
+                user_id=caller.session.user.id,
+                guild_id=guild_id,
+                price_id=price_id,
+                attempt=lease.attempt,
+                expires_at=lease.expires_at,
             ),
         )
     except StripeRejectedError as exc:
@@ -476,15 +478,7 @@ async def create_checkout(
         logger.warning("Could not create a checkout for guild %s: %s", guild_id, exc)
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
 
-    context.checkout_intents.record(guild_id, caller.session.user.id)
-    logger.info(
-        "Created checkout session %s for guild %s by user %s (%s, %s)",
-        checkout.session_id,
-        guild_id,
-        caller.session.user.id,
-        wanted.plan,
-        wanted.interval,
-    )
+    logger.info("Checkout ready for guild %s (%s, %s)", guild_id, wanted.plan, wanted.interval)
     return JSONResponse({"url": checkout.url})
 
 
@@ -505,7 +499,7 @@ async def open_billing_portal(
     -------
     Response
         A single-use Stripe portal URL, or a JSON error: 401 without a
-        session, 403 unless the caller is the purchaser of record.
+        session, 403 unless the caller manages the guild and is the payer.
     """
     refusal = _refuse_cross_site(request, context)
     if refusal is not None:
@@ -513,16 +507,19 @@ async def open_billing_portal(
     guild_id = await read_guild_id(request)
     if isinstance(guild_id, Response):
         return guild_id
+    caller = await _resolve_caller(request, context)
+    if isinstance(caller, Response):
+        return caller
+    if guild_id not in {guild.id for guild in caller.manageable}:
+        return error_response(ErrorCode.NOT_BILLING_OWNER, status_code=403)
+    session = caller.session
     try:
-        resolved = await resolve_active_session(request, context)
-    except DiscordAPIError:
-        return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
-    if resolved is None:
-        return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
-    _, session = resolved
-
-    try:
-        plan = (await context.bot_billing.get_guild_plans([guild_id]))[guild_id]
+        visible = await context.bot_billing.get_guild_plans(
+            [guild_id], actor_user_id=session.user.id
+        )
+        if guild_id not in visible:
+            return error_response(ErrorCode.NOT_BILLING_OWNER, status_code=403)
+        plan = visible[guild_id]
     except BotBillingError as exc:
         logger.warning(
             "Refused a billing portal session for guild %s: plans unavailable (%s)", guild_id, exc

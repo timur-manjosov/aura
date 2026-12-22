@@ -29,7 +29,7 @@ from pydantic import SecretStr, ValidationError
 from test_no_token_leakage import raw_response_bytes
 
 from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
-from aura_web.routes.billing import CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS, checkout_idempotency_key
+from aura_web.routes.billing import checkout_idempotency_key
 from aura_web.routes.stripe_webhook import MAX_WEBHOOK_BODY_BYTES
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import FakeDiscordState, create_fake_discord
@@ -689,18 +689,18 @@ class TestInterruptedCheckouts:
         assert applied["snapshot"]["guild_id"] == "1000"
         assert applied["snapshot"]["purchaser_user_id"] == "5000"
 
-    def test_two_clicks_either_side_of_a_window_boundary_get_two_different_keys(self) -> None:
-        """Characterisation (finding F-17, a note): the double-click guard is a fixed time bucket."""
-        boundary = 10 * CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS
+    def test_checkout_keys_are_stable_for_the_whole_attempt(self) -> None:
+        def key(attempt: int) -> str:
+            return checkout_idempotency_key(
+                user_id="5000",
+                guild_id="1000",
+                price_id="price_x",
+                attempt=attempt,
+                expires_at=3600,
+            )
 
-        before = checkout_idempotency_key(
-            user_id="5000", guild_id="1000", price_id="price_x", now=boundary - 0.001
-        )
-        after = checkout_idempotency_key(
-            user_id="5000", guild_id="1000", price_id="price_x", now=boundary
-        )
-
-        assert before != after
+        assert key(1) == key(1)
+        assert key(1) != key(2)
 
 
 class TestWhatASubscriptionMustBeToCount:

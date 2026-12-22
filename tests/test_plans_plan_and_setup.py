@@ -102,7 +102,7 @@ class TestPlanLines:
             )
         usage = await read_plan_usage(conn, _gate(), guild_id=FREE, settings=_settings(), now=NOW)
         assert (usage.capture_enabled, usage.capture_running) == (3, 2)
-        assert usage.candidates_waiting == 4
+        assert usage.queued_messages == 4 and usage.review_waiting == 0
         text = "\n".join(tiered_plan_lines(usage, locale="en-US"))
         assert "2 of the 3" in text
         assert "4 " in text
@@ -180,3 +180,146 @@ class TestSetupRules:
         rules = await setup_plan_rules(conn, _gate(), guild_id=PRO)
         assert rules is not None
         assert plan_refusal([_on(i) for i in range(1, 60)], rules) is None
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+@pytest.mark.parametrize(
+    "state",
+    ["active", "payment_pending", "renewal_pending", "payment_grace", "canceling", "ended"],
+)
+async def test_tier_and_status_never_report_two_different_plans(
+    conn: aiosqlite.Connection, locale: str, state: str
+) -> None:
+    from aura.billing.entitlement import InvoiceStatus, PlanTier, SubscriptionStatus
+    from aura.i18n import t
+    from tests.test_billing_entitlement import record
+
+    start, end = NOW - timedelta(days=1), NOW + timedelta(days=29)
+    if state == "renewal_pending":
+        start, end = NOW - timedelta(days=31), NOW - timedelta(days=1)
+    sub = record(
+        guild_id=FREE,
+        plan_tier=PlanTier.PRO_PLUS,
+        current_period_start=start,
+        current_period_end=end,
+        cancel_at_period_end=state == "canceling",
+        latest_invoice_status=InvoiceStatus.OPEN
+        if state in {"payment_grace", "payment_pending"}
+        else InvoiceStatus.PAID,
+        status={
+            "payment_grace": SubscriptionStatus.PAST_DUE,
+            "ended": SubscriptionStatus.CANCELED,
+        }.get(state, SubscriptionStatus.ACTIVE),
+    )
+    gate = PlanGate.from_settings(_settings(), records=[sub], clock=lambda: NOW)
+    usage = await read_plan_usage(conn, gate, guild_id=FREE, settings=_settings(), now=NOW)
+    assert usage.plan.standing.standing.value == state
+    lines = tiered_plan_lines(usage, locale=locale)
+    expected = t("plan_name_free" if state == "ended" else "plan_name_pro_plus", locale)
+    assert expected in lines[0]
+    assert "Pro" not in lines[1].replace(expected, "")
+    assert "/aura-ask" in "\n".join(lines)
+    assert not re.search(r"\{[a-z_]+\}|\[plan_", "\n".join(lines))
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_queue_and_review_are_distinct_at_each_capture_boundary(
+    conn: aiosqlite.Connection, locale: str
+) -> None:
+    from aura.db.extraction_state import try_acquire_extraction_call_slot
+    from aura.i18n import t
+    from tests.test_plans_capture_import_trial import _candidate
+
+    await _switch_on(conn, 10)
+    for _ in range(5):
+        assert (
+            await try_acquire_extraction_call_slot(
+                conn, guild_id=FREE, channel_id=10, message_count=1, daily_cap=5, now=NOW
+            )
+        ).granted
+    for message in (1, 2):
+        await enqueue_message(
+            conn,
+            guild_id=FREE,
+            channel_id=10,
+            message_id=message,
+            channel_name="general",
+            content="Queued",
+            message_created_at=NOW,
+            now=NOW,
+        )
+    await _candidate(conn, message_id=3, created=NOW - timedelta(days=14))
+    for delta, paused in [(timedelta(microseconds=-1), False), (timedelta(), True)]:
+        usage = await read_plan_usage(
+            conn, _gate(), guild_id=FREE, settings=_settings(), now=NOW + delta
+        )
+        assert usage.capture_paused is paused
+        assert (usage.queued_messages, usage.review_waiting, usage.capture_today) == (2, 1, 5)
+        lines = tiered_plan_lines(usage, locale=locale)
+        assert t("plan_capture_waiting", locale, count=2) in lines
+        assert t("plan_review_waiting", locale, count=1) in lines
+        assert t("plan_capture_today", locale, used=5, cap=5) in lines
+        assert (t("plan_capture_paused", locale, days=14) in lines) is paused
+        assert not re.search(r"\{[a-z_]+\}|\[plan_", "\n".join(lines))
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_limits_apply_when_billing_is_off(conn: aiosqlite.Connection, locale: str) -> None:
+    from aura.i18n import t
+
+    settings = _settings(billing_mode=BillingMode.DISABLED)
+    usage = await read_plan_usage(conn, _gate(settings), guild_id=FREE, settings=settings, now=NOW)
+    lines = tiered_plan_lines(usage, locale=locale)
+    assert t("plan_billing_off", locale) in lines
+    assert str(usage.limits.monthly_answers) in "\n".join(lines)
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_canceling_one_subscription_does_not_predict_a_new_tier(
+    conn: aiosqlite.Connection, locale: str
+) -> None:
+    from aura.i18n import t
+    from tests.test_billing_entitlement import record
+
+    sub = record(
+        guild_id=PRO,
+        current_period_start=NOW,
+        current_period_end=NOW + timedelta(days=1),
+        cancel_at_period_end=True,
+    )
+    gate = PlanGate.from_settings(_settings(), records=[sub], clock=lambda: NOW)
+    usage = await read_plan_usage(conn, gate, guild_id=PRO, settings=_settings(), now=NOW)
+    lines = tiered_plan_lines(usage, locale=locale)
+    assert t("plan_basis_complimentary", locale) in lines
+    assert "<t:" in lines[2]
+    assert all(
+        t(k, locale) not in lines[2]
+        for k in ("plan_name_free", "plan_name_pro", "plan_name_pro_plus")
+    )
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_free_plan_reply_with_all_notices_fits_in_one_message(
+    conn: aiosqlite.Connection, locale: str
+) -> None:
+    from dataclasses import replace
+
+    from aura.i18n import t
+
+    usage = await read_plan_usage(conn, _gate(), guild_id=FREE, settings=_settings(), now=NOW)
+    usage = replace(
+        usage,
+        answers_braked=True,
+        capture_enabled=500,
+        capture_running=2,
+        queued_messages=99999,
+        capture_today=35,
+        review_waiting=99999,
+        capture_paused=True,
+        month_used=2500,
+        today_used=300,
+    )
+    lines = tiered_plan_lines(usage, locale=locale)
+    lines.append(t("plan_includes_free_tiers", locale, channels=usage.limits.capture_channels))
+    lines.append(t("plan_manage_link", locale, url="https://example.invalid/" + "x" * 200))
+    assert len("\n".join(lines).encode("utf-16-le")) // 2 <= 2000

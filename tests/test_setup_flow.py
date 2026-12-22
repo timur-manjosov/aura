@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from datetime import timedelta
 
 import aiosqlite
 import pytest
 
+from aura.billing.entitlement import GracePolicy
+from aura.billing.plan_gate import PlanGate
 from aura.db.digest_config import get_digest_config, set_digest_config
 from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
 from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
@@ -24,27 +27,26 @@ from aura.setup_flow import (
     MAX_SELECTABLE_CHANNELS,
     STEP_FEATURES,
     ApplyOutcome,
+    ApplyReport,
     ChangeKind,
     ChangeStatus,
     ChannelFacts,
     ChannelProblem,
-    DatabaseSetupWriter,
     Feature,
     SetupChange,
     SetupState,
     SetupStep,
     accept_channel_selection,
-    apply_setup,
     channel_problems,
     check_changes,
     compute_changes,
     keep_current,
-    load_current_setup,
     next_step,
     previous_step,
     requires_pro,
-    step_is_editable,
+    select_page,
 )
+from aura.setup_store import apply_setup, load_current_setup
 
 GUILD = 700000000000000001
 ADMIN = 4242
@@ -75,15 +77,30 @@ def _all_ok(*channel_ids: int) -> dict[int, ChannelFacts]:
     return dict.fromkeys(channel_ids, OK)
 
 
-class RecordingWriter:
-    def __init__(self, *, failing: set[SetupChange] | None = None) -> None:
-        self.written: list[SetupChange] = []
-        self._failing = failing or set()
-
-    async def write(self, change: SetupChange) -> None:
-        if change in self._failing:
-            raise RuntimeError("disk full")
-        self.written.append(change)
+async def _apply(
+    db: aiosqlite.Connection,
+    changes: tuple[SetupChange, ...],
+    *,
+    facts_by_channel: dict[int, ChannelFacts],
+    pro_allowed: bool,
+    db_closed: bool = False,
+) -> ApplyReport:
+    gate = PlanGate(
+        enforced=True,
+        policy=GracePolicy(renewal_grace=timedelta(0), payment_failure_grace=timedelta(0)),
+        complimentary_guild_ids=frozenset({GUILD}) if pro_allowed else frozenset(),
+        records=[],
+    )
+    return await apply_setup(
+        db,
+        guild_id=GUILD,
+        actor_id=ADMIN,
+        gate=gate,
+        confirmed=changes,
+        expected=await load_current_setup(db, guild_id=GUILD) if not db_closed else _state(),
+        locale=None,
+        resolve=lambda ids: facts_by_channel,
+    )
 
 
 @pytest.fixture
@@ -210,15 +227,13 @@ class TestSteps:
         else:
             assert changed_features == all_features - {STEP_FEATURES[step]}
 
-    def test_a_screen_with_more_channels_than_a_menu_holds_is_read_only(self) -> None:
-        many = set(range(MAX_SELECTABLE_CHANNELS + 1))
-        current = _state(extraction=many, proactive={1})
-        assert not step_is_editable(current, SetupStep.LEARN)
-        assert step_is_editable(current, SetupStep.PROACTIVE)
-        assert step_is_editable(current, SetupStep.DIGEST)
-        assert step_is_editable(
-            _state(extraction=set(range(MAX_SELECTABLE_CHANNELS))), SetupStep.LEARN
-        )
+    def test_one_menu_never_changes_other_pages(self) -> None:
+        page = frozenset(range(1, MAX_SELECTABLE_CHANNELS + 1))
+        rest = frozenset({MAX_SELECTABLE_CHANNELS + 1})
+        assert select_page(page | rest, page, frozenset()) == rest
+        assert select_page(rest, page, rest) is None
+        assert select_page(rest, page | rest, rest) is None
+        assert select_page(rest, page, page) == page | rest
 
 
 class TestChannelCheck:
@@ -274,92 +289,91 @@ class TestPlan:
 
 
 class TestApply:
-    async def test_nothing_to_apply_writes_nothing(self) -> None:
-        writer = RecordingWriter()
-        report = await apply_setup((), facts_by_channel={}, pro_allowed=False, writer=writer)
+    async def test_nothing_to_apply_writes_nothing(self, conn: aiosqlite.Connection) -> None:
+        report = await _apply(conn, (), facts_by_channel={}, pro_allowed=False)
         assert report.outcome is ApplyOutcome.NOTHING_TO_DO
-        assert writer.written == []
+        assert await load_current_setup(conn, guild_id=GUILD) == _state()
 
-    async def test_everything_applied_is_complete(self) -> None:
+    async def test_everything_applied_is_complete(self, conn: aiosqlite.Connection) -> None:
         changes = (
             SetupChange(ChangeKind.EXTRACTION_ON, 1),
             SetupChange(ChangeKind.ONBOARDING_ON, 2),
         )
-        writer = RecordingWriter()
-        report = await apply_setup(
-            changes, facts_by_channel=_all_ok(1, 2), pro_allowed=True, writer=writer
-        )
+        report = await _apply(conn, changes, facts_by_channel=_all_ok(1, 2), pro_allowed=True)
         assert report.outcome is ApplyOutcome.COMPLETE
-        assert writer.written == list(changes)
+        assert await load_current_setup(conn, guild_id=GUILD) == _state(
+            extraction={1}, onboarding=2
+        )
         assert [result.status for result in report.results] == [ChangeStatus.APPLIED] * 2
 
-    async def test_a_free_server_with_a_pro_change_writes_nothing_at_all(self) -> None:
+    async def test_a_free_server_with_a_pro_change_writes_nothing_at_all(
+        self, conn: aiosqlite.Connection
+    ) -> None:
         mixed = (SetupChange(ChangeKind.EXTRACTION_OFF, 1), SetupChange(ChangeKind.PROACTIVE_ON, 2))
-        writer = RecordingWriter()
-        report = await apply_setup(
-            mixed, facts_by_channel=_all_ok(1, 2), pro_allowed=False, writer=writer
-        )
+        report = await _apply(conn, mixed, facts_by_channel=_all_ok(1, 2), pro_allowed=False)
         assert report.outcome is ApplyOutcome.REFUSED_PRO
         assert report.results == ()
-        assert writer.written == []
+        assert await load_current_setup(conn, guild_id=GUILD) == _state()
 
-    async def test_a_free_server_may_still_switch_things_off(self) -> None:
+    async def test_a_free_server_may_still_switch_things_off(
+        self, conn: aiosqlite.Connection
+    ) -> None:
         offs = (
             SetupChange(ChangeKind.EXTRACTION_OFF, 1),
             SetupChange(ChangeKind.DIGEST_OFF, 2, WEEKLY),
         )
-        writer = RecordingWriter()
-        report = await apply_setup(offs, facts_by_channel={}, pro_allowed=False, writer=writer)
+        report = await _apply(conn, offs, facts_by_channel={}, pro_allowed=False)
         assert report.outcome is ApplyOutcome.COMPLETE
-        assert writer.written == list(offs)
+        assert await load_current_setup(conn, guild_id=GUILD) == _state()
 
-    async def test_a_failed_write_is_reported_and_the_rest_still_run(
-        self, caplog: pytest.LogCaptureFixture
+    async def test_a_failed_write_rolls_back_the_batch(
+        self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
         first = SetupChange(ChangeKind.EXTRACTION_ON, 1)
         broken = SetupChange(ChangeKind.DIGEST_ON, 2, WEEKLY)
         last = SetupChange(ChangeKind.PROACTIVE_ON, 3)
-        writer = RecordingWriter(failing={broken})
-        report = await apply_setup(
+        await conn.execute(
+            "CREATE TEMP TRIGGER fail_save BEFORE INSERT ON digest_config "
+            "BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+        )
+        report = await _apply(
+            conn,
             (first, broken, last),
             facts_by_channel=_all_ok(1, 2, 3),
             pro_allowed=True,
-            writer=writer,
         )
         assert report.outcome is ApplyOutcome.PARTIAL
         assert [result.status for result in report.results] == [
-            ChangeStatus.APPLIED,
             ChangeStatus.FAILED,
-            ChangeStatus.APPLIED,
+            ChangeStatus.FAILED,
+            ChangeStatus.FAILED,
         ]
-        assert writer.written == [first, last]
+        assert await load_current_setup(conn, guild_id=GUILD) == _state()
         assert "disk full" not in caplog.text
 
-    async def test_a_channel_that_lost_permission_before_apply_is_skipped(self) -> None:
+    async def test_a_channel_that_lost_permission_before_apply_is_skipped(
+        self, conn: aiosqlite.Connection
+    ) -> None:
         change = SetupChange(ChangeKind.PROACTIVE_ON, 1)
         mute = ChannelFacts(is_text=True, can_view=True, can_send=False, can_embed=True)
-        writer = RecordingWriter()
-        report = await apply_setup(
-            (change,), facts_by_channel={1: mute}, pro_allowed=True, writer=writer
-        )
+        report = await _apply(conn, (change,), facts_by_channel={1: mute}, pro_allowed=True)
         assert report.outcome is ApplyOutcome.PARTIAL
         assert report.results[0].status is ChangeStatus.SKIPPED
         assert report.results[0].problems == (ChannelProblem.MISSING_SEND_MESSAGES,)
-        assert writer.written == []
+        assert await load_current_setup(conn, guild_id=GUILD) == _state()
 
-    async def test_a_channel_deleted_before_apply_is_skipped(self) -> None:
+    async def test_a_channel_deleted_before_apply_is_skipped(
+        self, conn: aiosqlite.Connection
+    ) -> None:
         change = SetupChange(ChangeKind.EXTRACTION_ON, 1)
-        writer = RecordingWriter()
-        report = await apply_setup((change,), facts_by_channel={}, pro_allowed=True, writer=writer)
+        report = await _apply(conn, (change,), facts_by_channel={}, pro_allowed=True)
         assert report.results[0].problems == (ChannelProblem.NOT_FOUND,)
-        assert writer.written == []
+        assert await load_current_setup(conn, guild_id=GUILD) == _state()
 
-    async def test_applied_lists_only_what_was_written(self) -> None:
+    async def test_applied_lists_only_what_was_written(self, conn: aiosqlite.Connection) -> None:
         on = SetupChange(ChangeKind.EXTRACTION_ON, 1)
         skipped = SetupChange(ChangeKind.EXTRACTION_ON, 2)
-        report = await apply_setup(
-            (on, skipped), facts_by_channel=_all_ok(1), pro_allowed=True, writer=RecordingWriter()
-        )
+        report = await _apply(conn, (on, skipped), facts_by_channel=_all_ok(1), pro_allowed=True)
         assert report.applied(ChangeKind.EXTRACTION_ON) == (on,)
 
 
@@ -424,12 +438,11 @@ class TestDatabase:
         current = await load_current_setup(conn, guild_id=GUILD, channel_ids=[1])
         assert current.extraction_channel_ids == frozenset()
         desired = replace(current, extraction_channel_ids=frozenset({1}))
-        writer = DatabaseSetupWriter(conn, guild_id=GUILD, actor_id=ADMIN)
-        await apply_setup(
+        await _apply(
+            conn,
             compute_changes(current, desired),
             facts_by_channel=_all_ok(1),
             pro_allowed=True,
-            writer=writer,
         )
         assert await is_extraction_enabled(conn, channel_id=99)
 
@@ -438,12 +451,11 @@ class TestDatabase:
     ) -> None:
         current = await load_current_setup(conn, guild_id=GUILD, channel_ids=[1, 2, 3, 4])
         desired = _state(extraction={1}, proactive={2}, digest=3, interval=DAILY, onboarding=4)
-        writer = DatabaseSetupWriter(conn, guild_id=GUILD, actor_id=ADMIN)
-        report = await apply_setup(
+        report = await _apply(
+            conn,
             compute_changes(current, desired),
             facts_by_channel=_all_ok(1, 2, 3, 4),
             pro_allowed=True,
-            writer=writer,
         )
         assert report.outcome is ApplyOutcome.COMPLETE
         assert await load_current_setup(conn, guild_id=GUILD, channel_ids=[1, 2, 3, 4]) == desired
@@ -452,11 +464,11 @@ class TestDatabase:
 
         # The second run turns everything off again; the digest and onboarding
         # keep their channel, exactly as enabled:false does on the expert commands.
-        report = await apply_setup(
+        report = await _apply(
+            conn,
             compute_changes(desired, _state(interval=DAILY)),
             facts_by_channel={},
             pro_allowed=False,
-            writer=writer,
         )
         assert report.outcome is ApplyOutcome.COMPLETE
         assert not await is_extraction_enabled(conn, channel_id=1)
@@ -472,13 +484,13 @@ class TestDatabase:
     async def test_a_closed_database_fails_every_change_without_raising(
         self, conn: aiosqlite.Connection
     ) -> None:
-        writer = DatabaseSetupWriter(conn, guild_id=GUILD, actor_id=ADMIN)
         await conn.close()
-        report = await apply_setup(
+        report = await _apply(
+            conn,
             (SetupChange(ChangeKind.EXTRACTION_ON, 1),),
             facts_by_channel=_all_ok(1),
             pro_allowed=True,
-            writer=writer,
+            db_closed=True,
         )
         assert report.outcome is ApplyOutcome.PARTIAL
         assert report.results[0].status is ChangeStatus.FAILED

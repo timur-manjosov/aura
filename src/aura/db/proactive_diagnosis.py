@@ -180,6 +180,7 @@ def diagnose(
                 "answer_retried",
                 "first_failure_kind",
                 "delivery_stop",
+                "withheld_reason",
             )
         )
         rows = conn.execute(
@@ -204,6 +205,7 @@ def diagnose(
             retried,
             first,
             stop,
+            withheld,
         ) in rows:
             diagnosis = entry(gid)
             diagnosis.verdicts[verdict] = diagnosis.verdicts.get(verdict, 0) + 1
@@ -218,7 +220,7 @@ def diagnose(
             grace_key = grace or "not recorded"
             diagnosis.grace[grace_key] = diagnosis.grace.get(grace_key, 0) + 1
             if grace == "expired_and_proceeded":
-                outcome_key = stop or outcome or "not recorded"
+                outcome_key = withheld or stop or outcome or "not recorded"
                 diagnosis.outcomes[outcome_key] = diagnosis.outcomes.get(outcome_key, 0) + 1
             if failure:
                 kind = "cut_off" if cut else failure

@@ -50,6 +50,15 @@ class BotBillingError(Exception):
     """The bot's billing state could not be read or changed."""
 
 
+@dataclass(frozen=True)
+class CheckoutDecision:
+    """One reusable attempt, a wait until expiry, or an unavailable plan."""
+
+    attempt: int | None = None
+    expires_at: int | None = None
+    minutes: int = 0
+
+
 class ApplyOutcome(StrEnum):
     """What the bot did with one snapshot."""
 
@@ -114,6 +123,17 @@ class GuildPlanView:
     # an older bot never says so.
     plan: str = "free"
     tiers_enabled: bool = False
+    trial_ends_at: int | None = None
+    billing_review: bool = False
+
+    @property
+    def can_subscribe(self) -> bool:
+        """A new purchase must change the plan and be the only collection."""
+        return (
+            self.decided_by_subscription
+            and not self.in_force_subscription_count
+            and not self.billing_review
+        )
 
     @property
     def decided_by_subscription(self) -> bool:
@@ -194,8 +214,16 @@ def _parse_plan(raw: object) -> GuildPlanView:
         raise BotBillingError("a plan in the bot's answer has an unknown plan")
     if (plan == "free") != (tier == "free"):
         raise BotBillingError("a plan in the bot's answer contradicts its tier")
+    review = raw.get("billing_review", False)
+    if not isinstance(review, bool) or (review and count):
+        raise BotBillingError("a plan in the bot's answer has an inconsistent billing state")
+    trial = raw.get("trial_ends_at")
+    if trial is not None and (_strict_int(trial) is None or trial <= 0 or plan != "pro" or count):
+        raise BotBillingError("a plan in the bot's answer has an inconsistent trial")
     return GuildPlanView(
         plan=plan,
+        trial_ends_at=trial,
+        billing_review=review,
         tiers_enabled=tiers_enabled,
         tier=tier,
         basis=basis,
@@ -300,13 +328,46 @@ class BotBillingClient:
             raise BotBillingError("the bot's apply answer is malformed")
         return ApplyResult(outcome=ApplyOutcome(outcome), version=version)
 
-    async def get_guild_plans(self, guild_ids: list[str]) -> dict[str, GuildPlanView]:
+    async def reserve_checkout(
+        self, *, guild_id: str, actor_user_id: str, offer: str, expires_at: int
+    ) -> CheckoutDecision | None:
+        """Reserve on the bot. Return None only on a manager refusal."""
+        body = await self._post(
+            "/guilds/billing/checkout",
+            {
+                "guild_id": guild_id,
+                "actor_user_id": actor_user_id,
+                "offer": offer,
+                "expires_at": expires_at,
+            },
+            accepted_statuses=(200, 403, 409),
+        )
+        if isinstance(body.get("error"), str):
+            return None
+        minutes = _strict_int(body.get("minutes"))
+        if minutes is not None and 0 <= minutes <= 24 * 60 and set(body) == {"minutes"}:
+            return CheckoutDecision(minutes=minutes)
+        attempt, expiry = _strict_int(body.get("attempt")), _strict_int(body.get("expires_at"))
+        if (
+            attempt is None
+            or expiry is None
+            or min(attempt, expiry) <= 0
+            or set(body) != {"attempt", "expires_at"}
+        ):
+            raise BotBillingError("Invalid checkout reservation")
+        return CheckoutDecision(attempt=attempt, expires_at=expiry)
+
+    async def get_guild_plans(
+        self, guild_ids: list[str], *, actor_user_id: str | None = None
+    ) -> dict[str, GuildPlanView]:
         """Plans for the given guilds (at most 200), keyed by guild ID.
 
         Parameters
         ----------
         guild_ids
             The guilds to ask about. At most 200, which is the bot's own limit.
+        actor_user_id
+            Have the bot filter a manager's view and account for every omitted guild.
 
         Returns
         -------
@@ -321,13 +382,23 @@ class BotBillingClient:
         """
         if not guild_ids:
             return {}
-        body = await self._post("/guilds/plans", {"guild_ids": guild_ids}, accepted_statuses=(200,))
+        payload: dict[str, object] = {"guild_ids": guild_ids}
+        if actor_user_id is not None:
+            payload["actor_user_id"] = actor_user_id
+        body = await self._post("/guilds/plans", payload, accepted_statuses=(200,))
         raw_plans = body.get("plans")
-        if not isinstance(raw_plans, dict) or set(raw_plans) != set(guild_ids):
+        denied = [] if actor_user_id is None else body.get("denied")
+        if (
+            not isinstance(raw_plans, dict)
+            or not isinstance(denied, list)
+            or not all(isinstance(s, str) for s in denied)
+            or set(raw_plans) & set(denied)
+            or set(raw_plans) | set(denied) != set(guild_ids)
+        ):
             raise BotBillingError(
                 "the bot's plan answer does not cover exactly the guilds asked about"
             )
-        return {guild_id: _parse_plan(raw_plans[guild_id]) for guild_id in guild_ids}
+        return {guild_id: _parse_plan(view) for guild_id, view in raw_plans.items()}
 
     async def get_plan_usage(self, guild_id: str) -> PlanUsage | None:
         """One guild's AI answers this month, or None when the bot has none to report.

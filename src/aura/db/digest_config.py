@@ -31,12 +31,14 @@ from typing import Final
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_now_iso
+from aura.db.connection import connection_lock, utc_now_iso, write_transaction
 
 logger = logging.getLogger(__name__)
 
-_CONFIG_COLUMNS = (
-    "guild_id, channel_id, interval_seconds, digest_enabled, enabled_at, updated_by_id, updated_at"
+_READ_CONFIG = (
+    "SELECT guild_id, channel_id, interval_seconds, digest_enabled, enabled_at, "
+    "config.updated_by_id, config.updated_at, guild_locale.locale "
+    "FROM digest_config AS config LEFT JOIN guild_locale USING (guild_id)"
 )
 
 # A stored interval outside this range cannot have come from the slash command,
@@ -89,6 +91,7 @@ class DigestConfig(BaseModel):
     enabled_at: datetime
     updated_by_id: int
     updated_at: datetime
+    locale: str | None = None
 
 
 def _row_to_config(row: sqlite3.Row) -> DigestConfig:
@@ -100,6 +103,7 @@ def _row_to_config(row: sqlite3.Row) -> DigestConfig:
         enabled_at=row[4],
         updated_by_id=row[5],
         updated_at=row[6],
+        locale=row[7],
     )
 
 
@@ -163,6 +167,33 @@ async def set_digest_config(
         not open with three months of accumulated changes.
       * on -> off: irrelevant while off, and reset for whenever it comes back.
     """
+    async with write_transaction(conn):
+        await set_digest_config_locked(
+            conn,
+            guild_id=guild_id,
+            channel_id=channel_id,
+            enabled=enabled,
+            interval_seconds=interval_seconds,
+            updated_by_id=updated_by_id,
+        )
+
+
+async def set_digest_config_locked(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    channel_id: int,
+    interval_seconds: int,
+    enabled: bool,
+    updated_by_id: int,
+) -> None:
+    """Persist digest settings within the caller's transaction.
+
+    Notes
+    -----
+    A setup confirmation and a single command share this write. Only the
+    caller knows when all dependent settings are safe to commit.
+    """
     if not MIN_INTERVAL_SECONDS <= interval_seconds <= MAX_INTERVAL_SECONDS:
         raise ValueError(
             f"interval_seconds must be between {MIN_INTERVAL_SECONDS} and "
@@ -170,28 +201,26 @@ async def set_digest_config(
         )
 
     now = utc_now_iso()
-    async with connection_lock(conn):
-        await conn.execute(
-            """
-            INSERT INTO digest_config
-                (guild_id, channel_id, interval_seconds, digest_enabled, enabled_at,
-                 updated_by_id, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (guild_id) DO UPDATE SET
-                channel_id = excluded.channel_id,
-                interval_seconds = excluded.interval_seconds,
-                digest_enabled = excluded.digest_enabled,
-                enabled_at = CASE
-                    WHEN digest_config.digest_enabled = 1 AND excluded.digest_enabled = 1
-                    THEN digest_config.enabled_at
-                    ELSE excluded.enabled_at
-                END,
-                updated_by_id = excluded.updated_by_id,
-                updated_at = excluded.updated_at
-            """,
-            (guild_id, channel_id, interval_seconds, int(enabled), now, updated_by_id, now),
-        )
-        await conn.commit()
+    await conn.execute(
+        """
+        INSERT INTO digest_config
+            (guild_id, channel_id, interval_seconds, digest_enabled, enabled_at,
+             updated_by_id, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (guild_id) DO UPDATE SET
+            channel_id = excluded.channel_id,
+            interval_seconds = excluded.interval_seconds,
+            digest_enabled = excluded.digest_enabled,
+            enabled_at = CASE
+                WHEN digest_config.digest_enabled = 1 AND excluded.digest_enabled = 1
+                THEN digest_config.enabled_at
+                ELSE excluded.enabled_at
+            END,
+            updated_by_id = excluded.updated_by_id,
+            updated_at = excluded.updated_at
+        """,
+        (guild_id, channel_id, interval_seconds, int(enabled), now, updated_by_id, now),
+    )
 
 
 async def get_digest_config(conn: aiosqlite.Connection, *, guild_id: int) -> DigestConfig | None:
@@ -220,7 +249,7 @@ async def get_digest_config(conn: aiosqlite.Connection, *, guild_id: int) -> Dig
     """
     async with connection_lock(conn):
         async with conn.execute(
-            f"SELECT {_CONFIG_COLUMNS} FROM digest_config WHERE guild_id = ?",
+            f"{_READ_CONFIG} WHERE guild_id = ?",
             (guild_id,),
         ) as cursor:
             row = await cursor.fetchone()
@@ -263,8 +292,7 @@ async def get_enabled_digest_configs(conn: aiosqlite.Connection) -> list[DigestC
     """
     async with connection_lock(conn):
         async with conn.execute(
-            f"SELECT {_CONFIG_COLUMNS} FROM digest_config WHERE digest_enabled = 1 "
-            "ORDER BY guild_id",
+            f"{_READ_CONFIG} WHERE digest_enabled = 1 ORDER BY guild_id",
         ) as cursor:
             rows = await cursor.fetchall()
 

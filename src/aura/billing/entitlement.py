@@ -329,12 +329,10 @@ def next_unpaid_since(
     or before the current period start, so the grace it yields is never longer
     than the one the period start alone would give.
 
-    The anchor is only as complete as the snapshots the bot saw. A subscription
-    first seen past_due in its second unpaid period is anchored at that
-    period's start, and a payment made and missed entirely before the next
-    failure is not seen as one. Both need the web backend to have missed every
-    webhook retry and every six-hourly reconciliation for a whole billing
-    period.
+    The transaction also folds in the earliest open service period retrieved
+    by the web backend. That covers an entire missed renewal without changing
+    the current subscription dates. Written-off periods still depend on the
+    stored history because they no longer appear in the open invoice list.
     """
     period_start = _require_aware(current_period_start, "current_period_start")
     if status in _IN_FORCE_STATUSES and latest_invoice_status is InvoiceStatus.PAID:
@@ -455,6 +453,7 @@ class SubscriptionStanding:
     # Every subscription granting access right now; more than one means a
     # guild is paying twice.
     granting_subscription_ids: frozenset[str]
+    billing_review: bool = False
 
     @property
     def grants_access(self) -> bool:
@@ -468,6 +467,26 @@ class SubscriptionStanding:
             it actually ends.
         """
         return self.standing in _GRANTING_STANDINGS
+
+
+def _may_still_collect(record: SubscriptionRecord, now: datetime) -> bool:
+    """Separate an existing recurring agreement from feature access.
+
+    Notes
+    -----
+    An ended grace period with retries pending is not permission to start
+    another subscription. A known cancellation boundary ends the wait, as
+    does a terminal status. Unfinished purchases use the checkout lease.
+    """
+    if record.status in {
+        SubscriptionStatus.CANCELED,
+        SubscriptionStatus.INCOMPLETE,
+        SubscriptionStatus.INCOMPLETE_EXPIRED,
+    }:
+        return False
+    if record.cancel_at_period_end and now >= record.current_period_end:
+        return False
+    return record.cancel_at is None or now < record.cancel_at
 
 
 def resolve_standing(
@@ -516,6 +535,7 @@ def resolve_standing(
             paid_through=None,
             shown_subscription_id=None,
             granting_subscription_ids=frozenset(),
+            billing_review=any(_may_still_collect(record, now) for record in record_list),
         )
 
     shown = min(

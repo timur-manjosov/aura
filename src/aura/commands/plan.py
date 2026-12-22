@@ -41,12 +41,15 @@ from aura.cards import (
     build_pro_refusal_card,
     build_tiered_plan_card,
 )
+from aura.commands.metadata import command_text
 from aura.config import MessageLook
 from aura.db.connection import utc_now
+from aura.db.plan_notices import configure_notices
 from aura.i18n import t
 from aura.plans.calendar import month_window
 from aura.plans.imports import import_batches_left
 from aura.plans.limits import Capability, ImportWindow
+from aura.plans.notices import private_target
 from aura.plans.setup_rules import setup_plan_rules
 from aura.plans.usage import PlanUsage, read_plan_usage
 from aura.setup_flow import PlanRefusal, SetupChange, plan_refusal
@@ -298,7 +301,9 @@ def standing_lines(plan: GuildPlan, *, locale: str) -> list[str]:
     # when a guild on a non-subscription basis is paying anyway -- otherwise a
     # complimentary guild with a forgotten subscription could never find out.
     if plan.basis is PlanBasis.SUBSCRIPTION or standing.grants_access:
-        key = _STANDING_KEYS[standing.standing]
+        key = (
+            "plan_billing_review" if standing.billing_review else _STANDING_KEYS[standing.standing]
+        )
         shown_date = _shown_date(plan)
         if shown_date is None:
             lines.append(t(key, locale))
@@ -357,11 +362,14 @@ async def _handle_plan_command_error(
 
 @app_commands.command(
     name="aura-plan",
-    description="Show this server's Aura plan and what it includes (moderators only).",
+    description=command_text("help_cmd_aura_plan"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
-async def plan_command(interaction: discord.Interaction[AuraClient]) -> None:
+@app_commands.describe(notices=command_text("plan_notice_option"))
+async def plan_command(
+    interaction: discord.Interaction[AuraClient], notices: bool | None = None
+) -> None:
     """Reply with the server's plan, its standing and, when configured, where to manage it.
 
     Parameters
@@ -369,6 +377,8 @@ async def plan_command(interaction: discord.Interaction[AuraClient]) -> None:
     interaction
         The command invocation. Carries the invoker's locale, the guild it was
         run in, and the client the database, models and plan gate hang off.
+    notices
+        Enable in this private admin channel, disable, or leave unchanged.
 
     Returns
     -------
@@ -384,6 +394,30 @@ async def plan_command(interaction: discord.Interaction[AuraClient]) -> None:
     assert gate is not None  # setup_hook always finishes before commands go live
     settings = interaction.client.settings
     locale = str(interaction.locale)
+    if notices is not None:
+        if not tiers_on(gate):
+            await interaction.response.send_message(
+                t("plan_notice_unavailable", locale), ephemeral=True
+            )
+            return
+        db = interaction.client.db
+        assert db is not None
+        channel_id = None
+        if notices:
+            guild, channel = interaction.guild, interaction.channel
+            if guild is None or not private_target(channel, guild):
+                await interaction.response.send_message(
+                    t("plan_notice_private", locale),
+                    ephemeral=True,
+                    allowed_mentions=discord.AllowedMentions.none(),
+                )
+                return
+            channel_id = channel.id
+        await configure_notices(db, interaction.guild_id, channel_id, now=utc_now())
+        await interaction.response.send_message(
+            t("plan_notice_on" if notices else "plan_notice_off", locale), ephemeral=True
+        )
+        return
     if tiers_on(gate):
         await _reply_with_tiered_plan(interaction, gate=gate, locale=locale)
         return
@@ -416,7 +450,7 @@ def _basis_line(usage: PlanUsage, *, locale: str) -> str | None:
     if basis is PlanBasis.COMPLIMENTARY:
         return t("plan_basis_complimentary", locale)
     if basis is PlanBasis.BILLING_NOT_ENFORCED:
-        return t("plan_state_not_enforced", locale)
+        return t("plan_billing_off", locale)
     return None
 
 
@@ -433,11 +467,13 @@ def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
     Returns
     -------
     list[str]
-        The plan and why; the subscription's standing when a subscription
-        decides it or grants access; this month's and today's AI answers with
-        when each resets; and, only when they apply, the capture channels that
-        do not run, the candidates waiting, the Free review pause and the
-        monthly cost brake. Shared by the classic reply and the card.
+        Access, billing, usage, resets and pauses for both classic replies and cards.
+
+    Notes
+    -----
+    A cancellation ends one subscription. Other subscriptions, a trial or
+    complimentary access can determine the tier after that date. Keep the
+    subscription's dates separate from the current tier and its allowances.
     """
     plan = usage.plan
     limits = usage.limits
@@ -447,14 +483,21 @@ def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
         lines.append(basis)
     standing = plan.standing
     if (
-        plan.basis is PlanBasis.SUBSCRIPTION and standing.standing is not Standing.NO_SUBSCRIPTION
-    ) or (plan.basis is not PlanBasis.SUBSCRIPTION and standing.grants_access):
-        key = _STANDING_KEYS[standing.standing]
+        (plan.basis is PlanBasis.SUBSCRIPTION and standing.standing is not Standing.NO_SUBSCRIPTION)
+        or standing.grants_access
+        or standing.billing_review
+    ):
+        # Legacy status text names the single paid tier. Use the same
+        # standing as the dashboard and let the tier line identify access.
         shown_date = _shown_date(plan)
         lines.append(
-            t(key, locale)
-            if shown_date is None
-            else t(key, locale, date=discord_timestamp(shown_date))
+            t(
+                "plan_billing_review"
+                if standing.billing_review
+                else f"plan_standing_{standing.standing.value}",
+                locale,
+                date=discord_timestamp(shown_date) if shown_date is not None else "",
+            )
         )
     lines.append(
         t(
@@ -485,8 +528,19 @@ def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
                 limit=limits.capture_channels,
             )
         )
-    if usage.candidates_waiting:
-        lines.append(t("plan_capture_waiting", locale, count=usage.candidates_waiting))
+    if usage.capture_enabled or usage.capture_today or usage.queued_messages:
+        lines.append(
+            t(
+                "plan_capture_today",
+                locale,
+                used=usage.capture_today,
+                cap=limits.capture_daily_batches,
+            )
+        )
+    if usage.queued_messages:
+        lines.append(t("plan_capture_waiting", locale, count=usage.queued_messages))
+    if usage.review_waiting:
+        lines.append(t("plan_review_waiting", locale, count=usage.review_waiting))
     if usage.capture_paused:
         lines.append(t("plan_capture_paused", locale, days=usage.review_pause_days))
     if usage.answers_braked:

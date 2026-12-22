@@ -25,6 +25,7 @@ from aura.commands import (
     register_data_admin_commands,
     register_digest_command,
     register_fact_commands,
+    register_health_command,
     register_help_command,
     register_link_commands,
     register_onboarding_command,
@@ -76,6 +77,22 @@ from aura.retrieval.stopwords import StopwordLoadError, shipped_stopword_lists
 from aura.setup_api import SetupApi
 
 logger = logging.getLogger(__name__)
+
+
+class _CommandTranslator(app_commands.Translator):
+    """Translate only command metadata that carries a catalog key."""
+
+    async def translate(
+        self,
+        string: app_commands.locale_str,
+        locale: discord.Locale,
+        context: app_commands.TranslationContextTypes,
+    ) -> str | None:
+        """Leave existing identifiers and unmarked descriptions untouched."""
+        key = string.extras.get("aura_key")
+        if isinstance(key, str):
+            return get_translator().t(key, str(locale))
+        return None
 
 
 class AuraClient(discord.Client):
@@ -236,6 +253,8 @@ class AuraClient(discord.Client):
                     client=self,
                     enabled=self.settings.internal_setup_api_enabled,
                     capture_notice=self.settings.privacy_info_enabled,
+                    settings=self.settings,
+                    intents=self.intents,
                 ),
                 knowledge=KnowledgeApi(
                     conn=self.db,
@@ -454,6 +473,7 @@ class AuraClient(discord.Client):
         register_plan_command(self.tree)
         register_setup_command(self.tree)
         register_help_command(self.tree)
+        register_health_command(self.tree)
         # The welcome message's "Set up Aura" button outlives the process that
         # posted it: a persistent view (fixed custom_id, no timeout) answers it
         # after every restart.
@@ -483,6 +503,7 @@ class AuraClient(discord.Client):
         # Global sync; Discord can take up to an hour to propagate new or
         # changed commands globally. Sync to a specific guild instead
         # during active development if commands need to appear immediately.
+        await self.tree.set_translator(_CommandTranslator())
         await self.tree.sync()
 
     async def close(self) -> None:
@@ -961,14 +982,8 @@ def create_client(translator: Translator, settings: Settings) -> AuraClient:
     """
     client = AuraClient(intents=build_intents(), settings=settings)
 
-    # Command name/description are only resolved for en-US here. Localizing
-    # them too (so e.g. German users see a German command description in
-    # their picker) needs discord.py's own app_commands.Translator +
-    # locale_str machinery (registered via CommandTree.set_translator),
-    # which is a distinct mechanism from the t()-based lookup used for the
-    # reply below. Deferred until a phase that exercises it against a real
-    # sync cycle. The reply text, which the spec for this phase requires,
-    # is fully localized via interaction.locale below.
+    # Existing unmarked command identifiers stay stable. New translated
+    # options use a catalog key in their locale_str extras.
     @client.tree.command(
         name=translator.t("ping_command_name", DEFAULT_LOCALE),
         description=translator.t("ping_command_description", DEFAULT_LOCALE),

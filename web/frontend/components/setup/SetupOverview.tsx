@@ -4,12 +4,8 @@
  * The setup overview: every server the user may manage, whether Aura is in
  * it, its plan and how many of the four features are on.
  *
- * The status of each server comes from the same read the setup page makes,
- * one server after another with at most two at a time and for at most
- * `STATUS_LOOKUP_LIMIT` servers, so a long server list costs a bounded number
- * of requests. A server beyond the limit, or whose read fails, simply shows
- * no status; the list itself never depends on it. When the bot reports that
- * web setup is switched off, the lookups stop and the page says so once.
+ * The first page carries optional badges from one bounded overview read.
+ * No channel list or full setup is fetched until a server is opened.
  */
 
 import { useCallback, useEffect, useState } from "react";
@@ -26,33 +22,24 @@ import { Notice } from "@/components/ui/Notice";
 import {
   fetchCurrentUser,
   fetchSetupGuilds,
-  fetchSetupView,
   guildIconUrl,
   guildInitial,
   type CurrentUser,
   type SetupGuild,
 } from "@/lib/api";
 import { cleanDisplayText } from "@/lib/displayText";
-import { featuresOn } from "@/lib/setupChanges";
+import { PLAN_NAME_KEYS } from "@/lib/planText";
 import { setupErrorKey } from "@/lib/setupErrors";
 import { inviteUrl } from "@/lib/site";
 
 import { SetupShell, SignedOutNotice } from "./SetupShell";
 import styles from "./setup.module.css";
 
-/** The most servers whose status the overview reads. */
-const STATUS_LOOKUP_LIMIT = 12;
-
-/** How many status reads run at once. */
-const STATUS_LOOKUP_CONCURRENCY = 2;
-
 /** The areas a present server's card links to directly; its setup is the card's main action. */
 const CARD_AREAS: readonly GuildSection[] = ["knowledge", "review", "data", "plan"];
 
 /** No servers yet: the list's input while the page loads or is signed out. */
 const NO_GUILDS: readonly SetupGuild[] = [];
-
-type GuildStatus = { featuresOn: number; tier: "free" | "pro" } | "unknown";
 
 type OverviewState =
   | { status: "loading" }
@@ -77,13 +64,8 @@ async function loadOverview(): Promise<OverviewState> {
 export function SetupOverview() {
   const { translate } = useTranslation();
   const [state, setState] = useState<OverviewState>({ status: "loading" });
-  const [statuses, setStatuses] = useState<Record<string, GuildStatus>>({});
-  const [setupDisabled, setSetupDisabled] = useState(false);
-
   const load = useCallback(async () => {
     setState({ status: "loading" });
-    setStatuses({});
-    setSetupDisabled(false);
     let next: OverviewState;
     try {
       next = await loadOverview();
@@ -97,38 +79,7 @@ export function SetupOverview() {
     void load();
   }, [load]);
 
-  // Read each present server's setup, a bounded number and a few at a time.
-  useEffect(() => {
-    if (state.status !== "ready") {
-      return;
-    }
-    let cancelled = false;
-    const queue = state.guilds.filter((guild) => guild.aura_present).slice(0, STATUS_LOOKUP_LIMIT);
-    const worker = async () => {
-      for (let guild = queue.shift(); guild !== undefined && !cancelled; guild = queue.shift()) {
-        const answer = await fetchSetupView(guild.id);
-        if (cancelled) {
-          return;
-        }
-        if (answer.kind === "error" && answer.code === "setup_disabled") {
-          cancelled = true;
-          setSetupDisabled(true);
-          return;
-        }
-        const status: GuildStatus =
-          answer.kind === "ok"
-            ? { featuresOn: featuresOn(answer.value.state), tier: answer.value.plan.tier }
-            : "unknown";
-        const id = guild.id;
-        setStatuses((previous) => ({ ...previous, [id]: status }));
-      }
-    };
-    void Promise.all(Array.from({ length: STATUS_LOOKUP_CONCURRENCY }, worker));
-    return () => {
-      cancelled = true;
-    };
-  }, [state]);
-
+  const setupDisabled = state.status === "ready" && state.guilds.some((guild) => guild.summary === "disabled");
   const invite = inviteUrl();
   const user = state.status === "ready" ? state.user : null;
   const list = useGuildList(state.status === "ready" ? state.guilds : NO_GUILDS);
@@ -173,7 +124,7 @@ export function SetupOverview() {
           )}
           <GuildGrid>
             {list.shown.map((guild, order) => {
-              const status = statuses[guild.id];
+              const status = guild.summary;
               const lines: GuildLine[] = [];
               if (!guild.aura_present) {
                 if (invite === null) {
@@ -181,13 +132,13 @@ export function SetupOverview() {
                 }
               } else if (status === "unknown") {
                 lines.push({ text: translate("setup_features_unknown"), tone: "plain" });
-              } else if (status !== undefined) {
+              } else if (typeof status === "object") {
                 lines.push({
-                  text: translate("setup_features_count", { count: status.featuresOn }),
+                  text: translate("setup_features_count", { count: status.features }),
                   tone: "plain",
                 });
               }
-              const tier = status !== undefined && status !== "unknown" ? status.tier : null;
+              const plan = typeof status === "object" ? status : null;
               const shownName = cleanDisplayText(guild.name, translate("guild_name_fallback"));
               return (
                 <GuildCard
@@ -203,11 +154,11 @@ export function SetupOverview() {
                     label: translate(guild.aura_present ? "guild_status_present" : "guild_status_absent"),
                   }}
                   badge={
-                    tier === null
+                    plan === null
                       ? null
                       : {
-                          label: translate(tier === "pro" ? "plan_badge_pro" : "plan_badge_free"),
-                          tone: tier === "pro" ? "gold" : "neutral",
+                          label: translate(plan.trial ? "setup_trial_badge" : PLAN_NAME_KEYS[plan.tier]),
+                          tone: plan.tier === "free" ? "neutral" : "gold",
                         }
                   }
                   lines={lines}

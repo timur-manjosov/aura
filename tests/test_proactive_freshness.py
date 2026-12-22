@@ -235,8 +235,9 @@ class TestTheResponder:
             outcome = await _respond(conn, message, _settings(**overrides), fresh)
 
         assert outcome.posted is True
-        # Before synthesis, before verification, and at final handoff.
-        assert fresh.deadlines == [75.0] * 3
+        # After retrieval, before verification and at handoff. V2 also
+        # yields to the calendar worker before spending the answer call.
+        assert fresh.deadlines == [75.0] * (4 if fmt == "v2" else 3)
 
     @pytest.mark.parametrize("reason", ["the conversation moved on", "too late"])
     async def test_a_stale_answer_is_silence_and_an_info_line(

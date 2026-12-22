@@ -24,6 +24,15 @@ export function fetchPlanPage(guildId: string): Promise<ApiResult<PlanPage>> {
 
 export type PlanChange = "upgrade" | "downgrade" | "downgrade_cancel";
 
+/** A write may have reached the provider, or somebody else changed the subscription. */
+export const REFRESH_AFTER_CHANGE_ERROR: ReadonlySet<string> = new Set([
+  "payment_provider_unavailable",
+  "payment_provider_error",
+  "network_unreachable",
+  "plan_change_conflict",
+  "no_planned_change",
+]);
+
 const CHANGE_PATHS: Readonly<Record<PlanChange, string>> = {
   upgrade: "/api/billing/plan/upgrade",
   downgrade: "/api/billing/plan/downgrade",

@@ -29,7 +29,6 @@ import aiosqlite
 import discord
 
 from aura.care.dates import last_event_date
-from aura.care.scan import fact_written_at
 from aura.db.care import (
     CareSuggestion,
     Resolution,
@@ -45,6 +44,7 @@ from aura.db.connection import utc_now
 from aura.db.models import Fact
 from aura.db.repository import get_fact_by_id
 from aura.display_safety import safe_inline
+from aura.fact_time import fact_written_at
 from aura.i18n import t
 
 logger = logging.getLogger(__name__)

@@ -561,3 +561,79 @@ class TestThePortalConfiguration:
         form = await self._portal_form(stripe_state, None)
 
         assert "configuration" not in form
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"has_more": True, "data": []},
+        {"has_more": False, "data": [{"status": "open", "billing_reason": []}]},
+        {
+            "has_more": False,
+            "data": [
+                {
+                    "status": "open",
+                    "billing_reason": "subscription_cycle",
+                    "parent": {"subscription_details": {"subscription": "sub_Abc123"}},
+                    "lines": {"data": [], "has_more": True},
+                }
+            ],
+        },
+        {
+            "has_more": False,
+            "data": [
+                {
+                    "status": "open",
+                    "billing_reason": "subscription_cycle",
+                    "parent": {"subscription_details": {"subscription": "sub_Abc123"}},
+                    "lines": {
+                        "data": [{"parent": {"subscription_item_details": {"proration": True}}}],
+                        "has_more": False,
+                    },
+                }
+            ],
+        },
+    ],
+)
+async def test_partial_renewal_history_does_not_move_grace(
+    stripe_client: StripeClient, data: dict[str, object]
+) -> None:
+    from unittest.mock import patch
+
+    snapshot = parse(subscription_object(status="past_due"))
+    with (
+        patch.object(stripe_client, "_request", return_value=data),
+        pytest.raises(StripeUnavailableError),
+    ):
+        await stripe_client.include_unpaid_periods(snapshot)
+
+
+async def test_open_upgrade_invoice_needs_a_payment_method(stripe_client: StripeClient) -> None:
+    from unittest.mock import patch
+
+    payload = subscription_object()
+    payload["latest_invoice"].update(
+        status="open",
+        billing_reason="subscription_update",
+        payment_intent={"status": "requires_payment_method"},
+    )
+    with patch.object(stripe_client, "_request", return_value=payload):
+        assert not await stripe_client.change_subscription_price(
+            subscription_id=payload["id"],
+            item_id=payload["items"]["data"][0]["id"],
+            price_id=PRO_PRICE,
+            idempotency_key="attempt",
+        )
+
+
+@pytest.mark.parametrize(
+    "shape",
+    [
+        {"status": []},
+        {"latest_invoice": {"status": {}}},
+        {"latest_invoice": {"billing_reason": []}},
+    ],
+)
+def test_unknown_billing_shapes_have_a_typed_error(shape: dict[str, object]) -> None:
+    with pytest.raises(StripeUnavailableError):
+        parse(subscription_object(**shape))

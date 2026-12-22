@@ -7,6 +7,7 @@ import os
 import secrets
 import sqlite3
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -134,6 +135,31 @@ class TestTheEncryptedFile:
         assert (tmp_path / "back.db").read_bytes().startswith(b"SQLite format 3")
 
 
+async def _expect_open_refusal(path: Path, key: str | None) -> None:
+    """Drain the worker before closing the short-lived test loop.
+
+    Notes
+    -----
+    aiosqlite schedules stop on a failed open but returns the exception
+    before its stop future resolves. Observe that public completion signal
+    without a sleep or a second call to stop.
+    """
+    connection = connect_database(str(path), key)
+    stop = connection.stop
+    drained: asyncio.Future[object] | None = None
+
+    def track_stop() -> asyncio.Future[object] | None:
+        nonlocal drained
+        drained = stop()
+        return drained
+
+    with patch.object(connection, "stop", track_stop), pytest.raises(DatabaseOpenError):
+        async with connection:
+            pytest.fail("The expected database refusal was missing")
+    if drained is not None:
+        await drained
+
+
 class TestOpening:
     def test_a_wrong_key_is_refused_and_changes_nothing(self, plain: Path, tmp_path: Path) -> None:
         key = _key()
@@ -141,43 +167,23 @@ class TestOpening:
         export_encrypted(plain, target, key)
         before = target.read_bytes()
 
-        async def attempt() -> None:
-            conn = await connect_database(str(target), _key())
-            await conn.close()
-
-        with pytest.raises(DatabaseOpenError):
-            asyncio.run(attempt())
+        asyncio.run(_expect_open_refusal(target, _key()))
         assert target.read_bytes() == before
 
     def test_an_encrypted_file_without_a_key_is_refused(self, plain: Path, tmp_path: Path) -> None:
         target = tmp_path / "enc.db"
         export_encrypted(plain, target, _key())
 
-        async def attempt() -> None:
-            conn = await connect_database(str(target), None)
-            await conn.close()
-
-        with pytest.raises(DatabaseOpenError):
-            asyncio.run(attempt())
+        asyncio.run(_expect_open_refusal(target, None))
 
     def test_a_plaintext_file_with_a_key_is_refused(self, plain: Path) -> None:
         before = plain.read_bytes()
 
-        async def attempt() -> None:
-            conn = await connect_database(str(plain), _key())
-            await conn.close()
-
-        with pytest.raises(DatabaseOpenError):
-            asyncio.run(attempt())
+        asyncio.run(_expect_open_refusal(plain, _key()))
         assert plain.read_bytes() == before
 
     def test_a_missing_file_is_never_created_when_a_key_is_set(self, tmp_path: Path) -> None:
-        async def attempt() -> None:
-            conn = await connect_database(str(tmp_path / "missing.db"), _key())
-            await conn.close()
-
-        with pytest.raises(DatabaseOpenError):
-            asyncio.run(attempt())
+        asyncio.run(_expect_open_refusal(tmp_path / "missing.db", _key()))
         assert not (tmp_path / "missing.db").exists()
 
     def test_without_a_key_a_missing_file_is_created_as_before(self, tmp_path: Path) -> None:
