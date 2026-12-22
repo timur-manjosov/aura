@@ -21,16 +21,18 @@ type Props = {
 export function ServerHealth({ health, channels, translate, refresh, busy, id }: Props) {
   const issues = Object.entries(health?.issues ?? {});
   const ready = health !== null && issues.length === 0;
+  const retry = translate("health_refresh");
+  const actions = { apply: translate("setup_apply_button"), review: translate("nav_section_review") };
   return (
     <section className={styles.section} aria-labelledby={id}>
       <div className={styles.sectionHeader}>
         <h2 id={id}>{translate("health_title")}</h2>
         <Button size="small" variant="secondary" disabled={busy} onClick={refresh}>
-          {translate("health_refresh")}
+          {retry}
         </Button>
       </div>
       {health === null ? (
-        <p role="status">{translate("health_unknown")}</p>
+        <p role="status">{translate("health_unknown", { retry })}</p>
       ) : (
         <>
           <div className={styles.healthLine} role="status">
@@ -46,7 +48,7 @@ export function ServerHealth({ health, channels, translate, refresh, busy, id }:
             <ul className={styles.healthList}>
               {issues.map(([code, ids]) => (
                 <li key={code}>
-                  {translate(`health_${code}`, { days: health.review_days })}
+                  {translate(`health_${code}`, { ...actions, days: health.review_days })}
                   {ids.length > 0 && (
                     <div className={styles.healthChannels}>
                       {ids.map((channel) => (

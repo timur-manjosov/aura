@@ -119,6 +119,13 @@ class TestSetupViewShape:
         assert parsed["health"] == health and parsed["state"]["locale"] == language
         catalogue = json.loads((LOCALES / f"{language}.json").read_text())
         assert all(catalogue[f"health_{code}"] for code in HEALTH_ISSUES)
+        # Web setup can recover here, even when Discord is not open.
+        assert "{apply}" in catalogue["health_no_channels"]
+        assert "/aura-setup" not in catalogue["health_no_channels"]
+        assert "{retry}" in catalogue["health_unknown"]
+        assert "{review}" in catalogue["health_review"]
+        assert "{review}" in catalogue["health_no_facts"]
+        assert "Add as Aura Fact" in catalogue["health_no_facts"]
 
     @pytest.mark.parametrize(
         "invalid",
