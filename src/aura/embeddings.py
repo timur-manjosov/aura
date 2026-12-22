@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -235,9 +236,9 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     scoring bug if that assumption is ever wrong -- for this model, or any
     other EMBEDDING_MODEL a deployment might swap in later.
 
-    Returns 0.0 -- not NaN, not a raised exception -- if either vector is
-    all-zero, since 0/0 similarity to a degenerate vector is undefined, not
-    "very similar."
+    A zero norm takes precedence, matching the batched index. Reject
+    non-finite norms before dividing so even strict NumPy error settings
+    let the caller try the next representation of the same fact.
     """
     a64 = np.asarray(a, dtype=np.float64)
     b64 = np.asarray(b, dtype=np.float64)
@@ -246,6 +247,8 @@ def cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     norm_b = float(np.linalg.norm(b64))
     if norm_a == 0.0 or norm_b == 0.0:
         return 0.0
+    if not (math.isfinite(norm_a) and math.isfinite(norm_b)):
+        return math.nan
 
     return float(np.dot(a64 / norm_a, b64 / norm_b))
 
