@@ -12,7 +12,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Final
+from typing import Final, Literal
 
 from aura.answer_times import normalize_hours, numeric_hours, schedule_parts
 from aura.care import dates
@@ -79,6 +79,16 @@ _DAILY: Final = re.compile(
 _EXCEPTION: Final = re.compile(
     r"\b(?:except|excluding|ausser|ausgenommen|sondern|nicht am|excepto|exceto|sauf|haric|"
     r"oprocz|not on)\b|除く|제외"
+)
+# Negation adjacent to a day makes it unsafe to combine dates as a union.
+_NEGATED_BEFORE: Final = re.compile(
+    # Portuguese "no sábado" means "on Saturday". Require the Spanish article.
+    r"\b(?:no (?:el|los)|(?:not|nicht|nao|pas|nie)(?: (?:am|on|no|na|le|w|we))?) $"
+)
+_NEGATED_AFTER: Final = re.compile(
+    dates.fold_calendar_text(
+        r"^(?: (?:değil|nicht)\b|日?(?:ではない|ではなく|じゃない)|(?:은|이)?\s*아(?:님|니))"
+    )
 )
 _DIRECTIVE: Final = re.compile(
     r"\b(?:system|assistant|developer|instruction|systemhinweis)\s*[:=>\]]"
@@ -189,6 +199,8 @@ class _Week:
     sparse: frozenset[int]
     strict_next: bool
     this_week: bool
+    boundary: Literal["since", "from"] | None
+    negated: bool
 
 
 def _week(text: str) -> _Week:
@@ -196,7 +208,8 @@ def _week(text: str) -> _Week:
     days: set[int] = set()
     sparse: set[int] = set()
     last = 0
-    strict_next = this_week = False
+    strict_next = this_week = negated = False
+    boundary: Literal["since", "from"] | None = None
     for match in _WEEKDAY.finditer(text):
         if match["ja"]:
             day = dates.JA_WEEKDAYS.index(match["ja"])
@@ -205,15 +218,23 @@ def _week(text: str) -> _Week:
         else:
             day = dates.WEEKDAYS[match["word"]]
         before = text[max(last, match.start() - _CONTEXT_CHARS) : match.start()]
+        after = text[match.end() : match.end() + _CONTEXT_CHARS]
+        negated |= bool(_NEGATED_BEFORE.search(before) or _NEGATED_AFTER.search(after))
+        modifier = _NEXT.search(before) or _THIS.search(before)
+        prefix = before[: modifier.start()] if modifier else before
+        if _SINCE_MONTH.search(prefix):
+            boundary = "since"
+        elif _FROM_MONTH.search(prefix):
+            boundary = "from"
         if _SPARSE.search(before):
             sparse.add(day)
         if _THIS.search(before):
             this_week = True
-        if _NEXT.search(before) or text[match.end() :].startswith(" prochain"):
+        if _NEXT.search(before) or after.startswith(" prochain"):
             strict_next = True
         days.add(day)
         last = match.end()
-    return _Week(frozenset(days), frozenset(sparse), strict_next, this_week)
+    return _Week(frozenset(days), frozenset(sparse), strict_next, this_week, boundary, negated)
 
 
 def _stamp(day: date) -> str:
@@ -292,17 +313,24 @@ class _Scope:
             return False
         if target.week.days and not (self.daily or target.week.days <= self.week.days):
             return False
-        if target.months and not target.months <= self.months:
-            # An open rule must cover the entire requested month. Never
-            # stretch a mid-month change backwards to the first.
-            if not self.start or self.months or self.end or self.week.days:
-                return False
+        # Only an open rule can cover months it does not explicitly name.
+        if (
+            target.months
+            and not target.months <= self.months
+            and (not self.start or self.months or self.end or self.week.days)
+        ):
+            return False
+        if target.months and self.start:
+            # A month without a year requests its current or next occurrence.
+            # An explicitly dated season in a later year cannot answer it.
             if today.year == date.max.year and min(target.months) < today.month:
                 return False
-            return all(
-                self.start <= date(today.year + int(month < today.month), month, 1)
-                for month in target.months
-            )
+            for month in target.months:
+                year = today.year + int(month < today.month)
+                if self.start > date(year, month, 1) or (
+                    self.end and self.end < date(year, month, calendar.monthrange(year, month)[1])
+                ):
+                    return False
         if target.historical and not target.bounded:
             return (not self.days or max(self.days) <= today) and (
                 self.start is None or self.start <= today
@@ -374,6 +402,8 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     daily = bool(_DAILY.search(folded))
     recurring = bool(dates.RECURRING.search(folded)) or daily
     unsafe = calendar.invalid or not folded.strip() or bool(_DIRECTIVE.search(folded))
+    if source and week.negated:
+        unsafe = True
     if source and _EXCEPTION.search(folded) and (week.days or months or calendar.days):
         unsafe = True
     days: set[date] = set()
@@ -389,6 +419,24 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     if (len(days) > 1 or len(week.days) > 1 or len(months) > 1) and _ALTERNATIVE.search(folded):
         unsafe = True
     relative = calendar.relative
+    if (
+        week.boundary
+        and len(week.days) == 1
+        and not week.sparse
+        and not calendar.days
+        and not months
+    ):
+        # An effective date opens an interval. Keep the weekday tied to
+        # the source timestamp even if the answer is requested weeks later.
+        (weekday,) = week.days
+        delta = (weekday - anchor.weekday()) % len(_WEEK)
+        if week.boundary == "since" and delta:
+            delta -= len(_WEEK)
+        elif week.strict_next and not delta:
+            delta = len(_WEEK)
+        start = anchor + timedelta(days=delta)
+        relative = True
+        week = _week("")
     if days:
         if week.days and any(day.weekday() not in week.days for day in days):
             unsafe = True
@@ -627,6 +675,15 @@ class AnswerTime:
         ):
             return False
         if not self.target.bounded:
+            today = self.asked_at.date()
+            if not claim.bounded and not self.target.historical:
+                # A seasonal or future location cannot be asserted as the
+                # present location by silently dropping its only qualifier.
+                return any(
+                    (not scope.start or scope.start <= today)
+                    and (not scope.months or today.month in scope.months)
+                    for scope in evidence
+                )
             # A broad request permits a qualified schedule, but never a new
             # date or a relative word shifted to the day of the answer.
             if claim.start and not any(
@@ -664,6 +721,8 @@ class AnswerTime:
             and all(self.sources[fact.id].yearless for fact in facts)
         ):
             return False
-        if self.target.days and not all(claim.covers(day) for day in self.target.days):
+        # A statement must cover the requested time and itself be covered by
+        # the evidence. These are independent for a multi-day schedule.
+        if not claim.matches(self.target, self.asked_at.date()):
             return False
         return any(self.sources[fact.id].matches(claim, self.asked_at.date()) for fact in facts)

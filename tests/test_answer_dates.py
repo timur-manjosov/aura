@@ -512,3 +512,118 @@ def test_cutting_only_filler_keeps_the_calendar_and_never_uses_an_unseen_qualifi
         facts
     )
     assert not _matches("When?", "Every Friday." + " " * 1000 + "Except this week.")
+
+
+@pytest.mark.parametrize(
+    ("question", "source", "allowed", "unsupported"),
+    [
+        ("Wann samstags?", "Täglich um 17 Uhr.", "Samstags um 17 Uhr.", "Freitags um 17 Uhr."),
+        (
+            "Wann freitags?",
+            "Freitags und samstags um 17 Uhr.",
+            "Freitags und samstags um 17 Uhr.",
+            "Samstags um 17 Uhr.",
+        ),
+        (
+            "Wo im Juli?",
+            "Juni bis August im Pavillon.",
+            "Im Juli im Pavillon.",
+            "Im August im Pavillon.",
+        ),
+        (
+            "Where in February?",
+            "From January to March in the park.",
+            "In the park.",
+            "In March in the park.",
+        ),
+        (
+            "Wo seit Januar?",
+            "Seit Januar im Saal.",
+            "Seit Januar im Saal.",
+            "Seit September im Saal.",
+        ),
+        (
+            "Where?",
+            "From January 2027 at the park.",
+            "From January 2027 at the park.",
+            "At the park.",
+        ),
+        (
+            "Wo ist der Treffpunkt?",
+            "Juni bis August im Pavillon.",
+            "Im Sommer von Juni bis August im Pavillon.",
+            "Im Pavillon.",
+        ),
+        (
+            "When on Fridays?",
+            "Every Friday from June through August.",
+            "Every Friday from June through August.",
+            "Every Saturday from June through August.",
+        ),
+    ],
+)
+def test_a_statement_must_match_the_requested_part_of_a_schedule(
+    question: str, source: str, allowed: str, unsupported: str
+) -> None:
+    facts = [_fact(source)]
+    clock = AnswerTime.read(question, FRIDAY, facts)
+    assert clock.select(facts) == facts
+    assert clock.supports(allowed, facts)
+    assert not clock.supports(unsupported, facts)
+
+
+@pytest.mark.parametrize(
+    ("when", "actual", "other"),
+    [
+        ("Where in February?", "February 2027", "February 2029"),
+        ("Wo im Dezember?", "Dezember 2026", "Dezember 2027"),
+        ("2月の会場は？", "2027年2月", "2028年2月"),
+        ("2월의 장소는?", "2027년 2월", "2028년 2월"),
+    ],
+)
+def test_a_month_cannot_match_an_arbitrary_future_year(when: str, actual: str, other: str) -> None:
+    assert _matches(when, actual)
+    assert not _matches(when, other)
+
+
+@pytest.mark.parametrize(
+    ("when", "text"),
+    [
+        ("Tomorrow?", "Friday at 5pm, not Saturday."),
+        ("Morgen?", "Freitag um 17 Uhr, nicht Samstag."),
+        ("Mañana?", "El viernes a las 17:00, no el sábado."),
+        ("Amanhã?", "Na sexta-feira, não no sábado."),
+        ("Demain ?", "Vendredi, pas samedi."),
+        ("Yarın?", "Cuma, cumartesi değil."),
+        ("Jutro?", "W piątek, nie w sobotę."),
+        ("明日?", "金曜日、土曜日ではない。"),
+        ("내일?", "금요일, 토요일은 아님."),
+    ],
+)
+def test_a_negated_weekday_is_never_an_extra_slot(when: str, text: str) -> None:
+    facts = [_fact(text, written=FRIDAY)]
+    assert not AnswerTime.read(when, FRIDAY, facts).select(facts)
+
+
+@pytest.mark.parametrize(
+    ("start", "past"),
+    [
+        ("Ab Samstag im Saal.", "Seit Montag im Saal."),
+        ("Starting Saturday at the park.", "Since Monday at the park."),
+        ("From Saturday at the park.", "Since Monday at the park."),
+    ],
+)
+def test_a_weekday_can_start_an_open_interval(start: str, past: str) -> None:
+    future, active = [_fact(start, written=FRIDAY)], [_fact(past, written=FRIDAY)]
+    assert not AnswerTime.read("Today?", FRIDAY, future).select(future)
+    for offset in (1, 2, 9):
+        clock = AnswerTime.read("Today?", FRIDAY + timedelta(days=offset), future)
+        assert clock.select(future) == future
+    assert AnswerTime.read("Today?", FRIDAY, active).select(active) == active
+
+
+def test_portuguese_no_sabado_introduces_the_day() -> None:
+    facts = [_fact("O torneio é no sábado, 16 de janeiro de 2027, às 14h.")]
+    clock = AnswerTime.read("Quando é o torneio?", FRIDAY, facts)
+    assert clock.select(facts) == facts
+    assert clock.supports("No sábado, 16 de janeiro de 2027, às 14h.", facts)
