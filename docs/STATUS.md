@@ -7,8 +7,10 @@
 Both v2 answer paths supply the UTC question time to synthesis and checking.
 `aura.answer_dates` resolves relative facts at their source message, selects
 eligible evidence before a paid call and checks the dates and numeric times
-of cited statements. Missing evidence for a requested day gives an explicit
-gap in `/aura-ask` and silence in chat. Legacy formats keep their contract.
+of cited statements. A shared time needs a witness for each named day.
+Daytime and all-day availability need evidence for the requested period.
+Missing evidence gives an explicit gap in `/aura-ask` and silence in chat.
+Legacy formats keep their contract.
 The grammar is bounded. Exceptions, ambiguous dates and unanchored alternating
 weeks can reduce recall. A passing sample cannot prove zero future errors.
 

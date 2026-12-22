@@ -35,7 +35,15 @@ async def conn() -> AsyncIterator[aiosqlite.Connection]:
         yield db
 
 
-@pytest.mark.parametrize("question", ["What time tomorrow?", "When on Saturday, December 19?"])
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What time tomorrow?",
+        "When on Saturday, December 19?",
+        "Wann geht es Samstagabend los?",
+        "Kann ich den Raum tagsüber nutzen?",
+    ],
+)
 async def test_an_uncovered_day_costs_no_ask_slot_and_never_prompts(
     conn: aiosqlite.Connection, question: str
 ) -> None:

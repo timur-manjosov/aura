@@ -760,3 +760,95 @@ def test_a_leading_time_belongs_to_the_whole_day_list(lead: str) -> None:
     clock = AnswerTime.read("When?", FRIDAY, [office, known, unknown])
     assert clock.supports(lead, [office, known])
     assert not clock.supports(lead, [office, unknown])
+
+
+@pytest.mark.parametrize(
+    ("question", "rule"),
+    [
+        ("Nächsten Samstagabend?", "Jeden Samstagabend um 20 Uhr."),
+        ("Am Samstagmorgen?", "Samstagmorgens um 9 Uhr."),
+        ("On Saturday?", "On Saturdays at the library."),
+        ("¿El sábado?", "Los sábados en la biblioteca."),
+        ("No sábado?", "Aos sábados na biblioteca."),
+        ("Ce samedi ?", "Les samedis à la bibliothèque."),
+        ("Cumartesi?", "Cumartesileri kütüphanede."),
+        ("W sobotę?", "Co sobotę w bibliotece."),
+        ("土曜日は？", "毎週土曜日に図書館で。"),
+        ("토요일에?", "토요일마다 도서관에서."),
+    ],
+)
+def test_natural_weekday_forms_keep_the_day_and_frequency(question: str, rule: str) -> None:
+    assert not _matches(question, "Every Friday at 17:00.")
+    assert _matches(question, rule)
+    assert not _matches("On Friday?", rule)
+
+
+@pytest.mark.parametrize(
+    ("question", "source"),
+    [
+        ("Freitagabend?", "Freitagabends um 20 Uhr."),
+        ("Sonnabendvormittag?", "Jeden Samstagvormittag."),
+        ("Samstagnachmittag?", "Jeden Samstagnachmittag."),
+        ("Samstagmittag?", "Samstagmittags."),
+        ("Donnerstagnacht?", "Jeden Donnerstag."),
+        ("Na sexta-feira?", "Às sextas-feiras às 18h."),
+        ("W piątek?", "W piątki wieczorem."),
+        ("W sobotę?", "W soboty rano."),
+        ("Dienstagmorgen?", "Jeden Dienstag um 9 Uhr."),
+    ],
+)
+def test_weekly_source_and_question_can_use_different_inflections(
+    question: str, source: str
+) -> None:
+    assert _matches(question, source)
+    assert not _matches(question, "Every Sunday.")
+    assert not _matches("Every Sunday?", source)
+
+
+@pytest.mark.parametrize(
+    ("question", "period", "all_day"),
+    [
+        ("Kann ich tagsüber trainieren?", "Tagsüber ist offen.", "Den ganzen Tag geöffnet."),
+        ("Can I use the gym during the day?", "Daytime access is free.", "Open all day."),
+        ("¿Puedo ir de día?", "Abre durante el día.", "Abierto todo el día."),
+        ("Posso ir de dia?", "Abre durante o dia.", "Aberto o dia inteiro."),
+        ("Ouvert en journée ?", "Accès en journée.", "Ouvert toute la journée."),
+        ("Gündüz açık mı?", "Gündüz açık.", "Tüm gün açık."),
+        ("Otwarte w ciągu dnia?", "W ciągu dnia otwarte.", "Otwarte cały dzień."),
+        ("昼間も使えますか？", "昼間は利用できます。", "終日営業。"),
+        ("낮에도 이용할 수 있어요?", "낮에 이용 가능.", "하루 종일 운영."),
+    ],
+)
+def test_a_single_start_time_cannot_establish_general_daytime_access(
+    question: str, period: str, all_day: str
+) -> None:
+    assert not _matches(question, "The weekly event starts on Fridays at 21:00.")
+    assert not _matches(question, "Training on Fridays at 12:00.")
+    assert _matches(question, period)
+    assert _matches(question, all_day)
+    assert not _matches("Tomorrow?", period)
+
+
+def test_an_event_cannot_be_extended_to_the_entire_day() -> None:
+    facts = [_fact("Every Friday at 21:00.")]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert not clock.supports("All day on Fridays.", facts)
+    assert not clock.supports("During the day.", facts)
+    assert _matches("Today during the day?", "Open all day every Friday.")
+    assert not _matches("Today during the day?", "Open all day every Saturday.")
+    assert not _matches("Today all day?", "Daytime access on Fridays.")
+
+
+def test_a_concrete_question_can_still_use_individual_daytime_slots() -> None:
+    assert _matches("Is today's daytime event at 11:00?", "Every Friday at 11:00.")
+
+
+def test_a_clock_never_cancels_an_explicit_daytime_restriction() -> None:
+    assert _matches("Open during the day?", "Daytime access is free until 16:00.")
+    assert not _matches("Is today's daytime event at 11:00?", "Every Friday at 21:00.")
+    assert not _matches("Tomorrow?", "El curso es los viernes, no los sábados.")
+
+
+def test_periods_do_not_change_the_meaning_of_partial_polish_dates() -> None:
+    assert _matches("When?", "W piątki wieczorem.")
+    assert not _matches("Every Saturday?", "Zapisy do soboty.")

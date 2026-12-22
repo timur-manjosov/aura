@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, Literal
 
-from aura.answer_times import normalize_hours, numeric_hours, schedule_parts
+from aura.answer_times import DayPeriod, day_period, normalize_hours, numeric_hours, schedule_parts
 from aura.care import dates
 from aura.db.models import Fact, FactStatus
 from aura.display_safety import strip_invisible
@@ -29,6 +29,49 @@ _CONTEXT_CHARS: Final = 32
 _WEEKDAY: Final = re.compile(
     rf"\b(?P<word>{dates.WEEKDAY_ALTERNATION})(?:s|lar[i]?|ler[i]?)?\b"
     rf"|(?P<ja>[{dates.JA_WEEKDAYS}])曜|(?P<ko>[{dates.KO_WEEKDAYS}])요일"
+)
+# Normalize only unambiguous forms. "w niedzielę" (on Sunday) and
+# "w niedziele" (on Sundays) coincide after accent folding.
+_WEEKLY_FORMS: Final = {
+    form: f"{form.rpartition(' ')[0]} {_WEEK[day]}s".lstrip().lower()
+    for week in (
+        (
+            "los lunes",
+            "los martes",
+            "los miercoles",
+            "los jueves",
+            "los viernes",
+            "los sabados",
+            "los domingos",
+        ),
+        ("lundis", "mardis", "mercredis", "jeudis", "vendredis", "samedis", "dimanches"),
+        (
+            "segundas-feiras",
+            "tercas-feiras",
+            "quartas-feiras",
+            "quintas-feiras",
+            "sextas-feiras",
+            "aos sabados",
+            "aos domingos",
+        ),
+        (
+            "pazartesileri",
+            "salilari",
+            "carsambalari",
+            "persembeleri",
+            "cumalari",
+            "cumartesileri",
+            "pazarlari",
+        ),
+        ("w poniedzialki", "we wtorki", "w srody", "w czwartki", "w piatki", "w soboty"),
+    )
+    for day, form in enumerate(week)
+}
+_WEEKLY_FORM: Final = re.compile(rf"\b(?:{'|'.join(_WEEKLY_FORMS)})\b")
+_WEEKLY_MARKER: Final = re.compile(rf"\bco (?:{dates.WEEKDAY_ALTERNATION})\b|曜日ごと|요일마다")
+_GERMAN_PERIOD: Final = re.compile(
+    r"\b(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)"
+    r"-?(morgen|vormittag|mittag|nachmittag|abend|nacht)(s?)\b"
 )
 _SHORT_WEEKDAYS: Final = {
     word: _WEEK[day].lower()
@@ -116,7 +159,25 @@ _MONTH_CONTEXT: Final = re.compile(
 def _phrase(text: str) -> str:
     """Normalize once for all languages, independent of the UI locale."""
     folded = " ".join(dates.fold_calendar_text(strip_invisible(text)).split()).replace("’", "'")
+    # Split the day from its period without turning "Samstagmorgen"
+    # into the German word for tomorrow. Leave the prompt itself intact.
+    folded = _GERMAN_PERIOD.sub(_split_weekday, folded)
+    folded = _WEEKLY_FORM.sub(lambda m: _WEEKLY_FORMS[m[0]], folded)
     return _SHORT_WEEKDAY.sub(lambda m: f"{m[1]} {_SHORT_WEEKDAYS[m[2]]}", folded)
+
+
+def _split_weekday(match: re.Match[str]) -> str:
+    """Preserve both the weekday and a plural schedule marker."""
+    day, period, repeat = match.groups()
+    if day == "sonnabend":
+        day = "samstag"
+    period = "morgens" if period == "morgen" else period
+    return f"{day}{repeat} {period}"
+
+
+def _recurring(text: str) -> bool:
+    """Recognize answer schedules without changing the care grace period."""
+    return bool(dates.RECURRING.search(text) or _WEEKLY_MARKER.search(text))
 
 
 def _month_numbers(first: int, last: int, *, years: int | None = None) -> frozenset[int]:
@@ -258,16 +319,22 @@ class _Scope:
     yearless: bool = False
     next_event: str | None = None
     hours: frozenset[time] = frozenset()
+    period: DayPeriod = DayPeriod.UNSPECIFIED
 
     @property
     def bounded(self) -> bool:
+        return self.has_calendar or self.period is not DayPeriod.UNSPECIFIED
+
+    @property
+    def has_calendar(self) -> bool:
+        """A time of day alone cannot establish a weekday or a date."""
         return bool(
             self.days or self.week.days or self.months or self.start or self.end or self.daily
         )
 
     def covers(self, day: date) -> bool:
         return (
-            self.bounded
+            self.has_calendar
             and not self.ambiguous
             and (not self.days or day in self.days)
             and (not self.week.days or day.weekday() in self.week.days)
@@ -279,7 +346,7 @@ class _Scope:
 
     def matches(self, target: _Scope, today: date) -> bool:
         """Require affirmative evidence for a requested occurrence, even for a bare hour."""
-        if self.ambiguous or target.ambiguous:
+        if self.ambiguous or target.ambiguous or not self.covers_period(target):
             return False
         if self.historical and self.yearless:
             # A past report without a year does not establish an occurrence
@@ -290,7 +357,7 @@ class _Scope:
         if target.start:
             # Cover the full requested span. Its first day alone cannot
             # establish a lasting change, even when it happens to match.
-            if self.days or not self.bounded:
+            if self.days or not self.has_calendar:
                 return False
             if self.start and self.start > target.start:
                 return False
@@ -339,6 +406,12 @@ class _Scope:
             return False
         return not self.days or (not target.week.days and max(self.days) >= today)
 
+    def covers_period(self, target: _Scope) -> bool:
+        """A concrete daytime appointment is narrower than a broad availability claim."""
+        return self.period >= target.period or (
+            target.period is DayPeriod.DAYTIME and bool(target.hours) and target.hours <= self.hours
+        )
+
     def names_weekday(self, weekday: int) -> bool:
         """Match a weekday description, including the day of a dated event."""
         return (
@@ -355,6 +428,8 @@ class _Scope:
 
     def allows_time(self, when: _Scope, today: date, *, historical: bool) -> bool:
         """Keep the original event's qualifiers when matching one time slot."""
+        if not self.covers_period(when):
+            return False
         if when.recurring and not when.days and (when.daily or when.week.days):
             return self.supports_recurrence(when)
         if when.days or when.start or historical:
@@ -383,12 +458,21 @@ class _Scope:
 
     def describe(self) -> str:
         """Only derived numbers and fixed calendar words ever enter the checker."""
+        suffix = {
+            DayPeriod.UNSPECIFIED: "",
+            DayPeriod.DAYTIME: "daytime",
+            DayPeriod.ALL_DAY: "all day",
+        }[self.period]
         if self.days:
-            return ", ".join(_stamp(day) for day in sorted(self.days))
+            return ", ".join(_stamp(day) for day in sorted(self.days)) + (
+                f", {suffix}" if suffix else ""
+            )
         flags = [
             ("qualified " if index in self.week.sparse else "") + _WEEK[index]
             for index in sorted(self.week.days)
         ]
+        if suffix:
+            flags.append(suffix)
         if self.daily:
             flags.append("daily")
         if self.months:
@@ -424,7 +508,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     week = _week(remainder)
     months, start, end = _months(remainder, anchor)
     daily = bool(_DAILY.search(folded))
-    recurring = bool(dates.RECURRING.search(folded)) or daily
+    recurring = _recurring(folded) or daily
     unsafe = calendar.invalid or not folded.strip() or bool(_DIRECTIVE.search(folded))
     if source and week.negated:
         unsafe = True
@@ -482,6 +566,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
                 distance = len(_WEEK)
             days.add(anchor + timedelta(days=distance))
         relative = True
+    hours = numeric_hours(folded)
     return _Scope(
         frozenset(days),
         week,
@@ -491,7 +576,8 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
         daily,
         relative,
         unsafe,
-        hours=numeric_hours(folded),
+        hours=hours,
+        period=day_period(folded),
         historical=bool((_PAST_EVENT if source else _PAST_REQUEST).search(folded)),
         recurring=recurring,
         yearless=bool(days) and not relative and calendar.yearless,
@@ -546,7 +632,7 @@ def _repeating_claim(text: str, claim: _Scope, evidence: Sequence[_Scope]) -> bo
     if len(claim.week.days) <= 1:
         return True
     for clause in re.split(r"(?<!\d)[.;。]", _phrase(text)):
-        if dates.RECURRING.search(clause) or _DAILY.search(clause):
+        if _recurring(clause) or _DAILY.search(clause):
             for weekday in _week(clause).days:
                 if not any(scope.names_weekday(weekday) for scope in witnesses):
                     return False
@@ -728,6 +814,8 @@ class AnswerTime:
         if claim.ambiguous or not self._supports_hours(text, claim, facts):
             return False
         evidence = [self.sources[fact.id] for fact in facts]
+        if not any(scope.covers_period(claim) for scope in evidence):
+            return False
         if not _repeating_claim(text, claim, evidence):
             return False
         today = self.asked_at.date()

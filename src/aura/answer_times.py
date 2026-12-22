@@ -4,7 +4,42 @@ from __future__ import annotations
 
 import re
 from datetime import time
+from enum import IntEnum
 from typing import Final
+
+
+class DayPeriod(IntEnum):
+    """Extent of explicit availability within a day, independent of recurrence."""
+
+    UNSPECIFIED = 0
+    DAYTIME = 1
+    ALL_DAY = 2
+
+
+_DAYTIME: Final = re.compile(
+    r"\b(?:tagsuber|daytime|during the day|de dia|durante (?:el|o) dia|en journee|"
+    r"pendant la journee|gunduz|w ciagu dnia)\b|昼間|(?<!\d)日中|낮에|낮 동안"
+)
+_ALL_DAY: Final = re.compile(
+    r"\b(?:den ganzen tag|ganztagig|rund um die uhr|all day|around the clock|"
+    r"todo el dia|o dia inteiro|toute la journee|tum gun|caly dzien)\b|終日|하루 종일"
+)
+
+
+def day_period(text: str) -> DayPeriod:
+    """Do not infer a broad period of access from an event's start time.
+
+    Notes
+    -----
+    A request for a specific hour can be answered from a corresponding
+    occurrence. UTC provides no server timezone or daylight boundaries.
+    """
+    if _ALL_DAY.search(text):
+        return DayPeriod.ALL_DAY
+    if _DAYTIME.search(text):
+        return DayPeriod.DAYTIME
+    return DayPeriod.UNSPECIFIED
+
 
 _HALF_DAY: Final = 12
 _HALF_HOUR: Final = 30
