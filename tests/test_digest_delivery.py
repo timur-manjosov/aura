@@ -565,3 +565,46 @@ async def test_care_count_and_changes_share_one_read(pair: DBPair, with_changes:
     else:
         assert await _outcomes(other) == ["skipped_empty"]
     assert gw.resolve_calls == int(with_changes)
+
+
+@pytest.mark.parametrize("care", [False, True])
+@pytest.mark.parametrize("with_changes", [False, True])
+async def test_handoff_reads_settings_and_window_together(
+    pair: DBPair, care: bool, with_changes: bool
+) -> None:
+    """The final read must see locale changes even on a quiet server."""
+    from aura.db.connection import connection_lock, write_transaction
+    from aura.db.digest_config import get_digest_config
+    from aura.db.digest_source import digest_snapshot
+    from aura.db.guild_locale import set_locale_locked
+
+    db, other = pair
+    await ready_guild(db, FakeGateway(), with_content=with_changes)
+    config = await get_digest_config(db, guild_id=GUILD_A)
+    assert config is not None
+    snapshot = await digest_snapshot(
+        db,
+        guild_id=GUILD_A,
+        since=utc_iso(NOW - 7 * DAY),
+        until=utc_iso(NOW),
+        include_care_count=care,
+    )
+    assert bool(snapshot.rows) == with_changes
+    assert snapshot.care_open == (0 if care else None)
+    statements: list[str] = []
+    await db.set_trace_callback(statements.append)
+    try:
+        async with connection_lock(db):
+            assert await snapshot.current_locked(db, config)
+    finally:
+        await db.set_trace_callback(None)
+    assert len(statements) == 1
+
+    async with write_transaction(other):
+        await set_locale_locked(other, guild_id=GUILD_A, locale="ja", actor_id=1)
+    async with connection_lock(db):
+        assert not await snapshot.current_locked(db, config)
+    updated = await get_digest_config(db, guild_id=GUILD_A)
+    assert updated is not None
+    async with connection_lock(db):
+        assert await snapshot.current_locked(db, updated)

@@ -10,10 +10,9 @@ in schema.sql above the table; the short version is that "may Aura speak here"
 is a property each channel answers for itself, while "where does this server's
 digest go" is one question about one server with exactly one answer.
 
-**A guild with no row is OFF.** get_enabled_digest_configs simply never returns
-it, which is the only read the scheduler makes -- there is no code path where an
-unconfigured guild has to be recognised as a special case, because it is
-indistinguishable from a guild that does not exist.
+**A guild with no row is OFF.** The scheduler reads enabled configurations
+and their boundaries together. The final handoff reads the same projection
+alongside the current facts. A removed configuration cancels the delivery.
 
 This module owns exactly one table and imports nothing from aura.db.repository,
 for the same isolation reason its two siblings give: a configuration switch is
@@ -43,7 +42,7 @@ _FIELDS: Final = (
     "config.updated_by_id, config.updated_at, guild_locale.locale "
 )
 _TABLES: Final = "FROM digest_config AS config LEFT JOIN guild_locale USING (guild_id)"
-_READ_CONFIG: Final = _FIELDS + _TABLES
+DIGEST_SETTINGS_SQL: Final = _FIELDS + _TABLES
 _SCHEDULES: Final = f"""
     {_FIELDS}, (
         SELECT MAX(covered_until) FROM digest_runs
@@ -104,7 +103,8 @@ class DigestConfig(BaseModel):
     locale: str | None = None
 
 
-def _row_to_config(row: sqlite3.Row) -> DigestConfig:
+def digest_config_from_row(row: sqlite3.Row) -> DigestConfig:
+    """Parse the shared settings projection from a schedule, lookup or handoff."""
     return DigestConfig(
         guild_id=row[0],
         channel_id=row[1],
@@ -258,16 +258,9 @@ async def get_digest_config(conn: aiosqlite.Connection, *, guild_id: int) -> Dig
     sensible thing to switch back on).
     """
     async with connection_lock(conn):
-        return await get_digest_config_locked(conn, guild_id=guild_id)
-
-
-async def get_digest_config_locked(
-    conn: aiosqlite.Connection, *, guild_id: int
-) -> DigestConfig | None:
-    """Read settings including the locale while holding the connection lock."""
-    rows = await conn.execute_fetchall(f"{_READ_CONFIG} WHERE guild_id = ?", (guild_id,))
+        rows = await conn.execute_fetchall(f"{DIGEST_SETTINGS_SQL} WHERE guild_id = ?", (guild_id,))
     row = next(iter(rows), None)
-    return None if row is None else _row_to_config(row)
+    return None if row is None else digest_config_from_row(row)
 
 
 def _schedules(
@@ -288,7 +281,7 @@ def _schedules(
                     continue
                 if due_at - baseline < timedelta(seconds=row[2]):
                     continue
-            config = _row_to_config(row)
+            config = digest_config_from_row(row)
             if config.enabled_at.tzinfo is None or (
                 last is not None and utc_iso(datetime.fromisoformat(last)) != last
             ):
