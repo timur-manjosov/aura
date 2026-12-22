@@ -652,6 +652,8 @@ async def _respond_in_v2(
         return attempts.ended(SynthesisOutcome.CONFLICT, answers_question=answer.answers_question)
     if not answer.answers_unprompted:
         return attempts.ended(_v2_refusal(answer), answers_question=answer.answers_question)
+    if clock.missing_timing(answer.used_fact_ids, answer.not_covered_topics):
+        return attempts.ended(SynthesisOutcome.DECLINED, answers_question=answer.answers_question)
 
     guild = message.guild
     assert guild is not None  # only reached for a guild message

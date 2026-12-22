@@ -161,6 +161,34 @@ _PAST_REQUEST: Final = re.compile(
     r"quando foi|quand (?:a eu lieu|etait)|ne zaman oldu|kiedy (?:byl|byla|bylo))\b"
     r"|いつ.{0,12}(?:でした|ました)|언제.{0,12}(?:였|했|었)"
 )
+# Only an unambiguous single request. A second question, a conjunction or
+# another interrogative can make a venue a genuine partial answer.
+_TIME_REQUEST: Final = re.compile(
+    r"\b(?:when|what time|cuando|a que hora|quando|(?:a )?que horas|wann|"
+    r"(?:um )?wie ?viel uhr|quand|a quelle heure|ne zaman|kacta|kiedy|o ktorej)\b"
+    r"|いつ|何時|언제|몇\s*시"
+)
+_MORE_DETAILS: Final = re.compile(
+    r"[?？,!;、，]|[&+/]|\b(?:and|or|where|how|who|y|donde|como|e|onde|quem|"
+    r"und|oder|wo|wer|et|ou|qui|comment|ve|nerede|nasil|kim|i|lub|gdzie|jak|kto)\b"
+    r"|どこ|持ち物|誰|場所|いくら|어디|누가|무엇|뭘|얼마|하고|이고"
+)
+# Open-ended schedules can be useful without naming an hour, e.g.
+# "after practice". Leave those cases to the independent checker.
+_SCHEDULE_CUE: Final = re.compile(
+    r"\b(?:after|before|during|until|then|noon|midnight|weekly|every|once|whenever|"
+    r"despues|antes|durante|luego|cada|depois|apos|ate|nach|vor|wahrend|sobald|"
+    r"anschliessend|wochentlich|apres|avant|pendant|chaque|sonra|her|po|przed|"
+    r"podczas|zawsze)\b|から|まで|後|前|毎|부터|후|뒤|전에|마다"
+)
+
+
+def _asks_for_time_alone(question: str) -> bool:
+    """Detect a single timing request without keeping the member's text."""
+    text = _phrase(question).strip().rstrip("?？!").strip()
+    return bool(_TIME_REQUEST.search(text) and not _MORE_DETAILS.search(text))
+
+
 _MONTH_CONTEXT: Final = re.compile(
     r"\b(?:im|in|from|since|ab|seit|en|de|em|au|du|w|od|for|bis|to|through)\s+$"
 )
@@ -705,6 +733,7 @@ class AnswerTime:
     sources: dict[int, _Scope]
     _conflicts: dict[int, tuple[Fact, ...]] = field(repr=False)
     _hours: dict[int, tuple[_Scope, ...]] = field(repr=False)
+    _untimed: frozenset[int] = field(default_factory=frozenset, repr=False)
 
     @classmethod
     def read(
@@ -738,6 +767,8 @@ class AnswerTime:
             )
         if target.ambiguous:
             return cls(stamp, target, {}, {}, {})
+        time_only = _asks_for_time_alone(question)
+        untimed: set[int] = set()
         sources: dict[int, _Scope] = {}
         hours: dict[int, tuple[_Scope, ...]] = {}
         listings: dict[str, list[tuple[date, date, Fact]]] = {}
@@ -760,6 +791,13 @@ class AnswerTime:
             if scope.matches(target, stamp.date()):
                 sources[fact.id] = scope
                 hours[fact.id] = _slots(fact.content, scope, written.date())
+                if (
+                    time_only
+                    and not scope.bounded
+                    and not scope.hours
+                    and not _SCHEDULE_CUE.search(_phrase(fact.content))
+                ):
+                    untimed.add(fact.id)
 
         # A date passing cannot resolve two otherwise identical announcements
         # of the *next* event. Compare only occurrences still ahead when the
@@ -770,7 +808,18 @@ class AnswerTime:
             if len({day for _, day, _ in group if day >= latest}) > 1:
                 alternatives = tuple(item for _, day, item in group if day >= latest)
                 conflicts.update((item.id, alternatives) for item in alternatives)
-        return cls(stamp, target, sources, conflicts, hours)
+        return cls(stamp, target, sources, conflicts, hours, frozenset(untimed))
+
+    def missing_timing(self, cited: Sequence[int], gaps: Sequence[str]) -> bool:
+        """Reject a partial reply if the only requested detail is missing.
+
+        Notes
+        -----
+        A model can acknowledge a gap and still mark a related venue as
+        an answer. Require the admission of a gap, a time-only question
+        and no timing in any cited evidence. Never parse generated labels.
+        """
+        return bool(gaps and cited) and self._untimed.issuperset(cited)
 
     def conflicting_sources(self, cited: Sequence[int]) -> list[Fact]:
         """Expose a dispute only when the answer relies on a disputed occurrence.

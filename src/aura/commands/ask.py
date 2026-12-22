@@ -675,10 +675,15 @@ async def _answer_in_v2(
             sources=disputed,
         )
         return
+    disputed_answer = answer.has_relation(RelationKind.SAME_DETAIL_CONFLICT) or answer.has_relation(
+        RelationKind.UNCLEAR_IF_SAME
+    )
     if not answer.used_fact_ids or (
-        not answer.answers_question
-        and not answer.has_relation(RelationKind.SAME_DETAIL_CONFLICT)
-        and not answer.has_relation(RelationKind.UNCLEAR_IF_SAME)
+        not disputed_answer
+        and (
+            not answer.answers_question
+            or clock.missing_timing(answer.used_fact_ids, answer.not_covered_topics)
+        )
     ):
         logger.info("/aura-ask v2 answer in guild %s: no supported answer", guild_label)
         gap = "ask_date_gap" if clock.target.bounded else "ask_no_info"
