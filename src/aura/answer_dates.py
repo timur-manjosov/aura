@@ -91,9 +91,7 @@ _SHORT_WEEKDAY: Final = re.compile(
 _MONTH: Final = re.compile(
     rf"\b(?P<name>{dates.MONTH_ALTERNATION})\b|(?<!\d)(?P<number>1[0-2]|0?[1-9])\s*[月월]"
 )
-_RANGE: Final = re.compile(
-    r"\b(?:bis(?: zum)?|to|through|until|hasta(?: el)?|a|al|ate|au|do|kadar)\b|から|부터|'?(?:dan|den|tan|ten)|[-–—~〜]"
-)
+_RANGE: Final = dates.RANGE_SEPARATOR
 _SINCE_MONTH: Final = re.compile(r"\b(?:seit|since|desde|depuis|od)\s*$")
 _FROM_MONTH: Final = re.compile(r"\b(?:ab|from|starting(?: in)?|a partir (?:de|du))\s*$")
 _YEAR_AFTER: Final = re.compile(r"^\s*(\d{4})(?!\d)")
@@ -463,6 +461,15 @@ class _Scope:
                     <= self.months
                 )
             return True
+        # A request without an explicit start still covers the full
+        # named routine through its last day.
+        if (
+            target.end
+            and target.recurring
+            and (target.week.days or target.daily)
+            and not self.supports_recurrence(target)
+        ):
+            return False
         if target.daily and not self.daily:
             return False
         if target.week.days and not (self.daily or target.week.days <= self.week.days):
@@ -608,10 +615,16 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
         unsafe |= start > end
     else:
         for entry in calendar.days:
-            if entry.lasting_start:
+            if entry.period_end and recurring and (week.days or daily):
+                # "Every Friday through the 20th" can end on a
+                # non-meeting day. Never expand a standalone deadline.
+                unsafe |= entry.lasting_start or (end is not None and end != entry.day)
+                end = entry.day
+            elif entry.lasting_start:
                 start = entry.day
             else:
                 days.add(entry.day)
+        unsafe |= bool(start and end and start > end)
     if (len(days) > 1 or len(week.days) > 1 or len(months) > 1) and _ALTERNATIVE.search(folded):
         unsafe = True
     relative = calendar.relative
@@ -704,7 +717,7 @@ def _slots(text: str, scope: _Scope, anchor: date) -> tuple[_Scope, ...]:
     return slots
 
 
-def _repeating_claim(text: str, claim: _Scope, evidence: Sequence[_Scope]) -> bool:
+def _repeating_claim(text: str, claim: _Scope, evidence: Sequence[_Scope], target: _Scope) -> bool:
     """Require recurring evidence for each weekday in a repeating clause.
 
     Notes
@@ -714,7 +727,13 @@ def _repeating_claim(text: str, claim: _Scope, evidence: Sequence[_Scope]) -> bo
     """
     if not claim.recurring or claim.days or not (claim.daily or claim.week.days):
         return True
-    witnesses = [scope for scope in evidence if scope.supports_recurrence(claim)]
+    # A limited answer may adopt the requested period. Otherwise a new
+    # cutoff would tell a reader the series ends on an unsupported date.
+    witnesses = [
+        scope
+        for scope in evidence
+        if scope.supports_recurrence(claim) and claim.end in (scope.end, target.end)
+    ]
     if not witnesses:
         return False
     if len(claim.week.days) <= 1:
@@ -946,7 +965,7 @@ class AnswerTime:
                 return False
         if not any(scope.covers_period(claim) for scope in evidence):
             return False
-        if not _repeating_claim(text, claim, evidence):
+        if not _repeating_claim(text, claim, evidence, self.target):
             return False
         today = self.asked_at.date()
         if not self.target.bounded:

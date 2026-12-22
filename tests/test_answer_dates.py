@@ -1050,3 +1050,84 @@ def test_modal_permission_in_a_translation_does_not_invent_a_calendar_day(questi
     assert clock.supports(english, [german])
     assert not clock.supports(english + " Rehearsal starts on 13 May.", [german])
     assert _matches("Who can attend?", english)
+
+
+@pytest.mark.parametrize(
+    ("schedule", "open_schedule"),
+    [
+        ("Every Friday until December 20, 2026", "Every Friday since December 1, 2026"),
+        (
+            "Cada viernes hasta el 20 de diciembre de 2026",
+            "Cada viernes desde el 1 de diciembre de 2026",
+        ),
+        (
+            "Toda sexta-feira até 20 de dezembro de 2026",
+            "Toda sexta-feira desde 1 de dezembro de 2026",
+        ),
+        ("Jeden Freitag bis zum 20. Dezember 2026", "Freitags ab dem 1. Dezember 2026"),
+        ("Chaque vendredi jusqu’au 20 décembre 2026", "Chaque vendredi depuis le 1 décembre 2026"),
+        ("20 Aralık 2026'ya kadar her cuma", "1 Aralık 2026'dan itibaren her cuma"),
+        ("W każdy piątek do 20 grudnia 2026", "W każdy piątek od 1 grudnia 2026"),
+        ("2026年12月20日まで毎週金曜日", "2026年12月1日から毎週金曜日"),
+        ("2026년 12월 20일까지 매주 금요일", "2026년 12월 1일부터 매주 금요일"),
+    ],
+)
+def test_a_recurrence_can_have_a_last_day(schedule: str, open_schedule: str) -> None:
+    """An end limits repetition. It need not fall on the scheduled weekday."""
+    from aura.care.dates import current_for_welcome
+
+    end = date(2026, 12, 20)
+    after = end + timedelta(days=1)
+    assert current_for_welcome(schedule, written_at=WRITTEN, today=end)
+    assert not current_for_welcome(schedule, written_at=WRITTEN, today=after)
+    assert current_for_welcome(open_schedule, written_at=WRITTEN, today=after)
+    assert _matches("2026-12-18?", schedule)
+    assert not _matches("2026-12-20?", schedule)
+    assert not _matches("2026-12-25?", schedule)
+    assert _matches("2026-12-25?", open_schedule)
+    facts = [_fact(schedule)]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert clock.supports(schedule, facts)
+    assert not clock.supports("Every Friday.", facts)
+    assert not clock.supports("Every Friday until 2026-12-27.", facts)
+
+
+def test_an_explicit_last_day_does_not_invent_new_occurrences() -> None:
+    rule = "Open every day through 2026-12-20."
+    assert _matches("2026-12-18?", rule)
+    assert _matches("2026-12-20?", rule)
+    assert not _matches("2026-12-21?", rule)
+    assert not _matches("2026-12-18?", "Registration deadline: 2026-12-20.")
+    assert not _matches("2026-12-18?", "Sign up by 2026-12-20.")
+    assert not _matches("2026-12-18?", "Every Friday from 2026-12-20.")
+    assert not _matches("2026-12-25?", "Every Friday from 2026-11-15 to 2026-12-20.")
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("Every Friday until 2026-12-20?", True),
+        ("Every Friday until 2026-12-31?", False),
+        ("Every Saturday until 2026-12-20?", False),
+        ("Every Friday through 2026-12-19?", True),
+    ],
+)
+def test_requested_interval_must_be_fully_covered(question: str, expected: bool) -> None:
+    assert _matches(question, "Every Friday through 2026-12-20.") is expected
+
+
+def test_a_reply_cannot_invent_an_end_for_an_open_schedule() -> None:
+    facts = [_fact("Every Friday at 19:25.")]
+    when = AnswerTime.read("When?", FRIDAY, facts)
+    assert not when.supports("Every Friday until 2026-12-27 at 19:25.", facts)
+    assert when.supports("Every Friday at 19:25.", facts)
+
+
+def test_a_reply_preserves_the_recorded_end_or_the_requested_subset() -> None:
+    facts = [_fact("Every Friday until 2026-12-27 at 19:25.")]
+    when = AnswerTime.read("When?", FRIDAY, facts)
+    shorter = "Every Friday until 2026-12-20 at 19:25."
+    assert not when.supports(shorter, facts)
+    assert when.supports("Every Friday until 2026-12-27 at 19:25.", facts)
+    subset = AnswerTime.read("Is it on every Friday until 2026-12-20?", FRIDAY, facts)
+    assert subset.supports(shorter, facts)
