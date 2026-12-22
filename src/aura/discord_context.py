@@ -21,7 +21,11 @@ discord.py's local cache.
 
 from __future__ import annotations
 
+import logging
+
 import discord
+
+logger = logging.getLogger(__name__)
 
 
 def channel_display_name(channel: object, channel_id: int) -> str:
@@ -91,5 +95,34 @@ def can_post_summary(channel: discord.TextChannel) -> bool:
     member = channel.guild.me
     if member is None:
         return False
-    permissions = channel.permissions_for(member)
-    return bool(permissions.view_channel and permissions.send_messages and permissions.embed_links)
+    return not _permission_gaps(channel.permissions_for(member))
+
+
+def _permission_gaps(permissions: discord.Permissions) -> tuple[str, ...]:
+    """Return one dashboard hint per missing permission in delivery order."""
+    return tuple(
+        key
+        for key, allowed in (
+            ("health_view", permissions.view_channel),
+            ("health_send", permissions.send_messages),
+            ("health_embed", permissions.embed_links),
+        )
+        if not allowed
+    )
+
+
+def summary_permission_hints(channel: discord.TextChannel) -> tuple[str, ...]:
+    """Explain a channel choice without preventing a moderator from saving it.
+
+    Notes
+    -----
+    A cache miss is inconclusive. The actual send path independently checks
+    all three permissions and records a failed delivery if access is absent.
+    """
+    try:
+        member = channel.guild.me
+        if member is not None:
+            return _permission_gaps(channel.permissions_for(member))
+    except Exception as exc:
+        logger.error("Could not check summary permissions (%s)", type(exc).__name__)
+    return ()

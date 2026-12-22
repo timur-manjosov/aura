@@ -43,6 +43,7 @@ from aura.db.connection import utc_now
 from aura.db.digest_config import get_digest_config, set_digest_config
 from aura.digest.intervals import DigestInterval, describe_interval
 from aura.digest.scheduler import preview_digest
+from aura.discord_context import summary_permission_hints
 from aura.i18n import t
 from aura.setup_flow import ChangeKind, SetupChange
 
@@ -101,35 +102,6 @@ async def _handle_digest_command_error(
         else interaction.response.send_message
     )
     await send(t("digest_request_failed", str(interaction.locale)), ephemeral=True)
-
-
-def _cannot_post_in(channel: discord.TextChannel) -> bool:
-    """Whether Aura currently lacks what it needs to post a digest in channel.
-
-    Checked at configuration time purely so the moderator finds out now instead
-    of wondering next week why nothing arrived -- it is a WARNING appended to
-    the confirmation, never a refusal. Permissions can change after this call
-    either way, so the scheduler still has to handle a failed send (it does; the
-    window is retried), and refusing here would only trade a working setup for a
-    blocked one whenever this check is wrong.
-
-    Both permissions matter and both are checked: without send_messages nothing
-    is posted at all, and without embed_links the message is sent and silently
-    stripped to nothing, which is the more confusing of the two failures.
-
-    Never raises. A channel whose guild has no cached `me` member yields no
-    warning rather than a crash -- the check is advice, and advice must not be
-    able to break the command it is attached to.
-    """
-    try:
-        me = channel.guild.me
-        if me is None:
-            return False
-        permissions = channel.permissions_for(me)
-        return not (permissions.send_messages and permissions.embed_links)
-    except Exception:
-        logger.exception("Could not check digest permissions for channel %s", channel.id)
-        return False
 
 
 async def _show_preview(interaction: discord.Interaction[AuraClient]) -> None:
@@ -300,8 +272,9 @@ async def digest_command(
             interval=interval_label,
         )
     ]
-    if channel is not None and _cannot_post_in(channel):
+    if channel is not None and (hints := summary_permission_hints(channel)):
         lines.append(t("digest_permission_warning", locale, channel=channel_mention))
+        lines.extend(t(hint, locale) for hint in hints)
 
     # Ephemeral: a configuration confirmation is for the moderator who ran it,
     # not an announcement to the channel.

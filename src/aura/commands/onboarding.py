@@ -27,6 +27,7 @@ from aura.commands.metadata import command_text
 from aura.commands.notices import send_confirmation
 from aura.commands.plan import send_pro_refusal, setup_change_refusal
 from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
+from aura.discord_context import summary_permission_hints
 from aura.i18n import t
 from aura.setup_flow import ChangeKind, SetupChange
 
@@ -56,26 +57,6 @@ async def _handle_onboarding_command_error(
         return
 
     logger.error("Unhandled error in /aura-onboarding (%s)", type(error).__name__)
-
-
-def _cannot_post_in(channel: discord.TextChannel) -> bool:
-    """Whether Aura currently lacks what it needs to post an onboarding message in channel.
-
-    Identical logic and identical reasoning to aura.commands.digest.
-    _cannot_post_in: checked at configuration time so a moderator learns now
-    rather than wondering why the next new member got no welcome, and it is a
-    warning appended to the confirmation, never a refusal -- permissions can
-    change either way after this call.
-    """
-    try:
-        me = channel.guild.me
-        if me is None:
-            return False
-        permissions = channel.permissions_for(me)
-        return not (permissions.send_messages and permissions.embed_links)
-    except Exception as exc:
-        logger.error("Could not check onboarding permissions (%s)", type(exc).__name__)
-        return False
 
 
 @app_commands.command(
@@ -175,8 +156,9 @@ async def onboarding_command(
             channel=channel_mention,
         )
     ]
-    if channel is not None and _cannot_post_in(channel):
+    if channel is not None and (hints := summary_permission_hints(channel)):
         lines.append(t("onboarding_permission_warning", locale, channel=channel_mention))
+        lines.extend(t(hint, locale) for hint in hints)
 
     # Ephemeral: a configuration confirmation is for the moderator who ran it,
     # not an announcement to the channel.
