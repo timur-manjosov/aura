@@ -49,7 +49,7 @@ from aura.billing.entitlement import (
     SubscriptionStatus,
     next_unpaid_since,
 )
-from aura.db.connection import connection_lock, utc_iso
+from aura.db.connection import connection_lock, utc_iso, write_transaction
 
 # SQLite INTEGER is signed 64-bit; sqlite3 raises when binding anything larger.
 _MAX_SQLITE_INTEGER = 2**63 - 1
@@ -110,6 +110,7 @@ class SubscriptionSnapshot(BaseModel):
     # Stufe 6b: the paid plan the prices are, or None when the web backend did
     # not say (older than Stufe 6b, or a subscription on Pro). Never FREE.
     plan_tier: PlanTier | None = None
+    oldest_open_period_start: datetime | None = None
 
     @field_validator("plan_tier")
     @classmethod
@@ -125,7 +126,9 @@ class SubscriptionSnapshot(BaseModel):
             raise ValueError(f"a Discord ID must be a positive 64-bit integer, got {value}")
         return value
 
-    @field_validator("cancel_at", "current_period_start", "current_period_end")
+    @field_validator(
+        "cancel_at", "current_period_start", "current_period_end", "oldest_open_period_start"
+    )
     @classmethod
     def _timezone_aware(cls, value: datetime | None) -> datetime | None:
         if value is not None and value.tzinfo is None:
@@ -134,6 +137,11 @@ class SubscriptionSnapshot(BaseModel):
 
     @model_validator(mode="after")
     def _period_is_ordered(self) -> SubscriptionSnapshot:
+        if self.oldest_open_period_start is not None and (
+            self.status is not SubscriptionStatus.PAST_DUE
+            or self.oldest_open_period_start > self.current_period_start
+        ):
+            raise ValueError("the open period cannot follow the past-due period")
         if self.current_period_end < self.current_period_start:
             raise ValueError("current_period_end must not precede current_period_start")
         return self
@@ -319,98 +327,100 @@ async def apply_subscription_snapshot(
     # from it, so the anchor carried into the next write is exactly the one
     # read back after a restart.
     period_start = _from_unix(_to_unix(snapshot.current_period_start))
-    async with connection_lock(conn):
-        try:
-            if event_id is not None:
-                async with conn.execute(
-                    "SELECT 1 FROM stripe_processed_events WHERE event_id = ?", (event_id,)
-                ) as cursor:
-                    already_applied = await cursor.fetchone() is not None
-                if already_applied:
-                    return ApplyResult(
-                        ApplyOutcome.DUPLICATE_EVENT,
-                        await _stored_version(conn, snapshot.subscription_id),
-                        None,
-                        None,
-                    )
-
+    async with write_transaction(conn, immediate=True):
+        if event_id is not None:
             async with conn.execute(
-                f"SELECT {_RECORD_COLUMNS} FROM guild_subscriptions WHERE subscription_id = ?",
-                (snapshot.subscription_id,),
+                "SELECT 1 FROM stripe_processed_events WHERE event_id = ?", (event_id,)
             ) as cursor:
-                row = await cursor.fetchone()
-            existing = None if row is None else _record_from_row(row)
-            current_version = existing.version if existing is not None else 0
-            if current_version != expected_version:
-                return ApplyResult(ApplyOutcome.VERSION_CONFLICT, current_version, None, None)
-
-            new_version = current_version + 1
-            past_due_since = next_unpaid_since(
-                existing,
-                status=snapshot.status,
-                latest_invoice_status=snapshot.latest_invoice_status,
-                current_period_start=period_start,
+                already_applied = await cursor.fetchone() is not None
+            if already_applied:
+                return ApplyResult(
+                    ApplyOutcome.DUPLICATE_EVENT,
+                    await _stored_version(conn, snapshot.subscription_id),
+                    None,
+                    None,
+                )
+        async with conn.execute(
+            f"SELECT {_RECORD_COLUMNS} FROM guild_subscriptions WHERE subscription_id = ?",
+            (snapshot.subscription_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        existing = None if row is None else _record_from_row(row)
+        current_version = existing.version if existing is not None else 0
+        if current_version != expected_version:
+            return ApplyResult(ApplyOutcome.VERSION_CONFLICT, current_version, None, None)
+        new_version = current_version + 1
+        past_due_since = next_unpaid_since(
+            existing,
+            status=snapshot.status,
+            latest_invoice_status=snapshot.latest_invoice_status,
+            current_period_start=period_start,
+        )
+        if snapshot.oldest_open_period_start is not None:
+            assert past_due_since is not None
+            past_due_since = min(
+                past_due_since, _from_unix(_to_unix(snapshot.oldest_open_period_start))
             )
-            values = (
-                snapshot.guild_id,
-                snapshot.customer_id,
-                snapshot.purchaser_user_id,
-                snapshot.status.value,
-                int(snapshot.cancel_at_period_end),
-                None if snapshot.cancel_at is None else _to_unix(snapshot.cancel_at),
-                int(snapshot.collection_paused),
-                None
-                if snapshot.latest_invoice_status is None
-                else snapshot.latest_invoice_status.value,
-                _to_unix(period_start),
-                _to_unix(snapshot.current_period_end),
-                int(snapshot.livemode),
-                new_version,
-                confirmed_at,
-                int(snapshot.on_pro_price),
-                None if past_due_since is None else _to_unix(past_due_since),
-                None if snapshot.plan_tier is None else snapshot.plan_tier.value,
+        values = (
+            snapshot.guild_id,
+            snapshot.customer_id,
+            snapshot.purchaser_user_id,
+            snapshot.status.value,
+            int(snapshot.cancel_at_period_end),
+            None if snapshot.cancel_at is None else _to_unix(snapshot.cancel_at),
+            int(snapshot.collection_paused),
+            None
+            if snapshot.latest_invoice_status is None
+            else snapshot.latest_invoice_status.value,
+            _to_unix(period_start),
+            _to_unix(snapshot.current_period_end),
+            int(snapshot.livemode),
+            new_version,
+            confirmed_at,
+            int(snapshot.on_pro_price),
+            None if past_due_since is None else _to_unix(past_due_since),
+            None if snapshot.plan_tier is None else snapshot.plan_tier.value,
+        )
+        if existing is None:
+            await conn.execute(
+                "INSERT INTO guild_subscriptions (guild_id, customer_id, purchaser_user_id, "
+                "status, cancel_at_period_end, cancel_at, collection_paused, "
+                "latest_invoice_status, current_period_start, current_period_end, livemode, "
+                "version, confirmed_at, on_pro_price, past_due_since, plan_tier, subscription_id, "
+                "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*values, snapshot.subscription_id, confirmed_at),
             )
-            if existing is None:
-                await conn.execute(
-                    "INSERT INTO guild_subscriptions (guild_id, customer_id, purchaser_user_id, "
-                    "status, cancel_at_period_end, cancel_at, collection_paused, "
-                    "latest_invoice_status, current_period_start, current_period_end, livemode, "
-                    "version, confirmed_at, on_pro_price, past_due_since, plan_tier, subscription_id, "
-                    "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (*values, snapshot.subscription_id, confirmed_at),
+        else:
+            cursor = await conn.execute(
+                "UPDATE guild_subscriptions SET guild_id = ?, customer_id = ?, "
+                "purchaser_user_id = ?, status = ?, cancel_at_period_end = ?, cancel_at = ?, "
+                "collection_paused = ?, latest_invoice_status = ?, current_period_start = ?, "
+                "current_period_end = ?, livemode = ?, version = ?, confirmed_at = ?, "
+                "on_pro_price = ?, past_due_since = ?, plan_tier = ? "
+                "WHERE subscription_id = ? AND version = ?",
+                (*values, snapshot.subscription_id, current_version),
+            )
+            if cursor.rowcount != 1:
+                # Unreachable while every writer holds the connection lock;
+                # raised rather than assumed, so a future writer that does
+                # not cannot silently lose a snapshot.
+                raise RuntimeError(
+                    f"subscription {snapshot.subscription_id} changed under the connection lock"
                 )
-            else:
-                cursor = await conn.execute(
-                    "UPDATE guild_subscriptions SET guild_id = ?, customer_id = ?, "
-                    "purchaser_user_id = ?, status = ?, cancel_at_period_end = ?, cancel_at = ?, "
-                    "collection_paused = ?, latest_invoice_status = ?, current_period_start = ?, "
-                    "current_period_end = ?, livemode = ?, version = ?, confirmed_at = ?, "
-                    "on_pro_price = ?, past_due_since = ?, plan_tier = ? "
-                    "WHERE subscription_id = ? AND version = ?",
-                    (*values, snapshot.subscription_id, current_version),
-                )
-                if cursor.rowcount != 1:
-                    # Unreachable while every writer holds the connection lock;
-                    # raised rather than assumed, so a future writer that does
-                    # not cannot silently lose a snapshot.
-                    raise RuntimeError(
-                        f"subscription {snapshot.subscription_id} changed under the connection lock"
-                    )
-
-            if event_id is not None:
-                await conn.execute(
-                    "INSERT INTO stripe_processed_events (event_id, event_type, subscription_id, "
-                    "processed_at) VALUES (?, ?, ?, ?)",
-                    (event_id, event_type, snapshot.subscription_id, confirmed_at),
-                )
-            await conn.commit()
-        except BaseException:
-            # BaseException, not Exception: a task cancelled between the write
-            # and the commit must not leave an open transaction on the one
-            # shared connection for the next unrelated operation to commit.
-            await conn.rollback()
-            raise
+        if event_id is not None:
+            await conn.execute(
+                "INSERT INTO stripe_processed_events (event_id, event_type, subscription_id, "
+                "processed_at) VALUES (?, ?, ?, ?)",
+                (event_id, event_type, snapshot.subscription_id, confirmed_at),
+            )
+        if snapshot.on_pro_price and snapshot.status in {
+            SubscriptionStatus.ACTIVE,
+            SubscriptionStatus.TRIALING,
+        }:
+            await conn.execute(
+                "DELETE FROM checkout_leases WHERE guild_id = ? AND actor_user_id = ?",
+                (snapshot.guild_id, snapshot.purchaser_user_id),
+            )
 
     previous_guild_id = existing.guild_id if existing is not None else None
     record = SubscriptionRecord(
@@ -446,6 +456,19 @@ async def _stored_version(conn: aiosqlite.Connection, subscription_id: str) -> i
     ) as cursor:
         row = await cursor.fetchone()
     return int(row[0]) if row else 0
+
+
+async def read_subscription(
+    conn: aiosqlite.Connection, subscription_id: str
+) -> SubscriptionRecord | None:
+    """Recover the current committed record by index on an event replay."""
+    async with connection_lock(conn):
+        async with conn.execute(
+            f"SELECT {_RECORD_COLUMNS} FROM guild_subscriptions WHERE subscription_id = ?",
+            (subscription_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+    return _record_from_row(row) if row is not None else None
 
 
 async def load_subscription_records(conn: aiosqlite.Connection) -> list[SubscriptionRecord]:

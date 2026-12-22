@@ -338,11 +338,13 @@ leans towards the paying guild by a fixed amount and no further.
 | collection paused, or the invoice billing the current period (its first or a renewal invoice) `void` / `uncollectible` | Free immediately (a failed bank debit voids the invoice while the subscription still reads `active`); a voided proration or one-off invoice does not count |
 | any item not on `AURA_WEB_STRIPE_PRICE_ID`, or at quantity 0 | Free immediately, whatever the status: the subscription is pushed to the bot as granting nothing (`on_pro_price=false`) and a warning is logged |
 
-The payment-grace start is only as complete as what the bot has seen. A
-subscription first seen `past_due` in its second unpaid period is anchored at
-that period, and a payment made and missed entirely before the next failure
-does not reset it. Either needs the web backend to miss every webhook retry and
-every six-hourly reconciliation for a whole billing period.
+For a `past_due` subscription, sync also reads open invoices and anchors
+grace to the earliest recurring service period and the existing unpaid
+history. An incomplete list or missing service period stops that sync.
+A recovery payment missed entirely between failures cannot reset the
+stored history. The effective plan may already be Free while an existing
+agreement can still collect. Resolve it in the portal or through support
+before starting another subscription.
 
 When the status cannot be established — the web backend or the bot down, events
 undelivered — the last stored snapshot keeps applying, and its own bound above
@@ -362,7 +364,7 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 | Event ID recorded in the same transaction as the state | `aura.db.subscriptions` | Redelivery can neither grant nor revoke twice |
 | Compare-and-swap on a per-subscription version | `aura.db.subscriptions`, `billing_sync.py` | Out-of-order and concurrent events converge to Stripe's current state |
 | POST billing routes require `application/json`, a matching `Origin` and no `Sec-Fetch-Site: cross-site` | `routes/billing.py` | A third-party page cannot start a checkout or open a portal with the user's cookie |
-| Billing portal only for the Discord user who paid | `routes/billing.py` | Another admin of the same server must not see the payer's billing details |
+| Billing portal only for a current manager who paid | `routes/billing.py` | Another admin of the same server must not see the payer's billing details |
 | The browser sees a plan's standing, never customer or subscription IDs | `routes/billing.browser_plan` | Nothing a page can leak |
 | Every Stripe URL handed to a browser checked against Stripe's hosts, in the backend and again in the page | `stripe_api.py`, `lib/api.ts` | A misconfigured API base cannot become an open redirect |
 | Live keys refused unless `AURA_WEB_STRIPE_ALLOW_LIVE_MODE=true`; live events refused in test mode | `config.py`, `routes/stripe_webhook.py` | Going live is a separate, deliberate step |
@@ -401,7 +403,8 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
   set of methods it allows would need its own check for anything that
   confirms late.
 - **Restricted key:** created from zero permissions with exactly Checkout
-  Sessions (write), Subscriptions (read), Invoices (read) and Customer portal
+  Sessions (write), Subscriptions (write, including schedules), Prices
+  (read), Invoices (read) and Customer portal
   (write) — `web/.env.example` gives the reason for each. Invoices (read) is
   the one that is easy to miss: every sync expands `latest_invoice`, and
   without it every webhook answers `503`. The backend probes for it once at
@@ -425,16 +428,9 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 
 ### Known limits of Phase 4c
 
-- **Two different admins paying for the same server within minutes** can
-  create two subscriptions: the "already subscribed" check sees the first one
-  only once its webhook has arrived. It is detected, not prevented — the bot
-  logs a warning (since Stufe 6b a rate-limited operator alarm, and a second
-  admin is warned before checking out), and both `/aura-plan` and the dashboard show the count so
-  the extra payer can cancel. Double clicks and second tabs of the same
-  person reuse one Checkout Session (a 10-minute Stripe idempotency key).
-- **A payer who has left the server** can still open their billing portal
-  through the API, but the dashboard only lists servers they manage, so they
-  have no button for it. Stripe's own receipt emails link to the portal.
+- **A payer who loses Manage Server** needs an independent way to manage
+  payment, for example through Stripe's customer emails or support. The
+  dashboard requires both the role and ownership for a portal visit.
 - **`BILLING_MODE` defaults to `disabled`** in the bot. Turning it on is the
   operator's step (see DEPLOYMENT.md), as is switching to live Stripe keys.
 - **"Upgrade to Pro" is offered only where it changes something**: a guild
@@ -458,7 +454,7 @@ operator's steps and the click-test matrix.
 
 ### The browser never names a price
 
-The checkout body is `{"guild_id", "plan", "interval", "confirm_concurrent"}`
+The checkout body is `{"guild_id", "plan", "interval"}`
 with `plan` in `pro`/`pro_plus` and `interval` in `month`/`year`; the Phase
 4c body `{"guild_id"}` alone still buys Pro monthly. Anything else, a price
 ID included, is refused before Stripe is called. The backend maps plan and
@@ -475,7 +471,7 @@ reconciliation re-fetches the subscription, decides its plan from the prices
 every item is on (`SubscriptionSnapshot.plan`; a mix, an unknown price or a
 quantity of 0 is no plan) and sends the snapshot to the bot, which is still
 the only writer of its database (`guild_subscriptions.plan_tier`). A Pro
-snapshot is byte for byte the Phase 4c shape; only Pro Plus carries `plan`.
+snapshot omits `plan`. Past-due snapshots can include an earlier open period.
 
 ### Plan changes
 
@@ -488,7 +484,9 @@ permission check (`/internal/v1/guilds/billing/authorize`), then Stripe's own
 copy: only the payer named in the subscription's metadata may change it, and
 only an active, paid, uncancelled single-item subscription of that server.
 An upgrade is immediate and prorated, charged at once; a declined card
-leaves the plan unchanged (`402 upgrade_payment_failed`). A downgrade is a
+leaves the plan unchanged (`402 upgrade_payment_failed`). A confirmed paid
+upgrade syncs immediately. `202 upgrade_sync_pending` means wait for sync,
+without another payment. A downgrade is a
 subscription schedule that switches to Pro at the period end. No Stripe
 error text reaches the browser.
 
@@ -497,21 +495,22 @@ instead of monthly cancels in the portal and buys again after the period
 ends. The legal wording of cancellation (withdrawal button, confirmation
 texts) is Stufe 7.
 
-### A second payer is warned, not blocked
+### One hosted checkout per server
 
-While one admin has a checkout open for a server (an in-memory note for the
-session's lifetime), a second admin gets `409 checkout_in_progress` with the
-minutes since, and may go on with `confirm_concurrent: true`. Blocking was
-rejected: a reservation that outlives an abandoned checkout would lock out
-the admin who actually wants to pay. If both pay, the bot raises a
-rate-limited operator alarm (DEPLOYMENT.md, "Two payers for one server").
+Before requesting a session, the backend asks the bot to reserve the server
+through `POST /internal/v1/guilds/billing/checkout`. The bot takes an immediate
+write transaction. The same payer and offer reuse the same Stripe operation
+and deadline, even after a web restart. Another attempt receives
+`409 checkout_in_progress` with the remaining minutes. The legacy
+`confirm_concurrent` field cannot change this result. The lease ends on
+activation or at the hosted expiry. A timeout does not extend it.
 
-### Known limits of Stufe 6b
+### Operational limits
 
-- The warning store is per process and in memory: a restart forgets open
-  checkouts, and the warning is then simply not shown.
-- An upgrade from a founder Pro subscription leaves the founder price
-  behind; the page does not say so beforehand.
+- A payment reported after expiry or an outside purchase can overlap.
+  Investigate the operator alarm in DEPLOYMENT.md.
+- An upgrade gives up the founder price. Both the offer and the
+  confirmation warn before purchase.
 - With two subscriptions in force for one server, every plan change is
   refused until one is cancelled.
 - Refunds are manual, in the Stripe Dashboard.

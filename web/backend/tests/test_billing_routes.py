@@ -115,6 +115,7 @@ class TestCheckoutHappyPath:
             *(post_json(moderator, CHECKOUT, {"guild_id": "1000"}) for _ in range(5))
         )
 
+        assert [response.status_code for response in responses] == [200] * len(responses)
         assert {response.json()["url"] for response in responses} == {responses[0].json()["url"]}
         assert len(stripe_state.checkout_sessions) == 1
 
@@ -380,7 +381,7 @@ class TestPortal:
             someone_elses.content,
         )
 
-    async def test_a_payer_who_lost_manage_permission_can_still_reach_their_own_billing(
+    async def test_portal_requires_current_manager_status(
         self, moderator, discord_state, stripe_state, bot_billing_state
     ) -> None:
         subscription = stripe_state.add_subscription(
@@ -393,7 +394,8 @@ class TestPortal:
 
         response = await post_json(moderator, PORTAL, {"guild_id": "1000"})
 
-        assert response.status_code == 200
+        assert response.status_code == 403
+        assert stripe_state.request_log == []
 
     async def test_the_portal_refuses_cross_site_requests_too(
         self, moderator, stripe_state
@@ -753,4 +755,4 @@ class TestNothingToBuy:
         await post_json(moderator, CHECKOUT, {"guild_id": "1000"})
 
         (line,) = [r.getMessage() for r in caplog.records if r.name == "aura_web.routes.billing"]
-        assert "guild 1000" in line and "user 5000" in line and "complimentary" in line
+        assert "guild 1000" in line and "user 5000" not in line and "complimentary" in line

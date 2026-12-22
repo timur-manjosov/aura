@@ -350,11 +350,11 @@ through a subscription schedule). Four rules hold it together:
   shape), and every plan change is checked twice: a fresh Manage Server check
   in the web, then the bot's own (`/internal/v1/guilds/billing/authorize`);
   only the payer named in Stripe's metadata may change a subscription.
-- **A second payer is warned, not blocked.** A checkout reservation that
-  outlived an abandoned checkout would lock out the admin who wants to pay,
-  which was judged worse than an occasional double payment; a double payment
-  raises a rate-limited operator alarm instead (DEPLOYMENT.md, "Two payers
-  for one server").
+- **One checkout at a time.** The bot's `checkout_leases` row binds the
+  payer, offer and hosted expiry. Retry with the same attempt. An abandoned
+  session stops blocking at that expiry. A payment still in recovery can
+  outlive paid access. Resolve it before selling a second subscription.
+  See DEPLOYMENT.md, "Two payers for one server".
 
 ## Knowledge Care (Stufe 6h): Suggest, Never Decide
 
@@ -573,17 +573,14 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   protection). The legal texts must name them, their purpose and that they
   are not deleted.
 
-- **Open from Stufe 6a.** (1) Held extraction batches keep raw message text
-  for up to `PLAN_HELD_QUEUE_DAYS` (7) instead of minutes; bounded, aged out by
-  the trim and by retention, and reached by `forget_member` and `purge_guild`.
-  (2) Proactive relief checks the month before escalating and counts at the
-  post, so answers whose checks ran before another was posted can overshoot
-  the month by a few -- bounded by the channel cooldown and
-  `PROACTIVE_DAILY_CAP`. (3) The web's setup view still decides "Pro features
-  allowed" with `allows_pro`; a capture-limit refusal reaches it as
-  `pro_required`. Plan-aware web texts are Stufe 6b. (4) The cross-guild
-  estimator's per-call costs are now the measured ceilings, also with the
-  switch off, so its warnings come earlier than before.
+- **Plan limits (6i).** Held batches retain raw message text for up to
+  `PLAN_HELD_QUEUE_DAYS` days. Bound and age them out, including erasure.
+  Reserve the combined monthly allowance inside the ask claim or before
+  proactive handoff. Release known non-deliveries. The checkout and notice
+  tables belong to the bot and participate in guild deletion. Match
+  setup controls to the plan's capabilities and capture limit.
+  Keep projected daily USD ceilings separate from estimated monthly EUR.
+  Multiply one full-use reference by `PLAN_COST_BRAKE_FACTOR` exactly once.
 
 - **Open from Stufe 6g (proactive relief answers more often).** (1) An
   escalation that ends without a post holds its channel for
@@ -707,16 +704,9 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   DEPLOYMENT.md has the order. Before live payments: Stripe Tax and a tax
   registration, which this code does not configure.
 
-- **Two admins paying for the same guild within minutes (Phase 4c).** The
-  "already subscribed" check only sees a subscription once its webhook has
-  arrived, so two different people completing checkout for one guild close
-  together can both be charged. Detected and surfaced (a bot warning, the count
-  in `/aura-plan` and on the dashboard), not prevented; closing it fully would
-  need a per-guild checkout reservation whose own failure mode — a stuck
-  reservation blocking the admin who actually wants to pay — was judged worse.
-  Since Stufe 6b a second admin is warned while another checkout is open (and
-  may go on), and a double payment raises a rate-limited operator alarm
-  instead of a plain warning. Revisit if it ever happens for real.
+- **Test plan changes locally** with `python scripts/billing_acceptance.py`.
+  A portal visit requires both current Manage Server rights and payment
+  ownership. Provide a support route for payers who lose their role.
 
 - **Whoever holds `INTERNAL_API_SECRET` decides plans (Phase 4c).** The bot's
   internal billing API trusts the web backend's snapshots; it cannot re-verify

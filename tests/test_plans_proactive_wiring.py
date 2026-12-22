@@ -22,6 +22,7 @@ from aura.db.proactive_channel_config import set_channel_enabled
 from aura.db.proactive_posts import count_proactive_posts, record_proactive_post
 from aura.db.proactive_state import try_acquire_escalation_slot
 from aura.db.repository import init_schema
+from aura.plans.answers import PostReservation
 from aura.proactive.grace import GraceRegistry
 from aura.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
 from aura.proactive.responder import ProactiveResponseOutcome
@@ -89,6 +90,14 @@ async def _handle(
     await set_channel_enabled(
         conn, guild_id=GUILD, channel_id=CHANNEL, enabled=True, updated_by_id=1
     )
+
+    async def deliver(
+        *args: object, slot: PostReservation | None, **kwargs: object
+    ) -> ProactiveResponseOutcome:
+        if posted and slot is not None:
+            assert await slot.acquire(datetime.now(UTC))
+        return ProactiveResponseOutcome(answers_question=posted, posted=posted)
+
     decision = MagicMock(would_escalate=escalate)
     with (
         patch(
@@ -98,9 +107,7 @@ async def _handle(
         patch("aura.proactive.listener.update_synthesis_outcome", AsyncMock()),
         patch(
             "aura.proactive.listener._wait_then_respond",
-            AsyncMock(
-                return_value=ProactiveResponseOutcome(answers_question=posted, posted=posted)
-            ),
+            deliver,
         ),
     ):
         await handle_message(

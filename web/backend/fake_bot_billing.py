@@ -17,6 +17,7 @@ be a second copy to keep correct.
 from __future__ import annotations
 
 import hmac
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -61,6 +62,8 @@ class FakeBotBillingState:
     authorize_refusals: set[tuple[str, str]] = field(default_factory=set)
     # The routes a bot older than Stufe 6b does not have: they answer 404.
     without_stufe_6b_routes: bool = False
+    checkouts: dict[str, tuple[str, str, int, int]] = field(default_factory=dict)
+    next_attempt: int = 0
 
     def plan_for(self, guild_id: str) -> dict[str, Any]:
         """The plan a test configured for a guild, or Free."""
@@ -129,9 +132,32 @@ def create_fake_bot_billing(state: FakeBotBillingState) -> FastAPI:
         if refusal is not None:
             return refusal
         body = await request.json()
-        return JSONResponse(
-            {"plans": {guild_id: state.plan_for(guild_id) for guild_id in body["guild_ids"]}}
-        )
+        actor = body.get("actor_user_id")
+        if actor and state.without_stufe_6b_routes:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        denied = [g for g in body["guild_ids"] if (g, actor) in state.authorize_refusals]
+        plans = {g: state.plan_for(g) for g in body["guild_ids"] if g not in denied}
+        return JSONResponse({"plans": plans, "denied": denied} if actor else {"plans": plans})
+
+    @app.post("/internal/v1/guilds/billing/checkout")
+    async def checkout(request: Request) -> JSONResponse:
+        if refusal := refuse(request):
+            return refusal
+        body = await request.json()
+        guild, actor = body["guild_id"], body["actor_user_id"]
+        if (guild, actor) in state.authorize_refusals:
+            return JSONResponse({"error": "missing_permission"}, status_code=403)
+        if state.without_stufe_6b_routes:
+            return JSONResponse({"error": "not_found"}, status_code=404)
+        now = int(time.time())
+        live = state.checkouts.get(guild)
+        if live is None or live[2] <= now:
+            state.next_attempt += 1
+            live = (actor, body["offer"], body["expires_at"], state.next_attempt)
+            state.checkouts[guild] = live
+        if live[:2] != (actor, body["offer"]):
+            return JSONResponse({"minutes": (live[2] - now + 59) // 60}, status_code=409)
+        return JSONResponse({"attempt": live[3], "expires_at": live[2]})
 
     @app.post("/internal/v1/guilds/plan-usage")
     async def plan_usage(request: Request) -> JSONResponse:

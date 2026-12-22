@@ -128,8 +128,9 @@ from aura.extraction.distiller import DistillationUnavailable, distill_facts
 from aura.extraction.pipeline import should_extract, stage_distilled_candidates
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
 from aura.extraction.verify_retry import VERIFICATION_RETRIES, backfill_key
+from aura.plans.calendar import month_window
 from aura.plans.imports import import_daily_cap
-from aura.plans.limits import Capability
+from aura.plans.limits import Capability, ImportWindow, PlanLimits
 from aura.proactive.question_detector import QuestionDetector
 
 logger = logging.getLogger(__name__)
@@ -286,6 +287,7 @@ async def _advance_one(
         return False
 
     daily_cap = settings.backfill_daily_cap
+    limits: PlanLimits | None = None
     supersession_cap: int | None = None
     if not tiers_on(plan_gate):
         if not plan_gate.allows_pro(run.guild_id):
@@ -374,6 +376,10 @@ async def _advance_one(
     staged = 0
     calls_spent = 0
     if scan.candidates:
+        # Reading a history page can take long enough for an entitlement
+        # change. Leave the cursor untouched and recompute on the next tick.
+        if limits is not None and plan_gate.safe_limits_for(run.guild_id) != limits:
+            return False
         outcome = await _distill_and_stage(
             db,
             model,
@@ -384,7 +390,7 @@ async def _advance_one(
             now=now,
             daily_cap=daily_cap,
             supersession_cap=supersession_cap,
-            count_import=tiers_on(plan_gate),
+            limits=limits,
         )
         if outcome is None:
             # The daily cap refused the call. The cursor stays put, so this exact
@@ -657,13 +663,13 @@ async def _distill_and_stage(
     now: datetime,
     daily_cap: int,
     supersession_cap: int | None = None,
-    count_import: bool = False,
+    limits: PlanLimits | None = None,
 ) -> tuple[int, int] | Literal["verification-held"] | None:
     """Claim a slot, distill one batch and stage what it produced.
 
     `daily_cap` is BACKFILL_DAILY_CAP, or with PLAN_TIERS_ENABLED the plan's
     import allowance for today (aura.plans.imports), and `supersession_cap` the
-    plan's daily hints (None = SUPERSESSION_DAILY_CAP). With `count_import` the
+    plan's daily hints (None = SUPERSESSION_DAILY_CAP). With `limits` the
     lifetime counter and the daily reservation commit together. A refusal
     consumes neither allowance.
 
@@ -690,6 +696,7 @@ async def _distill_and_stage(
         )
 
     try:
+        window = month_window(now)
         attempt = await try_acquire_backfill_call_slot(
             db,
             guild_id=run.guild_id,
@@ -698,7 +705,11 @@ async def _distill_and_stage(
             daily_cap=daily_cap,
             now=now,
             budget=settings,
-            count_import=count_import,
+            count_import=limits is not None,
+            import_cap=limits.import_batches if limits is not None else None,
+            import_month=(window.first_day, window.last_day)
+            if limits is not None and limits.import_window is ImportWindow.MONTH
+            else None,
         )
     except BudgetExhausted:
         logger.info(

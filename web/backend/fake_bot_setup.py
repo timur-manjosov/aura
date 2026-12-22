@@ -70,7 +70,16 @@ class FakeSetupGuild:
     admins: set[str]
     members: set[str] = field(default_factory=set)
     state: dict[str, Any] = field(default_factory=empty_state)
-    pro_allowed: bool = True
+    tier: str = "pro"
+    trial: bool = False
+    capture_channel_limit: int | None = None
+
+    @property
+    def allowed_features(self) -> list[str]:
+        """Model legacy and tiered Free for browser contract tests."""
+        if self.tier == "free":
+            return [] if self.capture_channel_limit is None else ["extraction", "onboarding"]
+        return ["extraction", "digest", "onboarding", "proactive"]
 
 
 @dataclass
@@ -164,8 +173,10 @@ def add_fake_bot_setup_routes(app: FastAPI, state: FakeBotSetupState) -> None:
                 "state": guild.state,
                 "channels": guild.channels,
                 "plan": {
-                    "tier": "pro" if guild.pro_allowed else "free",
-                    "pro_allowed": guild.pro_allowed,
+                    "tier": guild.tier,
+                    "trial": guild.trial,
+                    "allowed_features": guild.allowed_features,
+                    "capture_channel_limit": guild.capture_channel_limit,
                 },
                 "capture_notice": False,
                 "digest_intervals": DIGEST_INTERVALS,
@@ -181,8 +192,18 @@ def add_fake_bot_setup_routes(app: FastAPI, state: FakeBotSetupState) -> None:
         if body["expected_revision"] != revision_of(guild.state):
             return _refusal("stale_revision", 409)
         results = _diff(guild.state, body["desired"])
-        if not guild.pro_allowed and any(r["kind"].endswith(("_on", "_update")) for r in results):
+        if any(
+            r["kind"].endswith(("_on", "_update"))
+            and r["kind"].split("_")[0] not in guild.allowed_features
+            for r in results
+        ):
             return _refusal("pro_required", 403)
+        if (
+            guild.capture_channel_limit is not None
+            and any(r["kind"] == "extraction_on" for r in results)
+            and len(body["desired"]["extraction_channel_ids"]) > guild.capture_channel_limit
+        ):
+            return _refusal("capture_channel_limit", 403)
         guild.state = dict(body["desired"])
         return JSONResponse(
             {

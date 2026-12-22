@@ -1,7 +1,22 @@
 # Project status
 
-This file records where Aura stands. It is filled in over the course of the
-`chore/state-cleanup-docs` pull request; sections still to come are marked as such.
+The entries below are dated checkpoints. Historic test counts and known
+limits apply to their respective revisions.
+
+## Billing and quotas (6i)
+
+- Local acceptance uses real bot and web routes, a synthetic provider clock,
+  SQLite and SQLCipher. Run `python scripts/billing_acceptance.py`.
+- The checkout lease survives web restarts and expires with the hosted
+  session. The portal requires the current manager who paid. A failed
+  upgrade retains Pro. A paid upgrade requests immediate sync. Recovery
+  uses the oldest open renewal and can outlast access.
+- Monthly EUR estimates use one factor. Daily USD checks include the
+  requested slot. Direct claims and proactive handoffs share one monthly
+  allowance. Private usage notices are opt-in. The dashboard displays
+  feature availability and the capture channel limit.
+- Test provider configuration, email delivery, support for former payers,
+  live payments and legal readiness remain operator checks.
 
 ## Baseline (2026-12-16, `main` at `b8b5d6b`)
 
@@ -265,7 +280,7 @@ switched on: `BILLING_MODE` stays `disabled`, live keys stay locked,
 - **Web:** a "Plan" page per server (plan, month usage, the offers, buy,
   upgrade now with proration, downgrade at the period end, take a downgrade
   back, cancel in the portal). The browser sends plan and interval, never a
-  price. A second admin is warned while another checkout is open.
+  price. The original warning was superseded by the lease in 6i.
 - **Bot:** stores each subscription's plan (`plan_tier`), answers the plan
   page's usage and checks a plan change's permission itself; a double
   payment raises a rate-limited operator alarm.

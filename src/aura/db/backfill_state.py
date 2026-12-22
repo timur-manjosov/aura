@@ -153,6 +153,8 @@ async def try_acquire_backfill_call_slot(
     now: datetime,
     budget: BudgetPolicy | None = None,
     count_import: bool = False,
+    import_cap: int | None = None,
+    import_month: tuple[str, str] | None = None,
 ) -> BackfillCallAttempt:
     """Atomically take one slot from the guild's daily backfill budget.
 
@@ -176,6 +178,9 @@ async def try_acquire_backfill_call_slot(
         settings. A refusal raises `BudgetExhausted` before any mutation.
     count_import
         Debit lifetime allowance in this transaction only for a granted slot.
+    import_cap, import_month
+        Enforce the lifetime ceiling when the month is absent, otherwise
+        count the given inclusive UTC month. The daily preflight can be stale.
 
     Returns
     -------
@@ -222,12 +227,34 @@ async def try_acquire_backfill_call_slot(
     day = utc_day(now)
     called_at = utc_iso(now)
 
+    sql = _ACQUIRE_CALL_SLOT_SQL
+    args: tuple[int | str, ...] = (
+        guild_id,
+        run_id,
+        message_count,
+        called_at,
+        day,
+        guild_id,
+        day,
+        daily_cap,
+    )
+    if import_cap is not None:
+        if not count_import or not 0 <= import_cap <= MAX_DAILY_CAP:
+            raise ValueError("Invalid import limit or missing lifetime counter")
+        if import_month is None:
+            sql += " AND COALESCE((SELECT batches_used FROM guild_import_allowance WHERE guild_id = ?), 0) < ?"
+            args += (guild_id, import_cap)
+        else:
+            if not import_month[0] <= day <= import_month[1]:
+                raise ValueError("The import day must be inside the UTC month")
+            sql += " AND (SELECT COUNT(*) FROM backfill_calls WHERE guild_id = ? AND call_day BETWEEN ? AND ?) < ?"
+            args += (guild_id, *import_month, import_cap)
+    elif import_month is not None:
+        raise ValueError("An import month requires a limit")
+
     async with budgeted_write(conn, day=day, ledger=Ledger.BACKFILL, budget=budget):
-        cursor = await conn.execute(
-            _ACQUIRE_CALL_SLOT_SQL,
-            (guild_id, run_id, message_count, called_at, day, guild_id, day, daily_cap),
-        )
-        granted = cursor.rowcount == 1
+        async with conn.execute(sql, args) as cursor:
+            granted = cursor.rowcount == 1
         if granted and count_import:
             await record_import_within_transaction(conn, guild_id=guild_id, moment=called_at)
         async with conn.execute(

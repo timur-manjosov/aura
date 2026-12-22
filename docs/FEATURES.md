@@ -118,10 +118,10 @@ candidates, and a supersession judgement is a proposal shown to the moderator.
 | Welcome on join | one message when Aura first joins a server, with a "Set up Aura" button (Manage Server on every click) | `aura.commands.welcome`, `aura.main.on_guild_join` | `test_welcome` | active |
 | Help | `/aura-help` (everyone, private): "Start here" first (an admin's three steps, with a "Set up Aura" button that opens `/aura-setup` after the same checks; a member's one), then the commands this deployment registers, by audience | `aura.commands.help` | `test_help_command` | active |
 | Channel switches | `/aura-config channel: [proactive:] [extraction:]` | `aura.commands.config`, `aura.db.proactive_channel_config`, `aura.db.extraction_channel_config` | `test_config_command`, `test_channel_config`, `test_extraction_channel_config` | active |
-| Plan view | `/aura-plan` | `aura.commands.plan`, `aura.billing` | `test_billing_*`, `test_plan_gate` | active |
+| Plan view and optional private usage notices | `/aura-plan` and its `notices` option | `aura.commands.plan`, `aura.billing` | `test_billing_*`, `test_plan_gate` | active |
 | Pro refusal | any command that would switch a Pro feature on | `aura.commands.plan.pro_feature_refusal` | `test_billing_gating`, `test_audit_4c_gating` | active (refuses only when `BILLING_MODE=enforced`) |
 | Plan enforcement | `aura.billing.plan_gate`, checked by every Pro trigger at run time | `aura.billing.*`, `aura.db.subscriptions` | `test_billing_*`, `test_audit_4c_*`, `test_payment_grace_ordering` | dark (`BILLING_MODE`) |
-| Internal billing API | `POST {prefix}/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans` | `aura.billing.internal_api`, `aura.billing.apply` | `test_internal_api`, `test_billing_contract` | starts only with `INTERNAL_API_SECRET` |
+| Internal billing API | `POST {prefix}/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans`, `/guilds/billing/authorize`, `/guilds/billing/checkout` | `aura.billing.internal_api`, `aura.billing.apply` | `test_internal_api`, `test_billing_contract` | starts only with `INTERNAL_API_SECRET` |
 | Card looks | digest, onboarding, `/aura-plan`, confirmations; since Stufe 6d also the legacy `/aura-ask` and proactive answers (source buttons), all in the brand's symbols and colours | `aura.cards`, `aura.card_delivery`, `aura.commands.notices`, `aura.display_safety`, `aura.glyphs` | `test_cards`, `test_card_looks_wiring`, `test_design_6d` | dark (`*_LOOK`) |
 
 ## Data obligations (P7a)

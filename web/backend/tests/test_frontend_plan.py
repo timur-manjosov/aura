@@ -206,6 +206,28 @@ class TestWhatTheBrowserSends:
         assert call["headers"]["X-Aura-Request"] == "setup"
         assert json.loads(call["body"]) == {"guild_id": GUILD}
 
+    def test_trial_date_survives_the_plan_parser(self, client_dir: Path) -> None:
+        payload = dict(
+            PAGE,
+            plan=dict(
+                GUILD_PLAN,
+                plan="pro",
+                trial_ends_at=1_900_000_000,
+                active_subscription_count=0,
+                paid_through=None,
+                standing="no_subscription",
+                access_until=None,
+            ),
+        )
+        result = run(client_dir, [answer(200, payload)], f"plan.fetchPlanPage('{GUILD}')")
+        assert result["result"]["value"]["plan"]["trial_ends_at"] == 1_900_000_000
+
+    def test_paid_sync_is_shown_as_pending_without_retry(self, client_dir: Path) -> None:
+        payload = {"status": "upgrade_sync_pending"}
+        result = run(client_dir, [answer(202, payload)], f"plan.changePlan('{GUILD}', 'upgrade')")
+        assert result["result"] == {"kind": "ok", "value": payload}
+        assert len(result["calls"]) == 1  # type: ignore[arg-type]
+
     def test_a_write_is_sent_exactly_once_even_on_a_transient_status(
         self, client_dir: Path
     ) -> None:
@@ -221,15 +243,13 @@ class TestWhatTheBrowserSends:
         outcome = run(
             client_dir,
             [answer(200, {"url": "https://checkout.stripe.com/c/pay/cs_test_1"})],
-            f"api.startCheckout('{GUILD}', {{ plan: 'pro_plus', interval: 'year', "
-            "confirmConcurrent: false })",
+            f"api.startCheckout('{GUILD}', {{ plan: 'pro_plus', interval: 'year' }})",
         )
         (call,) = outcome["calls"]  # type: ignore[misc]
         assert json.loads(call["body"]) == {
             "guild_id": GUILD,
             "plan": "pro_plus",
             "interval": "year",
-            "confirm_concurrent": False,
         }
 
     @pytest.mark.parametrize(
@@ -242,8 +262,7 @@ class TestWhatTheBrowserSends:
         outcome = run(
             client_dir,
             [answer(409, {"error": "checkout_in_progress", "minutes": minutes})],
-            f"api.startCheckout('{GUILD}', {{ plan: 'pro', interval: 'month', "
-            "confirmConcurrent: false })",
+            f"api.startCheckout('{GUILD}', {{ plan: 'pro', interval: 'month' }})",
         )
         expected: dict[str, object] = {"kind": "error", "code": "checkout_in_progress"}
         if shown is not None:
@@ -271,7 +290,12 @@ class TestTheWords:
             | keys_in(LIB / "planErrors.ts")
         )
         used.discard("plan-interval")
-        assert "plan_confirm_upgrade" in used
+        assert {
+            "plan_confirm_upgrade",
+            "plan_upgrade_founder_loss",
+            "plan_upgrade_sync_pending",
+        } <= used
+        assert "plan_concurrent_continue" not in used
         for locale_file in LOCALES.glob("*.json"):
             missing = sorted(key for key in used if key not in catalogue(locale_file.stem))
             assert missing == [], (locale_file.stem, missing)

@@ -17,7 +17,14 @@ from pathlib import Path
 
 import pytest
 
-from aura.setup_flow import SetupState, compute_changes, requires_pro
+from aura.setup_flow import (
+    Feature,
+    SetupPlanRules,
+    SetupState,
+    compute_changes,
+    plan_refusal,
+    requires_pro,
+)
 
 FRONTEND_LIB = Path(__file__).resolve().parents[1] / "web" / "frontend" / "lib"
 
@@ -72,7 +79,9 @@ def _run_typescript(tmp_path: Path, pairs: list[tuple[SetupState, SetupState]]) 
         "const out = pairs.map(([c, d]) => {\n"
         "  const changes = m.computeChanges(c, d);\n"
         "  const rebuilt = m.withChanges(c, changes);\n"
-        "  return { changes, pro: m.requiresPro(changes), roundTrip: m.computeChanges(rebuilt, d).length };\n"
+        '  const free = { allowed_features: ["extraction","onboarding"], capture_channel_limit: 2 };\n'
+        "  const refusal = m.setupRefusal(c, changes, free);\n"
+        "  return { changes, refusal, pro: m.requiresPro(changes), roundTrip: m.computeChanges(rebuilt, d).length };\n"
         "});\n"
         "console.log(JSON.stringify(out));\n"
     )
@@ -106,5 +115,9 @@ def test_the_web_review_list_matches_the_wizard_change_for_change(tmp_path: Path
             for change in expected
         ]
         assert result["pro"] is requires_pro(expected)
+        rules = SetupPlanRules(
+            frozenset({Feature.EXTRACTION, Feature.ONBOARDING}), 2, current.extraction_channel_ids
+        )
+        assert result["refusal"] == plan_refusal(expected, rules)
         # Making the changes again on top of `current` reaches `desired`.
         assert result["roundTrip"] == 0

@@ -37,6 +37,7 @@ import type {
 // Each list below must name exactly its type's members; `satisfies` rejects
 // an extra one and the `Exhaustive` checks a missing one.
 const PLAN_TIERS = ["free", "pro"] as const satisfies readonly GuildPlan["tier"][];
+const MAX_PLAN_LIMIT = 1_000_000;
 const PLAN_NAMES = ["free", "pro", "pro_plus"] as const satisfies readonly GuildPlan["plan"][];
 const PLAN_BASES = [
   "billing_not_enforced",
@@ -238,6 +239,8 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
     !Number.isSafeInteger(value.active_subscription_count) ||
     value.active_subscription_count < 0 ||
     typeof value.can_subscribe !== "boolean" ||
+    (value.billing_review !== undefined &&
+      (value.billing_review !== true || value.can_subscribe || value.active_subscription_count !== 0)) ||
     typeof value.is_billing_owner !== "boolean"
   ) {
     return null;
@@ -249,8 +252,14 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
   if (!isOneOf(plan, PLAN_NAMES) || typeof tiersEnabled !== "boolean" || (plan === "free") !== (value.tier === "free")) {
     return null;
   }
+  const trial = value.trial_ends_at;
+  if (trial !== undefined &&
+      (!isTimestampOrNull(trial) || trial === null || trial <= 0 || plan !== "pro" || value.active_subscription_count !== 0)) {
+    return null;
+  }
   return {
     tier: value.tier,
+    ...(trial === undefined ? {} : { trial_ends_at: trial }),
     plan,
     tiers_enabled: tiersEnabled,
     basis: value.basis,
@@ -259,6 +268,7 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
     paid_through: value.paid_through,
     active_subscription_count: value.active_subscription_count,
     can_subscribe: value.can_subscribe,
+    ...(value.billing_review ? { billing_review: true } : {}),
     is_billing_owner: value.is_billing_owner,
   };
 }
@@ -437,8 +447,18 @@ export function parseSetupView(value: unknown, guildId: string): SetupView | nul
     guild.id !== guildId ||
     state === null ||
     !isRecord(plan) ||
-    !isOneOf(plan.tier, PLAN_TIERS) ||
-    typeof plan.pro_allowed !== "boolean" ||
+    !isOneOf(plan.tier, PLAN_NAMES) ||
+    typeof plan.trial !== "boolean" ||
+    (plan.trial && plan.tier !== "pro") ||
+    !Array.isArray(plan.allowed_features) ||
+    plan.allowed_features.length > SETUP_FEATURES.length ||
+    !plan.allowed_features.every((feature) => isOneOf(feature, SETUP_FEATURES)) ||
+    new Set(plan.allowed_features).size !== plan.allowed_features.length ||
+    (plan.capture_channel_limit !== null &&
+      (typeof plan.capture_channel_limit !== "number" ||
+        !Number.isSafeInteger(plan.capture_channel_limit) ||
+        plan.capture_channel_limit < 0 ||
+        plan.capture_channel_limit > MAX_PLAN_LIMIT)) ||
     typeof value.capture_notice !== "boolean" ||
     !Array.isArray(value.channels) ||
     value.channels.length > MAX_SETUP_CHANNELS ||
@@ -463,7 +483,12 @@ export function parseSetupView(value: unknown, guildId: string): SetupView | nul
     revision: value.revision,
     state,
     channels,
-    plan: { tier: plan.tier, pro_allowed: plan.pro_allowed },
+    plan: {
+      tier: plan.tier,
+      trial: plan.trial,
+      allowed_features: plan.allowed_features,
+      capture_channel_limit: plan.capture_channel_limit,
+    },
     capture_notice: value.capture_notice,
     digest_intervals: [...new Set(value.digest_intervals as number[])],
   };

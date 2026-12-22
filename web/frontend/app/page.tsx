@@ -56,6 +56,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Notice } from "@/components/ui/Notice";
 
 import styles from "./page.module.css";
+import { PLAN_NAME_KEYS } from "@/lib/planText";
 import { cleanDisplayText } from "@/lib/displayText";
 import { DEFAULT_LOCALE } from "@/lib/locales";
 import type { Translate } from "@/lib/locales";
@@ -123,7 +124,7 @@ const ATTENTION_STANDINGS: ReadonlySet<GuildPlan["standing"]> = new Set([
 
 /** Whether a server's plan asks for a look: a payment to settle, or more than one subscription. */
 function needsAttention(plan: GuildPlan): boolean {
-  return ATTENTION_STANDINGS.has(plan.standing) || plan.active_subscription_count > 1;
+  return plan.billing_review === true || ATTENTION_STANDINGS.has(plan.standing) || plan.active_subscription_count > 1;
 }
 
 /** The counts above the server list, from the plans already loaded. */
@@ -178,7 +179,16 @@ function planDescription(plan: GuildPlan, translate: Translate, locale: string):
     return translate("plan_basis_complimentary");
   }
   const dated = (key: string, seconds: number | null) =>
-    seconds === null ? null : translate(key, { date: formatDate(seconds, locale) });
+    seconds === null ? null : translate(key, {
+      date: formatDate(seconds, locale),
+      plan: translate(PLAN_NAME_KEYS[plan.plan === "free" ? "pro" : plan.plan]),
+    });
+  if (plan.billing_review) {
+    return translate("plan_billing_review");
+  }
+  if (plan.trial_ends_at !== undefined) {
+    return dated("plan_trial_until", plan.trial_ends_at);
+  }
   switch (plan.standing) {
     case "active":
       return dated("plan_standing_active", plan.paid_through);

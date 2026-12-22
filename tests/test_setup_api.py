@@ -30,6 +30,7 @@ from pydantic import SecretStr
 
 from aura.billing import GracePolicy, PlanGate
 from aura.billing.internal_api import MAX_REQUEST_BYTES, create_internal_api_app
+from aura.config import BillingMode, Settings
 from aura.db.digest_config import get_digest_config, set_digest_config
 from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
 from aura.db.onboarding_config import get_onboarding_config
@@ -321,7 +322,12 @@ class TestState:
 
         assert body["state"] == desired(digest_interval_seconds=WEEKLY)
         assert len(body["revision"]) == 64
-        assert body["plan"] == {"tier": "pro", "pro_allowed": True}
+        assert body["plan"] == {
+            "tier": "pro",
+            "trial": False,
+            "allowed_features": ["extraction", "digest", "onboarding", "proactive"],
+            "capture_channel_limit": None,
+        }
         assert body["capture_notice"] is False
         assert body["digest_intervals"] == [int(interval) for interval in DigestInterval]
         ids = [channel["id"] for channel in body["channels"]]
@@ -354,7 +360,12 @@ class TestState:
         harness, conn = await _harness(tmp_path, pro=False)
         try:
             body = await harness.state()
-            assert body["plan"] == {"tier": "free", "pro_allowed": False}
+            assert body["plan"] == {
+                "tier": "free",
+                "trial": False,
+                "allowed_features": [],
+                "capture_channel_limit": None,
+            }
         finally:
             await harness.client.close()
             await conn.close()
@@ -683,6 +694,50 @@ class TestStaleRevision:
 
 
 class TestPro:
+    @pytest.mark.parametrize("trial", [False, True])
+    async def test_real_capabilities_drive_setup_preview_and_apply(
+        self, harness: Harness, trial: bool
+    ) -> None:
+        harness.api.gate = PlanGate.from_settings(
+            Settings(
+                _env_file=None,
+                discord_token="test",
+                billing_mode=BillingMode.ENFORCED,
+                internal_api_secret=SECRET,
+                plan_tiers_enabled=True,
+            ),
+            records=[],
+            clock=lambda: NOW,
+            trials={GUILD: NOW + timedelta(days=1)} if trial else {},
+        )
+        view = await harness.state()
+        assert view["plan"] == {
+            "tier": "pro" if trial else "free",
+            "trial": trial,
+            "allowed_features": ["extraction", "digest", "onboarding", "proactive"]
+            if trial
+            else ["extraction", "onboarding"],
+            "capture_channel_limit": None if trial else 2,
+        }
+
+        def channels(*ids: str) -> dict[str, Any]:
+            return apply_body(
+                view["revision"], extraction_channel_ids=list(ids), onboarding_channel_id="12"
+            )
+
+        response = await harness.post(SETUP_APPLY_PATH, channels("11", "12", "13"))
+        if trial:
+            assert response.status == 200
+        else:
+            assert response.status == 403
+            assert (await response.json())["error"] == "capture_channel_limit"
+            assert await nothing_configured(harness.conn)
+            response = await harness.post(SETUP_APPLY_PATH, channels("11", "12"))
+            assert response.status == 200
+        actual = await harness.state()
+        assert actual["state"]["onboarding_channel_id"] == "12"
+        assert len(actual["state"]["extraction_channel_ids"]) == (3 if trial else 2)
+
     async def test_switching_on_from_a_free_server_writes_nothing(self, tmp_path: Path) -> None:
         harness, conn = await _harness(tmp_path, pro=False)
         try:

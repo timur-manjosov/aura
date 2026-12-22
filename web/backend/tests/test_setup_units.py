@@ -175,7 +175,12 @@ def state_answer(**overrides: Any) -> dict[str, Any]:
         "revision": revision_of(empty_state()),
         "state": empty_state(),
         "channels": [text_channel("11", "general")],
-        "plan": {"tier": "free", "pro_allowed": False},
+        "plan": {
+            "tier": "free",
+            "trial": False,
+            "allowed_features": [],
+            "capture_channel_limit": None,
+        },
         "capture_notice": True,
         "digest_intervals": DIGEST_INTERVALS,
     }
@@ -206,7 +211,7 @@ class TestParsingTheBotsAnswers:
     def test_a_good_state_answer_is_accepted(self) -> None:
         view = parse_state_answer(state_answer())
 
-        assert view.tier == "free" and view.pro_allowed is False and view.capture_notice
+        assert view.tier == "free" and not view.allowed_features and view.capture_notice
         assert view.channels[0].problems["digest"] == ()
 
     @pytest.mark.parametrize(
@@ -215,8 +220,22 @@ class TestParsingTheBotsAnswers:
             {"revision": "x"},
             {"revision": None},
             {"capture_notice": "yes"},
-            {"plan": {"tier": "gold", "pro_allowed": True}},
-            {"plan": {"tier": "pro", "pro_allowed": 1}},
+            {
+                "plan": {
+                    "tier": "gold",
+                    "trial": False,
+                    "allowed_features": [],
+                    "capture_channel_limit": None,
+                }
+            },
+            {
+                "plan": {
+                    "tier": "pro",
+                    "trial": False,
+                    "allowed_features": ["other"],
+                    "capture_channel_limit": None,
+                }
+            },
             {"channels": "11"},
             {"channels": [text_channel("11", "a"), text_channel("11", "b")]},
             {"state": None},

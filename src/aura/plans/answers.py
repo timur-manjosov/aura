@@ -2,8 +2,8 @@
 
 The checks every answering trigger runs, in one place so /aura-ask and
 proactive relief cannot disagree: the two cost brakes (aura.plans.cost_brake)
-and, for proactive relief, the monthly answer quota as a READ (the slot for
-/aura-ask is the atomic INSERT in aura.db.ask_state instead).
+and the monthly quota. Preflight saves work. Only a reservation at the
+actual point of consumption can spend the last shared slot.
 
 Every function here fails closed: an exception while deciding reads as "no
 paid answer" -- the free fallback for /aura-ask, silence for proactive relief --
@@ -15,6 +15,7 @@ Imports aura.billing, aura.config, aura.db and aura.plans.
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
@@ -22,9 +23,18 @@ import aiosqlite
 
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
-from aura.db.ask_state import count_month_answers
+from aura.db.ask_state import (
+    AskCallAttempt,
+    AskCallOutcome,
+    acquire_ask_locked,
+    count_month_answers,
+    count_month_locked,
+)
+from aura.db.connection import connection_lock, utc_day, write_transaction
+from aura.db.cross_guild_budget import BudgetExhausted, Ledger, require_capacity_locked
+from aura.db.proactive_posts import hold_post_locked, settle_post
 from aura.plans.calendar import month_window
-from aura.plans.cost_brake import free_brake_engaged, month_brake_engaged
+from aura.plans.cost_brake import free_brake_locked, month_brake_locked
 from aura.plans.limits import Capability, PlanLimits
 
 logger = logging.getLogger(__name__)
@@ -75,7 +85,31 @@ async def answer_brake(
     Exception
         Whatever reading the ledgers raised; callers treat it as braked.
     """
-    if await free_brake_engaged(
+    async with connection_lock(conn):
+        return await answer_brake_locked(
+            conn, gate, guild_id=guild_id, limits=limits, settings=settings, now=now
+        )
+
+
+async def answer_brake_locked(
+    conn: aiosqlite.Connection,
+    gate: PlanGate,
+    *,
+    guild_id: int,
+    limits: PlanLimits,
+    settings: Settings,
+    now: datetime,
+) -> AnswerBrake:
+    """Check both lines while holding the reservation transaction.
+
+    Notes
+    -----
+    Read-only preflights may also call this under the connection lock.
+    Only a check in the same transaction as the claim authorizes spending.
+    """
+    if await month_brake_locked(conn, guild_id=guild_id, limits=limits, settings=settings, now=now):
+        return AnswerBrake.MONTHLY_COST
+    if await free_brake_locked(
         conn,
         gate,
         limits=limits,
@@ -83,11 +117,56 @@ async def answer_brake(
         now=now,
     ):
         return AnswerBrake.FREE_DAILY_BUDGET
-    if await month_brake_engaged(
-        conn, guild_id=guild_id, limits=limits, settings=settings, now=now
-    ):
-        return AnswerBrake.MONTHLY_COST
     return AnswerBrake.NONE
+
+
+async def claim_ask_on_plan(
+    db: aiosqlite.Connection,
+    gate: PlanGate,
+    *,
+    guild_id: int,
+    user_id: int,
+    now: datetime,
+    settings: Settings,
+) -> tuple[PlanLimits, AskCallAttempt]:
+    """Apply the latest committed plan and all budgets in one transaction.
+
+    Notes
+    -----
+    An upgrade while waiting for the writer must supply the new allowance.
+    Keep the order month, day, member even if an operator limit also applies.
+    No model, network or Discord operation holds the lock.
+    """
+    window = month_window(now)
+    async with write_transaction(db, immediate=True):
+        limits = gate.safe_limits_for(guild_id)
+        brake = await answer_brake_locked(
+            db, gate, guild_id=guild_id, limits=limits, settings=settings, now=now
+        )
+        refusal = None
+        if brake is AnswerBrake.MONTHLY_COST:
+            refusal = AskCallOutcome.MONTH_CAP_REACHED
+        elif brake is AnswerBrake.FREE_DAILY_BUDGET:
+            refusal = AskCallOutcome.GUILD_CAP_REACHED
+        else:
+            try:
+                await require_capacity_locked(
+                    db, day=utc_day(now), ledger=Ledger.ASK, budget=settings
+                )
+            except BudgetExhausted:
+                refusal = AskCallOutcome.GUILD_CAP_REACHED
+        attempt = await acquire_ask_locked(
+            db,
+            guild_id=guild_id,
+            user_id=user_id,
+            guild_cap=limits.daily_answers,
+            user_cap=limits.member_daily_answers,
+            now=now,
+            month_cap=limits.monthly_answers,
+            month_days=(window.first_day, window.last_day),
+            refusal=refusal,
+        )
+        return limits, attempt
 
 
 class ProactiveAllowance(StrEnum):
@@ -127,20 +206,15 @@ async def proactive_allowance(
     -------
     ProactiveAllowance
         ALLOWED only when the plan includes proactive relief, neither cost
-        brake is engaged, and the month's answers (asked plus posted) are below
+        brake is engaged, and the month's answers (direct plus reserved) are below
         the plan's quota; otherwise the first check that refused, in that
         order. CHECK_FAILED on any exception. Never raises.
 
     Notes
     -----
-    A READ, not a claim: the quota is written when an answer is POSTED
-    (aura.db.proactive_posts), because an escalation that is never posted must
-    not count. So two answers whose checks ran before either was posted can
-    both post at quota minus one -- a small overhang. It is bounded by the
-    per-channel cooldown (PROACTIVE_COOLDOWN_SECONDS: one escalation per
-    channel at a time) and the guild's PROACTIVE_DAILY_CAP, and in practice by
-    the number of proactive channels whose grace periods end in the same
-    seconds.
+    This is the cheap eligibility check. PostReservation competes with
+    /aura-ask for the final slot under the same writer lock at handoff.
+    Rejected answers release their slot. No transaction spans Discord I/O.
     """
     try:
         limits = gate.safe_limits_for(guild_id)
@@ -193,3 +267,63 @@ async def proactive_answer_allowed(
     """
     allowance = await proactive_allowance(conn, gate, guild_id=guild_id, settings=settings, now=now)
     return allowance is ProactiveAllowance.ALLOWED
+
+
+@dataclass
+class PostReservation:
+    """One monthly slot for a proactive delivery, including a card fallback.
+
+    Notes
+    -----
+    Reserve only after model and checker approval. The immediate transaction
+    serializes both answer paths. Recheck sources and human replies *after*
+    acquiring the slot. Never keep a database lock during a Discord await.
+    """
+
+    db: aiosqlite.Connection
+    gate: PlanGate
+    settings: Settings
+    guild_id: int
+    _reservation: int | None = None
+    reserved_at: datetime | None = None
+    handed_off: bool = False
+
+    async def acquire(self, now: datetime) -> bool:
+        """Revalidate the plan and reserve once, before the final evidence check."""
+        window = month_window(now)
+        async with write_transaction(self.db, immediate=True):
+            limits = self.gate.safe_limits_for(self.guild_id)
+            if not limits.includes(Capability.PROACTIVE):
+                return False
+            brake = await answer_brake_locked(
+                self.db,
+                self.gate,
+                guild_id=self.guild_id,
+                limits=limits,
+                settings=self.settings,
+                now=now,
+            )
+            if brake is not AnswerBrake.NONE:
+                return False
+            count = await count_month_locked(
+                self.db, self.guild_id, window.first_day, window.last_day
+            )
+            if self._reservation is not None:
+                return (
+                    self.reserved_at is not None
+                    and month_window(self.reserved_at).first_day == window.first_day
+                    and count <= limits.monthly_answers
+                )
+            if count >= limits.monthly_answers:
+                return False
+            self._reservation = await hold_post_locked(self.db, guild_id=self.guild_id, now=now)
+            self.reserved_at = now
+        return True
+
+    async def finish(self, *, posted: bool) -> None:
+        """Return a known unused slot or confirm delivery before recording diagnostics."""
+        if self._reservation is not None:
+            await settle_post(
+                self.db, guild_id=self.guild_id, reservation=self._reservation, posted=posted
+            )
+            self._reservation = None

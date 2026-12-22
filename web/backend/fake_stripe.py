@@ -112,6 +112,7 @@ class FakeSubscription:
     pause_collection: dict[str, Any] | None = None
     latest_invoice_id: str = field(default_factory=lambda: _stripe_id("in"))
     latest_invoice_status: str | None = "paid"
+    earlier_invoices: list[dict[str, Any]] = field(default_factory=list)
     # A new subscription's first invoice, as Stripe bills it. Renewals switch
     # this to subscription_cycle (see renew).
     latest_invoice_billing_reason: str = "subscription_create"
@@ -119,6 +120,7 @@ class FakeSubscription:
     latest_invoice_finalizes_at: int | None = None
     livemode: bool = False
     price_id: str = DEFAULT_PRICE_ID
+    currency: str = "eur"
     quantity: int | None = 1
     # A subscription on a test clock is left out of a listing that does not
     # ask for its clock, as in the real sandbox (V-08).
@@ -153,6 +155,24 @@ class FakeSubscription:
             "billing_reason": self.latest_invoice_billing_reason,
             "customer": self.customer,
             "automatically_finalizes_at": self.latest_invoice_finalizes_at,
+            "lines": {
+                "data": [
+                    {
+                        "parent": {
+                            "type": "subscription_item_details",
+                            "subscription_item_details": {
+                                "subscription_item": self.item_id,
+                                "proration": False,
+                            },
+                        },
+                        "period": {
+                            "start": self.current_period_start,
+                            "end": self.current_period_end,
+                        },
+                    }
+                ],
+                "has_more": False,
+            },
             "parent": {
                 "type": "subscription_details",
                 "subscription_details": {
@@ -199,6 +219,7 @@ class FakeSubscription:
         return {
             "id": self.id,
             "object": "subscription",
+            "currency": self.currency,
             "customer": self.customer,
             "status": self.status,
             "metadata": dict(self.metadata),
@@ -358,11 +379,18 @@ class FakeStripeState:
         self.subscriptions[subscription.id] = subscription
         return subscription
 
-    def complete_checkout(self, session_id: str, *, now: int) -> FakeSubscription:
+    def complete_checkout(
+        self, session_id: str, *, now: int, currency: str = "eur"
+    ) -> FakeSubscription:
         """What paying on the hosted page does: a subscription carrying the session's subscription_data."""
         session = self.checkout_sessions[session_id]
         metadata = session["subscription_data_metadata"]
+        price = self.prices[session["form"]["line_items[0][price]"]]
+        if currency not in price["_currency_options"]:
+            raise ValueError("Currency absent from the synthetic price")
         subscription = self.add_subscription(
+            currency=currency,
+            period_days=365 if price["recurring"]["interval"] == "year" else 30,
             guild_id=metadata.get("aura_guild_id"),
             purchaser_user_id=metadata.get("aura_discord_user_id"),
             now=now,
@@ -622,7 +650,13 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
         if not state.invoice_read_permission:
             return _invoice_read_refused(state)
         limit = int(request.query_params.get("limit", "10"))
-        invoices = [subscription.invoice_object() for subscription in state.subscriptions.values()]
+        invoices = [
+            inv
+            for subscription in state.subscriptions.values()
+            if request.query_params.get("subscription", subscription.id) == subscription.id
+            for inv in [subscription.invoice_object(), *subscription.earlier_invoices]
+            if request.query_params.get("status", inv["status"]) == inv["status"]
+        ]
         return JSONResponse(
             {"object": "list", "data": invoices[:limit], "has_more": len(invoices) > limit}
         )
@@ -700,7 +734,11 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
         if form.get("items[0][id]") != subscription.item_id:
             return _stripe_error(400, "invalid_request_error", "resource_missing")
         target = state.prices.get(form.get("items[0][price]", ""))
-        if target is None or not target["active"]:
+        if (
+            target is None
+            or not target["active"]
+            or subscription.currency not in target["_currency_options"]
+        ):
             return _stripe_error(400, "invalid_request_error", "resource_missing")
         # Every price change with always_invoice bills its own invoice; a later
         # update replaces a pending one and voids its invoice (Stripe's
@@ -717,7 +755,7 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
             subscription.price_id = target["id"]
             subscription.latest_invoice_status = "paid"
             subscription.pending_update = None
-        response = subscription.to_object(expand_invoice=False)
+        response = subscription.to_object(expand_invoice=form.get("expand[]") == "latest_invoice")
         remember(request, form, response)
         return JSONResponse(response)
 

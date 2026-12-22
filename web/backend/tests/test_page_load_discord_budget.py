@@ -47,24 +47,36 @@ class TestOnePageLoad:
         assert [guild["id"] for guild in responses[2].json()] == ["1000"]
         assert user_guild_requests(discord_state) == 1
 
-    async def test_a_reload_and_a_checkout_right_after_still_cost_one_call(
+    async def test_dashboard_shares_one_call_and_checkout_requires_a_live_decision(
         self, moderator_on_a_tight_budget: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         client = moderator_on_a_tight_budget
         for _ in range(3):
             assert (await client.get("/api/guilds")).status_code == 200
             assert (await client.get("/api/billing/guilds")).status_code == 200
-        checkout = await client.post(
-            "/api/billing/checkout",
-            content=json.dumps({"guild_id": "1000"}),
-            headers={"Content-Type": "application/json", "Origin": FRONTEND_BASE},
-        )
-        assert checkout.status_code == 200
         assert user_guild_requests(discord_state) == 1
 
-    async def test_the_cached_list_still_refuses_a_guild_the_user_cannot_manage(
-        self, moderator_on_a_tight_budget: httpx.AsyncClient
+        async def checkout() -> httpx.Response:
+            return await client.post(
+                "/api/billing/checkout",
+                content=json.dumps({"guild_id": "1000"}),
+                headers={"Content-Type": "application/json", "Origin": FRONTEND_BASE},
+            )
+
+        limited = await checkout()
+        assert limited.status_code == 503
+        assert limited.json()["error"] == "discord_unavailable"
+        discord_state.user_guilds_requests_per_token = None
+        before = user_guild_requests(discord_state)
+        assert (await checkout()).status_code == 200
+        assert user_guild_requests(discord_state) == before + 1
+
+    async def test_current_permissions_after_a_dashboard_read(
+        self,
+        moderator_on_a_tight_budget: httpx.AsyncClient,
+        discord_state: FakeDiscordState,
     ) -> None:
+        discord_state.user_guilds_requests_per_token = 3
         client = moderator_on_a_tight_budget
         await client.get("/api/guilds")
         for guild_id in ("2000", "3000"):

@@ -85,7 +85,12 @@ def _view(**overrides: object) -> dict[str, object]:
             "onboarding_channel_id": None,
         },
         "channels": [_channel("222222222222222222")],
-        "plan": {"tier": "free", "pro_allowed": False},
+        "plan": {
+            "tier": "free",
+            "trial": False,
+            "allowed_features": [],
+            "capture_channel_limit": None,
+        },
         "capture_notice": True,
         "digest_intervals": [86400, 604800],
     }
@@ -99,7 +104,12 @@ class TestSetupViewShape:
         parsed = _parse(tmp_path, "parseSetupView", _view(), GUILD)
         assert isinstance(parsed, dict)
         assert parsed["revision"] == REVISION
-        assert parsed["plan"] == {"tier": "free", "pro_allowed": False}
+        assert parsed["plan"] == {
+            "tier": "free",
+            "trial": False,
+            "allowed_features": [],
+            "capture_channel_limit": None,
+        }
 
     def test_a_view_about_another_server_is_refused(self, tmp_path: Path) -> None:
         assert _parse(tmp_path, "parseSetupView", _view(), "333333333333333333") is None
@@ -108,7 +118,14 @@ class TestSetupViewShape:
         "override",
         [
             {"revision": "not-a-revision"},
-            {"plan": {"tier": "gold", "pro_allowed": True}},
+            {
+                "plan": {
+                    "tier": "gold",
+                    "trial": False,
+                    "allowed_features": [],
+                    "capture_channel_limit": None,
+                }
+            },
             {"digest_intervals": [1]},
             {"digest_intervals": list(range(86400, 86400 + 13))},
             {"channels": [_channel("222222222222222222"), _channel("222222222222222222")]},

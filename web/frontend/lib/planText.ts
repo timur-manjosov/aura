@@ -59,9 +59,9 @@ export function formatAmount(minor: number, currency: ShownCurrency, locale: str
 }
 
 /** A Unix time as a date, in the reader's language, or in English if theirs is unusable. */
-export function formatDay(seconds: number, locale: string): string {
+export function formatDay(seconds: number, locale: string, utc = false): string {
   const moment = new Date(seconds * 1000);
-  const options: Intl.DateTimeFormatOptions = { dateStyle: "long" };
+  const options: Intl.DateTimeFormatOptions = { dateStyle: "long", timeZone: utc ? "UTC" : undefined };
   try {
     return new Intl.DateTimeFormat(locale, options).format(moment);
   } catch {

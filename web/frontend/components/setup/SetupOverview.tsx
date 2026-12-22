@@ -31,8 +31,10 @@ import {
   guildInitial,
   type CurrentUser,
   type SetupGuild,
+  type SetupView,
 } from "@/lib/api";
 import { cleanDisplayText } from "@/lib/displayText";
+import { PLAN_NAME_KEYS } from "@/lib/planText";
 import { featuresOn } from "@/lib/setupChanges";
 import { setupErrorKey } from "@/lib/setupErrors";
 import { inviteUrl } from "@/lib/site";
@@ -52,7 +54,7 @@ const CARD_AREAS: readonly GuildSection[] = ["knowledge", "review", "data", "pla
 /** No servers yet: the list's input while the page loads or is signed out. */
 const NO_GUILDS: readonly SetupGuild[] = [];
 
-type GuildStatus = { featuresOn: number; tier: "free" | "pro" } | "unknown";
+type GuildStatus = { featuresOn: number; plan: SetupView["plan"] } | "unknown";
 
 type OverviewState =
   | { status: "loading" }
@@ -117,7 +119,7 @@ export function SetupOverview() {
         }
         const status: GuildStatus =
           answer.kind === "ok"
-            ? { featuresOn: featuresOn(answer.value.state), tier: answer.value.plan.tier }
+            ? { featuresOn: featuresOn(answer.value.state), plan: answer.value.plan }
             : "unknown";
         const id = guild.id;
         setStatuses((previous) => ({ ...previous, [id]: status }));
@@ -187,7 +189,7 @@ export function SetupOverview() {
                   tone: "plain",
                 });
               }
-              const tier = status !== undefined && status !== "unknown" ? status.tier : null;
+              const plan = status !== undefined && status !== "unknown" ? status.plan : null;
               const shownName = cleanDisplayText(guild.name, translate("guild_name_fallback"));
               return (
                 <GuildCard
@@ -203,11 +205,11 @@ export function SetupOverview() {
                     label: translate(guild.aura_present ? "guild_status_present" : "guild_status_absent"),
                   }}
                   badge={
-                    tier === null
+                    plan === null
                       ? null
                       : {
-                          label: translate(tier === "pro" ? "plan_badge_pro" : "plan_badge_free"),
-                          tone: tier === "pro" ? "gold" : "neutral",
+                          label: translate(plan.trial ? "setup_trial_badge" : PLAN_NAME_KEYS[plan.tier]),
+                          tone: plan.tier === "free" ? "neutral" : "gold",
                         }
                   }
                   lines={lines}

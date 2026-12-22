@@ -23,7 +23,7 @@ from aura.db.connection import utc_day
 from aura.db.extraction_queue import count_queued_for_guild
 from aura.plans.calendar import month_window, next_day_start
 from aura.plans.capture import enabled_capture_channels, review_pause_active, running_channels
-from aura.plans.cost_brake import guild_month_cost_eur
+from aura.plans.cost_brake import month_above_line
 from aura.plans.limits import PlanLimits
 
 
@@ -105,14 +105,17 @@ async def read_plan_usage(
     PlanUsage
         Every number /aura-plan shows. Read-only; logs no alarm.
     """
-    plan = gate.plan_for(guild_id)
-    limits = gate.safe_limits_for(guild_id)
+    plan, limits = gate.plan_with_limits(guild_id)
+    if limits is None:
+        raise RuntimeError("Plan usage requires the tier table")
     window = month_window(now)
     enabled = await enabled_capture_channels(conn, guild_id=guild_id)
     paused = limits.tier is PlanTier.FREE and await review_pause_active(
         conn, guild_id=guild_id, now=now, days=settings.plan_free_review_pause_days
     )
-    month_cost = await guild_month_cost_eur(conn, guild_id=guild_id, settings=settings, now=now)
+    braked = await month_above_line(
+        conn, guild_id=guild_id, limits=limits, settings=settings, now=now
+    )
     return PlanUsage(
         plan=plan,
         limits=limits,
@@ -126,7 +129,7 @@ async def read_plan_usage(
         capture_running=len(running_channels(enabled, limits.capture_channels)),
         candidates_waiting=await count_queued_for_guild(conn, guild_id=guild_id),
         capture_paused=paused,
-        answers_braked=month_cost > settings.plan_cost_brake_factor * limits.full_use_cost_eur,
+        answers_braked=braked,
         trial_ends_at=gate.trial_ends_at(guild_id),
         review_pause_days=settings.plan_free_review_pause_days,
     )

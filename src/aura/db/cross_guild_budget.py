@@ -331,23 +331,36 @@ async def budgeted_write(
     """
     async with write_transaction(conn, immediate=budget is not None):
         if budget is not None:
-            limit = budget.cross_guild_daily_budget_usd
-            mode = budget.cross_guild_budget_mode
-            if not isfinite(limit) or limit < 0:
-                raise ValueError("budget_usd must be finite and non-negative")
-            counts, spent = await _snapshot(conn, day)
-            projected = spent + _PRICES[ledger]
-            if projected > Decimal(str(limit)):
-                logger.warning(
-                    "Cross-guild operator budget exceeded for UTC day %s with next %s "
-                    "(mode=%s, projected=$%s, limit=$%s). Per ledger: %s",
-                    day,
-                    ledger,
-                    mode,
-                    projected,
-                    limit,
-                    ", ".join(f"{key}={value}" for key, value in counts.items()),
-                )
-                if mode is CrossGuildBudgetMode.HARD:
-                    raise BudgetExhausted
+            await require_capacity_locked(conn, day=day, ledger=ledger, budget=budget)
         yield
+
+
+async def require_capacity_locked(
+    conn: aiosqlite.Connection, *, day: str, ledger: Ledger, budget: BudgetPolicy
+) -> None:
+    """Check the projected daily spend under the caller's immediate transaction.
+
+    Notes
+    -----
+    A caller combining multiple limits may still need to report a later
+    reset than tomorrow. Sharing this check keeps that decision atomic.
+    """
+    limit = budget.cross_guild_daily_budget_usd
+    mode = budget.cross_guild_budget_mode
+    if not isfinite(limit) or limit < 0:
+        raise ValueError("budget_usd must be finite and non-negative")
+    counts, spent = await _snapshot(conn, day)
+    projected = spent + _PRICES[ledger]
+    if projected > Decimal(str(limit)):
+        logger.warning(
+            "Cross-guild operator budget exceeded for UTC day %s with next %s "
+            "(mode=%s, projected=$%s, limit=$%s). Per ledger: %s",
+            day,
+            ledger,
+            mode,
+            projected,
+            limit,
+            ", ".join(f"{key}={value}" for key, value in counts.items()),
+        )
+        if mode is CrossGuildBudgetMode.HARD:
+            raise BudgetExhausted

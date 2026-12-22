@@ -10,6 +10,7 @@ the two halves separately.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import OrderedDict
 from datetime import datetime, timedelta
@@ -139,6 +140,37 @@ async def apply_snapshot(
     table while the process runs. A duplicate or conflicting event changes
     neither.
     """
+    task = asyncio.create_task(
+        _commit_and_publish(
+            conn,
+            gate,
+            snapshot=snapshot,
+            event_id=event_id,
+            event_type=event_type,
+            expected_version=expected_version,
+            now=now,
+        )
+    )
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A disconnected caller must not interrupt gate publication between
+        # a successful SQLite commit and the next request.
+        await asyncio.shield(task)
+        raise
+
+
+async def _commit_and_publish(
+    conn: aiosqlite.Connection,
+    gate: PlanGate,
+    *,
+    snapshot: SubscriptionSnapshot,
+    event_id: str | None,
+    event_type: str | None,
+    expected_version: int,
+    now: datetime,
+) -> ApplyResult:
+    """Serialize durable changes before publishing the version to the gate."""
     result = await apply_subscription_snapshot(
         conn,
         snapshot=snapshot,

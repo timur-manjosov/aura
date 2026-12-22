@@ -216,21 +216,25 @@ decided stay decided, as they would after `/aura-pending`.
 One bot setting, `false` by default, turns the single Pro plan into three --
 Free, Pro and Pro Plus -- with a monthly AI-answer quota, the limits in
 CONFIGURATION.md ("Plans and quotas (Stufe 6a)"), a 14-day trial for new
-servers and two cost brakes. Off, every message, every behaviour and every
-database row is what it was before. Only the bot changes; the web stack is
-not redeployed (it keeps seeing the tiers `free` and `pro`: Pro Plus reports
-as `pro`, the trial as a subscription basis).
+servers and two cost brakes. With tier limits off, the existing Free/Pro
+feature gates still follow billing enforcement. With tiers on and
+`BILLING_MODE=disabled`, all servers use Pro limits without a trial or sale.
 
-The switch has an effect only together with `BILLING_MODE=enforced`. With
-`BILLING_MODE=disabled` every server stays on Pro and simply uses the Pro rows
-of the table, and no trial starts.
+**6i rollout.** Run `python scripts/billing_acceptance.py` offline.
+Review any explicit `PLAN_*_FULL_USE_COST_EUR` overrides. Remove copied
+pre-6i defaults to let the compiled reference and the single factor apply.
+Keep intentional overrides in units of one full-use month. No price,
+tier switch or provider setting changes automatically.
+Rebuild the bot, backend and frontend together. Start the bot first to
+add `checkout_leases`, `plan_notices` and `proactive_posts.pending` before
+the web can use the new contract. Avoid running older web writers in
+parallel. Verify cancellation at period end and disable plan switching in
+the hosted portal. Check the support path for former managers.
 
 Switch it on in this order, each step checked before the next:
 
-1. **Deploy the bot with the switch off.** The new tables (`proactive_posts`,
-   `guild_trials`, `guild_import_allowance`) and one index are created
-   empty. The log shows `Aura is ready` and no `Traceback`; `/aura-plan` and
-   every other command look exactly as before.
+1. **On a new deployment, start with the switch off.** Confirm the bot
+   reports ready and both web services speak the current internal API.
 2. **On the test server, set `BILLING_MODE=enforced`** (with
    `INTERNAL_API_SECRET`, as in DEPLOYMENT.md) if it is not enforced yet, and
    restart the bot only. This is still the two-plan behaviour.
@@ -257,6 +261,10 @@ Switch it on in this order, each step checked before the next:
      the same with "tomorrow"; extraction holds further batches and
      `/aura-plan` names the messages waiting. Remove the low values afterwards
      and restart.
+   - **Optional notices:** in a manager-only text channel, deny View
+     Channel to everyone by default and allow only managers and Aura.
+     Use `/aura-plan notices:true` there. At most one 80% and one 100%
+     notice per UTC month can be sent. A failed send is never retried.
    Each `/aura-ask` writes one count-only log line naming the plan, for
    example `/aura-ask in guild 1000…: granted (free plan; month 1 of 100, ...)`.
 

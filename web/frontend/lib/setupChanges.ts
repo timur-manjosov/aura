@@ -13,7 +13,7 @@
  * Pure functions with only type imports, so node can run the file on its own.
  */
 
-import type { ChangeKind, ChannelProblem, SetupChannel, SetupFeature, SetupState } from "./api";
+import type { ChangeKind, ChannelProblem, SetupChannel, SetupFeature, SetupState, SetupView } from "./api";
 
 /** One concrete thing applying would do, as the bot's `SetupChange`. */
 export type SetupChange = {
@@ -39,7 +39,7 @@ export const FEATURE_OF_KIND: Readonly<Record<ChangeKind, SetupFeature>> = {
   proactive_off: "proactive",
 };
 
-/** The kinds after which their feature is off; everything else needs Pro. */
+/** The kinds after which their feature is off. Other changes need the feature capability. */
 const SWITCH_OFF_KINDS: ReadonlySet<ChangeKind> = new Set([
   "extraction_off",
   "digest_off",
@@ -143,9 +143,33 @@ export function leavesFeatureOn(candidate: SetupChange): boolean {
   return !SWITCH_OFF_KINDS.has(candidate.kind);
 }
 
-/** Whether applying these changes needs Pro: at least one leaves a feature on. */
+/** Legacy rule when tiers are disabled. The live preview uses setupRefusal. */
 export function requiresPro(changes: readonly SetupChange[]): boolean {
   return changes.some(leavesFeatureOn);
+}
+
+/** Preview the accepted changes in one pass. Removing a channel is always allowed. */
+export function setupRefusal(
+  current: SetupState,
+  changes: readonly SetupChange[],
+  plan: Pick<SetupView["plan"], "allowed_features" | "capture_channel_limit">,
+): "feature" | "capture_limit" | null {
+  const enabled = new Set(current.extraction_channel_ids);
+  let added = false;
+  for (const change of changes) {
+    if (leavesFeatureOn(change) && !plan.allowed_features.includes(FEATURE_OF_KIND[change.kind])) {
+      return "feature";
+    }
+    if (change.kind === "extraction_off") {
+      enabled.delete(change.channel_id);
+    } else if (change.kind === "extraction_on" && !enabled.has(change.channel_id)) {
+      added = true;
+      enabled.add(change.channel_id);
+    }
+  }
+  return added && plan.capture_channel_limit !== null && enabled.size > plan.capture_channel_limit
+    ? "capture_limit"
+    : null;
 }
 
 /**

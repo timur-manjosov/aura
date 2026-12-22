@@ -1169,7 +1169,7 @@ def step_permissions(run: Run) -> None:
         ("GET", "/v1/subscriptions", True),
         ("GET", "/v1/invoices", True),
         # Stufe 6b: reading the prices, changing a plan (Subscriptions: Write)
-        # and planning a downgrade (Subscription schedules: Write).
+        # and planning a downgrade (also covered by Subscriptions: Write).
         ("GET", "/v1/prices", True),
         ("POST", "/v1/subscriptions", True),
         ("POST", "/v1/subscription_schedules", True),

@@ -15,7 +15,6 @@ from typing import Any
 import httpx
 import pytest
 
-from aura_web.checkout_intents import CheckoutIntents
 from aura_web.config import WebSettings
 from aura_web.price_book import REFRESH_RETRY_SECONDS, PriceBook, PriceVerificationError
 from aura_web.price_plans import (
@@ -519,43 +518,6 @@ class TestSchedules:
     def test_a_malformed_schedule_is_refused(self, payload) -> None:
         with pytest.raises(InvalidScheduleError):
             parse_schedule(payload)
-
-
-# --- the warning store ------------------------------------------------------------
-
-
-class TestTheCheckoutWarningStore:
-    def test_another_user_is_warned_within_the_lifetime_only(self) -> None:
-        clock = Clock()
-        intents = CheckoutIntents(ttl_seconds=1800, max_entries=10, clock=clock)
-        intents.record("1000", "5000")
-        clock.now += 61
-        assert intents.concurrent_minutes("1000", "7000") == 2
-        assert intents.concurrent_minutes("1000", "5000") is None
-        assert intents.concurrent_minutes("2000", "7000") is None
-        clock.now += 1800
-        assert intents.concurrent_minutes("1000", "7000") is None
-        assert len(intents) == 0
-
-    def test_a_clock_turned_back_forgets_rather_than_warns_forever(self) -> None:
-        clock = Clock()
-        intents = CheckoutIntents(ttl_seconds=1800, max_entries=10, clock=clock)
-        intents.record("1000", "5000")
-        clock.now -= 10
-        assert intents.concurrent_minutes("1000", "7000") is None
-
-    def test_memory_is_bounded(self) -> None:
-        intents = CheckoutIntents(ttl_seconds=1800, max_entries=3, clock=Clock())
-        for guild in range(10):
-            intents.record(str(guild), "5000")
-        assert len(intents) == 3
-        assert intents.concurrent_minutes("9", "7000") == 1
-        assert intents.concurrent_minutes("0", "7000") is None
-
-    @pytest.mark.parametrize(("ttl", "entries"), [(0, 1), (-1, 1), (10, 0)])
-    def test_nonsense_bounds_are_refused(self, ttl: float, entries: int) -> None:
-        with pytest.raises(ValueError, match="positive"):
-            CheckoutIntents(ttl_seconds=ttl, max_entries=entries)
 
 
 def subscription_payload(**overrides: Any) -> dict[str, Any]:

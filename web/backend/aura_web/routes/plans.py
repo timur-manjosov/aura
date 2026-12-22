@@ -19,7 +19,7 @@ ROUTES
 WHO MAY CHANGE A PLAN, checked on every request, in this order, cheapest
 first: a request only this site's page can send (aura_web.cross_site), a body
 that is exactly ``{"guild_id"}``, a live session, the user's own limit, the
-user's servers from Discord at most a few seconds old with Manage Server or
+user's freshly fetched servers from Discord with Manage Server or
 Administrator in this one and Aura in it, the server's limit, the bot's own
 fresh check of the same (``/guilds/billing/authorize``), and finally: the
 caller is the purchaser of record of the server's one subscription in force,
@@ -51,6 +51,12 @@ from typing import Final, Literal
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
+from aura_web.billing_sync import (
+    LivemodeMismatchError,
+    SyncConflictError,
+    SyncOutcome,
+    sync_subscription,
+)
 from aura_web.bot_billing import BotBillingError, GuildPlanView, SubscriptionView
 from aura_web.context import ServiceContext, get_context, resolve_active_session
 from aura_web.cross_site import refuse_cross_site_write
@@ -82,8 +88,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/billing", tags=["plans"])
 
-# Two clicks within this window reuse one Stripe write through its
-# idempotency key, as for the checkout.
+# Fallback for changes without an invoice identity. A paid upgrade uses
+# the latest invoice so two clicks either side of a boundary still agree.
 PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS: Final = 600
 
 _PlanChange = Literal["upgrade", "downgrade", "downgrade_cancel"]
@@ -106,8 +112,9 @@ def plan_change_idempotency_key(
     subscription_id: str,
     target: str,
     now: float,
+    invoice_id: str | None = None,
 ) -> str:
-    """One Stripe idempotency key per change, user, server, subscription, target and window.
+    """Identify a Stripe operation by payer, target and billing attempt.
 
     Parameters
     ----------
@@ -116,18 +123,19 @@ def plan_change_idempotency_key(
     user_id, guild_id, subscription_id
         Who changes what.
     target
-        The price moved to (for an upgrade together with the latest invoice,
-        so a retry after a declined card is a new attempt), or the schedule
-        released.
+        The price moved to or the schedule released.
     now
-        Unix time, bucketed so a double click reuses one key.
+        Fallback window for writes without a billing attempt.
+    invoice_id
+        The same invoice identifies a double click even across a clock
+        boundary. A declined attempt generates a new invoice for a retry.
 
     Returns
     -------
     str
         A hex digest: Stripe stores no readable pairing of a user and a server.
     """
-    window = int(now // PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS)
+    window = invoice_id or str(int(now // PLAN_CHANGE_IDEMPOTENCY_WINDOW_SECONDS))
     material = (
         f"aura-plan-change:v1:{change}:{user_id}:{guild_id}:{subscription_id}:{target}:{window}"
     ).encode()
@@ -221,7 +229,7 @@ async def guild_plan_page(
     canonical = canonical_guild_id(guild_id)
     if canonical is None or request.query_params:
         return error_response(ErrorCode.INVALID_REQUEST, status_code=400)
-    caller = await resolve_caller(request, context, max_age_seconds=None)
+    caller = await resolve_caller(request, context, max_age_seconds=0)
     if isinstance(caller, Response):
         return caller
     guild = await managed_guild_with_aura(caller, canonical, context)
@@ -234,7 +242,10 @@ async def guild_plan_page(
         return rate_limited_response(wait)
 
     try:
-        plan = (await context.bot_billing.get_guild_plans([canonical]))[canonical]
+        visible = await context.bot_billing.get_guild_plans([canonical], actor_user_id=user_id)
+        if canonical not in visible:
+            return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+        plan = visible[canonical]
     except BotBillingError as exc:
         logger.warning("Could not read a server's plan from the bot (%s)", exc)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
@@ -265,9 +276,7 @@ async def guild_plan_page(
             logger.warning("Could not read a payer's subscription for the plan page (%s)", exc)
             own_unavailable = True
 
-    can_buy = (
-        plan.decided_by_subscription and plan.in_force_subscription_count == 0 and bool(offers)
-    )
+    can_buy = plan.can_subscribe and bool(offers)
     can_upgrade = can_downgrade = can_cancel_downgrade = False
     own_payload: dict[str, object] | None = None
     if own is not None:
@@ -340,7 +349,7 @@ async def guild_plan_page(
                 "upgrade": can_upgrade,
                 "downgrade": can_downgrade,
                 "cancel_downgrade": can_cancel_downgrade,
-                "cancel": bool(browser["is_billing_owner"]),
+                "cancel": plan.plan != "free" and bool(owned),
             },
         }
     )
@@ -383,7 +392,7 @@ async def _authorize_change(
     caller = await resolve_caller(
         request,
         context,
-        max_age_seconds=context.settings.setup_write_permission_max_age_seconds,
+        max_age_seconds=0,
     )
     if isinstance(caller, Response):
         return caller
@@ -441,6 +450,12 @@ async def _authorize_change(
         # is newer, and it is not this caller's (or not this server's).
         logger.warning("Refused a plan change for guild %s: Stripe's metadata disagrees", guild_id)
         return error_response(ErrorCode.NOT_BILLING_OWNER, status_code=403)
+    if snapshot.livemode != context.settings.stripe_live_mode or (
+        own.schedule is not None
+        and own.schedule.live
+        and own.schedule.subscription_id != snapshot.subscription_id
+    ):
+        return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
     if change != "downgrade_cancel" and not _changeable(
         snapshot, guild_id=guild_id, user_id=user_id, live=context.settings.stripe_live_mode
     ):
@@ -482,8 +497,8 @@ async def upgrade_plan(
     Returns
     -------
     Response
-        ``{"status": "upgrade_requested"}`` once Stripe accepted the change
-        (the new plan arrives with the webhook), or a JSON error: the
+        A confirmed request after immediate bot synchronization, HTTP 202
+        for a paid change awaiting reconciliation, or a JSON error including
         refusals of every plan change (see the module docstring), 409
         `already_on_plan` for a Pro Plus subscription, 409 `plan_not_offered`
         while three plans are off, 409 `plan_change_conflict` while a change
@@ -509,10 +524,6 @@ async def upgrade_plan(
     prices = await context.price_book.current()
     if prices is None or target not in prices:
         return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
-    # A retry after a declined card is a new attempt, not a replay of the
-    # declined one: every attempt bills a new invoice, and the latest one is
-    # part of the key.
-    attempt = f"{target}@{snapshot.latest_invoice_id or '-'}"
     try:
         applied = await context.stripe.change_subscription_price(
             subscription_id=snapshot.subscription_id,
@@ -523,16 +534,37 @@ async def upgrade_plan(
                 user_id=authorized.user_id,
                 guild_id=authorized.guild_id,
                 subscription_id=snapshot.subscription_id,
-                target=attempt,
+                target=target,
+                invoice_id=snapshot.latest_invoice_id,
                 now=time.time(),
             ),
         )
     except StripeAPIError as exc:
+        if isinstance(exc, StripeRejectedError) and exc.status_code == 402:
+            return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
         return _stripe_failure("plan upgrade", authorized.guild_id, exc)
     if not applied:
         logger.info("Plan upgrade for guild %s waits for its payment", authorized.guild_id)
         return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
-    logger.info("Plan upgrade requested for guild %s (%s)", authorized.guild_id, snapshot.interval)
+    # The payment is final. A sync failure must never suggest another purchase.
+    try:
+        synced = await sync_subscription(
+            stripe=context.stripe,
+            bot=context.bot_billing,
+            subscription_id=snapshot.subscription_id,
+            event_id=None,
+            event_type=None,
+            live_mode=context.settings.stripe_live_mode,
+        )
+        applied = synced is SyncOutcome.APPLIED
+    except (StripeAPIError, BotBillingError, SyncConflictError, LivemodeMismatchError):
+        applied = False
+    if not applied:
+        logger.warning("Paid upgrade awaiting sync for guild %s", authorized.guild_id)
+        return JSONResponse({"status": "upgrade_sync_pending"}, status_code=202)
+    logger.info(
+        "Plan upgrade synchronized for guild %s (%s)", authorized.guild_id, snapshot.interval
+    )
     return JSONResponse({"status": "upgrade_requested"})
 
 
@@ -629,6 +661,8 @@ async def downgrade_plan(
                     subscription_id=snapshot.subscription_id,
                     idempotency_key=key(f"-schedule-{time.time_ns()}"),
                 )
+        if not schedule.live or schedule.subscription_id != snapshot.subscription_id:
+            return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
         updated = await context.stripe.plan_price_change_at_period_end(
             schedule_id=schedule.schedule_id,
             current_price_id=snapshot.price_id,
@@ -647,7 +681,14 @@ async def downgrade_plan(
     planned = planned_change(
         updated, catalog=context.stripe.catalog, current_plan="pro_plus", now=now
     )
-    at = snapshot.current_period_end if planned is None else planned.at
+    if (
+        updated.subscription_id != snapshot.subscription_id
+        or planned is None
+        or planned.plan != "pro"
+        or planned.at != snapshot.current_period_end
+    ):
+        return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
+    at = planned.at
     logger.info("Plan downgrade planned for guild %s", authorized.guild_id)
     return JSONResponse({"status": "downgrade_planned", "at": at})
 

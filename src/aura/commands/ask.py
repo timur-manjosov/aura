@@ -72,8 +72,9 @@ from aura.grounding import (
 )
 from aura.i18n import t
 from aura.links_service import expand_with_linked_facts
-from aura.plans.answers import AnswerBrake, answer_brake
+from aura.plans.answers import claim_ask_on_plan
 from aura.plans.calendar import month_window
+from aura.plans.notices import report_usage
 from aura.plans.text_limit import cut_message
 from aura.rendering import discord_timestamp, inline_fact_text, source_link
 from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
@@ -263,33 +264,9 @@ async def _claim_paid_answer_on_plan(
     failing plan decision already reads as the Free limits (`safe_limits_for`).
     """
     try:
-        limits = plan_gate.safe_limits_for(guild_id)
-        brake = await answer_brake(
-            db, plan_gate, guild_id=guild_id, limits=limits, settings=settings, now=now
+        limits, attempt = await claim_ask_on_plan(
+            db, plan_gate, guild_id=guild_id, user_id=user_id, settings=settings, now=now
         )
-        if brake is AnswerBrake.FREE_DAILY_BUDGET:
-            logger.warning(
-                "/aura-ask in guild %s answered without a model call: Free's daily "
-                "budget is used up",
-                _guild_log_label(guild_id),
-            )
-            return AskCallOutcome.GUILD_CAP_REACHED
-        if brake is AnswerBrake.MONTHLY_COST:
-            return AskCallOutcome.MONTH_CAP_REACHED
-        window = month_window(now)
-        attempt = await try_acquire_ask_call_slot(
-            db,
-            guild_id=guild_id,
-            user_id=user_id,
-            guild_cap=limits.daily_answers,
-            user_cap=limits.member_daily_answers,
-            now=now,
-            month_cap=limits.monthly_answers,
-            month_days=(window.first_day, window.last_day),
-            budget=settings,
-        )
-    except BudgetExhausted:
-        return AskCallOutcome.GUILD_CAP_REACHED
     except Exception:
         logger.exception(
             "/aura-ask in guild %s: the plan check failed; answering from the fact list",
@@ -428,8 +405,8 @@ async def _sources_ready(
     else:
         logger.info("/aura-ask in guild %s: facts_changed", _guild_log_label(guild_id))
         key = "ask_facts_changed"
-    if not ephemeral:
-        await _remove_public_deferral(interaction)
+    if not ephemeral and not await _remove_public_deferral(interaction):
+        return False
     await interaction.followup.send(t(key, str(interaction.locale)), ephemeral=True)
     return False
 
@@ -458,39 +435,30 @@ async def _send_free_answer(
     bind, and Discord turns the first followup after a defer into the deferred
     message itself -- public, whatever flag the followup carries. Deleting the
     deferred message first makes the followup a message of its own, which
-    honours the ephemeral flag. If the delete fails the reply is still sent:
-    an answer the channel can see beats none, and its content is only facts
-    the channel's members could already ask about.
+    honours the ephemeral flag. Only deliver once the public deferral is gone.
     """
-    await _remove_public_deferral(interaction)
+    if not await _remove_public_deferral(interaction):
+        return
     if await _sources_ready(interaction, sources, ephemeral=True):
         await interaction.followup.send(embed=embed, ephemeral=True)
 
 
-async def _remove_public_deferral(interaction: discord.Interaction[AuraClient]) -> None:
-    """Delete the public "thinking" message so that the next followup can be ephemeral.
-
-    Parameters
-    ----------
-    interaction
-        The deferred interaction.
-
-    Returns
-    -------
-    None
+async def _remove_public_deferral(interaction: discord.Interaction[AuraClient]) -> bool:
+    """Return whether Discord can now honor a private follow-up.
 
     Notes
     -----
-    See `_send_free_answer` for why the deferral has to go first. A failed
-    delete is logged and otherwise ignored.
+    An already removed response is safe. If its state is unknown, never
+    put a member's private quota response in the deferred public slot.
     """
     try:
         await interaction.delete_original_response()
+    except discord.NotFound:
+        return True
     except discord.HTTPException:
-        logger.warning(
-            "/aura-ask could not remove its deferred message before a free answer; "
-            "the reply may be visible to the channel"
-        )
+        logger.warning("/aura-ask could not clear a deferred public response")
+        return False
+    return True
 
 
 async def _send_card(
@@ -610,7 +578,8 @@ async def _send_deadline_notice(
         _guild_log_label(interaction.guild_id),
         settings.ask_request_timeout_seconds,
     )
-    await _remove_public_deferral(interaction)
+    if not await _remove_public_deferral(interaction):
+        return
     if as_card:
         await _send_card(
             interaction,
@@ -786,7 +755,7 @@ async def _handle_ask_command_error(
     """
     if isinstance(error, app_commands.CommandOnCooldown):
         locale = str(interaction.locale)
-        message = t("ask_cooldown", locale, seconds=round(error.retry_after))
+        message = t("ask_cooldown", locale, seconds=max(1, round(error.retry_after)))
         if interaction.response.is_done():
             await interaction.followup.send(message, ephemeral=True)
         else:
@@ -796,10 +765,28 @@ async def _handle_ask_command_error(
     logger.error("Unhandled error in /aura-ask", exc_info=error)
 
 
+class _AskCooldown(app_commands.checks.Cooldown):
+    """Charge the next question at the exact end of a half-open window."""
+
+    def update_rate_limit(self, current: float | None = None, *, tokens: int = 1) -> float | None:
+        """Consume once at the deadline, then start a full new window.
+
+        Notes
+        -----
+        discord.py can return zero seconds of refusal on equality. Letting
+        that request through without consuming again would allow a burst.
+        """
+        remaining = super().update_rate_limit(current, tokens=tokens)
+        if remaining == 0:
+            self.reset()
+            return super().update_rate_limit(current, tokens=tokens)
+        return remaining
+
+
 @app_commands.command(name="aura-ask", description="Ask Aura a question about this server.")
 @app_commands.describe(question="What do you want to know?")
 @app_commands.guild_only()
-@app_commands.checks.cooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS)
+@app_commands.checks.dynamic_cooldown(lambda _: _AskCooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS))
 async def ask_command(interaction: discord.Interaction[AuraClient], question: str) -> None:
     """Answer question by synthesizing across the guild's relevant active facts, with sources.
 
@@ -972,7 +959,8 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     )
     if outcome is not AskCallOutcome.GRANTED:
         if cards_on:
-            await _remove_public_deferral(interaction)
+            if not await _remove_public_deferral(interaction):
+                return
             await _send_card(
                 interaction,
                 with_answer_labels(
@@ -998,18 +986,42 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         )
         return
 
-    if answer_v2:
-        assert clock is not None
-        await _answer_in_v2(
-            interaction,
-            settings=settings,
-            question=question,
-            locale=locale,
-            synthesis_facts=synthesis_facts,
-            clock=clock,
-        )
-        return
+    try:
+        if answer_v2:
+            assert clock is not None
+            await _answer_in_v2(
+                interaction,
+                settings=settings,
+                question=question,
+                locale=locale,
+                synthesis_facts=synthesis_facts,
+                clock=clock,
+            )
+        else:
+            await _answer_in_legacy(
+                interaction,
+                settings=settings,
+                question=question,
+                locale=locale,
+                synthesis_facts=synthesis_facts,
+                cards_on=cards_on,
+            )
+    finally:
+        if tiers_on(plan_gate):
+            await report_usage(db, plan_gate, interaction.guild, now=now)
 
+
+async def _answer_in_legacy(
+    interaction: discord.Interaction[AuraClient],
+    *,
+    settings: Settings,
+    question: str,
+    locale: str,
+    synthesis_facts: list[Fact],
+    cards_on: bool,
+) -> None:
+    """Respond after the paid claim, leaving notification to the caller."""
+    assert interaction.channel_id is not None
     # Resolve the model through the one seam every trigger uses; is_llm_configured
     # above already guaranteed this component resolves to a non-empty model.
     model_name = settings.resolve_model(ModelComponent.SYNTHESIS)

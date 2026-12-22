@@ -46,7 +46,6 @@ from aura.config import Settings
 from aura.db.connection import utc_now
 from aura.db.proactive_channel_config import is_channel_enabled
 from aura.db.proactive_intake import IntakeReason
-from aura.db.proactive_posts import record_proactive_post
 from aura.db.proactive_signals import (
     GracePeriodOutcome,
     record_signal,
@@ -58,7 +57,13 @@ from aura.db.proactive_state import (
     mark_escalation_stood_down,
 )
 from aura.embeddings import message_embeddings
-from aura.plans.answers import ProactiveAllowance, proactive_allowance, proactive_answer_allowed
+from aura.plans.answers import (
+    PostReservation,
+    ProactiveAllowance,
+    proactive_allowance,
+    proactive_answer_allowed,
+)
+from aura.plans.notices import report_usage
 from aura.proactive.channels import governing_channel_id, thread_parent_id
 from aura.proactive.gate import ProactiveGateConfig, evaluate_message
 from aura.proactive.grace import GraceRegistry, GraceWaitOutcome
@@ -304,15 +309,29 @@ async def handle_message(
                 # the responder if nothing stood it down, then record what it
                 # decided onto the same trail row so the full decision -- gate,
                 # grace period AND synthesis -- is visible to a moderator.
-                outcome = await _wait_then_respond(
-                    message,
-                    db=db,
-                    model=model,
-                    settings=settings,
-                    grace_registry=grace_registry,
-                    plan_gate=plan_gate,
-                    config_channel_id=config_channel_id,
+                slot = (
+                    PostReservation(db, plan_gate, settings, message.guild.id)
+                    if tiers_on(plan_gate)
+                    else None
                 )
+                try:
+                    outcome = await _wait_then_respond(
+                        message,
+                        db=db,
+                        model=model,
+                        settings=settings,
+                        grace_registry=grace_registry,
+                        plan_gate=plan_gate,
+                        config_channel_id=config_channel_id,
+                        slot=slot,
+                    )
+                except BaseException:
+                    # An interrupted external send has an unknown outcome.
+                    if slot is not None and not slot.handed_off:
+                        await slot.finish(posted=False)
+                    raise
+                if slot is not None:
+                    await slot.finish(posted=outcome.posted)
                 if not outcome.posted:
                     # Stufe 6g: a silence interrupts nobody, so it holds the
                     # channel only for the silent cooldown. Marked before the
@@ -320,12 +339,6 @@ async def handle_message(
                     await mark_escalation_stood_down(
                         db, channel_id=config_channel_id, message_id=message.id, now=utc_now()
                     )
-                if outcome.posted and tiers_on(plan_gate):
-                    # Stufe 6a: the monthly quota counts a proactive answer once
-                    # it is posted, and only then. Written before the diagnostic
-                    # update below so a failure there cannot leave a post
-                    # uncounted.
-                    await record_proactive_post(db, guild_id=message.guild.id, now=utc_now())
                 await update_synthesis_outcome(
                     db,
                     channel_id=message.channel.id,
@@ -340,6 +353,9 @@ async def handle_message(
                     delivery_stop=outcome.delivery_stop,
                 )
                 if outcome.posted:
+                    if slot is not None and slot.reserved_at is not None:
+                        # Sending can finish after a UTC month boundary.
+                        await report_usage(db, plan_gate, message.guild, now=slot.reserved_at)
                     logger.info(
                         "Aura posted a proactive answer to message %s", _log_reference(message)
                     )
@@ -449,6 +465,7 @@ async def _wait_then_respond(
     grace_registry: GraceRegistry,
     plan_gate: PlanGate,
     config_channel_id: int | None = None,
+    slot: PostReservation | None = None,
 ) -> ProactiveResponseOutcome:
     """Phase 2b-1's policy: wait for a human first, recheck freshness, then respond.
 
@@ -533,6 +550,7 @@ async def _wait_then_respond(
             model=model,
             settings=settings,
             freshness=watch,
+            slot=slot,
             config_channel_id=config_channel_id,
         )
 
@@ -571,9 +589,8 @@ async def _still_fresh_enough_for_synthesis(
     subscription that ended during the grace period must not still buy the
     paid call it was granted a moment before.
 
-    Stufe 6a (PLAN_TIERS_ENABLED) re-reads the plan's whole allowance here --
-    capability, cost brakes and the monthly quota -- which narrows the overhang
-    of answers whose first check ran before another one was posted.
+    With tier limits, preflight avoids an unnecessary synthesis. The final
+    handoff reserves capacity under the same writer lock as a direct question.
     """
     if settings is None or not settings.plan_tiers_enabled or not tiers_on(plan_gate):
         if not plan_gate.allows_pro(guild_id):

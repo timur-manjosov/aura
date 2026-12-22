@@ -11,8 +11,8 @@
  * names a plan and an interval, a change names the server.
  *
  * Deliberately calm: no countdown, no "only N left", no preselected yearly
- * billing. The founder price is mentioned only while it is on sale, with the
- * day its window ends.
+ * billing. A founder offer has an end date. Upgrades always explain what
+ * happens to an existing founder price, even after the offer closes.
  */
 
 import { useCallback, useState } from "react";
@@ -59,7 +59,7 @@ const PER_INTERVAL_KEYS: Readonly<Record<BillingInterval, string>> = {
 type Pending =
   | { kind: "idle" }
   | { kind: "confirm"; change: PlanChange }
-  | { kind: "concurrent"; plan: PaidPlan; interval: BillingInterval; minutes: number }
+  | { kind: "concurrent"; minutes: number }
   | { kind: "busy" }
   | { kind: "done"; key: string; params?: Record<string, string> }
   | { kind: "error"; code: string };
@@ -73,7 +73,7 @@ export function PlanView({ guildId }: { guildId: string }) {
   const [interval, setInterval] = useState<BillingInterval>("month");
   const [pending, setPending] = useState<Pending>({ kind: "idle" });
 
-  const redirect = useCallback(async (call: () => Promise<ApiResult<RedirectTarget>>, plan?: PaidPlan) => {
+  const redirect = useCallback(async (call: () => Promise<ApiResult<RedirectTarget>>) => {
     setPending({ kind: "busy" });
     const result = await call();
     if (result.kind === "ok") {
@@ -81,16 +81,16 @@ export function PlanView({ guildId }: { guildId: string }) {
       window.location.assign(result.value.url);
       return;
     }
-    if (result.code === "checkout_in_progress" && result.minutes !== undefined && plan !== undefined) {
-      setPending({ kind: "concurrent", plan, interval, minutes: result.minutes });
+    if (result.code === "checkout_in_progress" && result.minutes !== undefined) {
+      setPending({ kind: "concurrent", minutes: result.minutes });
       return;
     }
     setPending({ kind: "error", code: result.code });
-  }, [interval]);
+  }, []);
 
   const buy = useCallback(
-    (plan: PaidPlan, chosen: BillingInterval, confirmConcurrent: boolean) =>
-      void redirect(() => startCheckout(guildId, { plan, interval: chosen, confirmConcurrent }), plan),
+    (plan: PaidPlan, chosen: BillingInterval) =>
+      void redirect(() => startCheckout(guildId, { plan, interval: chosen })),
     [guildId, redirect],
   );
 
@@ -105,6 +105,8 @@ export function PlanView({ guildId }: { guildId: string }) {
       const outcome = result.value;
       if (outcome.status === "downgrade_planned") {
         setPending({ kind: "done", key: "plan_done_downgrade", params: { date: formatDay(outcome.at, locale) } });
+      } else if (outcome.status === "upgrade_sync_pending") {
+        setPending({ kind: "done", key: "plan_upgrade_sync_pending" });
       } else if (outcome.status === "upgrade_requested") {
         setPending({ kind: "done", key: "plan_done_upgrade" });
       } else {
@@ -162,7 +164,7 @@ type SectionsProps = {
   interval: BillingInterval;
   onInterval: (interval: BillingInterval) => void;
   pending: Pending;
-  onBuy: (plan: PaidPlan, interval: BillingInterval, confirmConcurrent: boolean) => void;
+  onBuy: (plan: PaidPlan, interval: BillingInterval) => void;
   onAsk: (change: PlanChange) => void;
   onConfirm: (change: PlanChange) => void;
   onDismiss: () => void;
@@ -198,7 +200,7 @@ function PlanSections(props: SectionsProps) {
         {page.usage !== null && (
           <div className={styles.usage}>
             <p className={styles.usageLabel}>
-              {translate("plan_usage_label", { date: formatDay(page.usage.resets_at, locale) })}
+              {translate("plan_usage_label", { date: formatDay(page.usage.resets_at, locale, true) })}
             </p>
             <p className={`${styles.usageValue} tabular`}>
               {translate("plan_usage_value", {
@@ -249,7 +251,7 @@ function PlanSections(props: SectionsProps) {
         </ul>
       </section>
 
-      {page.actions.cancel && (
+      {current !== "free" && page.actions.cancel && (
         <section className={knowledgeStyles.panel} aria-labelledby="plan-cancel">
           <h2 id="plan-cancel">{translate("plan_cancel_heading")}</h2>
           <p className={knowledgeStyles.muted}>{translate("plan_cancel_body")}</p>
@@ -272,6 +274,16 @@ function CurrentReason({ page, locale, translate }: { page: PlanPage; locale: st
   if (plan.basis === "complimentary") {
     return <p className={knowledgeStyles.muted}>{translate("plan_page_basis_complimentary")}</p>;
   }
+  if (plan.billing_review) {
+    return <Notice tone="info">{translate("plan_billing_review")}</Notice>;
+  }
+  if (plan.trial_ends_at !== undefined) {
+    return (
+      <p className={knowledgeStyles.muted}>
+        {translate("plan_trial_until", { date: formatDay(plan.trial_ends_at, locale) })}
+      </p>
+    );
+  }
   const key = STANDING_KEYS[plan.standing];
   if (key === null) {
     return <p className={knowledgeStyles.muted}>{translate("plan_page_standing_none")}</p>;
@@ -287,7 +299,7 @@ function CurrentReason({ page, locale, translate }: { page: PlanPage; locale: st
   );
 }
 
-function PendingNotice({ page, locale, translate, pending, onBuy, onConfirm, onDismiss }: SectionsProps) {
+function PendingNotice({ page, locale, translate, pending, onConfirm, onDismiss }: SectionsProps) {
   const own = page.own_subscription;
   if (pending.kind === "done") {
     return (
@@ -308,9 +320,6 @@ function PendingNotice({ page, locale, translate, pending, onBuy, onConfirm, onD
       <Notice tone="warning" live>
         <span>{translate("plan_concurrent_warning", { minutes: formatCount(pending.minutes, locale) })}</span>
         <span className={knowledgeStyles.actions}>
-          <Button size="small" onClick={() => onBuy(pending.plan, pending.interval, true)}>
-            {translate("plan_concurrent_continue")}
-          </Button>
           <Button size="small" variant="secondary" onClick={onDismiss}>
             {translate("plan_dismiss")}
           </Button>
@@ -334,7 +343,10 @@ function PendingNotice({ page, locale, translate, pending, onBuy, onConfirm, onD
           : "plan_keep_confirm";
     return (
       <Notice tone="info" live>
-        <span>{body}</span>
+        <span>
+          {body}
+          {pending.change === "upgrade" && <strong> {translate("plan_upgrade_founder_loss")}</strong>}
+        </span>
         <span className={knowledgeStyles.actions}>
           <Button size="small" onClick={() => onConfirm(pending.change)}>
             {translate(button)}
@@ -371,7 +383,7 @@ function PlanCard({
   let action = null;
   if (plan !== "free" && page.actions.buy && offer !== null) {
     action = (
-      <Button size="small" disabled={busy} onClick={() => onBuy(plan, interval, false)}>
+      <Button size="small" disabled={busy} onClick={() => onBuy(plan, interval)}>
         {translate(busy ? "redirecting" : "plan_choose_button", { plan: translate(PLAN_NAME_KEYS[plan]) })}
       </Button>
     );
@@ -404,10 +416,12 @@ function PlanCard({
       </div>
       <PriceLine plan={plan} offer={offer} interval={interval} page={page} locale={locale} translate={translate} />
       <ul className={styles.items}>
+        {plan === "free" && page.plan.tiers_enabled && <li>{translate("plan_free_capture")}</li>}
         {PLAN_ITEM_KEYS[plan].map((key) => (
           <li key={key}>{translate(key)}</li>
         ))}
       </ul>
+      {plan === "pro_plus" && page.actions.upgrade && <p>{translate("plan_upgrade_founder_loss")}</p>}
       {action !== null && <div className={knowledgeStyles.actions}>{action}</div>}
     </li>
   );

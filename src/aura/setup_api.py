@@ -5,7 +5,7 @@ ONE setup logic. This module is the second surface's bot half: two routes on
 the internal API (aura.billing.internal_api), behind its shared secret, that
 call exactly the functions the assistant calls -- `load_current_setup`,
 `compute_changes`, `check_changes`, `apply_setup` with `DatabaseSetupWriter`,
-`channel_problems`, the plan gate's `allows_pro` and
+`channel_problems`, the plan's capability rules and
 `post_capture_notice_once`. No setup rule is written a second time here.
 
   POST /internal/v1/guilds/setup/state  -- the server's setup, its text
@@ -70,7 +70,7 @@ from pydantic import (
     field_validator,
 )
 
-from aura.billing.entitlement import contract_tier
+from aura.billing.entitlement import PlanBasis
 from aura.billing.plan_gate import PlanGate
 from aura.db.digest_config import MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS
 from aura.digest.intervals import DigestInterval
@@ -83,7 +83,7 @@ from aura.internal_access import (
     authorize_manager,
 )
 from aura.internal_json import SNOWFLAKE_PATTERN, parse_strict_json_object, snowflake_to_int
-from aura.plans.setup_rules import setup_plan_rules
+from aura.plans.setup_rules import plan_for_setup
 from aura.privacy.notices import post_capture_notice_once
 from aura.setup_discord import channel_facts
 from aura.setup_flow import (
@@ -92,6 +92,7 @@ from aura.setup_flow import (
     ChangeStatus,
     DatabaseSetupWriter,
     Feature,
+    PlanRefusal,
     SetupChange,
     SetupState,
     apply_setup,
@@ -147,6 +148,7 @@ class SetupApiErrorCode(StrEnum):
     PERMISSION_CHECK_FAILED = "permission_check_failed"
     STALE_REVISION = "stale_revision"
     PRO_REQUIRED = "pro_required"
+    CAPTURE_CHANNEL_LIMIT = "capture_channel_limit"
     BUSY = "busy"
 
 
@@ -163,6 +165,7 @@ ERROR_STATUS: Final[Mapping[SetupApiErrorCode, int]] = {
     SetupApiErrorCode.PERMISSION_CHECK_FAILED: 503,
     SetupApiErrorCode.STALE_REVISION: 409,
     SetupApiErrorCode.PRO_REQUIRED: 403,
+    SetupApiErrorCode.CAPTURE_CHANNEL_LIMIT: 403,
     SetupApiErrorCode.BUSY: 503,
 }
 
@@ -591,15 +594,19 @@ async def _handle_state(request: web.Request) -> web.Response:
     if isinstance(guild, SetupApiErrorCode):
         return _refused(guild)
     state = await api.read_state(guild)
-    plan = api.gate.plan_for(guild_id)
+    plan, rules = plan_for_setup(api.gate, guild_id=guild_id, enabled=state.extraction_channel_ids)
     return web.json_response(
         {
             "revision": state_revision(state),
             "state": state_payload(state),
             "channels": channel_payloads(guild),
             "plan": {
-                "tier": contract_tier(plan.tier),
-                "pro_allowed": api.gate.allows_pro(guild_id),
+                "tier": plan.tier.value,
+                "trial": plan.basis is PlanBasis.TRIAL,
+                "allowed_features": [
+                    feature.value for feature in Feature if feature in rules.allowed_features
+                ],
+                "capture_channel_limit": rules.capture_channel_limit,
             },
             "capture_notice": api.capture_notice,
             # The cadences a NEW digest may have, so the dashboard offers
@@ -669,18 +676,16 @@ async def _apply_locked(
     changes = compute_changes(current, desired)
     facts = channel_facts(guild, {change.channel_id for change in changes})
     checked = check_changes(changes, facts)
+    _, rules = plan_for_setup(api.gate, guild_id=guild.id, enabled=current.extraction_channel_ids)
     report = await apply_setup(
         checked.accepted,
         facts_by_channel=facts,
-        pro_allowed=api.gate.allows_pro(guild.id),
         writer=DatabaseSetupWriter(api.conn, guild_id=guild.id, actor_id=actor_user_id),
-        # Stufe 6a: the plan's rules (None with PLAN_TIERS_ENABLED off). A
-        # refusal for the capture channel limit reaches the web as the same
-        # "pro_required" a missing feature does: the web contract is unchanged
-        # until 6b.
-        plan_rules=await setup_plan_rules(api.conn, api.gate, guild_id=guild.id),
+        plan_rules=rules,
     )
     if report.outcome is ApplyOutcome.REFUSED_PRO:
+        if report.plan_refusal is PlanRefusal.CAPTURE_LIMIT:
+            return _refused(SetupApiErrorCode.CAPTURE_CHANNEL_LIMIT)
         return _refused(SetupApiErrorCode.PRO_REQUIRED)
 
     rejected = {item.change: item.problems for item in checked.rejected}

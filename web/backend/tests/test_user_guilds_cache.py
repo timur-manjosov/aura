@@ -316,3 +316,30 @@ class TestConstruction:
                 stale_tolerance_seconds=tolerance,
                 max_entries=max_entries,
             )
+
+
+async def test_adjacent_uncached_reads_share_only_work_still_running(clock: FakeClock) -> None:
+    """A read arriving between resolution and task cleanup starts its own refresh."""
+    pending: list[asyncio.Task[list[PartialGuild]]] = []
+
+    class AdjacentReads(RecordingClient):
+        async def fetch_user_guilds(self, access_token: str) -> list[PartialGuild]:
+            if not pending:
+                pending.append(asyncio.create_task(cache.get(access_token, max_age_seconds=0)))
+                return [guild("1")]
+            return [guild("2")]
+
+    cache = make_cache(AdjacentReads(), clock)
+    first = await cache.get("user", max_age_seconds=0)
+    assert await pending[0] == [guild("2")]
+    assert first in ([guild("1")], [guild("2")])
+
+
+async def test_zero_age_never_serves_stale_even_in_one_clock_tick(
+    client: RecordingClient, clock: FakeClock
+) -> None:
+    cache = make_cache(client, clock)
+    await cache.get("alice-token")
+    client.failure = DiscordUnavailableError("unavailable")
+    with pytest.raises(DiscordUnavailableError):
+        await cache.get("alice-token", max_age_seconds=0)

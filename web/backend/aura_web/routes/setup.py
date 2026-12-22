@@ -81,6 +81,7 @@ _BOT_ERRORS: Final[Mapping[BotSetupErrorCode, tuple[ErrorCode, int]]] = {
     BotSetupErrorCode.PERMISSION_CHECK_FAILED: (ErrorCode.SETUP_UNAVAILABLE, 503),
     BotSetupErrorCode.STALE_REVISION: (ErrorCode.SETUP_STALE, 409),
     BotSetupErrorCode.PRO_REQUIRED: (ErrorCode.PRO_REQUIRED, 403),
+    BotSetupErrorCode.CAPTURE_CHANNEL_LIMIT: (ErrorCode.CAPTURE_CHANNEL_LIMIT, 403),
     BotSetupErrorCode.BUSY: (ErrorCode.SETUP_BUSY, 503),
     BotSetupErrorCode.UNREACHABLE: (ErrorCode.SETUP_UNAVAILABLE, 503),
     BotSetupErrorCode.UNSUPPORTED: (ErrorCode.SETUP_UNSUPPORTED, 503),
@@ -120,8 +121,8 @@ def state_payload(guild: PartialGuild, view: SetupStateView) -> dict[str, object
     -------
     dict[str, object]
         The server's name and icon, the revision, the four settings, the
-        channels with their problems, the plan's tier and whether Pro features
-        may be switched on, whether the capture notice is on, and the digest
+        channels with their problems, the plan and its capabilities,
+        whether the capture notice is on, and the digest
         cadences on offer.
     """
     return {
@@ -129,7 +130,12 @@ def state_payload(guild: PartialGuild, view: SetupStateView) -> dict[str, object
         "revision": view.revision,
         "state": view.state,
         "channels": _channels_payload(view),
-        "plan": {"tier": view.tier, "pro_allowed": view.pro_allowed},
+        "plan": {
+            "tier": view.tier,
+            "trial": view.trial,
+            "allowed_features": list(view.allowed_features),
+            "capture_channel_limit": view.capture_channel_limit,
+        },
         "capture_notice": view.capture_notice,
         "digest_intervals": list(view.digest_intervals),
     }

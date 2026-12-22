@@ -78,6 +78,22 @@ from aura.setup_api import SetupApi
 logger = logging.getLogger(__name__)
 
 
+class _CommandTranslator(app_commands.Translator):
+    """Translate only command metadata that carries a catalog key."""
+
+    async def translate(
+        self,
+        string: app_commands.locale_str,
+        locale: discord.Locale,
+        context: app_commands.TranslationContextTypes,
+    ) -> str | None:
+        """Leave existing identifiers and unmarked descriptions untouched."""
+        key = string.extras.get("aura_key")
+        if isinstance(key, str):
+            return get_translator().t(key, str(locale))
+        return None
+
+
 class AuraClient(discord.Client):
     """Minimal Discord client that exposes only slash (application) commands."""
 
@@ -483,6 +499,7 @@ class AuraClient(discord.Client):
         # Global sync; Discord can take up to an hour to propagate new or
         # changed commands globally. Sync to a specific guild instead
         # during active development if commands need to appear immediately.
+        await self.tree.set_translator(_CommandTranslator())
         await self.tree.sync()
 
     async def close(self) -> None:
@@ -961,14 +978,8 @@ def create_client(translator: Translator, settings: Settings) -> AuraClient:
     """
     client = AuraClient(intents=build_intents(), settings=settings)
 
-    # Command name/description are only resolved for en-US here. Localizing
-    # them too (so e.g. German users see a German command description in
-    # their picker) needs discord.py's own app_commands.Translator +
-    # locale_str machinery (registered via CommandTree.set_translator),
-    # which is a distinct mechanism from the t()-based lookup used for the
-    # reply below. Deferred until a phase that exercises it against a real
-    # sync cycle. The reply text, which the spec for this phase requires,
-    # is fully localized via interaction.locale below.
+    # Existing unmarked command identifiers stay stable. New translated
+    # options use a catalog key in their locale_str extras.
     @client.tree.command(
         name=translator.t("ping_command_name", DEFAULT_LOCALE),
         description=translator.t("ping_command_description", DEFAULT_LOCALE),

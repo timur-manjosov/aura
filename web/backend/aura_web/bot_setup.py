@@ -82,7 +82,8 @@ CHANGE_KINDS: Final = frozenset(
 CHANGE_STATUSES: Final = frozenset({"applied", "skipped", "failed"})
 APPLY_OUTCOMES: Final = frozenset({"complete", "partial", "nothing_to_do"})
 CHANNEL_KINDS: Final = frozenset({"text", "news"})
-PLAN_TIERS: Final = frozenset({"free", "pro"})
+PLAN_TIERS: Final = frozenset({"free", "pro", "pro_plus"})
+MAX_PLAN_LIMIT: Final = 1_000_000  # Same configuration bound as aura.plans.limits.
 
 # Unicode categories removed from any name before it leaves this service:
 # control and format characters (bidirectional overrides, zero-width), and
@@ -104,6 +105,7 @@ class BotSetupErrorCode(StrEnum):
     PERMISSION_CHECK_FAILED = "permission_check_failed"
     STALE_REVISION = "stale_revision"
     PRO_REQUIRED = "pro_required"
+    CAPTURE_CHANNEL_LIMIT = "capture_channel_limit"
     BUSY = "busy"
     # This side's own findings.
     UNREACHABLE = "unreachable"
@@ -233,7 +235,9 @@ class SetupStateView:
     state: dict[str, Any]
     channels: tuple[ChannelView, ...]
     tier: str
-    pro_allowed: bool
+    trial: bool
+    allowed_features: tuple[str, ...]
+    capture_channel_limit: int | None
     capture_notice: bool
     digest_intervals: tuple[int, ...]
 
@@ -384,10 +388,21 @@ def parse_state_answer(body: dict[str, Any]) -> SetupStateView:
         raise _malformed("revision")
     if not isinstance(channels, list) or len(channels) > MAX_SETUP_CHANNELS:
         raise _malformed("channels")
+    if not isinstance(plan, dict):
+        raise _malformed("plan")
+    features = plan.get("allowed_features")
+    limit = plan.get("capture_channel_limit")
     if (
-        not isinstance(plan, dict)
-        or plan.get("tier") not in PLAN_TIERS
-        or not isinstance(plan.get("pro_allowed"), bool)
+        not isinstance(plan.get("tier"), str)
+        or plan["tier"] not in PLAN_TIERS
+        or not isinstance(plan.get("trial"), bool)
+        or (plan["trial"] and plan["tier"] != "pro")
+        or not isinstance(features, list)
+        or len(features) > len(FEATURES)
+        or not all(isinstance(item, str) and item in FEATURES for item in features)
+        or len(set(features)) != len(features)
+        or "capture_channel_limit" not in plan
+        or (limit is not None and (_strict_int(limit) is None or not 0 <= limit <= MAX_PLAN_LIMIT))
     ):
         raise _malformed("plan")
     intervals = body.get("digest_intervals")
@@ -411,7 +426,9 @@ def parse_state_answer(body: dict[str, Any]) -> SetupStateView:
         state=parse_state(body.get("state")),
         channels=parsed_channels,
         tier=str(plan["tier"]),
-        pro_allowed=bool(plan["pro_allowed"]),
+        trial=plan["trial"],
+        allowed_features=tuple(features),
+        capture_channel_limit=limit,
         capture_notice=capture_notice,
         digest_intervals=tuple(intervals),
     )

@@ -169,7 +169,7 @@ class TestTheEndsAgree:
         ends.api.gate = PlanGate(
             enforced=True, policy=POLICY, complimentary_guild_ids=frozenset(), records=[]
         )
-        ends.fake_state.guilds[str(GUILD)].pro_allowed = False
+        ends.fake_state.guilds[str(GUILD)].tier = "free"
         for client in (ends.real, ends.fake):
             state = await client.get_state(guild_id=str(GUILD), actor_user_id=str(ADMIN))
             call = client.apply(

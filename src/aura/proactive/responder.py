@@ -120,6 +120,7 @@ from aura.llm_request_options import (
     openrouter_extra_body,
     parse_provider_list,
 )
+from aura.plans.answers import PostReservation
 from aura.plans.text_limit import cut_message
 from aura.rendering import source_link
 from aura.synthesis import SynthesisResult, synthesize_answer
@@ -366,6 +367,7 @@ class _DeliveryGuard:
     config_channel_id: int
     freshness: AnswerFreshness | None
     sources: list[Fact]
+    slot: PostReservation | None = None
     stop: SynthesisOutcome | None = None
 
     async def ready(self) -> bool:
@@ -373,6 +375,12 @@ class _DeliveryGuard:
         guild = self.message.guild
         assert guild is not None
         try:
+            if self.slot is not None:
+                self.slot.handed_off = False
+                if not await self.slot.acquire(utc_now()):
+                    logger.info("Proactive handoff withheld on plan recheck")
+                    self.stop = SynthesisOutcome.CHECK_FAILED
+                    return False
             if not await facts_still_current(
                 self.db,
                 guild_id=guild.id,
@@ -390,6 +398,8 @@ class _DeliveryGuard:
             self.stop = SynthesisOutcome.CHECK_FAILED
             return False
         self.stop = _stale(self.freshness, self.settings, self.message.channel)
+        if self.stop is None and self.slot is not None:
+            self.slot.handed_off = True
         return self.stop is None
 
 
@@ -555,6 +565,7 @@ async def _respond_in_v2(
     freshness: AnswerFreshness | None,
     question: str,
     config_channel_id: int,
+    slot: PostReservation | None,
 ) -> ProactiveResponseOutcome:
     """Trigger 2 in the v2 answer format: the same hard code-gate, an answer card.
 
@@ -692,6 +703,7 @@ async def _respond_in_v2(
         config_channel_id,
         freshness,
         [facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
+        slot,
     )
     if not await guard.ready():
         assert guard.stop is not None
@@ -771,6 +783,7 @@ async def respond_with_synthesis(
     settings: Settings,
     freshness: AnswerFreshness | None = None,
     config_channel_id: int | None = None,
+    slot: PostReservation | None = None,
 ) -> ProactiveResponseOutcome:
     """Synthesize an answer for an already-eligible message and post it, if confident.
 
@@ -880,6 +893,7 @@ async def respond_with_synthesis(
             freshness=freshness,
             question=question,
             config_channel_id=config_channel_id,
+            slot=slot,
         )
 
     def answer_call(reasoning: ReasoningSetting | None) -> Awaitable[SynthesisResult | None]:
@@ -963,7 +977,7 @@ async def respond_with_synthesis(
             trace=check_trace if grounding is GroundingOutcome.CHECK_FAILED else None,
         )
 
-    guard = _DeliveryGuard(db, settings, message, config_channel_id, freshness, cited_facts)
+    guard = _DeliveryGuard(db, settings, message, config_channel_id, freshness, cited_facts, slot)
     if not await guard.ready():
         assert guard.stop is not None
         return attempts.ended(guard.stop, answers_question=result.answers_question)

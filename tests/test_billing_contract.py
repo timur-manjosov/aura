@@ -26,7 +26,7 @@ import json
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import aiosqlite
 import httpx
@@ -54,6 +54,7 @@ from fake_discord import (
     create_fake_discord,
 )
 from fake_stripe import FakeStripeState, create_fake_stripe, sign_webhook
+from tests.test_audit_4c_whole_path import manager_client
 
 SECRET = "contract-test-internal-api-secret-" + "0" * 20
 FRONTEND = "https://frontend.test"
@@ -79,7 +80,9 @@ async def real_bot() -> AsyncIterator[RealBot]:
     bot = RealBot(
         conn,
         gate,
-        await start_internal_api(conn, gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0),
+        await start_internal_api(
+            conn, gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0, discord=manager_client()
+        ),
     )
     try:
         yield bot
@@ -521,6 +524,39 @@ class TestTheAuditFixesOverTheWholePath:
 
         assert stack.bot.gate.allows_pro(1000) is False
 
+    @pytest.mark.parametrize(
+        "reason,grants",
+        [("subscription_cycle", False), ("subscription_update", True), ("manual", True)],
+    )
+    async def test_first_sync_after_an_offline_period_uses_open_renewals(
+        self, stack: Stack, reason: str, grants: bool
+    ) -> None:
+        """A missing period must neither renew grace nor count a proration as rent."""
+        now = int(time.time())
+        start = now - 31 * DAY
+        sub = stack.stripe_state.add_subscription(
+            guild_id="1000",
+            purchaser_user_id="5000",
+            now=start,
+            status="past_due",
+            latest_invoice_status="open",
+            latest_invoice_billing_reason=reason,
+        )
+        sub.earlier_invoices.append(sub.invoice_object())
+        sub.renew()
+        sub.settle_renewal(paid=False)
+        response = await deliver(
+            stack, stack.stripe_state.invoice_event("invoice.payment_failed", sub.id)
+        )
+        assert response.status_code == 200
+        assert stack.bot.gate.allows_pro(1000) is grants
+        [stored] = await load_subscription_records(stack.bot.conn)
+        assert stored.past_due_since is not None
+        assert int(stored.past_due_since.timestamp()) == (
+            sub.current_period_start if grants else start
+        )
+        assert int(stored.current_period_start.timestamp()) == sub.current_period_start
+
     async def test_an_unpaid_subscription_rolling_over_keeps_its_first_anchor_until_it_pays(
         self, stack: Stack
     ) -> None:
@@ -605,7 +641,9 @@ async def tiered_bot() -> AsyncIterator[RealBot]:
     bot = RealBot(
         conn,
         gate,
-        await start_internal_api(conn, gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0),
+        await start_internal_api(
+            conn, gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0, discord=manager_client()
+        ),
     )
     try:
         yield bot
@@ -621,6 +659,15 @@ TIERED_PRICES = (
 
 
 class TestThePlansAreOneContract:
+    async def test_unpaid_trial_has_an_end_but_no_renewal(self, tiered_bot: RealBot) -> None:
+        until = datetime.now(UTC) + timedelta(days=14)
+        tiered_bot.gate.record_trial(1000, until)
+        async with httpx.AsyncClient() as http:
+            client = BotBillingClient(http, base_url=tiered_bot.base_url, secret=SecretStr(SECRET))
+            view = (await client.get_guild_plans(["1000"], actor_user_id="5000"))["1000"]
+        assert view.plan == "pro" and view.trial_ends_at == int(until.timestamp())
+        assert view.paid_through is None and not view.subscriptions
+
     async def test_a_pro_plus_snapshot_from_the_web_parser_is_pro_plus_in_the_real_bot(
         self, tiered_bot
     ) -> None:
@@ -660,8 +707,12 @@ class TestThePlansAreOneContract:
         assert usage is None
 
     async def test_the_permission_check_without_a_discord_client_is_never_a_pass(
-        self, real_bot
+        self, real_bot: RealBot
     ) -> None:
+        await real_bot.server.stop()
+        real_bot.server = await start_internal_api(
+            real_bot.conn, real_bot.gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0
+        )
         async with httpx.AsyncClient() as http:
             client = BotBillingClient(http, base_url=real_bot.base_url, secret=SecretStr(SECRET))
             with pytest.raises(BotBillingError):

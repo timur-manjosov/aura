@@ -164,7 +164,7 @@ class TestTheMonthOnAsk:
         await _fact(conn, embedding_model, guild_id=PRO)
         interaction = _interaction(conn, embedding_model, _settings(), guild_id=PRO)
         with patch(
-            "aura.commands.ask.try_acquire_ask_call_slot",
+            "aura.plans.answers.acquire_ask_locked",
             AsyncMock(side_effect=aiosqlite.OperationalError("database is locked")),
         ):
             synth = await _ask(interaction)

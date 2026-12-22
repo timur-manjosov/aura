@@ -447,6 +447,31 @@ class TestThePipeline:
         await _switch_on(conn, 10)
         await _enqueue(conn, 3, at=NOW - timedelta(hours=1))
 
+    async def test_an_operator_pause_preserves_the_bounded_batch(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from aura.extraction.pipeline import flush_due_batches
+
+        await self._queue(conn)
+        settings = _settings(cross_guild_daily_budget_usd=0, cross_guild_budget_mode="hard")
+        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])) as distill:
+            await flush_due_batches(
+                conn, MagicMock(), settings=settings, now=NOW, plan_gate=_gate(settings)
+            )
+            distill.assert_not_awaited()
+            assert await count_queued_for_guild(conn, guild_id=GUILD) == 3
+            await flush_due_batches(
+                conn,
+                MagicMock(),
+                settings=_settings(),
+                now=NOW + timedelta(days=1),
+                plan_gate=_gate(),
+            )
+            distill.assert_awaited_once()
+            assert await count_queued_for_guild(conn, guild_id=GUILD) == 0
+
     async def test_a_spent_day_holds_the_batch_instead_of_dropping_it(
         self, conn: aiosqlite.Connection
     ) -> None:

@@ -125,7 +125,8 @@ class UserGuildCache:
             refresh is never bridged by a stale one: the answer is at most this
             old, or the call raises. For decisions that change something, where
             a permission taken away must count within seconds. A fetch already
-            in flight is shared, since it started at most now.
+            in flight is shared. Zero requires a newly fetched list even
+            when the previous entry is younger than the cache TTL.
 
         Returns
         -------
@@ -154,7 +155,9 @@ class UserGuildCache:
             return list(entry.guilds)
 
         task = self._in_flight.get(key)
-        if task is None:
+        # A completed task may still await its done callback. Joining it
+        # would give a new request the very entry it must refresh.
+        if task is None or task.done():
             task = asyncio.ensure_future(self._refresh(key, access_token))
             self._in_flight[key] = task
             task.add_done_callback(lambda done: self._finish(key, done))
@@ -163,8 +166,15 @@ class UserGuildCache:
             # A refresh that failed may have answered from the stale entry;
             # for this caller only a list fetched within max_age counts.
             fresh = self._entries.get(key)
-            if fresh is None or self._age(fresh) >= max_age_seconds or fresh.guilds is not guilds:
+            if (
+                fresh is None
+                or (max_age_seconds == 0 and fresh is entry)
+                or (max_age_seconds > 0 and self._age(fresh) >= max_age_seconds)
+            ):
                 raise DiscordUnavailableError("no fresh guild list could be fetched")
+            # A subsequent successful fetch can finish before this waiter
+            # resumes. In that case use the newest permissions.
+            return list(fresh.guilds)
         return list(guilds)
 
     def forget(self, access_token: str) -> None:

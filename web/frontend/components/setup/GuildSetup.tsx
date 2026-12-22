@@ -40,10 +40,11 @@ import {
   FEATURE_OF_KIND,
   computeChanges,
   previewChanges,
-  requiresPro,
+  setupRefusal,
   withChanges,
   type SetupChange,
 } from "@/lib/setupChanges";
+import { PLAN_NAME_KEYS } from "@/lib/planText";
 import { setupErrorKey } from "@/lib/setupErrors";
 import { changeLine, intervalLabel, problemReason } from "@/lib/setupText";
 import { inviteUrl } from "@/lib/site";
@@ -198,13 +199,15 @@ export function GuildSetup({ guildId }: { guildId: string }) {
   );
   const previewed = useMemo(() => previewChanges(changes, view?.channels ?? []), [changes, view]);
   const changedFeatures = new Set(changes.map((change) => FEATURE_OF_KIND[change.kind]));
-  const proBlocked = view !== null && !view.plan.pro_allowed && requiresPro(changes);
+  const refusal = view === null
+    ? null
+    : setupRefusal(view.state, previewed.filter((change) => change.problems.length === 0), view.plan);
 
   const statusOf = (feature: SetupFeature): SectionStatus =>
     changedFeatures.has(feature) ? "changed" : view !== null && isOn(view.state, feature) ? "on" : "off";
 
   const apply = async () => {
-    if (view === null || desired === null || changes.length === 0) {
+    if (view === null || desired === null || changes.length === 0 || refusal !== null) {
       return;
     }
     setApplying(true);
@@ -248,8 +251,8 @@ export function GuildSetup({ guildId }: { guildId: string }) {
       lead={translate("setup_page_lead")}
       badge={
         view === null ? undefined : (
-          <Badge tone={view.plan.tier === "pro" ? "gold" : "neutral"}>
-            {translate(view.plan.tier === "pro" ? "plan_badge_pro" : "plan_badge_free")}
+          <Badge tone={view.plan.tier === "free" ? "neutral" : "gold"}>
+            {translate(view.plan.trial ? "setup_trial_badge" : PLAN_NAME_KEYS[view.plan.tier])}
           </Badge>
         )
       }
@@ -285,6 +288,11 @@ export function GuildSetup({ guildId }: { guildId: string }) {
             status={statusOf("extraction")}
             statusLabel={statusLabel("extraction")}
           >
+            {view.plan.capture_channel_limit !== null && (
+              <p className={styles.muted}>
+                {translate("setup_capture_limit", { count: view.plan.capture_channel_limit })}
+              </p>
+            )}
             {view.capture_notice && <p className={styles.muted}>{translate("setup_learn_notice")}</p>}
             <ChannelChecklist
               feature="extraction"
@@ -439,11 +447,20 @@ export function GuildSetup({ guildId }: { guildId: string }) {
                     </ul>
                   </>
                 )}
-                {proBlocked && <Notice tone="warning">{translate("setup_review_pro_note")}</Notice>}
+                {refusal === "feature" && <Notice tone="warning">{translate("setup_review_pro_note")}</Notice>}
+                {refusal === "capture_limit" && (
+                  <Notice tone="warning">
+                    {translate("setup_capture_limit", { count: view.plan.capture_channel_limit ?? 0 })}
+                  </Notice>
+                )}
               </>
             )}
             <div className={styles.actions}>
-              <Button busy={applying} disabled={applying || changes.length === 0} onClick={() => void apply()}>
+              <Button
+                busy={applying}
+                disabled={applying || changes.length === 0 || refusal !== null}
+                onClick={() => void apply()}
+              >
                 {translate(applying ? "setup_applying" : "setup_apply_button")}
               </Button>
               <Button

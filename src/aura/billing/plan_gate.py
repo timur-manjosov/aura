@@ -365,6 +365,17 @@ class PlanGate:
         """
         return self._require_tiers().table.free
 
+    def plan_with_limits(self, guild_id: int) -> tuple[GuildPlan, PlanLimits | None]:
+        """Resolve the label and capabilities at the same instant.
+
+        Notes
+        -----
+        A trial can expire between clock reads. Derive both from one decision.
+        Legacy installations keep the two-tier rule and no quantity table.
+        """
+        plan = self.plan_for(guild_id)
+        return plan, self._tiers.table.for_tier(plan.tier) if self._tiers is not None else None
+
     def limits_for(self, guild_id: int) -> PlanLimits:
         """Return the limits of the guild's plan at this instant.
 

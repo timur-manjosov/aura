@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Final
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiosqlite
 import httpx
@@ -64,6 +64,17 @@ POLICY: Final = GracePolicy(
 RACE_RUNS: Final = 10
 
 
+def manager_client() -> MagicMock:
+    """Synthetic current member for the billing action boundary."""
+    member = MagicMock(bot=False)
+    member.guild_permissions.manage_guild = True
+    client = MagicMock()
+    guild = client.get_guild.return_value
+    guild.unavailable = False
+    guild.fetch_member = AsyncMock(return_value=member)
+    return client
+
+
 @dataclass
 class RealBot:
     """The bot's side: a file database, its plan gate and the internal API on a real port."""
@@ -87,7 +98,12 @@ class RealBot:
             records=await load_subscription_records(self.conn),
         )
         self.server = await start_internal_api(
-            self.conn, self.gate, secret=SecretStr(SECRET), host="127.0.0.1", port=self.port
+            self.conn,
+            self.gate,
+            secret=SecretStr(SECRET),
+            host="127.0.0.1",
+            port=self.port,
+            discord=manager_client(),
         )
 
 
@@ -106,7 +122,7 @@ async def bot(tmp_path: Path) -> AsyncIterator[RealBot]:
     await init_schema(conn)
     gate = PlanGate(enforced=True, policy=POLICY, complimentary_guild_ids=frozenset(), records=[])
     server = await start_internal_api(
-        conn, gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0
+        conn, gate, secret=SecretStr(SECRET), host="127.0.0.1", port=0, discord=manager_client()
     )
     real = RealBot(path, conn, gate, server, server.bound_port)
     try:
@@ -534,18 +550,8 @@ class TestBreakAtomicity:
         assert (await deliver(stack, event)).json() == {"status": "applied"}
         assert stack.bot.gate.allows_pro(1000) is True
 
-    async def test_a_crash_after_the_commit_is_healed_by_the_restart_not_by_stripes_retry(
-        self, stack: Stack
-    ) -> None:
-        """Pins current behaviour (finding F-12): the ledger can say "applied" while the gate did not move.
-
-        The commit and the gate update are separate steps. If anything fails
-        between them, the database holds the snapshot and the event, the gate
-        does not -- and Stripe's retry is answered "duplicate", so it never
-        repairs the gate. Only a restart (which rebuilds the gate from disk)
-        does. Unreachable with today's code short of a process crash, which
-        restarts anyway; recorded so a future change to record_applied knows.
-        """
+    async def test_delivery_retry_republishes_the_committed_version(self, stack: Stack) -> None:
+        """A duplicate never writes again and can restore the in-memory view."""
         _, event = await self._new_subscription_event(stack)
         gate = stack.bot.gate
         failing = _FailOnce(gate.record_applied, when=lambda *_a, **_k: True)
@@ -558,7 +564,8 @@ class TestBreakAtomicity:
         assert await count_processed_events(stack.bot.conn) == 1
         assert gate.allows_pro(1000) is False  # the stale window
         assert (await deliver(stack, event)).json() == {"status": "duplicate"}
-        assert gate.allows_pro(1000) is False  # the retry does not repair it
+        assert gate.allows_pro(1000) is True
+        assert await count_processed_events(stack.bot.conn) == 1
 
         await stack.bot.restart()
 

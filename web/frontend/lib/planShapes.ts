@@ -202,6 +202,7 @@ export function parsePlanPage(value: unknown): PlanPage | null {
 
 export type PlanChangeResult =
   | { status: "upgrade_requested" }
+  | { status: "upgrade_sync_pending" }
   | { status: "downgrade_planned"; at: number }
   | { status: "downgrade_cancelled" };
 
@@ -210,7 +211,11 @@ export function parsePlanChange(value: unknown): PlanChangeResult | null {
   if (!isRecord(value)) {
     return null;
   }
-  if (value.status === "upgrade_requested" || value.status === "downgrade_cancelled") {
+  if (
+    value.status === "upgrade_requested" ||
+    value.status === "upgrade_sync_pending" ||
+    value.status === "downgrade_cancelled"
+  ) {
     return { status: value.status };
   }
   if (value.status === "downgrade_planned" && isTimestamp(value.at)) {

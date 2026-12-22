@@ -753,7 +753,7 @@ async def apply_setup(
     confirmed: tuple[SetupChange, ...],
     *,
     facts_by_channel: Mapping[int, ChannelFacts],
-    pro_allowed: bool,
+    pro_allowed: bool = False,
     writer: SetupWriter,
     plan_rules: SetupPlanRules | None = None,
 ) -> ApplyReport:
@@ -770,9 +770,8 @@ async def apply_setup(
     writer
         Performs each write.
     plan_rules
-        Stufe 6a: the plan's rules, or None (the default, and always with
-        PLAN_TIERS_ENABLED off) for the two-plan rule `pro_allowed` decides.
-        Given, they replace `pro_allowed`.
+        The feature and quantity rules for this plan. Without rules the
+        legacy two-plan decision applies and defaults to refusing new use.
 
     Returns
     -------

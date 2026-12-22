@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any, Final, TypeGuard
 from urllib.parse import urlparse
@@ -67,6 +67,7 @@ CHECKOUT_HOSTS = frozenset({"checkout.stripe.com"})
 BILLING_PORTAL_HOSTS = frozenset({"billing.stripe.com"})
 
 SUBSCRIPTION_LIST_PAGE_SIZE = 100
+OPEN_INVOICE_LIMIT: Final = 100  # One bounded page per delinquent subscription.
 # 50 pages of 100 is 5,000 subscriptions -- far past this project's scale, so
 # hitting it means a cursor that does not advance, not a large deployment.
 MAX_SUBSCRIPTION_LIST_PAGES = 50
@@ -235,6 +236,7 @@ class SubscriptionSnapshot:
     # The latest invoice's ID, whatever it billed. Each plan change bills a
     # new one, so it tells one attempt at a change from the next.
     latest_invoice_id: str | None = None
+    oldest_open_period_start: int | None = None
 
     @property
     def on_pro_price(self) -> bool:
@@ -287,6 +289,8 @@ class SubscriptionSnapshot:
         # bot never says.
         if self.plan == "pro_plus":
             payload["plan"] = self.plan
+        if self.oldest_open_period_start is not None:
+            payload["oldest_open_period_start"] = self.oldest_open_period_start
         return payload
 
 
@@ -395,7 +399,7 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
     assert isinstance(subscription_id, str)
 
     status = payload.get("status")
-    if status not in KNOWN_SUBSCRIPTION_STATUSES:
+    if not isinstance(status, str) or status not in KNOWN_SUBSCRIPTION_STATUSES:
         raise StripeUnavailableError(
             f"Stripe subscription {subscription_id} has an unrecognised status"
         )
@@ -427,11 +431,17 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
     latest_invoice_id = _object_id(latest_invoice, "in")
     if isinstance(latest_invoice, dict):
         raw_invoice_status = latest_invoice.get("status")
-        if raw_invoice_status is not None and raw_invoice_status not in KNOWN_INVOICE_STATUSES:
+        if raw_invoice_status is not None and (
+            not isinstance(raw_invoice_status, str)
+            or raw_invoice_status not in KNOWN_INVOICE_STATUSES
+        ):
             raise StripeUnavailableError(
                 f"Stripe subscription {subscription_id} has an invoice with an unrecognised status"
             )
-        if latest_invoice.get("billing_reason") in PERIOD_BILLING_REASONS:
+        reason = latest_invoice.get("billing_reason")
+        if reason is not None and not isinstance(reason, str):
+            raise StripeUnavailableError("Stripe returned a malformed billing reason")
+        if reason in PERIOD_BILLING_REASONS:
             latest_invoice_status = raw_invoice_status
     elif latest_invoice is not None and not isinstance(latest_invoice, str):
         raise StripeUnavailableError(
@@ -521,6 +531,51 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
         pending_update_expires_at=pending_update_expires_at,
         latest_invoice_id=latest_invoice_id,
     )
+
+
+def _open_period_start(invoice: object, snapshot: SubscriptionSnapshot) -> int | None:
+    """Identify the service period of one outstanding recurring charge.
+
+    Notes
+    -----
+    A proration or manual charge is independent of the subscription period.
+    Invoice-level period_start can describe the previous usage window.
+    The recurring line identifies the period actually being billed.
+    """
+    if not isinstance(invoice, dict) or invoice.get("status") != "open":
+        raise StripeUnavailableError("Stripe returned an unexpected invoice")
+    reason = invoice.get("billing_reason")
+    if not isinstance(reason, str):
+        raise StripeUnavailableError("Stripe did not identify an open invoice")
+    if reason not in PERIOD_BILLING_REASONS:
+        return None
+    parent = invoice.get("parent")
+    details = parent.get("subscription_details") if isinstance(parent, dict) else None
+    if (
+        not isinstance(details, dict)
+        or _object_id(details.get("subscription"), "sub") != snapshot.subscription_id
+    ):
+        raise StripeUnavailableError("Stripe did not confirm the invoice subscription")
+    lines = invoice.get("lines")
+    if (
+        not isinstance(lines, dict)
+        or lines.get("has_more") is not False
+        or not isinstance(lines.get("data"), list)
+    ):
+        raise StripeUnavailableError("Stripe did not return a complete invoice")
+    starts: list[int] = []
+    for line in lines["data"]:
+        parent = line.get("parent") if isinstance(line, dict) else None
+        item = parent.get("subscription_item_details") if isinstance(parent, dict) else None
+        if not isinstance(item, dict) or item.get("proration") is not False:
+            continue
+        period = line.get("period")
+        if not isinstance(period, dict):
+            raise StripeUnavailableError("Stripe did not confirm the billed period")
+        starts.append(_unix_seconds(period.get("start"), field_name="service period"))
+    if not starts:
+        raise StripeUnavailableError("Stripe did not identify a billed service period")
+    return min(starts)
 
 
 def _https_url_on(value: object, hosts: frozenset[str], *, context: str) -> str:
@@ -739,6 +794,42 @@ class StripeClient:
             )
         return snapshot
 
+    async def include_unpaid_periods(self, snapshot: SubscriptionSnapshot) -> SubscriptionSnapshot:
+        """Recover older open renewals on a past-due sync, even after downtime.
+
+        Notes
+        -----
+        At most one extra read, only during a failed-payment sync. Incomplete
+        provider data defers the sync instead of starting another grace period.
+        """
+        if snapshot.status != "past_due":
+            return snapshot
+        result = await self._request(
+            "GET",
+            "/v1/invoices",
+            params=[
+                ("subscription", snapshot.subscription_id),
+                ("status", "open"),
+                ("limit", str(OPEN_INVOICE_LIMIT)),
+            ],
+            context="open renewals",
+        )
+        if (
+            not isinstance(result, dict)
+            or result.get("has_more") is not False
+            or not isinstance(result.get("data"), list)
+            or len(result["data"]) > OPEN_INVOICE_LIMIT
+        ):
+            raise StripeUnavailableError("Stripe did not return all open invoices")
+        start = snapshot.current_period_start
+        for invoice in result["data"]:
+            candidate = _open_period_start(invoice, snapshot)
+            if candidate is not None:
+                start = min(start, candidate)
+        if start == snapshot.current_period_start:
+            return snapshot
+        return replace(snapshot, oldest_open_period_start=start)
+
     async def list_aura_subscription_ids(self) -> list[str]:
         """Every subscription in the account that carries Aura guild metadata, for reconciliation.
 
@@ -887,10 +978,8 @@ class StripeClient:
         -------
         bool
             True when Stripe applied the change at once; False when it is
-            pending, waiting for its invoice to be paid (a declined card). The
-            answer decides only what the browser is told: the plan changes in
-            the bot only when the following webhook (or the reconciliation)
-            fetches the subscription and the bot stores that snapshot.
+            pending, waiting for its invoice to be paid. The bot applies a
+            fresh retrieval after confirmation, just as on webhook delivery.
 
         Raises
         ------
@@ -919,13 +1008,26 @@ class StripeClient:
                 "items[0][quantity]": "1",
                 "proration_behavior": "always_invoice",
                 "payment_behavior": "pending_if_incomplete",
+                "expand[]": "latest_invoice",
             },
             idempotency_key=idempotency_key,
             context="subscription price change",
         )
-        if not isinstance(payload, dict) or payload.get("object") != "subscription":
-            raise StripeUnavailableError("Stripe did not return a subscription")
-        return payload.get("pending_update") is None
+        snapshot = parse_subscription(payload, catalog=self._catalog)
+        if snapshot.subscription_id != subscription_id or snapshot.item_id != item_id:
+            raise StripeUnavailableError("Stripe did not confirm the requested subscription item")
+        if snapshot.pending_update_expires_at is not None:
+            return False
+        # The period invoice field deliberately excludes prorations. Check
+        # this change's expanded invoice directly, independently of renewal.
+        invoice = payload.get("latest_invoice") if isinstance(payload, dict) else None
+        if not isinstance(invoice, dict) or snapshot.latest_invoice_id is None:
+            raise StripeUnavailableError("Stripe did not confirm the change invoice")
+        if invoice.get("status") != "paid":
+            return False
+        if snapshot.status != "active" or snapshot.price_id != price_id:
+            raise StripeUnavailableError("Stripe did not confirm the new price")
+        return True
 
     async def retrieve_schedule(self, schedule_id: str) -> ScheduleView:
         """Read one subscription schedule.
@@ -1091,7 +1193,8 @@ class StripeClient:
             idempotency_key=idempotency_key,
             context="schedule release",
         )
-        self._schedule(payload, expected_id=schedule_id)
+        if self._schedule(payload, expected_id=schedule_id).status != "released":
+            raise StripeUnavailableError("Stripe did not confirm release of the schedule")
 
     @staticmethod
     def _schedule(payload: object, *, expected_id: str | None) -> ScheduleView:

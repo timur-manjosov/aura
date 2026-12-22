@@ -158,7 +158,12 @@ class TestReadState:
         assert payload["revision"] == revision_of(empty_state())
         assert payload["state"] == empty_state()
         assert [c["id"] for c in payload["channels"]] == ["11", "12"]
-        assert payload["plan"] == {"tier": "pro", "pro_allowed": True}
+        assert payload["plan"] == {
+            "tier": "pro",
+            "trial": False,
+            "allowed_features": ["extraction", "digest", "onboarding", "proactive"],
+            "capture_channel_limit": None,
+        }
         assert payload["digest_intervals"] == [86400, 604800, 1209600, 2592000]
 
     @pytest.mark.parametrize(
@@ -321,7 +326,7 @@ class TestApply:
     async def test_pro_is_reported(
         self, moderator: httpx.AsyncClient, bot_setup_state: FakeBotSetupState
     ) -> None:
-        bot_setup_state.guilds[GUILD].pro_allowed = False
+        bot_setup_state.guilds[GUILD].tier = "free"
 
         response = await apply(moderator, body(extraction_channel_ids=["11"]))
 

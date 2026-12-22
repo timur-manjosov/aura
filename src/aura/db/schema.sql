@@ -857,6 +857,19 @@ CREATE INDEX IF NOT EXISTS idx_backfill_calls_guild_day
 -- fact about the business relationship with a guild, not about the guild.
 -- ---------------------------------------------------------------------------
 
+-- A server can have one live Checkout session. Repeating the same offer
+-- reuses its attempt and expiry, including after a web process restart.
+CREATE TABLE IF NOT EXISTS checkout_leases (
+    attempt INTEGER PRIMARY KEY AUTOINCREMENT,
+    guild_id INTEGER NOT NULL UNIQUE,
+    actor_user_id INTEGER NOT NULL,
+    offer TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    warned INTEGER NOT NULL DEFAULT 0 CHECK (warned IN (0, 1))
+);
+CREATE INDEX IF NOT EXISTS idx_checkout_leases_expiry ON checkout_leases(expires_at);
+
 -- One row per Stripe subscription Aura has been told about.
 --
 -- WRITTEN BY EXACTLY ONE CODE PATH: aura.db.subscriptions.apply_subscription_
@@ -986,20 +999,29 @@ CREATE TABLE IF NOT EXISTS guild_departures (
 -- with it off these tables exist and stay empty.
 -- ---------------------------------------------------------------------------
 
--- One row per proactive answer Aura actually POSTED, written right after the
--- post. The monthly answer quota counts these beside /aura-ask's ask_calls
--- (aura.db.plan_usage). Escalations that were not posted are not here: they
--- are bounded by PROACTIVE_DAILY_CAP and never count against the quota. No
--- message, channel or member: a guild ID and the moment.
+-- Reserve an answer before the last source check, confirm it on send
+-- and remove it on a stand-down. Pending rows consume capacity but only
+-- confirmed posts count in usage notifications. No Discord content.
 CREATE TABLE IF NOT EXISTS proactive_posts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id INTEGER NOT NULL,
     posted_at TEXT NOT NULL,
-    post_day TEXT NOT NULL
+    post_day TEXT NOT NULL,
+    pending INTEGER NOT NULL DEFAULT 0 CHECK (pending IN (0, 1))
 );
 
 CREATE INDEX IF NOT EXISTS idx_proactive_posts_guild_day
     ON proactive_posts(guild_id, post_day);
+
+-- One opt-in and one monotonically advancing monthly notification mark.
+-- Retain the mark when switched off to avoid duplicates on reconfiguration.
+CREATE TABLE IF NOT EXISTS plan_notices (
+    guild_id INTEGER PRIMARY KEY,
+    channel_id INTEGER,
+    updated_at TEXT NOT NULL,
+    month TEXT NOT NULL DEFAULT '',
+    threshold INTEGER NOT NULL DEFAULT 0 CHECK (threshold IN (0, 80, 100))
+);
 
 -- One row per server that has ever had the 14-day trial (aura.db.guild_trials).
 -- Never deleted, not even by purge_guild: it holds no personal data (a guild ID

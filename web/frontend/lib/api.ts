@@ -26,7 +26,7 @@ import {
 
 /**
  * A backend refusal. `minutes` is set only on `checkout_in_progress`: how
- * long ago another admin started a checkout for the same server.
+ * long the server's checkout can still be open, rounded up.
  */
 export type ApiError = { kind: "error"; code: string; minutes?: number };
 export type ApiOk<T> = { kind: "ok"; value: T };
@@ -71,10 +71,12 @@ export type GuildPlan = {
     | "canceling"
     | "payment_grace";
   access_until: number | null;
+  trial_ends_at?: number;
   /** Set only while the current period's invoice is paid; never shown as "paid through" otherwise. */
   paid_through: number | null;
   active_subscription_count: number;
   can_subscribe: boolean;
+  billing_review?: boolean;
   is_billing_owner: boolean;
 };
 
@@ -128,7 +130,12 @@ export type SetupView = {
   revision: string;
   state: SetupState;
   channels: SetupChannel[];
-  plan: { tier: "free" | "pro"; pro_allowed: boolean };
+  plan: {
+    tier: PlanName;
+    trial: boolean;
+    allowed_features: SetupFeature[];
+    capture_channel_limit: number | null;
+  };
   /** Whether Aura posts a one-time notice in a channel it starts learning from. */
   capture_notice: boolean;
   digest_intervals: number[];
@@ -343,15 +350,13 @@ function postForRedirect(path: string, guildId: string): Promise<ApiResult<Redir
 }
 
 /** What a checkout buys: a plan and an interval, never a price -- the backend maps them. */
-export type CheckoutChoice = { plan: PaidPlan; interval: BillingInterval; confirmConcurrent: boolean };
+export type CheckoutChoice = { plan: PaidPlan; interval: BillingInterval };
 
 /**
  * Ask the backend for a Stripe-hosted checkout for one guild; the guild is re-checked server-side.
  *
  * Without a choice the body is the guild alone, which the backend reads as
- * Pro, monthly. A `checkout_in_progress` error carries `minutes`: another
- * admin started paying for this server; sending again with
- * `confirmConcurrent` goes on.
+ * Pro, monthly. A checkout already in progress must finish or expire.
  */
 export function startCheckout(guildId: string, choice?: CheckoutChoice): Promise<ApiResult<RedirectTarget>> {
   if (choice === undefined) {
@@ -364,12 +369,11 @@ export function startCheckout(guildId: string, choice?: CheckoutChoice): Promise
       guild_id: guildId,
       plan: choice.plan,
       interval: choice.interval,
-      confirm_concurrent: choice.confirmConcurrent,
     }),
   });
 }
 
-/** Ask the backend for Stripe's billing portal; only the person who paid is let through. */
+/** Request the payer's portal for a server the payer currently manages. */
 export function openBillingPortal(guildId: string): Promise<ApiResult<RedirectTarget>> {
   return postForRedirect("/api/billing/portal", guildId);
 }
