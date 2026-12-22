@@ -14,7 +14,6 @@ import aiosqlite
 from aura.db.care import count_open_suggestions_locked
 from aura.db.connection import connection_lock
 from aura.db.digest_config import DigestConfig, get_digest_config_locked
-from aura.db.models import Fact
 
 # Cover both sides of each change. An active successor may predate the
 # window. A successor created after it or already retired is never current.
@@ -73,22 +72,6 @@ class DigestSnapshot:
             conn, self.guild_id, self.since, self.until, self.care_open is not None
         )
         return await asyncio.to_thread(operator.eq, self, current)
-
-
-def summary_fact(row: sqlite3.Row) -> Fact:
-    """Decode a display projection. Never use its empty vector for retrieval."""
-    return Fact(
-        id=row[0],
-        guild_id=row[1],
-        channel_id=row[2],
-        message_id=row[3],
-        content=row[4],
-        embedding=b"",
-        status=row[5],
-        superseded_by_id=row[6],
-        created_at=row[7],
-        superseded_at=row[8],
-    )
 
 
 async def _snapshot_locked(

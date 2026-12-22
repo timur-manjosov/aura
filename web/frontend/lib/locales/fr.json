@@ -566,5 +566,7 @@
   "health_digest_unconfirmed": "Résumé · Envoi non confirmé. Vérifiez le salon. Pour éviter un doublon, Aura ne renverra pas ce résumé.",
   "digest_preview_button": "Aperçu du résumé enregistré",
   "digest_preview_note": "Aperçu privé jusqu’à maintenant. Rien n’est publié.",
-  "digest_preview_unavailable": "Aperçu indisponible. Essayez /aura-digest dans Discord avec l’aperçu activé."
+  "digest_preview_unavailable": "Aperçu indisponible. Essayez /aura-digest dans Discord avec l’aperçu activé.",
+  "health_welcome_failed": "Bienvenue · Échec de l’envoi. Vérifiez le salon de bienvenue et les permissions d’Aura avant la prochaine arrivée.",
+  "health_welcome_unconfirmed": "Bienvenue · Envoi non confirmé. Vérifiez le salon. Aura ne renverra pas ce message."
 }

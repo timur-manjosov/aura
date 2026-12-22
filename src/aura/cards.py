@@ -46,11 +46,10 @@ from aura.answer_card import (
 )
 from aura.billing import GuildPlan, PlanBasis
 from aura.db.models import Fact
-from aura.display_safety import safe_prose, summary_text
+from aura.display_safety import safe_plain, safe_prose, summary_text
 from aura.glyphs import ARROW, OUTLINE, SOLID
 from aura.i18n import t
 from aura.rendering import (
-    collapse_display_text,
     discord_timestamp,
     link_label,
     shorten,
@@ -289,12 +288,12 @@ def build_onboarding_card(
         rules numbered, then what currently holds, then the rest.
     """
     more = t("onboarding_more_items", locale, count="{count}")
-    name = shorten(collapse_display_text(server_name) or "Discord", _SERVER_NAME_MAX_CHARS)
+    name = safe_plain(server_name.strip() or "Discord", _SERVER_NAME_MAX_CHARS)
 
     def items(facts: Sequence[Fact]) -> list[CardItem]:
         return [
             CardItem(_fact_text(fact.content), _source_meta(fact, channel_names, locale))
-            for fact in facts
+            for fact in facts[:MAX_SECTION_ITEMS]
         ]
 
     sections: list[CardSection] = []
@@ -303,6 +302,7 @@ def build_onboarding_card(
             _section(
                 t("onboarding_card_rules", locale),
                 items(content.rules),
+                total=len(content.rules),
                 more_template=more,
                 numbered=True,
             )
@@ -312,12 +312,18 @@ def build_onboarding_card(
             _section(
                 t("onboarding_card_status", locale),
                 items(content.status_changes),
+                total=len(content.status_changes),
                 more_template=more,
             )
         )
     if content.other:
         sections.append(
-            _section(t("onboarding_card_other", locale), items(content.other), more_template=more)
+            _section(
+                t("onboarding_card_other", locale),
+                items(content.other),
+                total=len(content.other),
+                more_template=more,
+            )
         )
     footer = t("onboarding_card_footer", locale)
     if content.omitted_count > 0:

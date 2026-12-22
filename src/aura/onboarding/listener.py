@@ -1,55 +1,312 @@
-"""Reacting to a member joining: CLAUDE.md's THIRD trigger, end to end.
-
-The ordering below is the load-bearing part of this whole module, mirroring
-aura.digest.scheduler._post_guild_digest's carefully-justified sequence for
-the same reason -- every step fails in a direction that was chosen, not
-inherited:
-
-  0. Is this even a human? Bot joins are excluded (see handle_member_join).
-  1. Is onboarding configured and on for this guild? A cheap read; an
-     unconfigured or disabled guild costs one indexed lookup per join.
-  2. Assemble the content. Read-only, no side effects, so it is safe to have
-     done this and then abandon it if the guild has nothing to say yet.
-  3. Resolve the target channel. Also read-only, and BEFORE the claim, for the
-     same reason aura.digest.scheduler._resolve_target gives: a permanently
-     broken channel should cost a cache lookup per join, not a written-and-
-     immediately-orphaned bookkeeping row.
-  4. CLAIM the send atomically -- before anything is posted. Guards against
-     both a redelivered join event and a mass-join event exceeding the daily
-     cap (see aura.db.onboarding_state).
-  5. Send.
-
-Unlike the digest, there is no retry-on-failure bookkeeping here: a digest is
-retried by the NEXT scheduled tick, but a join is a one-shot Discord event
-with no periodic sweep behind it, so a send that fails after being claimed is
-simply logged and not reattempted for that join -- the same class of gap
-_cannot_post_in on /aura-onboarding exists to catch in advance, and a
-moderator who fixes permissions gets it right for every join from then on.
-"""
+"""One welcome per join, plus at most one explicitly requested private copy."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import date
+from enum import StrEnum
+from http import HTTPStatus
+from typing import Final
 
 import aiosqlite
 import discord
 
 from aura.billing import PlanGate
 from aura.billing.plan_gate import gate_permits
-from aura.card_delivery import send_card_to_channel
+from aura.card_delivery import PreparedMessage
 from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
-from aura.db.connection import utc_iso, utc_now
+from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now
 from aura.db.guild_locale import effective_locale
-from aura.db.onboarding_config import get_onboarding_config
-from aura.db.onboarding_state import OnboardingSendOutcome, try_claim_onboarding_send
-from aura.discord_context import fact_channel_names
-from aura.onboarding.builder import build_onboarding_content
+from aura.db.onboarding_config import get_onboarding_config, get_onboarding_config_locked
+from aura.db.onboarding_state import (
+    OnboardingSendOutcome,
+    count_onboarding_sends_on,
+    finish_welcome,
+    reserve_welcome,
+)
+from aura.discord_context import can_post_summary, fact_channel_names
+from aura.onboarding.builder import OnboardingContent, build_onboarding_content
 from aura.onboarding.formatter import build_onboarding_embed, onboarding_locale
 from aura.onboarding.gateway import OnboardingGateway
 from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
+_MAX_SELECTIONS: Final = 2
+
+
+class WelcomeResult(StrEnum):
+    """A private reply explains the outcome without revealing channel details."""
+
+    SENT = "sent"
+    UNAVAILABLE = "unavailable"
+    USED = "used"
+    CLOSED = "closed"
+    LIMIT = "limit"
+    UNCONFIRMED = "unconfirmed"
+
+
+@dataclass(slots=True)
+class _Wave:
+    """Share one bounded selection only while this server has pending joins."""
+
+    turn: asyncio.Lock = field(default_factory=asyncio.Lock)
+    waiting: int = 0
+    day: date | None = None
+    content: OnboardingContent | None = None
+    capped_on: date | None = None
+
+
+_WAVES: Final[dict[tuple[aiosqlite.Connection, int, int, int], _Wave]] = {}
+
+
+@asynccontextmanager
+async def _arrival(
+    db: aiosqlite.Connection, guild_id: int, settings: Settings
+) -> AsyncIterator[_Wave]:
+    """Serialize sends to one destination without holding a database lock.
+
+    Notes
+    -----
+    Queuing takes place *before* validation, never between a claim and its
+    handoff. Discord's own rate-limit waits therefore do not age later claims.
+    The single bot loop registers and releases waiters without an await.
+    """
+    key = (db, guild_id, settings.onboarding_fact_limit, settings.onboarding_daily_cap)
+    wave = _WAVES.setdefault(key, _Wave())
+    wave.waiting += 1
+    try:
+        async with wave.turn:
+            yield wave
+    finally:
+        wave.waiting -= 1
+        if not wave.waiting:
+            del _WAVES[key]
+
+
+def _prepare(
+    content: OnboardingContent, guild: discord.Guild, locale: str, settings: Settings
+) -> PreparedMessage:
+    """Apply the same look, privacy setting and source rules to both destinations."""
+    if settings.onboarding_look is MessageLook.CLASSIC:
+        return PreparedMessage(
+            build_onboarding_embed(
+                content, locale=locale, privacy_line=settings.privacy_info_enabled
+            )
+        )
+    shown = [*content.rules, *content.status_changes, *content.other]
+    card = build_onboarding_card(
+        content,
+        locale=locale,
+        server_name=str(getattr(guild, "name", "") or ""),
+        channel_names=fact_channel_names(guild, {f.channel_id for f in shown}),
+        privacy_line=settings.privacy_info_enabled,
+    )
+    return PreparedMessage.from_card(card, settings.answer_card_style)
+
+
+def _can_read(channel: discord.TextChannel, member: discord.Member, *, private: bool) -> bool:
+    """Require visibility for the recipient and history access for a later copy."""
+    if not hasattr(channel, "permissions_for"):
+        return not private
+    permissions = channel.permissions_for(member)
+    return bool(permissions.view_channel and (not private or permissions.read_message_history))
+
+
+async def _send(
+    db: aiosqlite.Connection,
+    guild_id: int,
+    row_id: int | None,
+    destination: discord.abc.Messageable,
+    prepared: PreparedMessage,
+    permitted: Callable[[], bool],
+    current_locked: Callable[[], Awaitable[bool]],
+) -> WelcomeResult:
+    """Record definite failures and leave uncertain handoffs spent.
+
+    Notes
+    -----
+    HTTP bodies and exception messages can contain member data. Only the
+    exception class and the guild are diagnostic. Never retry a timeout.
+    """
+
+    async def can_fallback() -> bool:
+        async with connection_lock(db):
+            return await current_locked()
+
+    result = WelcomeResult.UNAVAILABLE
+    try:
+        if permitted() and await prepared.send(destination, can_fallback=can_fallback):
+            result = WelcomeResult.SENT
+    except Exception as exc:
+        logger.error("Welcome delivery failed for guild %s (%s)", guild_id, type(exc).__name__)
+        if not isinstance(exc, discord.HTTPException) or not (
+            HTTPStatus.BAD_REQUEST <= exc.status < HTTPStatus.INTERNAL_SERVER_ERROR
+            and exc.status != HTTPStatus.REQUEST_TIMEOUT
+        ):
+            return WelcomeResult.UNCONFIRMED
+        if row_id is None and isinstance(exc, discord.Forbidden):
+            result = WelcomeResult.CLOSED
+    if row_id is not None:
+        await finish_welcome(
+            db, guild_id=guild_id, row_id=row_id, sent=result is WelcomeResult.SENT
+        )
+    return result
+
+
+async def _dispatch(
+    member: discord.Member,
+    *,
+    db: aiosqlite.Connection,
+    gateway: OnboardingGateway,
+    settings: Settings,
+    plan_gate: PlanGate,
+    wave: _Wave,
+    copy_locale: str | None,
+) -> WelcomeResult | None:
+    """Check current channel and evidence as part of reserving a delivery.
+
+    Notes
+    -----
+    One refresh accommodates a concurrent edit. Persistent churn leaves
+    the slot unspent. The public welcome never falls back to a DM.
+    """
+    guild = member.guild
+    private = copy_locale is not None
+    if private and member.joined_at is None:
+        return WelcomeResult.UNAVAILABLE
+    joined_at = utc_iso(member.joined_at or utc_now())
+
+    def allowed() -> bool:
+        return gate_permits(plan_gate, guild.id, Capability.ONBOARDING)
+
+    if not allowed():
+        return WelcomeResult.UNAVAILABLE
+    now = utc_now()
+    if wave.capped_on == now.date():
+        return WelcomeResult.LIMIT
+    config = await get_onboarding_config(db, guild_id=guild.id)
+    if config is None or not config.onboarding_enabled:
+        return WelcomeResult.UNAVAILABLE
+    if wave.content is None or wave.day != now.date():
+        if (
+            await count_onboarding_sends_on(db, guild_id=guild.id, day=utc_day(now))
+            >= settings.onboarding_daily_cap
+        ):
+            wave.capped_on = now.date()
+            logger.warning("Welcome daily cap reached for guild %s", guild.id)
+            return WelcomeResult.LIMIT
+        wave.day = now.date()
+        wave.content = await build_onboarding_content(
+            db, guild_id=guild.id, limit=settings.onboarding_fact_limit, today=wave.day
+        )
+    content = wave.content
+    if content.is_empty:
+        logger.info("Welcome omitted for guild %s (no current facts)", guild.id)
+        return WelcomeResult.UNAVAILABLE
+    channel = await gateway.resolve_channel(config.channel_id)
+    if channel is not None and (channel.id != config.channel_id or channel.guild.id != guild.id):
+        logger.error("Refusing a mismatched welcome target for guild %s", guild.id)
+        return WelcomeResult.UNAVAILABLE
+    if channel is None:
+        logger.warning("Welcome target unavailable for guild %s", guild.id)
+        return WelcomeResult.UNAVAILABLE
+
+    def permitted() -> bool:
+        return (
+            allowed()
+            and (private or can_post_summary(channel))
+            and _can_read(channel, member, private=private)
+        )
+
+    if not permitted():
+        logger.warning("Welcome target permissions unavailable for guild %s", guild.id)
+        return WelcomeResult.UNAVAILABLE
+    locale = (
+        effective_locale(None, copy_locale)
+        if private
+        else effective_locale(config.locale, onboarding_locale(guild))
+    )
+    prepared = _prepare(content, guild, locale, settings)
+
+    async def current_locked() -> bool:
+        return (
+            await get_onboarding_config_locked(db, guild_id=guild.id) == config
+            and await content.current_locked(db)
+            and utc_now().date() == wave.day
+            and permitted()
+        )
+
+    reservation = await reserve_welcome(
+        db,
+        guild_id=guild.id,
+        user_id=member.id,
+        joined_at=joined_at,
+        fact_count=content.shown_count,
+        daily_cap=settings.onboarding_daily_cap,
+        now=now,
+        private=private,
+        validate_locked=current_locked,
+    )
+    match reservation.outcome:
+        case OnboardingSendOutcome.CHANGED:
+            wave.content = None
+            return None
+        case OnboardingSendOutcome.DAILY_CAP_REACHED:
+            logger.warning("Welcome daily cap reached for guild %s", guild.id)
+            wave.capped_on = now.date()
+            return WelcomeResult.LIMIT
+        case OnboardingSendOutcome.ALREADY_SENT:
+            return WelcomeResult.USED
+        case OnboardingSendOutcome.UNAVAILABLE:
+            return WelcomeResult.UNAVAILABLE
+        case OnboardingSendOutcome.CLAIMED:
+            return await _send(
+                db,
+                guild.id,
+                reservation.row_id,
+                member if private else channel,
+                prepared,
+                permitted,
+                current_locked,
+            )
+
+
+async def _welcome(
+    member: discord.Member,
+    *,
+    db: aiosqlite.Connection,
+    gateway: OnboardingGateway,
+    settings: Settings,
+    plan_gate: PlanGate,
+    copy_locale: str | None,
+) -> WelcomeResult:
+    if member.bot or getattr(member, "system", False) is True:
+        return WelcomeResult.UNAVAILABLE
+    guild_id = member.guild.id
+    try:
+        async with _arrival(db, guild_id, settings) as wave:
+            for _ in range(_MAX_SELECTIONS):
+                result = await _dispatch(
+                    member,
+                    db=db,
+                    gateway=gateway,
+                    settings=settings,
+                    plan_gate=plan_gate,
+                    copy_locale=copy_locale,
+                    wave=wave,
+                )
+                if result is not None:
+                    return result
+            logger.warning("Welcome inputs changed twice for guild %s", guild_id)
+            return WelcomeResult.UNAVAILABLE
+    except Exception as exc:
+        logger.error("Welcome unavailable for guild %s (%s)", guild_id, type(exc).__name__)
+        return WelcomeResult.UNAVAILABLE
 
 
 async def handle_member_join(
@@ -60,150 +317,22 @@ async def handle_member_join(
     settings: Settings,
     plan_gate: PlanGate,
 ) -> None:
-    """Post one member's onboarding summary, if this guild wants one and has anything to say.
-
-    Parameters
-    ----------
-    member
-        The member who just joined.
-    db
-        Open database connection.
-    gateway
-        Resolves the guild's configured onboarding channel.
-    settings
-        Loaded configuration.
-    plan_gate
-        Decides whether each guild may use this Pro trigger.
-
-    Returns
-    -------
-    None
-
-    Notes
-    -----
-    Never raises: every branch below is an ordinary "do not send" outcome
-    (unconfigured, empty, unresolvable channel, lost race, over the daily
-    cap), and the one genuinely exceptional step -- the network call to
-    Discord -- is wrapped so a transient failure logs instead of propagating
-    into discord.py's own event-dispatch error handling.
-    """
-    if member.bot:
-        # A bot joining a server (another utility bot, a moderation bot, Aura
-        # itself being re-invited) is not a "new member" CLAUDE.md's
-        # onboarding trigger is for -- it has no knowledge model to be caught
-        # up on, and a summary posted at it would just be public noise aimed
-        # at nobody who can read it.
-        return
-
-    guild = member.guild
-    if not gate_permits(plan_gate, guild.id, Capability.ONBOARDING):
-        # Phase 4c: onboarding is a Pro trigger (Stufe 6a: every plan, Free
-        # included; no model is called). Checked before the
-        # configuration read, since the answer does not depend on it; the
-        # configuration itself is kept, so onboarding resumes with Pro.
-        return
-
-    config = await get_onboarding_config(db, guild_id=guild.id)
-    if config is None or not config.onboarding_enabled:
-        return
-
-    content = await build_onboarding_content(
-        db, guild_id=guild.id, limit=settings.onboarding_fact_limit
+    """Post one automatic channel welcome for an eligible member."""
+    await _welcome(
+        member, db=db, gateway=gateway, settings=settings, plan_gate=plan_gate, copy_locale=None
     )
-    if content.is_empty:
-        logger.info(
-            "No onboarding message for a new member in guild %s: no eligible active facts yet",
-            guild.id,
-        )
-        return
 
-    channel = await gateway.resolve_channel(config.channel_id)
-    if channel is None:
-        logger.warning(
-            "Onboarding for guild %s could not be posted: channel %s is unavailable",
-            guild.id,
-            config.channel_id,
-        )
-        return
 
-    if channel.guild.id != guild.id:
-        # Not reachable through the slash command (Discord resolves the
-        # channel option within the invoking guild), only through a
-        # hand-edited configuration row -- the exact cross-guild leak
-        # aura.digest.scheduler._resolve_target refuses, refused here for the
-        # identical reason: posting one guild's current rules and status into
-        # another guild's channel is a real data leak, not a hypothetical one.
-        logger.error(
-            "Refusing to post guild %s's onboarding message into channel %s, which "
-            "belongs to guild %s",
-            guild.id,
-            config.channel_id,
-            channel.guild.id,
-        )
-        return
-
-    joined_at = member.joined_at or utc_now()
-    outcome = await try_claim_onboarding_send(
-        db,
-        guild_id=guild.id,
-        user_id=member.id,
-        joined_at=utc_iso(joined_at),
-        fact_count=content.shown_count,
-        daily_cap=settings.onboarding_daily_cap,
-        now=utc_now(),
-    )
-    if outcome is OnboardingSendOutcome.ALREADY_SENT:
-        logger.info(
-            "Onboarding for a member in guild %s was already sent for this join; staying silent",
-            guild.id,
-        )
-        return
-    if outcome is OnboardingSendOutcome.DAILY_CAP_REACHED:
-        logger.warning(
-            "Onboarding for a member in guild %s skipped: daily cap of %d reached",
-            guild.id,
-            settings.onboarding_daily_cap,
-        )
-        return
-
-    locale = effective_locale(config.locale, onboarding_locale(guild))
-    try:
-        if settings.onboarding_look is MessageLook.CARD:
-            # P5's card look (aura.cards), switched by ONBOARDING_LOOK: the
-            # same content, rendered as a greeting card; mentions disabled in
-            # either style by send_card_to_channel.
-            shown = [*content.rules, *content.status_changes, *content.other]
-            card = build_onboarding_card(
-                content,
-                locale=locale,
-                server_name=str(getattr(guild, "name", "") or ""),
-                channel_names=fact_channel_names(guild, {fact.channel_id for fact in shown}),
-                privacy_line=settings.privacy_info_enabled,
-            )
-            await send_card_to_channel(channel, card, style=settings.answer_card_style)
-        else:
-            embed = build_onboarding_embed(
-                content, locale=locale, privacy_line=settings.privacy_info_enabled
-            )
-            # Mentions are suppressed for the same reason the digest suppresses
-            # them: a fact's text is written by a server member, and "@everyone"
-            # reaching an automated post must be impossible by construction.
-            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
-    except Exception:
-        logger.exception(
-            "Onboarding post failed in channel %s (guild %s)",
-            config.channel_id,
-            guild.id,
-        )
-        return
-
-    logger.info(
-        "Posted onboarding for a new member in guild %s: %d fact(s) (%d rule(s), "
-        "%d status change(s), %d other), %d omitted by the cap",
-        guild.id,
-        content.shown_count,
-        len(content.rules),
-        len(content.status_changes),
-        len(content.other),
-        content.omitted_count,
+async def request_welcome_copy(
+    member: discord.Member,
+    *,
+    db: aiosqlite.Connection,
+    gateway: OnboardingGateway,
+    settings: Settings,
+    plan_gate: PlanGate,
+    locale: str,
+) -> WelcomeResult:
+    """Send an updated private copy to the requesting member only."""
+    return await _welcome(
+        member, db=db, gateway=gateway, settings=settings, plan_gate=plan_gate, copy_locale=locale
     )

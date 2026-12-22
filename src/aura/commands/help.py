@@ -30,6 +30,7 @@ from aura.commands.setup import open_setup_wizard
 from aura.config import Settings
 from aura.glyphs import BRAND_ACCENT
 from aura.i18n import t
+from aura.onboarding.listener import WelcomeResult, request_welcome_copy
 
 if TYPE_CHECKING:
     from aura.main import AuraClient
@@ -237,21 +238,63 @@ def build_help_text(
     return "\n".join(lines)[:_EMBED_DESCRIPTION_LIMIT]
 
 
+async def _welcome_copy(interaction: discord.Interaction[AuraClient], locale: str) -> None:
+    """Acknowledge the request privately even when Discord declines the DM.
+
+    Notes
+    -----
+    Discord supplies the member and language. There is no recipient field
+    or channel fallback. The join ledger checks eligibility and capacity.
+    """
+    await interaction.response.defer(ephemeral=True)
+    client = interaction.client
+    member = interaction.user
+    result = WelcomeResult.UNAVAILABLE
+    if (
+        isinstance(member, discord.Member)
+        and member.guild.id == interaction.guild_id
+        and client.db is not None
+        and client.onboarding_gateway is not None
+        and client.plan_gate is not None
+    ):
+        result = await request_welcome_copy(
+            member,
+            db=client.db,
+            gateway=client.onboarding_gateway,
+            settings=client.settings,
+            plan_gate=client.plan_gate,
+            locale=locale,
+        )
+    await interaction.followup.send(
+        t(f"welcome_dm_{result.value}", locale),
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
 @app_commands.command(name="aura-help", description=command_text("help_cmd_aura_help"))
+@app_commands.describe(welcome_dm=command_text("welcome_dm_option"))
 @app_commands.guild_only()
-async def help_command(interaction: discord.Interaction[AuraClient]) -> None:
+async def help_command(
+    interaction: discord.Interaction[AuraClient], welcome_dm: bool = False
+) -> None:
     """Reply privately with the overview for this member.
 
     Parameters
     ----------
     interaction
         The command invocation.
+    welcome_dm
+        Explicitly request a private copy of a channel welcome.
 
     Returns
     -------
     None
     """
     locale = str(interaction.locale)
+    if welcome_dm:
+        await _welcome_copy(interaction, locale)
+        return
     settings = interaction.client.settings
     permissions = getattr(interaction, "permissions", None)
     can_manage = bool(permissions is not None and permissions.manage_guild)

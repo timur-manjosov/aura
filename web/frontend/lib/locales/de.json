@@ -566,5 +566,7 @@
   "health_digest_unconfirmed": "Zusammenfassung · Zustellung unbestätigt. Prüfe den Kanal. Um Doppelposts zu vermeiden, sendet Aura diesen Zeitraum kein zweites Mal.",
   "digest_preview_button": "Gespeicherte Zusammenfassung ansehen",
   "digest_preview_note": "Private Vorschau bis jetzt. Es wird nichts gepostet.",
-  "digest_preview_unavailable": "Vorschau nicht verfügbar. Nutze /aura-digest in Discord mit aktivierter Vorschau."
+  "digest_preview_unavailable": "Vorschau nicht verfügbar. Nutze /aura-digest in Discord mit aktivierter Vorschau.",
+  "health_welcome_failed": "Begrüßung · Versand fehlgeschlagen. Prüfe vor dem nächsten Beitritt den Willkommenskanal und Auras Rechte.",
+  "health_welcome_unconfirmed": "Begrüßung · Zustellung unbestätigt. Prüfe den Kanal. Aura wiederholt diese Begrüßung nicht."
 }

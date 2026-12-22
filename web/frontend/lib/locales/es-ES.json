@@ -566,5 +566,7 @@
   "health_digest_unconfirmed": "Resumen · Envío sin confirmar. Revisa el canal. Para evitar duplicados, Aura no repetirá este periodo.",
   "digest_preview_button": "Vista previa del resumen guardado",
   "digest_preview_note": "Vista previa privada hasta ahora. No se publica nada.",
-  "digest_preview_unavailable": "Vista previa no disponible. Prueba /aura-digest en Discord con la vista previa activada."
+  "digest_preview_unavailable": "Vista previa no disponible. Prueba /aura-digest en Discord con la vista previa activada.",
+  "health_welcome_failed": "Bienvenida · No se pudo enviar el mensaje. Revisa el canal de bienvenida y los permisos de Aura antes de que se una otra persona.",
+  "health_welcome_unconfirmed": "Bienvenida · Envío sin confirmar. Revisa el canal. Aura no repetirá esta bienvenida."
 }

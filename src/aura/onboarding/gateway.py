@@ -84,7 +84,11 @@ class ClientOnboardingGateway:
             try:
                 channel = await self._client.fetch_channel(channel_id)
             except discord.HTTPException as exc:
-                logger.warning("Onboarding channel %s could not be fetched: %s", channel_id, exc)
+                logger.warning(
+                    "Onboarding channel %s could not be fetched (%s)",
+                    channel_id,
+                    type(exc).__name__,
+                )
                 return None
 
         if not isinstance(channel, discord.TextChannel):

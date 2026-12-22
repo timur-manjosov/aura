@@ -566,5 +566,7 @@
   "health_digest_unconfirmed": "Podsumowanie · Brak potwierdzenia wysyłki. Sprawdź kanał. Aby uniknąć duplikatów, Aura nie wyśle tego okresu ponownie.",
   "digest_preview_button": "Podgląd zapisanego podsumowania",
   "digest_preview_note": "Prywatny podgląd do tej chwili. Nic nie zostanie opublikowane.",
-  "digest_preview_unavailable": "Podgląd niedostępny. Wypróbuj /aura-digest z włączonym podglądem na Discordzie."
+  "digest_preview_unavailable": "Podgląd niedostępny. Wypróbuj /aura-digest z włączonym podglądem na Discordzie.",
+  "health_welcome_failed": "Powitanie · Nie udało się wysłać wiadomości. Przed kolejnym dołączeniem sprawdź kanał powitalny i uprawnienia Aury.",
+  "health_welcome_unconfirmed": "Powitanie · Brak potwierdzenia dostarczenia. Sprawdź kanał. Aura nie wyśle ponownie tej wiadomości."
 }

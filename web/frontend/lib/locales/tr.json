@@ -566,5 +566,7 @@
   "health_digest_unconfirmed": "Özet · Teslim onaylanmadı. Kanalı kontrol edin. Aura aynı özeti iki kez göndermemek için bu dönemi tekrarlamayacak.",
   "digest_preview_button": "Kayıtlı özeti önizle",
   "digest_preview_note": "Şu ana kadarki özel önizleme. Hiçbir şey yayımlanmaz.",
-  "digest_preview_unavailable": "Önizleme kullanılamıyor. Discord’da /aura-digest komutunda önizlemeyi açın."
+  "digest_preview_unavailable": "Önizleme kullanılamıyor. Discord’da /aura-digest komutunda önizlemeyi açın.",
+  "health_welcome_failed": "Karşılama · İleti gönderilemedi. Bir sonraki katılımdan önce karşılama kanalını ve Aura’nın izinlerini kontrol et.",
+  "health_welcome_unconfirmed": "Karşılama · Teslimat doğrulanamadı. Kanalı kontrol et. Aura bu iletiyi tekrar göndermez."
 }

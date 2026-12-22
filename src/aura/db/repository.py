@@ -34,6 +34,7 @@ import aiosqlite
 from aura.db.connection import connection_lock, utc_iso, utc_now_iso, write_transaction
 from aura.db.digest_state import ADVANCING, install_digest_handoffs
 from aura.db.models import Fact, FactStatus
+from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
 from aura.db.vector_sources import install_vector_triggers
 
@@ -221,6 +222,7 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     await install_vector_triggers(conn)
     await install_post_reservations(conn)
     await install_digest_handoffs(conn)
+    await install_welcome_handoffs(conn)
 
 
 async def decision_time_locked(conn: aiosqlite.Connection, guild_id: int) -> str:

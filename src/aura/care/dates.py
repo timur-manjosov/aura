@@ -702,3 +702,34 @@ def last_event_date(text: str, *, written_at: datetime) -> date | None:
     if reading.recurring or not reading.event_dates:
         return None
     return max(reading.event_dates)
+
+
+# All supported numeric forms contain a date separator, a named month or
+# an East Asian month suffix. A clock like 17:00 alone needs none of them.
+_DATE_SHAPE: Final = re.compile(rf"\d[-./]\d|[月월]|(?:{MONTH_ALTERNATION})\b")
+
+
+def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool:
+    """Check that the original wording is still safe to repeat verbatim.
+
+    Notes
+    -----
+    Yesterday's "tomorrow" can name today's event but is already misleading
+    in a new message. Keep stable recurrences and lasting start dates. The
+    review grace period does not extend an event's advertised lifetime.
+    """
+    if written_at.tzinfo is None:
+        raise ValueError("written_at must be timezone-aware")
+    original = text[:MAX_SCANNED_CHARS]
+    folded = original.lower() if original.isascii() else fold_calendar_text(original)
+    anchor = written_at.date()
+    if anchor != today and _relative_dates(original, folded, anchor):
+        return False
+    if not _DATE_SHAPE.search(folded) or RECURRING.search(folded):
+        return True
+    days = (
+        day
+        for start, end, day in _numeric_dates(folded, anchor)
+        if not _is_lasting(folded, start, end)
+    )
+    return max(days, default=today) >= today

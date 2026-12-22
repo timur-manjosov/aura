@@ -566,5 +566,7 @@
   "health_digest_unconfirmed": "Digest · Delivery unconfirmed. Check the channel. Aura will not resend this period to avoid duplicates.",
   "digest_preview_button": "Preview saved digest",
   "digest_preview_note": "Private preview through now. Nothing is posted.",
-  "digest_preview_unavailable": "Preview unavailable. Try /aura-digest in Discord with preview enabled."
+  "digest_preview_unavailable": "Preview unavailable. Try /aura-digest in Discord with preview enabled.",
+  "health_welcome_failed": "Welcome · Delivery failed. Check the welcome channel and Aura’s permissions before the next join.",
+  "health_welcome_unconfirmed": "Welcome · Delivery unconfirmed. Check the channel. Aura will not repeat this welcome."
 }

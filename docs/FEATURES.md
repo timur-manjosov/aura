@@ -84,9 +84,13 @@ posted. `/aura-debug-signals` shows the decision trail.
 | Switches | `ONBOARDING_LOOK` (dark card look), `ONBOARDING_FACT_LIMIT`, `ONBOARDING_DAILY_CAP` |
 | Plan | Free with tier limits, otherwise Pro |
 
-Posts a summary of the active facts (rules and policies first, then current
-status, then the rest; milestones left out) to one channel, never as a DM. No
-LLM call. Needs the Server Members intent.
+Automatic welcomes go to one configured channel. Rules come first, then
+current status and other facts. Milestones, expired events and old relative
+dates are omitted. The same join and rejoins less than 24 hours apart
+share a welcome. A recipient who can still read the channel can request
+one updated private copy via `/aura-help welcome_dm:true` while the join
+receipt exists. Both attempts use the same UTC daily cap. Failed channel
+delivery never sends a DM. No LLM call. Requires Server Members.
 
 ### 4. Periodic digest
 

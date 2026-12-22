@@ -430,7 +430,7 @@ CREATE TABLE IF NOT EXISTS pending_facts (
 CREATE INDEX IF NOT EXISTS idx_pending_facts_guild_status
     ON pending_facts(guild_id, status, id);
 CREATE INDEX IF NOT EXISTS idx_pending_confirmed_category
-    ON pending_facts(guild_id, confirmed_fact_id, category) WHERE status = 'confirmed';
+    ON pending_facts(guild_id, confirmed_fact_id, id DESC, category) WHERE status = 'confirmed';
 
 -- The distillation call's spend ledger: one row per paid call, per guild, per
 -- UTC day. A deliberate structural twin of proactive_escalations above -- same
@@ -687,31 +687,10 @@ CREATE TABLE IF NOT EXISTS guild_locale (
     updated_at TEXT NOT NULL
 );
 
--- Onboarding's durable bookkeeping: one row per member a summary was actually
--- sent for, keyed on (guild_id, user_id, joined_at) rather than just
--- (guild_id, user_id). That is the load-bearing decision, so it is recorded
--- here rather than only in code:
---
---   * A duplicate on_member_join for the SAME join (Discord redelivering the
---     event after a resumed gateway session, discord.py dispatching twice)
---     must never post twice. Two concurrent handlers for the same join race
---     on the same (guild_id, user_id, joined_at) UNIQUE constraint, and only
---     one wins -- the same shape try_claim_digest_run above uses for the same
---     reason.
---   * A member who LEAVES and REJOINS later gets a *different* joined_at from
---     Discord, and therefore a fresh row and a fresh onboarding message. This
---     is a deliberate choice, not an oversight: a returning member is, from
---     Aura's point of view, exactly as context-free as a brand new one --
---     more so if the server changed while they were away -- so the same
---     "here is what's currently true" summary is exactly as useful the second
---     time. See reports/phase-3d.txt for the reasoning written out in full.
---
--- send_day is denormalized from sent_at (the UTC calendar day, see
--- aura.db.connection.utc_day) so the per-guild daily cap below is one indexed
--- equality lookup rather than a range scan re-parsed on every join --
--- mirroring escalation_day on proactive_escalations above, for the same
--- reason: a mass-join event (a raid, a partnership's invite spike) must not
--- flood the onboarding channel with one embed per arriving member.
+-- One durable reservation per join. A new join of the same member
+-- within 24 hours is coalesced even across midnight. An explicit private
+-- copy uses the same row, daily cap and data removal paths. Historical
+-- claims predate acknowledgement tracking and are never replayed.
 CREATE TABLE IF NOT EXISTS onboarding_sends (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id INTEGER NOT NULL,
@@ -720,6 +699,10 @@ CREATE TABLE IF NOT EXISTS onboarding_sends (
     send_day TEXT NOT NULL,
     fact_count INTEGER NOT NULL,
     sent_at TEXT NOT NULL,
+    delivery_state TEXT NOT NULL DEFAULT 'legacy' CHECK (
+        delivery_state IN ('legacy', 'unconfirmed', 'sent', 'failed')
+    ),
+    dm_day TEXT,
     UNIQUE (guild_id, user_id, joined_at)
 );
 

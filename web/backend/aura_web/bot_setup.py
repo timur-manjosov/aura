@@ -64,6 +64,8 @@ HEALTH_ISSUES: Final = frozenset(
         "plan_digest",
         "digest_failed",
         "digest_unconfirmed",
+        "welcome_failed",
+        "welcome_unconfirmed",
         "plan_welcome",
         "capture_limit",
         "review",

@@ -566,5 +566,7 @@
   "health_digest_unconfirmed": "ダイジェスト · 送信の確認が取れません。チャンネルを確認してください。重複防止のため、この期間の再送はしません。",
   "digest_preview_button": "保存したダイジェストをプレビュー",
   "digest_preview_note": "現時点のプレビューです。自分にだけ表示され、投稿されません。",
-  "digest_preview_unavailable": "プレビューを表示できません。Discord で /aura-digest のプレビューを有効にしてください。"
+  "digest_preview_unavailable": "プレビューを表示できません。Discord で /aura-digest のプレビューを有効にしてください。",
+  "health_welcome_failed": "歓迎メッセージを送信できませんでした。次の参加者を迎える前に、歓迎チャンネルと Aura の権限を確認してください。",
+  "health_welcome_unconfirmed": "歓迎メッセージの送信を確認できませんでした。チャンネルを確認してください。再送はしません。"
 }

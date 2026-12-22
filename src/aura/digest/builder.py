@@ -10,8 +10,9 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import utc_iso
-from aura.db.digest_source import DigestSnapshot, digest_snapshot, summary_fact
+from aura.db.digest_source import DigestSnapshot, digest_snapshot
 from aura.db.models import Fact, FactStatus
+from aura.db.summary_facts import summary_fact
 
 logger = logging.getLogger(__name__)
 

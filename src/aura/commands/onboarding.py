@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
+from aura.commands.metadata import command_text
 from aura.commands.notices import send_confirmation
 from aura.commands.plan import send_pro_refusal, setup_change_refusal
 from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
@@ -54,7 +55,7 @@ async def _handle_onboarding_command_error(
             await interaction.response.send_message(message, ephemeral=True)
         return
 
-    logger.error("Unhandled error in /aura-onboarding", exc_info=error)
+    logger.error("Unhandled error in /aura-onboarding (%s)", type(error).__name__)
 
 
 def _cannot_post_in(channel: discord.TextChannel) -> bool:
@@ -72,18 +73,18 @@ def _cannot_post_in(channel: discord.TextChannel) -> bool:
             return False
         permissions = channel.permissions_for(me)
         return not (permissions.send_messages and permissions.embed_links)
-    except Exception:
-        logger.exception("Could not check onboarding permissions for channel %s", channel.id)
+    except Exception as exc:
+        logger.error("Could not check onboarding permissions (%s)", type(exc).__name__)
         return False
 
 
 @app_commands.command(
     name="aura-onboarding",
-    description="Configure Aura's onboarding message for new members (moderators only).",
+    description=command_text("help_cmd_aura_onboarding"),
 )
 @app_commands.describe(
-    channel="The channel a new member's summary is posted in.",
-    enabled="Whether onboarding messages are sent at all.",
+    channel=command_text("onboarding_option_channel"),
+    enabled=command_text("onboarding_option_enabled"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
