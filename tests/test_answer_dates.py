@@ -155,7 +155,7 @@ def test_same_instant_across_utc_midnight_and_leap_day() -> None:
 
 
 def test_clock_is_typed_no_question_or_storage_metadata_reaches_the_checker() -> None:
-    facts = [_fact("Every Friday"), _fact("Every Saturday", number=2)]
+    facts = [_fact("Every Friday at 17:00"), _fact("Every Saturday at 17:00", number=2)]
     question = "Private label, tomorrow?"
     clock = AnswerTime.read(question, FRIDAY, facts)
     assert clock.select(facts) == [facts[1]]
@@ -852,3 +852,44 @@ def test_a_clock_never_cancels_an_explicit_daytime_restriction() -> None:
 def test_periods_do_not_change_the_meaning_of_partial_polish_dates() -> None:
     assert _matches("When?", "W piątki wieczorem.")
     assert not _matches("Every Saturday?", "Zapisy do soboty.")
+
+
+@pytest.mark.parametrize(
+    ("rule", "time"),
+    [
+        ("On Friday evenings.", "19:00"),
+        ("Freitags am Abend.", "Um 19 Uhr."),
+        ("Los viernes por la tarde.", "A las 19:00."),
+        ("Às sextas-feiras à noite.", "Às 19h."),
+        ("Chaque vendredi soir.", "À 19h."),
+        ("Her cuma akşamı.", "Saat 19.00."),
+        ("W piątki wieczorem.", "O 19:00."),
+        ("毎週金曜日の夜。", "午後7時。"),
+        ("매주 금요일 저녁.", "오후 7시."),
+    ],
+)
+def test_a_day_without_a_clock_reading_cannot_supply_a_numeric_time(rule: str, time: str) -> None:
+    facts = [_fact(rule)]
+    clock = AnswerTime.read("When?", FRIDAY, facts)
+    assert clock.supports(rule, facts)
+    assert not clock.supports(time, facts)
+
+
+@pytest.mark.parametrize(
+    "announcement",
+    [
+        "The next rehearsal is on Friday at 19:00.",
+        "Die nächste Probe findet am Freitag um 19 Uhr statt.",
+        "La prochaine répétition a lieu vendredi à 19h.",
+        "次のリハーサルは金曜日の19時です。",
+    ],
+)
+def test_the_next_event_expires_even_if_its_weekday_is_not_next_to_the_modifier(
+    announcement: str,
+) -> None:
+    friday = WRITTEN + timedelta(days=4)
+    assert friday.weekday() == FRIDAY.weekday()
+    assert _matches("When?", announcement, friday)
+    assert not _matches("When?", announcement, friday + timedelta(days=1))
+    assert not _matches("When?", announcement, FRIDAY)
+    assert _matches("When?", "Every Friday at 19:00.", FRIDAY)

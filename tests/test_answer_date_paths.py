@@ -72,12 +72,20 @@ async def test_an_uncovered_day_costs_no_ask_slot_and_never_prompts(
 
 
 @pytest.mark.parametrize("proactive", [False, True])
-@pytest.mark.parametrize("lead", ["Sunday at 16:00.", "At 18:00."])
+@pytest.mark.parametrize(
+    ("source", "lead"),
+    [
+        ("Every Saturday at 16:00.", "Sunday at 16:00."),
+        ("Every Saturday at 16:00.", "At 18:00."),
+        ("Every Saturday in the hall.", "At 17:00."),
+        ("Every Saturday evening.", "Saturday at 7 pm."),
+    ],
+)
 async def test_a_wrong_time_in_an_otherwise_citable_lead_never_reaches_a_member(
-    conn: aiosqlite.Connection, proactive: bool, lead: str
+    conn: aiosqlite.Connection, proactive: bool, source: str, lead: str
 ) -> None:
     fact, message = await _proactive_setup(conn)
-    await conn.execute("UPDATE facts SET content = 'Every Saturday at 16:00.'")
+    await conn.execute("UPDATE facts SET content = ?", (source,))
     await conn.commit()
     question = "What time tomorrow?"
     message.created_at = FRIDAY

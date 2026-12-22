@@ -527,6 +527,9 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
     if (len(days) > 1 or len(week.days) > 1 or len(months) > 1) and _ALTERNATIVE.search(folded):
         unsafe = True
     relative = calendar.relative
+    # In "the next rehearsal is on Friday", the event separates the
+    # modifier from the weekday. Resolve it at the time of the announcement.
+    announced = source and bool(_NEXT_EVENT.search(remainder))
     if (
         week.boundary
         and len(week.days) == 1
@@ -556,7 +559,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
             unsafe = True
     elif (
         week.days
-        and (resolve_bare or week.strict_next or week.this_week)
+        and (resolve_bare or week.strict_next or week.this_week or announced)
         and not recurring
         and not week.sparse
     ):
@@ -582,12 +585,7 @@ def _resolve(text: str, anchor: date, *, source: bool, resolve_bare: bool) -> _S
         recurring=recurring,
         yearless=bool(days) and not relative and calendar.yearless,
         next_event=" ".join(remainder.split())
-        if source
-        and not unsafe
-        and len(days) == 1
-        and not recurring
-        and not relative
-        and _NEXT_EVENT.search(remainder)
+        if announced and not unsafe and len(days) == 1 and not recurring and not relative
         else None,
     )
 
@@ -775,11 +773,11 @@ class AnswerTime:
 
         Notes
         -----
-        Clock-free prose still needs the semantic check. For explicit
-        schedules, compare only the cited sources and retain each binding
-        between a day and an hour across translation and formatting.
+        Prose still needs the semantic check. A statement that adds a
+        numeric time needs a matching reading on its own cited schedule.
+        No clock reading in those sources means no such witness.
         """
-        if not claim.hours or not any(self.sources[fact.id].hours for fact in facts):
+        if not claim.hours:
             return True
         today = self.asked_at.date()
         parts = _slots(text, claim, today)

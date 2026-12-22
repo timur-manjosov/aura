@@ -8,6 +8,7 @@ Both v2 answer paths supply the UTC question time to synthesis and checking.
 `aura.answer_dates` resolves relative facts at their source message, selects
 eligible evidence before a paid call and checks the dates and numeric times
 of cited statements. A shared time needs a witness for each named day.
+A description such as “in the evening” cannot supply a numeric start time.
 Daytime and all-day availability need evidence for the requested period.
 Missing evidence gives an explicit gap in `/aura-ask` and silence in chat.
 Legacy formats keep their contract.
