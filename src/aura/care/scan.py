@@ -76,15 +76,11 @@ from aura.db.pending_facts import get_milestone_fact_ids
 from aura.db.repository import get_active_facts
 from aura.embeddings import EMBEDDING_DTYPE
 from aura.extraction.supersession import RelationshipJudgement, judge_relationship
+from aura.fact_time import fact_written_at as fact_written_at
 from aura.llm_failures import FailureLabel, capture_call_failure, note_call_timeout
 from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
-
-# Discord snowflakes carry their creation time; a fact's message ID is the
-# moment its source was written, which is what "tomorrow" in it refers to.
-_DISCORD_EPOCH_MS: Final = 1_420_070_400_000
-_SNOWFLAKE_TIME_SHIFT: Final = 22
 
 # A scan that stopped on a failed call is tried again after this pause, not
 # at every sweep, so a provider outage costs one call per hour per guild.
@@ -135,40 +131,6 @@ class ScanReport:
     def total_suggestions(self) -> int:
         """Return how many suggestions the scan made, of every kind."""
         return sum(self.suggestions_made.values())
-
-
-def fact_written_at(fact: Fact) -> datetime:
-    """Return when a fact's source message was written.
-
-    Parameters
-    ----------
-    fact
-        The fact.
-
-    Returns
-    -------
-    datetime
-        The time in its Discord message ID, when that is a plausible moment
-        (after Discord's epoch, not after the fact was stored); otherwise the
-        fact's own creation time.
-
-    Notes
-    -----
-    A relative word ("tomorrow") is read relative to when it was written. A
-    fact confirmed days after its message must not move "tomorrow" by those
-    days, so the message's time wins whenever it can be trusted.
-    """
-    created = fact.created_at if fact.created_at.tzinfo else fact.created_at.replace(tzinfo=UTC)
-    if fact.message_id <= 0:
-        return created
-    millis = (fact.message_id >> _SNOWFLAKE_TIME_SHIFT) + _DISCORD_EPOCH_MS
-    try:
-        written = datetime.fromtimestamp(millis / 1000, tz=UTC)
-    except (OverflowError, OSError, ValueError):
-        return created
-    if written > created + timedelta(minutes=5):
-        return created
-    return written
 
 
 def judge_daily_cap(gate: PlanGate | None, guild_id: int, settings: Settings) -> int:

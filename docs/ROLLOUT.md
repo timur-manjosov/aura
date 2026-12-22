@@ -364,6 +364,22 @@ stay cached per connection. Allow extra space for two concurrent builds
 and active readers. Restarting clears the cache. Use
 `python scripts/benchmark_similarity.py --hot-path` on synthetic data.
 
+### Dates in v2
+
+Both triggers use UTC at receipt. A bare weekday includes today and “next”
+means the first subsequent occurrence. A source's relative day uses the
+original Discord timestamp, with creation time as a fallback. Only resolved
+calendar information from the question reaches the checker. A missing day
+costs no direct answer slot. Expect a localized gap on `/aura-ask` and silence
+in chat. Check this with different weekdays, midnight UTC, overlapping dates,
+seasonal windows and dated exceptions. An unanchored alternating schedule
+can describe a routine but cannot confirm a specific occurrence.
+
+This is a bounded calendar grammar for the nine locales. Ambiguous dates,
+exceptions and unsupported combinations may cost recall. Keep the independent
+checker and the final active-source check enabled. No change to legacy prompts,
+model selection, defaults or schema.
+
 ## Knowledge care (Stufe 6h)
 
 Knowledge care is on with the defaults (`CARE_SCAN_ENABLED=true`), because it

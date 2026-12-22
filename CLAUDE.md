@@ -172,6 +172,14 @@ to false (one-directional). The model sees no channel names and no recording
 dates: the card shows both, so the model has nothing to write "since August"
 or a channel name from.
 
+**v2 calendar evidence** (`aura.answer_dates`). Use the UTC timestamp of the
+interaction or message for the question and the original source time for a
+relative fact. Give the same resolved calendar to synthesis and verification.
+Keep raw questions out of the checker. A time without a weekday still needs
+support for the requested day. Filter the evidence before an ask reservation
+and recheck each displayed statement. Preserve both sides of real conflicts.
+Never apply the care scan's retirement grace to an answer.
+
 **Code renders the gaps and the caveats.** "Not recorded: …" is a locale
 template filled with the contract's short noun phrases (held to the shape of a
 label: at most six words, no digits, no sentence punctuation), and the

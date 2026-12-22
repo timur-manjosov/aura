@@ -61,16 +61,16 @@ _RECENT_WINDOW_DAYS: Final = 7
 # a regular-expression pass over a pasted blob.
 MAX_SCANNED_CHARS: Final = 2000
 
-_MONTHS: Final[dict[str, int]] = {}
+MONTHS: Final[dict[str, int]] = {}
 
 
 def _add_months(names: Iterable[tuple[int, Iterable[str]]]) -> None:
     for month, words in names:
         for word in words:
-            _MONTHS[word] = month
+            MONTHS[word] = month
 
 
-# Lower-case, diacritics removed (see _fold). Genitive and inflected forms are
+# Lower-case, diacritics removed (see fold_calendar_text). Genitive and inflected forms are
 # listed explicitly (Polish "stycznia", German "Jänner").
 _add_months(
     [
@@ -171,10 +171,10 @@ _add_months(
     ]
 )
 
-_MONTH_ALTERNATION: Final = "|".join(sorted(_MONTHS, key=len, reverse=True))
+MONTH_ALTERNATION: Final = "|".join(sorted(MONTHS, key=len, reverse=True))
 
 # Weekday words (folded) -> Monday=0 ... Sunday=6, for "this <weekday>" only.
-_WEEKDAYS: Final[dict[str, int]] = {}
+WEEKDAYS: Final[dict[str, int]] = {}
 for _index, _words in enumerate(
     (
         (
@@ -215,29 +215,29 @@ for _index, _words in enumerate(
     )
 ):
     for _word in _words:
-        _WEEKDAYS[_word] = _index
+        WEEKDAYS[_word] = _index
 
-_WEEKDAY_ALTERNATION: Final = "|".join(sorted(_WEEKDAYS, key=len, reverse=True))
-_JA_WEEKDAYS: Final = "月火水木金土日"
-_KO_WEEKDAYS: Final = "월화수목금토일"
+WEEKDAY_ALTERNATION: Final = "|".join(sorted(WEEKDAYS, key=len, reverse=True))
+JA_WEEKDAYS: Final = "月火水木金土日"
+KO_WEEKDAYS: Final = "월화수목금토일"
 
 # "this <weekday>" in each language (folded).
 _THIS_WEEKDAY: Final = re.compile(
     r"\b(?:diesen|kommenden|this|coming|este|esta|nesta|neste|ce|bu|w\s+ten|w\s+te)\s+"
-    rf"(?P<weekday>{_WEEKDAY_ALTERNATION})\b"
+    rf"(?P<weekday>{WEEKDAY_ALTERNATION})\b"
 )
 # "next <weekday>": read as the occurrence a week after the coming one, the
 # later of its two readings, so an ambiguity never makes a fact past early.
 _NEXT_WEEKDAY: Final = re.compile(
     r"\b(?:nachsten|next|proximo|proxima|prochain|gelecek|w\s+przyszly|w\s+przyszla)\s+"
-    rf"(?P<weekday>{_WEEKDAY_ALTERNATION})\b"
+    rf"(?P<weekday>{WEEKDAY_ALTERNATION})\b"
 )
-_JA_THIS_WEEKDAY: Final = re.compile(rf"今週の?(?P<weekday>[{_JA_WEEKDAYS}])曜")
-_KO_THIS_WEEKDAY: Final = re.compile(rf"이번\s*주?\s*(?P<weekday>[{_KO_WEEKDAYS}])요일")
+_JA_THIS_WEEKDAY: Final = re.compile(rf"今週の?(?P<weekday>[{JA_WEEKDAYS}])曜")
+_KO_THIS_WEEKDAY: Final = re.compile(rf"이번\s*주?\s*(?P<weekday>[{KO_WEEKDAYS}])요일")
 
 # Recurring markers (folded, word-bounded unless noted). One of them anywhere in
 # the fact keeps it current for good.
-_RECURRING: Final = re.compile(
+RECURRING: Final = re.compile(
     r"\b(?:jeden|jede|jedes|jeder|immer|wochentlich|taglich|monatlich|alle\s+zwei|"
     r"montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags|"
     r"every|each|weekly|daily|monthly|biweekly|fortnightly|"
@@ -267,7 +267,7 @@ _LASTING_AFTER: Final = re.compile(
 
 _ISO_DATE: Final = re.compile(r"(?<!\d)(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})(?!\d)")
 _DOT_DATE: Final = re.compile(
-    r"(?<![\d.])(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?:(?P<y>\d{4}|\d{2})(?![\d.]))?"
+    r"(?<![\d.])(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?:(?P<y>\d{4}|\d{2})(?!\d|\.\d))?"
 )
 # "Version 2.1." is a version, not the second of January.
 _VERSION_BEFORE: Final = re.compile(r"(?:\bversion|\bver\.?|\bv\.?|\brelease|\bpatch)\s*$")
@@ -275,11 +275,11 @@ _SLASH_DATE: Final = re.compile(
     r"(?<![\d/])(?P<a>\d{1,2})/(?P<b>\d{1,2})(?:/(?P<y>\d{4}|\d{2}))?(?![\d/])"
 )
 _DAY_MONTH: Final = re.compile(
-    r"(?<!\d)(?P<d>\d{1,2})(?:\.|er|st|nd|rd|th|º|o)?\s*(?:de\s+|of\s+)?"
-    rf"(?P<month>{_MONTH_ALTERNATION})\b\.?(?:\s*(?:de\s+)?,?\s*(?P<y>\d{{4}})(?!\d))?"
+    r"(?<!\d)(?<!\d[:h])(?P<d>\d{1,2})(?:\.|er|st|nd|rd|th|º|o)?\s*(?:de\s+|of\s+)?"
+    rf"(?P<month>{MONTH_ALTERNATION})\b\.?(?:\s*(?:de\s+)?,?\s*(?P<y>\d{{4}})(?!\d))?"
 )
 _MONTH_DAY: Final = re.compile(
-    rf"\b(?P<month>{_MONTH_ALTERNATION})\b\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?!\d)"
+    rf"\b(?P<month>{MONTH_ALTERNATION})\b\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?!\d)"
     r"(?:\s*,?\s*(?P<y>\d{4})(?!\d))?"
 )
 _CJK_DATE: Final = re.compile(
@@ -290,12 +290,12 @@ _RELATIVE_DAYS: Final[tuple[tuple[re.Pattern[str], int], ...]] = (
     # Longest first: "übermorgen" must not also count as "morgen".
     (
         re.compile(
-            r"\b(?:ubermorgen|pasado\s+manana|depois\s+de\s+amanha|apres-demain|"
+            r"\b(?:ubermorgen|(?:the\s+)?day\s+after\s+tomorrow|pasado\s+manana|depois\s+de\s+amanha|apres-demain|"
             r"obur\s+gun|pojutrze)\b|明後日|あさって|모레"
         ),
         2,
     ),
-    (re.compile(r"\b(?:tomorrow|amanha|demain|yarin|jutro)\b|明日|あした|내일"), 1),
+    (re.compile(r"\b(?:tomorrow|tmrw|tmr|amanha|demain|yarin|jutro)\b|明日|あした|내일"), 1),
     (
         re.compile(
             r"\b(?:heute|today|tonight|hoy|hoje|aujourd'hui|ce\s+soir|bugun|bu\s+aksam|"
@@ -314,7 +314,7 @@ _SPANISH_MORNING: Final = re.compile(r"\b(?:la|por\s+la|de\s+la|esta|cada)\s+ma�
 _STRIPPED_MARKS: Final = {"Mn"}
 
 
-def _fold(text: str) -> str:
+def fold_calendar_text(text: str) -> str:
     """Lower-case and strip Latin diacritics, keeping CJK and Hangul as they are."""
     lowered = unicodedata.normalize("NFKC", text).casefold().replace("ı", "i").replace("ł", "l")
     decomposed = unicodedata.normalize("NFD", lowered)
@@ -393,19 +393,25 @@ def _is_lasting(folded: str, start: int, end: int) -> bool:
     return bool(_LASTING_BEFORE.search(before) or _LASTING_AFTER.search(after))
 
 
-def _numeric_dates(folded: str, written: date) -> list[tuple[int, int, date]]:
+def _numeric_dates(
+    folded: str, written: date, *, invalid: list[tuple[int, int]] | None = None
+) -> list[tuple[int, int, date]]:
     """Return (start, end, date) for every numeric and month-name date."""
     found: list[tuple[int, int, date]] = []
-    taken: list[tuple[int, int]] = []
+    taken = bytearray(len(folded))
 
     def overlaps(span: tuple[int, int]) -> bool:
-        return any(span[0] < other[1] and other[0] < span[1] for other in taken)
+        return any(taken[span[0] : span[1]])
 
     def keep(match: re.Match[str], value: date | None) -> None:
         span = match.span()
-        if value is None or overlaps(span):
+        if overlaps(span):
             return
-        taken.append(span)
+        if value is None:
+            if invalid is not None:
+                invalid.append(span)
+            return
+        taken[span[0] : span[1]] = b"\1" * (span[1] - span[0])
         found.append((span[0], span[1], value))
 
     for match in _ISO_DATE.finditer(folded):
@@ -420,7 +426,7 @@ def _numeric_dates(folded: str, written: date) -> list[tuple[int, int, date]]:
         keep(match, value)
     for pattern in (_DAY_MONTH, _MONTH_DAY):
         for match in pattern.finditer(folded):
-            named_month = _MONTHS.get(match["month"])
+            named_month = MONTHS.get(match["month"])
             if named_month is None:
                 continue
             day = int(match["d"])
@@ -432,8 +438,6 @@ def _numeric_dates(folded: str, written: date) -> list[tuple[int, int, date]]:
             keep(match, value)
     for match in _DOT_DATE.finditer(folded):
         day, month = int(match["d"]), int(match["m"])
-        if not (1 <= month <= 12):
-            continue
         whole = match.group(0)
         if match["y"] is None and not whole.endswith("."):
             continue
@@ -452,6 +456,7 @@ def _numeric_dates(folded: str, written: date) -> list[tuple[int, int, date]]:
         elif second > 12 >= first:
             month, day = first, second
         else:
+            keep(match, None)
             continue  # ambiguous between day-first and month-first: ignored
         value = (
             _explicit_date(int(match["y"]), month, day)
@@ -464,7 +469,7 @@ def _numeric_dates(folded: str, written: date) -> list[tuple[int, int, date]]:
 
 def _lasting_in_original(original: str, match: re.Match[str]) -> bool:
     """Report whether a word matched on the original text starts a lasting state."""
-    before = _fold(original[max(0, match.start() - 24) : match.start()])
+    before = fold_calendar_text(original[max(0, match.start() - 24) : match.start()])
     return _LASTING_BEFORE.search(before) is not None
 
 
@@ -473,16 +478,18 @@ def _next_weekday(written: date, weekday: int) -> date:
     return written + timedelta(days=(weekday - written.weekday()) % 7)
 
 
-def _relative_dates(original: str, folded: str, written: date) -> list[tuple[int, date, bool]]:
+def _relative_dates(
+    original: str, folded: str, written: date, *, include_weekdays: bool = True
+) -> list[tuple[int, date, bool]]:
     """Return (position, date, lasting start) for every relative day word."""
     found: list[tuple[int, date, bool]] = []
-    covered: list[tuple[int, int]] = []
+    covered = bytearray(len(folded))
     for pattern, offset in _RELATIVE_DAYS:
         for match in pattern.finditer(folded):
             span = match.span()
-            if any(span[0] < other[1] and other[0] < span[1] for other in covered):
+            if any(covered[span[0] : span[1]]):
                 continue
-            covered.append(span)
+            covered[span[0] : span[1]] = b"\1" * (span[1] - span[0])
             found.append((span[0], written + timedelta(days=offset), _is_lasting(folded, *span)))
     for match in _GERMAN_TOMORROW.finditer(original):
         if _GERMAN_TOMORROW_EXCLUDED.search(original[max(0, match.start() - 8) : match.end()]):
@@ -500,23 +507,68 @@ def _relative_dates(original: str, folded: str, written: date) -> list[tuple[int
         found.append(
             (match.start(), written + timedelta(days=1), _lasting_in_original(original, match))
         )
+    if not include_weekdays:
+        return found
     for match in _NEXT_WEEKDAY.finditer(folded):
-        weekday = _WEEKDAYS.get(match["weekday"])
+        weekday = WEEKDAYS.get(match["weekday"])
         if weekday is not None:
             day = _next_weekday(written, weekday) + timedelta(days=7)
             found.append((match.start(), day, _is_lasting(folded, *match.span())))
     for pattern, table in (
         (_THIS_WEEKDAY, None),
-        (_JA_THIS_WEEKDAY, _JA_WEEKDAYS),
-        (_KO_THIS_WEEKDAY, _KO_WEEKDAYS),
+        (_JA_THIS_WEEKDAY, JA_WEEKDAYS),
+        (_KO_THIS_WEEKDAY, KO_WEEKDAYS),
     ):
         for match in pattern.finditer(folded):
             word = match["weekday"]
-            weekday = table.index(word) if table is not None else _WEEKDAYS.get(word)
+            weekday = table.index(word) if table is not None else WEEKDAYS.get(word)
             if weekday is not None:
                 day = _next_weekday(written, weekday)
                 found.append((match.start(), day, _is_lasting(folded, *match.span())))
     return found
+
+
+@dataclass(frozen=True)
+class CalendarDays:
+    """Absolute and relative days before interpreting named weekdays or recurrences."""
+
+    days: tuple[FoundDate, ...]
+    invalid: bool
+    relative: bool
+    remainder: str
+    separator: str
+    yearless: bool
+
+
+def calendar_days(folded: str, anchor: date) -> CalendarDays:
+    """Resolve literal dates and relative day words on an explicit clock.
+
+    Notes
+    -----
+    Care can ignore an ambiguous date and leave a fact alone. An answer must
+    distinguish ambiguity from no date at all. Mask consumed calendar spans
+    so "July 4" cannot also authorize the whole of July. Weekday resolution
+    belongs to the caller because care deliberately uses a later bound.
+    """
+    invalid: list[tuple[int, int]] = []
+    rest = list(folded)
+    positioned: list[tuple[int, FoundDate]] = []
+    numeric = sorted(_numeric_dates(folded, anchor, invalid=invalid))
+    for start, end, value in numeric:
+        positioned.append((start, FoundDate(value, _is_lasting(folded, start, end))))
+        rest[start:end] = " " * (end - start)
+    # Day names in these two languages can also mean "morning". Reuse
+    # their exclusions while accepting sentence-initial and folded spellings.
+    original = folded.replace("manana", "mañana")
+    relative = _relative_dates(original, folded, anchor, include_weekdays=False)
+    for start, day, lasting in relative:
+        positioned.append((start, FoundDate(day, lasting)))
+    ordered = tuple(dict.fromkeys(found for _, found in sorted(positioned, key=lambda x: x[0])))
+    separator = folded[numeric[0][1] : numeric[1][0]].strip() if len(numeric) == 2 else ""
+    yearless = len(numeric) == 1 and not re.search(
+        r"\d{4}|\d{1,2}[./]\d{1,2}[./]\d{2}", folded[numeric[0][0] : numeric[0][1]]
+    )
+    return CalendarDays(ordered, bool(invalid), bool(relative), "".join(rest), separator, yearless)
 
 
 def read_dates(text: str, written_at: datetime) -> DateReading:
@@ -544,9 +596,9 @@ def read_dates(text: str, written_at: datetime) -> DateReading:
     if written_at.tzinfo is None:
         raise ValueError("written_at must be timezone-aware")
     original = text[:MAX_SCANNED_CHARS]
-    folded = _fold(original)
+    folded = fold_calendar_text(original)
     written = written_at.date()
-    recurring = _RECURRING.search(folded) is not None
+    recurring = RECURRING.search(folded) is not None
 
     positioned: list[tuple[int, FoundDate]] = []
     for start, end, value in _numeric_dates(folded, written):

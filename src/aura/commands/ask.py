@@ -52,7 +52,8 @@ from aura.answer_card import (
     with_answer_labels,
 )
 from aura.answer_check import build_statements, verify_answer_v2
-from aura.answer_contract import synthesize_contract_answer
+from aura.answer_contract import RelationKind, synthesize_contract_answer
+from aura.answer_dates import AnswerTime
 from aura.billing import PlanGate
 from aura.billing.plan_gate import tiers_on
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
@@ -628,6 +629,7 @@ async def _answer_in_v2(
     question: str,
     locale: str,
     synthesis_facts: list[Fact],
+    clock: AnswerTime,
 ) -> None:
     """Answer in the v2 format: contract synthesis, the statement check, an answer card.
 
@@ -673,6 +675,7 @@ async def _answer_in_v2(
                 model=model_name,
                 settings=settings,
                 use_answer_route=True,
+                clock=clock,
             ),
             timeout=settings.ask_request_timeout_seconds,
         )
@@ -689,11 +692,28 @@ async def _answer_in_v2(
             style=style,
         )
         return
-    if not answer.used_fact_ids:
-        logger.info("/aura-ask v2 answer in guild %s: no fact cited", guild_label)
+    if disputed := clock.conflicting_sources(answer.used_fact_ids):
+        # Quote the two active records as a dispute. Never show the model's
+        # choice of date, even if only one of the dates is still ahead.
         await _send_card(
             interaction,
-            build_notice_card(MessageKind.RELATED, t("ask_no_info", locale), question=question),
+            build_fact_list_card(
+                MessageKind.RELATED, t("answer_note_conflict", locale), disputed, question=question
+            ),
+            style=style,
+            sources=disputed,
+        )
+        return
+    if not answer.used_fact_ids or (
+        not answer.answers_question
+        and not answer.has_relation(RelationKind.SAME_DETAIL_CONFLICT)
+        and not answer.has_relation(RelationKind.UNCLEAR_IF_SAME)
+    ):
+        logger.info("/aura-ask v2 answer in guild %s: no supported answer", guild_label)
+        gap = "ask_date_gap" if clock.target.bounded else "ask_no_info"
+        await _send_card(
+            interaction,
+            build_notice_card(MessageKind.RELATED, t(gap, locale), question=question),
             style=style,
         )
         return
@@ -719,6 +739,7 @@ async def _answer_in_v2(
         [facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
         settings=settings,
         timeout_seconds=ASK_GROUNDING_TIMEOUT_SECONDS,
+        clock=clock,
     )
     logger.info(
         "/aura-ask v2 answer in guild %s: %s (%d point(s), %d source(s), answers_question=%s)",
@@ -867,6 +888,32 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         "" if retrieval.lexical_available else " (word matching unavailable)",
     )
 
+    synthesis_facts = (
+        await expand_with_linked_facts(db, guild_id=interaction.guild_id, facts=relevant_facts)
+        if relevant_facts
+        else []
+    )
+    related = retrieval.related_facts
+    clock = None
+    if answer_v2:
+        # Apply the same date to linked evidence, free lists and the paid
+        # path. A calendar gap consumes no paid slot or checker call.
+        clock = await asyncio.to_thread(
+            AnswerTime.read, question, interaction.created_at, synthesis_facts or related
+        )
+        synthesis_facts = clock.select(synthesis_facts)
+        related = clock.select(related) if not relevant_facts else []
+        relevant_facts = clock.select(relevant_facts) or synthesis_facts
+        if not relevant_facts and not related and (clock.target.bounded or clock.target.ambiguous):
+            await _send_card(
+                interaction,
+                build_notice_card(
+                    MessageKind.RELATED, t("ask_date_gap", locale), question=question
+                ),
+                style=settings.answer_card_style,
+            )
+            return
+
     if not relevant_facts:
         # A normal outcome, not an error -- Aura simply doesn't have
         # anything relevant yet. No LLM call: this both saves cost and
@@ -883,42 +930,31 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
                         build_fact_list_card(
                             MessageKind.RELATED,
                             t("ask_no_info_related", locale),
-                            retrieval.related_facts,
+                            related,
                             question=question,
                         ),
                         locale=locale,
                         ai_label=False,
                         privacy_line=settings.privacy_info_enabled,
                     )
-                    if retrieval.related
+                    if related
                     else build_notice_card(
                         MessageKind.RELATED, t("ask_no_info", locale), question=question
                     )
                 ),
                 style=settings.answer_card_style,
-                sources=retrieval.related_facts if retrieval.related else None,
+                sources=related if related else None,
             )
             return
-        if retrieval.related:
-            if not await _sources_ready(interaction, retrieval.related_facts):
+        if related:
+            if not await _sources_ready(interaction, related):
                 return
             await interaction.followup.send(
-                embed=_fact_list_embed(t("ask_no_info_related", locale), retrieval.related_facts)
+                embed=_fact_list_embed(t("ask_no_info_related", locale), related)
             )
         else:
             await interaction.followup.send(t("ask_no_info", locale))
         return
-
-    # CLAUDE.md's fourth knowledge-model component, on the read path: a fact a
-    # moderator deliberately linked to one of these becomes available to cite
-    # too, resolved through any supersession that has happened since. Only the
-    # candidate set widens -- what is actually cited stays the synthesis model's
-    # decision, and the retrieval gate above is untouched, so this can never
-    # turn a question Aura has nothing for into one it answers anyway (an empty
-    # relevant_facts already returned, above).
-    synthesis_facts = await expand_with_linked_facts(
-        db, guild_id=interaction.guild_id, facts=relevant_facts
-    )
 
     # The slot is claimed here and nowhere earlier: only now is a paid call
     # certain, since a question with no matching fact returned above without
@@ -963,12 +999,14 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         return
 
     if answer_v2:
+        assert clock is not None
         await _answer_in_v2(
             interaction,
             settings=settings,
             question=question,
             locale=locale,
             synthesis_facts=synthesis_facts,
+            clock=clock,
         )
         return
 

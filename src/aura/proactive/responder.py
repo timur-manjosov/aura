@@ -94,6 +94,7 @@ from aura.answer_contract import (
     RelationKind,
     synthesize_contract_answer,
 )
+from aura.answer_dates import AnswerTime
 from aura.card_delivery import send_card_to_channel
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
@@ -596,6 +597,13 @@ async def _respond_in_v2(
     past its deadline is silence and a WARNING. Every post disables mentions.
     """
     channel = message.channel
+    clock = await asyncio.to_thread(AnswerTime.read, question, message.created_at, synthesis_facts)
+    synthesis_facts = clock.select(synthesis_facts)
+    if not synthesis_facts:
+        logger.info("Proactive answer withheld on calendar evidence")
+        return _ended(SynthesisOutcome.NO_FACTS)
+    if (stale := _stale(freshness, settings, channel)) is not None:
+        return _ended(stale)
 
     def answer_call(reasoning: ReasoningSetting | None) -> Awaitable[ContractAnswer | None]:
         return _within_deadline(
@@ -612,6 +620,7 @@ async def _respond_in_v2(
                 # posting date so a fact about a date already past is not
                 # offered as current.
                 proactive_posted_at=message.created_at,
+                clock=clock,
                 max_output_tokens=settings.proactive_max_output_tokens,
                 timeout_seconds=settings.proactive_request_timeout_seconds,
             ),
@@ -631,6 +640,8 @@ async def _respond_in_v2(
         if attempts.trace.label is FailureLabel.TIMEOUT:
             _log_deadline_passed(channel, settings)
         return attempts.ended(SynthesisOutcome.CALL_FAILED, trace=attempts.trace)
+    if clock.conflicting_sources(answer.used_fact_ids):
+        return attempts.ended(SynthesisOutcome.CONFLICT, answers_question=answer.answers_question)
     if not answer.answers_unprompted:
         return attempts.ended(_v2_refusal(answer), answers_question=answer.answers_question)
 
@@ -660,6 +671,7 @@ async def _respond_in_v2(
             [facts_by_id[fact_id] for fact_id in card.cited_fact_ids],
             settings=settings,
             timeout_seconds=PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
+            clock=clock,
         )
     if grounding is not GroundingOutcome.GROUNDED:
         logger.warning(
