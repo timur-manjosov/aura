@@ -733,3 +733,10 @@ async def test_capture_preserves_schedule_and_language_per_candidate(
             settings=_settings(extraction_verify_model=MODEL if enabled else None),
         )
     assert result == ([proposal, DISTILLED[2]] if supported else [DISTILLED[2]])
+
+
+async def test_malformed_verdict_logs_only_schema_count(caplog: pytest.LogCaptureFixture) -> None:
+    result, _ = await _verify(_response({"checks": [], "synthetic-field": "sample"}))
+    assert result is None
+    assert "1 schema error(s)" in caplog.text
+    assert "synthetic-field" not in caplog.text

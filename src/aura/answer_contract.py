@@ -61,7 +61,6 @@ database, retrieval or rendering-to-Discord module.
 
 from __future__ import annotations
 
-import json
 import logging
 import unicodedata
 from dataclasses import dataclass
@@ -918,15 +917,6 @@ def build_proactive_contract_messages(
     ]
 
 
-def _failure_reason(exc: Exception) -> str:
-    """Describe why a reply was unusable without quoting any of its content."""
-    if isinstance(exc, json.JSONDecodeError):
-        return "JSONDecodeError"
-    if isinstance(exc, ValidationError):
-        return content_free_reason(exc)
-    return str(exc)[:300]
-
-
 class _CutOffReplyError(ContractViolationError):
     """The reply stopped at the output ceiling (`finish_reason` "length")."""
 
@@ -1068,7 +1058,7 @@ async def synthesize_contract_answer(
 
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError and ContractViolationError are ValueErrors.
-        logger.error("Answer contract reply was unusable: %s", _failure_reason(exc))
+        logger.error("Answer contract reply was unusable: %s", content_free_reason(exc))
         if isinstance(exc, _CutOffReplyError):
             note_cut_off_reply()
         else:

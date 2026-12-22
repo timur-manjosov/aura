@@ -342,3 +342,10 @@ async def test_checker_must_reject_an_explicit_language_issue() -> None:
     assert "French (fr)" in messages[0]["content"]
     assert "wrong_language" in messages[0]["content"]
     assert "The cup starts" not in messages[0]["content"]
+
+
+async def test_statement_mismatch_keeps_log_fields_fixed(caplog: pytest.LogCaptureFixture) -> None:
+    outcome = await _check(_verdict(("L", [], True), ("synthetic-statement", [], True)))
+    assert outcome is GroundingOutcome.CHECK_FAILED
+    assert "synthetic-statement" not in caplog.text
+    assert "ValueError" in caplog.text

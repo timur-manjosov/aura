@@ -53,7 +53,6 @@ Imports no Discord, database or retrieval module.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from collections import Counter
 from enum import Enum
@@ -61,7 +60,7 @@ from typing import Final, Literal
 
 import litellm
 from litellm.types.utils import ModelResponse
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from aura.care.dates import added_calendar_date
 from aura.config import ModelComponent, Settings
@@ -71,6 +70,7 @@ from aura.language import translated_prose
 from aura.llm_failures import describe_call_failure, is_retryable, record_call_failure
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
+from aura.log_safety import content_free_reason
 from aura.synthesis import _parse_json_response
 
 logger = logging.getLogger(__name__)
@@ -450,19 +450,8 @@ async def verify_distilled_facts(
             raise ValueError("empty response content from the model")
         raw = _RawVerification.model_validate(_parse_json_response(raw_content))
         kept_indices, reasons = _kept_indices(raw, len(distilled))
-    except ValidationError as exc:
-        locations = [error["loc"] for error in exc.errors(include_input=False)][:5]
-        logger.error(
-            "Extraction verification reply was unusable: %d schema error(s) at %s",
-            exc.error_count(),
-            locations,
-        )
-        return None
-    except json.JSONDecodeError:
-        logger.error("Extraction verification reply was unusable: JSONDecodeError")
-        return None
     except ValueError as exc:
-        logger.error("Extraction verification reply was unusable: %s", str(exc)[:200])
+        logger.error("Extraction verification reply was unusable: %s", content_free_reason(exc))
         return None
     except Exception as exc:
         kind = record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)

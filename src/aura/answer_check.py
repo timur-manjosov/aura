@@ -62,6 +62,7 @@ from aura.llm_failures import (
 )
 from aura.llm_request_options import openrouter_extra_body, parse_provider_list
 from aura.llm_usage import log_llm_usage, was_cut_off
+from aura.log_safety import content_free_reason
 from aura.synthesis import MAX_PROMPT_FACT_CHARS, _language_name_for_locale, _parse_json_response
 
 logger = logging.getLogger(__name__)
@@ -333,7 +334,7 @@ def apply_evidence_rule(
     sent = [statement.statement_id for statement in statements]
     judged = [verdict.id for verdict in raw.statements]
     if sorted(judged) != sorted(sent) or len(set(judged)) != len(judged):
-        raise ValueError(f"the check judged statements {judged}, not the ones sent {sent}")
+        raise ValueError("statement IDs must match the request exactly once")
     flagged = {
         verdict.id: tuple(verdict.issues)
         for verdict in raw.statements
@@ -445,7 +446,7 @@ async def verify_answer_v2(
         note_unusable_reply()
         return GroundingOutcome.CHECK_FAILED
     except ValueError as exc:
-        logger.error("v2 answer check reply was unusable: %s", str(exc)[:300])
+        logger.error("v2 answer check reply was unusable: %s", content_free_reason(exc))
         note_unusable_reply()
         return GroundingOutcome.CHECK_FAILED
     except TimeoutError:

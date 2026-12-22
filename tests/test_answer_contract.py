@@ -495,10 +495,10 @@ class TestTheCall:
         assert "QUESTION-CANARY" not in caplog.text
         assert "LEAD-CANARY" not in caplog.text
 
-    async def test_a_schema_error_logs_locations_not_the_offending_input(
+    async def test_a_schema_error_logs_count_not_the_offending_input(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        reply = _reply(tone="TONE-CANARY-55")
+        reply = _reply(tone="TONE-CANARY-55", unexpected_field_sample="extra")
         with (
             patch(
                 "aura.answer_contract.litellm.acompletion",
@@ -513,6 +513,7 @@ class TestTheCall:
 
         assert "schema error" in caplog.text
         assert "TONE-CANARY" not in caplog.text
+        assert "unexpected_field_sample" not in caplog.text
 
     async def test_every_response_writes_one_usage_line(
         self, caplog: pytest.LogCaptureFixture

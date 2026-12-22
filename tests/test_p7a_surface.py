@@ -730,3 +730,18 @@ class TestAuthorLookupPacing:
                 assert (await cursor.fetchone()) == (OTHER,)
         finally:
             await conn.close()
+
+
+def test_model_log_summary_uses_only_counts_and_fixed_categories() -> None:
+    """A malformed field is just as much model output as its value."""
+    from pydantic import ConfigDict
+
+    class Result(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        count: int
+
+    marker = "synthetic-field"
+    with pytest.raises(ValidationError) as error:
+        Result.model_validate({"count": "unknown", marker: "example"})
+    assert content_free_reason(error.value) == "2 schema error(s)"
+    assert content_free_reason(ValueError(marker)) == "ValueError"
