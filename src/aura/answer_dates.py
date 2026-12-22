@@ -173,6 +173,14 @@ _MORE_DETAILS: Final = re.compile(
     r"und|oder|wo|wer|et|ou|qui|comment|ve|nerede|nasil|kim|i|lub|gdzie|jak|kto)\b"
     r"|どこ|持ち物|誰|場所|いくら|어디|누가|무엇|뭘|얼마|하고|이고"
 )
+# An explicit clock answer can also be the *wrong* detail. Only consider
+# a single request for an object, never "what time" or a schedule request.
+_OBJECT_REQUEST: Final = re.compile(r"\b(?:what|que|was|ne|co)\b|何を|무엇을|뭘")
+_SCHEDULE_REQUEST: Final = re.compile(
+    r"\b(?:time|hours?|schedule|dates?|days?|horas?|horarios?|dias?|tag|tage|termin\w*|"
+    r"\w*zeit(?:en)?|uhr\w*|heures?|horaires?|jour\w*|saat\w*|gun\w*|godzin\w*|dni\w*)\b"
+    r"|日程|時間|時刻|날짜|시간"
+)
 # Open-ended schedules can be useful without naming an hour, e.g.
 # "after practice". Leave those cases to the independent checker.
 _SCHEDULE_CUE: Final = re.compile(
@@ -187,6 +195,18 @@ def _asks_for_time_alone(question: str) -> bool:
     """Detect a single timing request without keeping the member's text."""
     text = _phrase(question).strip().rstrip("?？!").strip()
     return bool(_TIME_REQUEST.search(text) and not _MORE_DETAILS.search(text))
+
+
+def _asks_for_object_alone(question: str) -> bool:
+    """Identify one requested object without interpreting a generated gap label."""
+    text = _phrase(question).strip().rstrip("?？!").strip()
+    rest, count = _OBJECT_REQUEST.subn(" ", text)
+    return (
+        count == 1
+        and not _MORE_DETAILS.search(rest)
+        and not _TIME_REQUEST.search(text)
+        and not _SCHEDULE_REQUEST.search(text)
+    )
 
 
 _MONTH_CONTEXT: Final = re.compile(
@@ -810,16 +830,29 @@ class AnswerTime:
                 conflicts.update((item.id, alternatives) for item in alternatives)
         return cls(stamp, target, sources, conflicts, hours, frozenset(untimed))
 
-    def missing_timing(self, cited: Sequence[int], gaps: Sequence[str]) -> bool:
+    def missing_requested_detail(
+        self, question: str, cited: Sequence[int], gaps: Sequence[str], lead: str
+    ) -> bool:
         """Reject a partial reply if the only requested detail is missing.
 
         Notes
         -----
         A model can acknowledge a gap and still mark a related venue as
-        an answer. Require the admission of a gap, a time-only question
-        and no timing in any cited evidence. Never parse generated labels.
+        an answer to "when", or volunteer the schedule for "what". Only
+        apply this guard to admitted gaps. A dated question can make the
+        time relevant. Keep such answers for the independent check.
         """
-        return bool(gaps and cited) and self._untimed.issuperset(cited)
+        if not (gaps and cited):
+            return False
+        if self._untimed.issuperset(cited):
+            return True
+        return (
+            not self.target.bounded
+            and not self.target.hours
+            and all(fid in self.sources and self.sources[fid].hours for fid in cited)
+            and bool(numeric_hours(_phrase(lead)))
+            and _asks_for_object_alone(question)
+        )
 
     def conflicting_sources(self, cited: Sequence[int]) -> list[Fact]:
         """Expose a dispute only when the answer relies on a disputed occurrence.

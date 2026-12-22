@@ -682,7 +682,9 @@ async def _answer_in_v2(
         not disputed_answer
         and (
             not answer.answers_question
-            or clock.missing_timing(answer.used_fact_ids, answer.not_covered_topics)
+            or clock.missing_requested_detail(
+                question, answer.used_fact_ids, answer.not_covered_topics, answer.lead
+            )
         )
     ):
         logger.info("/aura-ask v2 answer in guild %s: no supported answer", guild_label)

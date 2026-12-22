@@ -43,10 +43,51 @@ async def test_a_place_alone_cannot_answer_a_request_for_a_time(
     locale: str,
     proactive: bool,
 ) -> None:
+    await _expect_no_answer(
+        question, locale, proactive, "The running club meets in the car park.", ["Time", "Day"]
+    )
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+@pytest.mark.parametrize(
+    ("question", "locale"),
+    [
+        ("What are we watching at film club?", "en-US"),
+        ("¿Qué vamos a ver en el cineclub?", "es-ES"),
+        ("O que vamos ver no cineclube?", "pt-BR"),
+        ("Was schauen wir im Filmclub?", "de"),
+        ("Que va-t-on regarder au ciné-club ?", "fr"),
+        ("Film kulübünde ne izleyeceğiz?", "tr"),
+        ("Co będziemy oglądać w klubie filmowym?", "pl"),
+        ("映画鑑賞会で何を見るの？", "ja"),
+        ("영화모임에서뭘봐요？", "ko"),
+        ("映\u200b画鑑賞会には何を持っていくの？", "ja"),
+        ("What do we need to bring to the film club?", "en-US"),
+    ],
+)
+async def test_a_schedule_is_not_a_substitute_for_an_unrecorded_item(
+    question: str, locale: str, proactive: bool
+) -> None:
+    # Let the independent check accept a faithful translation of the schedule.
+    # Relevance still belongs to the answer path.
+    content = (
+        "映画鑑賞会は毎週水曜日の２１時から行います。"
+        if locale == "ja"
+        else ("The film club meets at 21:00 every Wednesday.")
+    )
+    await _expect_no_answer(question, locale, proactive, content, ["Title"])
+
+
+async def _expect_no_answer(
+    question: str,
+    locale: str,
+    proactive: bool,
+    content: str,
+    gaps: list[str],
+) -> None:
     async with aiosqlite.connect(":memory:") as db:
         await init_schema(db)
         fact, message = await _proactive_setup(db)
-        content = "The running club meets in the car park."
         await db.execute("UPDATE facts SET content = ?", (content,))
         await db.commit()
         message.content = question
@@ -58,7 +99,7 @@ async def test_a_place_alone_cannot_answer_a_request_for_a_time(
         with (
             patch(
                 path + ".synthesize_contract_answer",
-                return_value=_contract_for(fact, lead=content, not_covered_topics=["Time", "Day"]),
+                return_value=_contract_for(fact, lead=content, not_covered_topics=gaps),
             ),
             patch(path + ".verify_answer_v2", return_value=GroundingOutcome.GROUNDED) as checker,
         ):
@@ -86,6 +127,15 @@ async def test_a_place_alone_cannot_answer_a_request_for_a_time(
         ("When is the run?", "Every Thursday."),
         ("When does the club meet?", "At 17:00."),
         ("Wann ist der Lauf?", "Nach der Chorprobe."),
+        ("What are we watching and when?", "We meet at 21:00."),
+        ("何を見るの？何時から？", "毎週水曜日の21時からです。"),
+        ("언제 뭘 봐요?", "수요일 21시입니다."),
+        ("What are the opening hours?", "We open at 09:00."),
+        ("Was sind die Öffnungszeiten?", "Wir öffnen um 09:00 Uhr."),
+        ("What are we doing at 19:00?", "There is a concert at 19:00."),
+        ("What is the schedule?", "We meet at 21:00."),
+        ("Co i kiedy oglądamy?", "W środy o 21:00."),
+        ("What are we watching?", "A documentary."),
     ],
 )
 async def test_a_real_partial_answer_still_reaches_the_checker(
