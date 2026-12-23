@@ -26,6 +26,9 @@ async def install_window(conn: aiosqlite.Connection) -> None:
     Only references enter the durable database. SQLite TEMP operates in
     memory, including rollback. Its trigger removes both halves in the same
     transaction on withdrawal, retention, explicit erasure or guild purge.
+    A new opt-in gets a fresh sequence number even if the system clock
+    repeats a value. Keep at most one row per configured channel. No
+    admission can outlive the connection, so no sequence needs to persist.
     """
     [(mode,)] = await conn.execute_fetchall("PRAGMA temp_store")
     if mode != 2:
@@ -46,10 +49,34 @@ async def install_window(conn: aiosqlite.Connection) -> None:
             DELETE FROM volatile_sources
             WHERE channel_id=OLD.channel_id AND message_id=OLD.message_id;
         END;
+        CREATE TEMP TABLE IF NOT EXISTS capture_windows (
+            revision INTEGER PRIMARY KEY AUTOINCREMENT,
+            channel_id INTEGER NOT NULL UNIQUE
+        );
+        CREATE TEMP TRIGGER IF NOT EXISTS aura_new_capture
+        AFTER INSERT ON main.extraction_channel_config
+        WHEN NEW.extraction_enabled=1
+        BEGIN
+            DELETE FROM capture_windows WHERE channel_id=NEW.channel_id;
+            INSERT INTO capture_windows(channel_id) VALUES(NEW.channel_id);
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS aura_resume_capture
+        AFTER UPDATE OF extraction_enabled ON main.extraction_channel_config
+        WHEN OLD.extraction_enabled=0 AND NEW.extraction_enabled=1
+        BEGIN
+            DELETE FROM capture_windows WHERE channel_id=NEW.channel_id;
+            INSERT INTO capture_windows(channel_id) VALUES(NEW.channel_id);
+        END;
+        CREATE TEMP TRIGGER IF NOT EXISTS aura_forget_capture
+        AFTER DELETE ON main.extraction_channel_config
+        BEGIN
+            DELETE FROM capture_windows WHERE channel_id=OLD.channel_id;
+        END;
         CREATE TEMP TRIGGER IF NOT EXISTS aura_stop_capture
         AFTER UPDATE OF extraction_enabled ON main.extraction_channel_config
         WHEN NEW.extraction_enabled=0
         BEGIN
+            DELETE FROM capture_windows WHERE channel_id=NEW.channel_id;
             DELETE FROM extraction_queue WHERE guild_id=NEW.guild_id AND channel_id=NEW.channel_id;
         END;
     """)

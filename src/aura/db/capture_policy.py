@@ -12,6 +12,12 @@ import aiosqlite
 
 from aura.db.connection import connection_lock, utc_iso
 
+# Rows already enabled at startup have no local change sequence. A fresh
+# opt-in gets one inside the configuration transaction. Commits from a
+# separate connection advance SQLite's own version and invalidate the read.
+# Reapplying an active channel can change updated_at without ending the window.
+type _Revision = tuple[int | None, int]
+
 # A decision exactly on the cutoff leaves a full pause interval since review.
 _PAUSED: Final = """
     EXISTS (SELECT 1 FROM pending_facts
@@ -20,7 +26,9 @@ _PAUSED: Final = """
                     WHERE guild_id=:guild AND resolved_at>:cutoff)
 """
 _CHANNEL: Final = f"""
-    SELECT updated_at FROM extraction_channel_config
+    SELECT (SELECT revision FROM capture_windows WHERE channel_id=:channel),
+           (SELECT data_version FROM pragma_data_version)
+    FROM extraction_channel_config
     WHERE channel_id=:channel AND guild_id=:guild AND extraction_enabled=1
     AND (:cap IS NULL OR channel_id IN (
         SELECT channel_id FROM extraction_channel_config
@@ -56,18 +64,18 @@ class CapturePolicy:
         }
 
     def current(
-        self, db: sqlite3.Connection, guild_id: int, channel_id: int, revision: str
+        self, db: sqlite3.Connection, guild_id: int, channel_id: int, revision: _Revision
     ) -> bool:
         """Check consent and rank in the same transaction that stores the reference."""
         row = db.execute(_CHANNEL, self.bindings(guild_id, channel_id)).fetchone()
-        return row is not None and row[0] == revision
+        return row is not None and tuple(row) == revision
 
 
 @dataclass(frozen=True, slots=True)
 class CaptureAdmission:
     """The original channel revision and a fresh plan lookup at write time."""
 
-    revision: str
+    revision: _Revision
     policy: Callable[[], CapturePolicy | None]
 
 
@@ -90,4 +98,4 @@ async def preflight(
             return None
         rows = await conn.execute_fetchall(_CHANNEL, rules.bindings(guild_id, channel_id))
     row = next(iter(rows), None)
-    return CaptureAdmission(row[0], policy) if row is not None else None
+    return CaptureAdmission((row[0], row[1]), policy) if row is not None else None
