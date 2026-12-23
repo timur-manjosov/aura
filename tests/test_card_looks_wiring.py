@@ -304,3 +304,89 @@ class TestNotices:
         embed = card.response.send_message.await_args.kwargs["embed"]
         assert embed.colour.value == ACCENT_COLORS[MessageKind.PLAN]
         assert "](<https://example.com/d>)" in (embed.description or "")
+
+
+@pytest.mark.parametrize("route", ["digest", "preview", "welcome"])
+@pytest.mark.parametrize("look", [MessageLook.CLASSIC, MessageLook.CARD])
+async def test_large_summary_text_runs_off_loop_before_discord_views(
+    conn: aiosqlite.Connection, route: str, look: MessageLook, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Check execution context without timing assumptions or a real Discord client."""
+    import threading
+
+    from aura.answer_card import AnswerCard, card_to_embed, card_to_layout_view
+    from aura.digest.scheduler import preview_digest
+    from aura.display_safety import summary_text
+    from tests.test_digest_scheduler import (
+        CHANNEL_A,
+        GUILD_A,
+        NOW,
+        add_fact,
+        backdate_enabled_at,
+        configure,
+    )
+    from tests.test_onboarding_listener import _member
+    from tests.test_onboarding_listener import configure as enable_welcome
+
+    loop = threading.get_ident()
+    text_threads: set[int] = set()
+    embeds: list[int] = []
+    views: list[int] = []
+
+    def measure(text: str, limit: int) -> str:
+        text_threads.add(threading.get_ident())
+        return summary_text(text, limit)
+
+    def embed(card: AnswerCard) -> discord.Embed:
+        embeds.append(threading.get_ident())
+        return card_to_embed(card)
+
+    def view(card: AnswerCard) -> discord.ui.LayoutView:
+        views.append(threading.get_ident())
+        return card_to_layout_view(card)
+
+    for module in ("cards", "digest.formatter", "onboarding.formatter"):
+        monkeypatch.setattr(f"aura.{module}.summary_text", measure)
+    monkeypatch.setattr("aura.card_delivery.card_to_embed", embed)
+    monkeypatch.setattr("aura.card_delivery.card_to_layout_view", view)
+
+    channel = RecordingChannel(CHANNEL_A, GUILD_A)
+    gateway = MagicMock()
+    gateway.resolve_channel = AsyncMock(return_value=channel)
+    gate = PlanGate.unenforced()
+    settings = _settings(
+        digest_look=look, onboarding_look=look, answer_card_style=CardStyle.CONTAINER
+    )
+    await add_fact(conn, content="🦋友愛친구" * 2000, created_at=NOW)
+    if route == "welcome":
+        await enable_welcome(conn)
+        member = _member()
+        member.guild = channel.guild
+        await handle_member_join(
+            member, db=conn, gateway=gateway, settings=settings, plan_gate=gate
+        )
+    else:
+        await configure(conn)
+        await backdate_enabled_at(conn, moment=NOW - timedelta(days=30))
+        if route == "preview":
+            preview = await preview_digest(
+                conn, guild=channel.guild, settings=settings, plan_gate=gate, now=NOW
+            )
+            assert preview.status == "ready" and preview.blocks()
+        else:
+            assert (
+                await send_due_digests(
+                    conn,
+                    gateway,
+                    now=NOW,
+                    plan_gate=gate,
+                    look=look,
+                    card_style=settings.answer_card_style,
+                )
+                == 1
+            )
+    assert len(channel.sent) == int(route != "preview")
+    assert len(text_threads) == 1 and loop not in text_threads
+    if look is MessageLook.CARD:
+        assert embeds == list(text_threads)
+        assert views == [loop]

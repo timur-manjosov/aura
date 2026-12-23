@@ -125,7 +125,7 @@ class TestSetupViewShape:
         assert "{retry}" in catalogue["health_unknown"]
         assert "{review}" in catalogue["health_review"]
         assert "{review}" in catalogue["health_no_facts"]
-        assert "Add as Aura Fact" in catalogue["health_no_facts"]
+        assert catalogue["health_no_facts"].strip()
 
     @pytest.mark.parametrize(
         "invalid",

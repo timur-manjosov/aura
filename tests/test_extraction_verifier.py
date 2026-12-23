@@ -95,7 +95,14 @@ def _check(
     issues: list[str] | None = None,
     verdict: str = "keep",
 ) -> dict[str, Any]:
-    return {"candidate": candidate, "source_kind": kind, "issues": issues or [], "verdict": verdict}
+    return {
+        "candidate": candidate,
+        "source_kind": kind,
+        "source_language": "de",
+        "candidate_language": "de",
+        "issues": issues or [],
+        "verdict": verdict,
+    }
 
 
 def _response(payload: object, *, finish_reason: str = "stop", raw: str | None = None) -> MagicMock:
@@ -604,3 +611,132 @@ class TestTheBackfillPath:
 
         staged = await get_pending_facts(conn, guild_id=GUILD_A, limit=10)
         assert sorted(fact.message_id for fact in staged) == [FIRST_ID, FIRST_ID + 2]
+
+
+@pytest.mark.parametrize("issue", ["wrong_language", "condition_dropped", "contradicts_message"])
+async def test_issue_overrules_keep_without_discarding_other_languages(issue: str) -> None:
+    kept, call = await _verify(
+        _response({"checks": [_check(1, issues=[issue]), _check(2), _check(3)]})
+    )
+    assert kept == DISTILLED[1:]
+    system = call.await_args.kwargs["messages"][0]["content"]
+    assert "wrong_language" in system
+
+
+@pytest.mark.parametrize(
+    ("source", "translation"),
+    [
+        ("折り紙教室は月曜日です。", "Origami class is on Monday."),
+        ("도서관은 주말에 문을 닫습니다.", "The library is closed on weekends."),
+        ("Library hours end at five.", "図書館は午後五時に閉まります。"),
+    ],
+)
+async def test_clear_script_change_cannot_pass_even_with_a_positive_check(
+    source: str, translation: str
+) -> None:
+    messages = [_queued(11, source), _queued(12, "Die Lesung findet im Saal statt.")]
+    candidate = DistilledFact(message_id=11, content=translation, category=FactCategory.RULE)
+    valid = DistilledFact(message_id=12, content=messages[1].content, category=FactCategory.EVENT)
+    response = _response({"checks": [_check(1), _check(2)]})
+    with patch("aura.extraction.verifier.litellm.acompletion", AsyncMock(return_value=response)):
+        result = await verify_distilled_facts(
+            messages, [candidate, valid], channel_name="events", model=MODEL, settings=_settings()
+        )
+    assert result == [valid]
+
+
+@pytest.mark.parametrize(
+    ("source", "candidate", "keep"),
+    [
+        ("de", "en", False),
+        ("pt", "es", False),
+        ("fr", "tr", False),
+        ("ja", "ko", False),
+        ("pl", "other", False),
+        ("pt", "pt", True),
+        ("mixed", "fr", True),
+        ("unclear", "ja", True),
+    ],
+)
+async def test_two_independent_language_votes_constrain_keep(
+    source: str, candidate: str, keep: bool
+) -> None:
+    first = {**_check(1), "source_language": source, "candidate_language": candidate}
+    kept, _ = await _verify(_response({"checks": [first, _check(2), _check(3)]}))
+    assert kept == (DISTILLED if keep else DISTILLED[1:])
+
+
+@pytest.mark.parametrize("field", ["source_language", "candidate_language"])
+async def test_language_votes_are_required_and_closed(field: str) -> None:
+    bad = {**_check(1), field: "not-a-language"}
+    for record in (bad, {key: value for key, value in bad.items() if key != field}):
+        kept, _ = await _verify(_response({"checks": [record, _check(2)]}))
+        assert kept is None
+
+
+async def test_verifier_uses_the_same_closed_schema_on_the_supported_route() -> None:
+    mock = AsyncMock(return_value=_response({"checks": [_check(1), _check(2), _check(3)]}))
+    with patch("aura.extraction.verifier.litellm.acompletion", mock):
+        kept = await verify_distilled_facts(
+            BATCH,
+            DISTILLED,
+            channel_name="events",
+            model="openrouter/z-ai/glm-5.3-flash",
+            settings=_settings(),
+        )
+    assert kept == DISTILLED
+    fmt = mock.await_args.kwargs["response_format"]
+    assert fmt["type"] == "json_schema"
+    assert fmt["json_schema"]["strict"]
+    schema = fmt["json_schema"]["schema"]
+    assert schema["required"] == ["checks"]
+    assert not schema["additionalProperties"]
+    source = schema["$defs"]["_RawCheck"]
+    assert set(source["properties"]) == set(source["required"])
+    assert "source_language" in source["required"]
+    assert "candidate_language" in source["required"]
+
+
+@pytest.mark.parametrize(
+    ("source", "candidate", "supported"),
+    [
+        ("Entrée jusqu’à jeudi à 20 h.", "Entrée jusqu’au jeudi 8 octobre 2026 à 20 h.", False),
+        ("Register by Thursday.", "Register by October 8, 2026.", False),
+        ("Anmeldung bis Donnerstag.", "Anmeldung bis zum 8. Oktober 2026.", False),
+        ("Cada jueves.", "El curso es el 8 de octubre de 2026.", False),
+        ("Toda quinta-feira.", "O curso é em 8 de outubro de 2026.", False),
+        ("Her perşembe.", "Toplantı 8 Ekim 2026'da.", False),
+        ("W każdy czwartek.", "Spotkanie 8 października 2026.", False),
+        ("毎週木曜日の開催です。", "開催日は2026年10月8日です。", False),
+        ("매주 목요일이에요.", "모임은 2026년 10월 8일이에요.", False),
+        ("Le cours est jeudi à 18 h.", "Le cours est jeudi à 18 h.", True),
+        ("Register by this Thursday.", "Register by October 8, 2026.", True),
+        ("毎週木曜日、１０月８日から。", "2026年10月8日から毎週木曜日。", True),
+        ("Demain, le 7 octobre 2026.", "Rendez-vous le 7 octobre 2026.", True),
+        ("Die Halle ist nur für Mitglieder.", "The hall is for members only.", False),
+        ("La porte ouvre uniquement le soir.", "The door opens only in the evening.", False),
+    ],
+)
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_capture_preserves_schedule_and_language_per_candidate(
+    source: str, candidate: str, supported: bool, *, enabled: bool
+) -> None:
+    """A positive model verdict cannot supply a missing calendar date."""
+    messages = [_queued(11, source), BATCH[2]]
+    proposal = DistilledFact(message_id=11, content=candidate, category=FactCategory.EVENT)
+    response = _response({"checks": [_check(1), _check(2)]})
+    with patch("aura.extraction.verifier.litellm.acompletion", AsyncMock(return_value=response)):
+        result = await verify_if_configured(
+            messages,
+            [proposal, DISTILLED[2]],
+            channel_name="events",
+            settings=_settings(extraction_verify_model=MODEL if enabled else None),
+        )
+    assert result == ([proposal, DISTILLED[2]] if supported else [DISTILLED[2]])
+
+
+async def test_malformed_verdict_logs_only_schema_count(caplog: pytest.LogCaptureFixture) -> None:
+    result, _ = await _verify(_response({"checks": [], "synthetic-field": "sample"}))
+    assert result is None
+    assert "1 schema error(s)" in caplog.text
+    assert "synthetic-field" not in caplog.text

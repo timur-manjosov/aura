@@ -174,9 +174,13 @@ async def get_onboarding_config(
     to switch back on) -- exactly as get_digest_config does.
     """
     async with connection_lock(conn):
-        async with conn.execute(
-            f"{_READ_CONFIG} WHERE guild_id = ?",
-            (guild_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
+        return await get_onboarding_config_locked(conn, guild_id=guild_id)
+
+
+async def get_onboarding_config_locked(
+    conn: aiosqlite.Connection, *, guild_id: int
+) -> OnboardingConfig | None:
+    """Read destination and language inside an existing handoff transaction."""
+    rows = await conn.execute_fetchall(f"{_READ_CONFIG} WHERE guild_id = ?", (guild_id,))
+    row = next(iter(rows), None)
     return None if row is None else _row_to_config(row)

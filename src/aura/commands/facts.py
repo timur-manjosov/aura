@@ -13,6 +13,7 @@ from discord import app_commands
 from fastembed import TextEmbedding
 
 from aura.commands.fact_lookup import any_fact_autocomplete, matching_facts
+from aura.commands.metadata import command_text
 from aura.commands.notices import send_confirmation
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
@@ -186,7 +187,7 @@ async def _handle_fact_command_error(
     )
 
 
-@app_commands.context_menu(name="Add as Aura Fact")
+@app_commands.context_menu(name=command_text("fact_add_modal_title"))
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)
 async def add_fact_context_menu(
@@ -235,13 +236,11 @@ _DETAIL_LIST_LIMIT = 5
 _DETAIL_FACT_LIMIT = 900
 
 
-@app_commands.command(
-    name="aura-facts", description="List Aura's current active facts for this server."
-)
+@app_commands.command(name="aura-facts", description=command_text("help_cmd_aura_facts"))
 @app_commands.describe(
-    query="Optional: find facts containing these words or similar to this text.",
-    page="Optional: which page of the list to show (20 facts per page).",
-    fact="Optional: open one fact -- its source, history and links (type its number or words).",
+    query=command_text("facts_option_query"),
+    page=command_text("facts_option_page"),
+    fact=command_text("facts_option_fact"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)

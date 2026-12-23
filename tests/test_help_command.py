@@ -226,3 +226,46 @@ async def test_setup_and_plan_descriptions_match_the_help_in_every_locale() -> N
             for option in payload["options"]:
                 assert 0 < len(option["description_localizations"][locale]) <= 100
         assert payload["description_localizations"]["en-GB"] == t(key, "en-US")
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_every_registered_description_and_choice_is_localized(locale: str) -> None:
+    """Check Discord's final wire payloads, including nested groups and option labels.
+
+    Notes
+    -----
+    Discord caps descriptions and choices at 100 characters and message
+    command names at 32. Slash identifiers stay constant for documentation.
+    """
+    from aura.main import _CommandTranslator
+
+    client = create_client(get_translator(), _settings())
+    tree = client.tree
+    for name in dir(command_modules):
+        if name.startswith("register_") and name != "register_data_admin_commands":
+            getattr(command_modules, name)(tree)
+    command_modules.register_data_admin_commands(tree, deletion=True, export=True)
+    translator = _CommandTranslator()
+    missing: list[str] = []
+    for command in tree.get_commands(type=discord.AppCommandType.chat_input):
+        stack = [await command.get_translated_payload(tree, translator)]
+        while stack:
+            item = stack.pop()
+            description = item.get("description_localizations", {}).get(locale, "")
+            if not 0 < len(description) <= 100:
+                missing.append(f"{command.name}/{item['name']}")
+            for choice in item.get("choices", []):
+                label = choice.get("name_localizations", {}).get(locale, "")
+                if not 0 < len(label) <= 100:
+                    missing.append(f"{command.name}/{item['name']}/{choice['value']}")
+            stack.extend(item.get("options", []))
+    assert not missing
+
+    (menu,) = tree.get_commands(type=discord.AppCommandType.message)
+    actual = await menu.get_translated_payload(tree, translator)
+    title = actual["name_localizations"][locale]
+    assert title == t("fact_add_modal_title", locale)
+    assert 0 < len(title) <= 32
+    assert title in build_help_text(_settings(), locale=locale, can_manage=True, dashboard_url=None)
+    assert title in t("health_no_facts", locale)
+    assert title in t("setup_try_manual", locale)

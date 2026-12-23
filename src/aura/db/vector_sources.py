@@ -1,22 +1,41 @@
-"""Connection-local notifications for the semantic index. No persistent metadata."""
+"""Connection-local change notifications for retrieval and model-free summaries."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from threading import Lock
 from typing import Final
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 import aiosqlite
 
 from aura.db.connection import connection_lock
 
 
-class _Listener:
-    """Hold only an invalidation callback, never the owning connection."""
+class _Generation:
+    """Identity token. Only an active selection holds a strong reference."""
 
-    invalidate: Callable[[int], None] | None = None
+
+class _Listener:
+    """Notify readers without owning their lifetimes or the connection."""
+
+    def __init__(self) -> None:
+        self.invalidate: Callable[[int], None] | None = None
+        self._summaries: WeakValueDictionary[int, _Generation] = WeakValueDictionary()
+        self._mutex = Lock()
+
+    def selection(self, guild_id: int) -> _Generation:
+        """Share a generation only while at least one current reader exists."""
+        with self._mutex:
+            return self._summaries.setdefault(guild_id, _Generation())
+
+    def expire_selection(self, guild_id: int) -> None:
+        """Invalidate a ranking even when its old top rows are still active."""
+        with self._mutex:
+            self._summaries.pop(guild_id, None)
 
     def __call__(self, guild_id: int) -> None:
+        self.expire_selection(guild_id)
         if self.invalidate is not None:
             self.invalidate(guild_id)
 
@@ -47,8 +66,10 @@ async def install_vector_triggers(conn: aiosqlite.Connection) -> None:
         return
     listener = _Listener()
     await conn.create_function("aura_expire_vectors", 1, listener)
+    await conn.create_function("aura_expire_selection", 1, listener.expire_selection)
     for table, owner in (
         ("facts", "{row}.guild_id"),
+        ("pending_facts", "{row}.guild_id"),
         ("fact_variants", "(SELECT guild_id FROM facts WHERE id = {row}.fact_id)"),
     ):
         for event, rows in (
@@ -56,10 +77,17 @@ async def install_vector_triggers(conn: aiosqlite.Connection) -> None:
             ("DELETE", ("OLD",)),
             ("UPDATE", ("OLD", "NEW")),
         ):
-            body = " ".join(f"SELECT aura_expire_vectors({owner.format(row=row)});" for row in rows)
+            # Only confirmed candidates can supply a category. Recategorizing
+            # one changes welcome priority without touching any embedding.
+            function = "aura_expire_vectors"
+            condition = ""
+            if table == "pending_facts":
+                function = "aura_expire_selection"
+                condition = "WHEN " + " OR ".join(f"{row}.status='confirmed'" for row in rows)
+            body = " ".join(f"SELECT {function}({owner.format(row=row)});" for row in rows)
             await conn.execute(
                 f"CREATE TEMP TRIGGER IF NOT EXISTS aura_vectors_{table}_{event} "
-                f"AFTER {event} ON main.{table} BEGIN {body} END"
+                f"AFTER {event} ON main.{table} {condition} BEGIN {body} END"
             )
     _LISTENERS[conn] = listener
 
@@ -68,6 +96,23 @@ async def external_version(conn: aiosqlite.Connection) -> int:
     """Read the other-writer generation while the caller owns the connection lock."""
     [row] = await conn.execute_fetchall("PRAGMA main.data_version")
     return int(row[0])
+
+
+async def selection_version_locked(
+    conn: aiosqlite.Connection, guild_id: int
+) -> tuple[object, int] | None:
+    """Identify a welcome ranking while the caller owns the connection lock.
+
+    Notes
+    -----
+    Local writes expire just their own guild. Other connections may change
+    any guild, so use SQLite's commit generation as an additional guard.
+    Without local notifications do not reuse a selection across joins.
+    """
+    listener = _LISTENERS.get(conn)
+    if listener is None:
+        return None
+    return listener.selection(guild_id), await external_version(conn)
 
 
 async def active_variant_vectors(

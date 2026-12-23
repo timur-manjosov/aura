@@ -139,7 +139,7 @@ The care scan compares a server's active facts with each other and stores sugges
 | `CARE_SCAN_INTERVAL_SECONDS` | float | `900.0` | ≥ 60.0, ≤ 86400.0 | `900` | How often the sweeper looks for servers whose facts changed. A fact becoming active wakes it sooner (30 s debounce). |
 | `CARE_JUDGE_TIMEOUT_SECONDS` | float | `90.0` | ≥ 5.0, ≤ 600.0 | `90` | Hard deadline on one judge call (`asyncio.wait_for`). |
 | `CARE_MAX_FACTS` | int | `5000` | ≥ 10, ≤ 50000 | `5000` | The newest this many active facts are scanned. |
-| `DIGEST_CARE_LINE` | bool | `true` | — | `true` | The digest shows how many suggestions wait (a number and `/aura-pending`, never a fact). |
+| `DIGEST_CARE_LINE` | bool | `true` | — | `true` | Adds the number of open suggestions and `/aura-pending` to a nonempty digest. |
 
 ### Backfill
 
@@ -179,7 +179,8 @@ Dark by default: with both format switches on `legacy`, none of these settings c
 
 ### Card looks
 
-Each switch is independent; `classic` sends the old message byte for byte.
+Each switch selects a layout independently. Both summary layouts enforce
+the same delivery, source, privacy and length rules.
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
@@ -196,7 +197,50 @@ Each switch is independent; `classic` sends the old message byte for byte.
 |---|---|---|---|---|---|
 | `DIGEST_CHECK_INTERVAL_SECONDS` | float | `3600.0` | ≥ 1.0, ≤ 86400.0 | `3600` | How often the scheduler asks which guilds are due. Not the digest interval, which each guild sets with `/aura-digest`. |
 | `ONBOARDING_FACT_LIMIT` | int | `15` | ≥ 1, ≤ 100 | `15` | Most facts in one onboarding message. |
-| `ONBOARDING_DAILY_CAP` | int | `20` | ≥ 0, ≤ 1000000 | `20` | Onboarding messages per guild per UTC day (a flood control; no LLM call is involved). |
+| `ONBOARDING_DAILY_CAP` | int | `20` | ≥ 0, ≤ 1000000 | `20` | Maximum delivery attempts per server and UTC day, including requested private copies. Zero pauses delivery. |
+
+Both summaries start off per server. Neither calls a language model or
+spends an AI answer slot. With tiers enabled, welcomes include Free and
+digests require Pro access, including trial and Pro Plus. With legacy
+enforcement both require Pro. A sweep processes at most four servers at a
+time. Each channel lookup or delivery can wait up to one minute. A private
+copy request can also wait one minute for its turn in a join wave.
+
+- **Digest.** The interval is 1, 7, 14 or 30 elapsed UTC days. The scheduler
+  uses the first check after the interval elapses, including an exact match.
+  A daylight-saving transition can move local delivery by an hour. The first
+  window begins at activation. A restart combines overdue changes into one
+  window. `/aura-digest preview:true` is private and reads saved settings.
+  Dashboard preview requires both `INTERNAL_SETUP_API_ENABLED` and
+  `INTERNAL_KNOWLEDGE_API_ENABLED`. It does not require web review.
+- **Welcome.** Configure one channel and enable Server Members Intent.
+  Aura skips bot and system accounts, unreadable selections and repeat joins
+  less than 24 hours apart while the receipt exists. Only current rules,
+  status changes and general facts qualify. The privacy line follows
+  `PRIVACY_INFO_ENABLED`.
+  Only the recipient of an acknowledged welcome can request a private copy
+  with `/aura-help welcome_dm:true`. A declined DM consumes that attempt.
+  Receipt availability follows `ONBOARDING_SEND_RETENTION_DAYS`. A separate
+  daily count has no member ID. Retention removes counts before today.
+
+### Languages
+
+The supported tags are `en-US`, `es-ES`, `pt-BR`, `de`, `fr`, `tr`, `pl`, `ja`
+and `ko`. An unsupported tag such as `de-AT`, `es-419` or `ja-JP` uses
+`en-US`. The dashboard accepts a manual language choice for the current
+page session. It does not update the server setting.
+
+Automatic summaries and previews use the server override or the Discord
+server preference. A private copy uses the caller’s locale. A fact keeps
+its original wording. In v2, a clear question language takes precedence.
+Ambiguous queries keep the caller or server default. A missing topic that
+cannot be matched to the question uses a translated generic notice.
+
+Calendar words use the UTC timestamp of each message. An explicit week runs
+from Monday through Sunday. On a Tuesday, “Friday next week” means the
+Friday in the following week. “Next Friday” means the first Friday ahead.
+A week alone cannot support a specific day. A welcome omits relative
+wording once the original week has changed.
 
 ### Cross-guild budget and the operator
 
@@ -224,7 +268,7 @@ Each switch is independent; `classic` sends the old message byte for byte.
 
 ### Plans and quotas (Stufe 6a)
 
-The server language is stored by setup, independently of environment settings. Automatic posts use this override or the server preference, with `en-US` as fallback. Interactive replies follow the caller. `/aura-plan notices:true` opts into private usage notices in the selected manager channel. Use `/aura-plan notices:false` to disable them.
+`/aura-plan notices:true` opts into private usage notices in the selected manager channel. Use `/aura-plan notices:false` to disable them.
 
 With `PLAN_TIERS_ENABLED=true`, enforced billing selects the applicable plan. Disabled billing uses Pro limits and starts no trial. Every integer is bounded ≥ 0, ≤ 1,000,000 unless noted; every float rejects NaN and infinity.
 

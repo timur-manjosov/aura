@@ -537,3 +537,23 @@ class TestKnowledgeSources:
             assert "user.id" not in text
             assert "author" not in text
             assert "resolved_by" not in text
+
+
+@needs_node
+def test_parses_only_bounded_digest_previews_of_the_requested_guild(tmp_path: Path) -> None:
+    body = {"guild_id": GUILD, "status": "ready", "blocks": ["Title", f"[Source]({LINK})"]}
+    expression = f"shapes.parseDigestPreview(value, '{GUILD}')"
+    assert _call(tmp_path, expression, body) == {"status": "ready", "blocks": body["blocks"]}
+    for change in (
+        {"guild_id": OTHER_GUILD},
+        {"blocks": ["x" * 6001]},
+        {"blocks": ["x"] * 55},
+        {"status": "empty"},
+        {"blocks": []},
+        {"blocks": [None]},
+        {"status": "other"},
+    ):
+        assert _call(tmp_path, expression, body | change) is None
+    for status in ("off", "empty", "plan", "changed"):
+        result = {"status": status, "blocks": []}
+        assert _call(tmp_path, expression, body | result) == result

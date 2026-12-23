@@ -1,6 +1,6 @@
 """Run labelled questions through /aura-ask's retrieval exactly as the command does. Free.
 
-For every question this calls aura.embeddings.find_similar_facts for every
+For every question this calls aura.embeddings.score_active_facts for every
 active fact and aura.retrieval.hybrid.retrieve_for_question on the result --
 the two calls aura.commands.ask makes -- and, on the same similarity results,
 the selection /aura-ask used before hybrid retrieval (the five most similar
@@ -13,20 +13,19 @@ invented facts) and the sibling `cases` module.
 
 from __future__ import annotations
 
-import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import aiosqlite
+import numpy as np
 from fastembed import TextEmbedding
 
 from ask_retrieval_eval.cases import EvalCase, InventedFact
 from aura.db.repository import create_fact
-from aura.embeddings import EMBEDDING_DTYPE, SYNTHESIS_FACT_LIMIT, embed_texts, find_similar_facts
-from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
+from aura.embeddings import EMBEDDING_DTYPE, SYNTHESIS_FACT_LIMIT, embed_texts, score_active_facts
+from aura.retrieval.hybrid import HybridRetrievalConfig, question_coverage, retrieve_for_question
 from aura.retrieval.index_cache import LexicalIndexCache
-from aura.retrieval.stopwords import shipped_stopwords
 
 # One batch per call to the embedding model when seeding a guild: large enough
 # to amortise the per-call cost, small enough to keep memory flat at thousands.
@@ -40,7 +39,7 @@ class FactScores:
     Attributes
     ----------
     similarity
-        Embedding similarity, as find_similar_facts computed it.
+        Embedding similarity, as score_active_facts computed it.
     coverage
         Lexical coverage, as the hybrid gate saw it.
     """
@@ -164,30 +163,29 @@ async def run_questions(
 
     outcomes: list[QuestionOutcome] = []
     for case in cases:
-        results = await find_similar_facts(
-            conn, model, guild_id=guild_id, query=case.query, top_k=sys.maxsize
-        )
+        results = await score_active_facts(conn, model, guild_id=guild_id, query=case.query)
+        order = np.lexsort((results.ids, -results.values))[:SYNTHESIS_FACT_LIMIT]
         baseline = tuple(
-            label(fact.id)
-            for fact, similarity in results[:SYNTHESIS_FACT_LIMIT]
-            if similarity >= config.similarity_threshold
+            label(results.texts.pairs[i][0])
+            for i in order
+            if results.values[i] >= config.similarity_threshold
         )
         started = time.perf_counter()
         retrieval = await retrieve_for_question(
             results, question=case.query, guild_id=guild_id, config=config, cache=cache
         )
         elapsed_ms = (time.perf_counter() - started) * 1000
-        coverage = cache.index_for(
-            guild_id, [(fact.id, fact.content) for fact, _ in results]
-        ).coverage(case.query, shipped_stopwords())
+        coverage = question_coverage(cache.index_for(guild_id, results.texts), case.query)
         outcomes.append(
             QuestionOutcome(
                 case_id=case.case_id,
                 hybrid=tuple(label(fact.id) for fact in retrieval.facts),
                 baseline=baseline,
                 scores={
-                    label(fact.id): FactScores(similarity=similarity, coverage=coverage[fact.id])
-                    for fact, similarity in results
+                    label(fid): FactScores(similarity=float(similarity), coverage=coverage[fid])
+                    for (fid, _), similarity in zip(
+                        results.texts.pairs, results.values, strict=True
+                    )
                 },
                 retrieval_ms=elapsed_ms,
             )

@@ -78,7 +78,9 @@ from pydantic import (
     field_validator,
 )
 
+from aura.billing import PlanGate
 from aura.config import DataPurgeMode, Settings
+from aura.db.connection import utc_now
 from aura.db.models import Fact, FactStatus
 from aura.db.pending_facts import (
     PendingFact,
@@ -102,6 +104,7 @@ from aura.db.repository import (
     get_linked_facts,
     get_predecessor_ids,
 )
+from aura.digest.scheduler import preview_digest
 from aura.facts_service import confirm_fact
 from aura.internal_access import (
     MEMBER_LOOKUP_TIMEOUT_SECONDS,
@@ -121,6 +124,7 @@ from aura.setup_store import load_current_setup
 
 logger = logging.getLogger(__name__)
 
+KNOWLEDGE_DIGEST_PATH: Final = "/internal/v1/guilds/knowledge/digest-preview"
 KNOWLEDGE_FACTS_PATH: Final = "/internal/v1/guilds/knowledge/facts"
 KNOWLEDGE_FACT_PATH: Final = "/internal/v1/guilds/knowledge/fact"
 KNOWLEDGE_DATA_PATH: Final = "/internal/v1/guilds/knowledge/data"
@@ -562,6 +566,8 @@ class KnowledgeApi:
     knowledge_enabled: bool
     review_enabled: bool
     policy: DataPolicy
+    digest_settings: Settings | None = field(default=None, repr=False)
+    digest_gate: PlanGate | None = None
     member_lookup_timeout_seconds: float = MEMBER_LOOKUP_TIMEOUT_SECONDS
     locks: GuildLocks = field(default_factory=GuildLocks)
     reading: asyncio.Semaphore = field(
@@ -861,6 +867,28 @@ async def _handle_fact(request: web.Request) -> web.Response:
     return web.json_response(detail)
 
 
+async def _handle_digest_preview(request: web.Request) -> web.Response:
+    """Expose the private projection only through authorized knowledge reads."""
+    checked = await _checked(request, _RequestModel, write=False)
+    if isinstance(checked, web.Response):
+        return checked
+    api, _, guild = checked
+    if api.digest_settings is None or api.digest_gate is None:
+        return _error(KnowledgeApiErrorCode.KNOWLEDGE_DISABLED)
+    async with api.reading:
+        preview = await preview_digest(
+            api.conn,
+            guild=guild,
+            plan_gate=api.digest_gate,
+            settings=api.digest_settings,
+            now=utc_now(),
+        )
+    return web.json_response(
+        {"guild_id": str(guild.id), "status": preview.status, "blocks": preview.blocks()},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 async def _handle_data(request: web.Request) -> web.Response:
     checked = await _checked(request, DataRequest, write=False)
     if isinstance(checked, web.Response):
@@ -964,6 +992,7 @@ def register_knowledge_routes(app: web.Application, api: KnowledgeApi | None) ->
     app.router.add_post(KNOWLEDGE_FACTS_PATH, _handle_facts)
     app.router.add_post(KNOWLEDGE_FACT_PATH, _handle_fact)
     app.router.add_post(KNOWLEDGE_DATA_PATH, _handle_data)
+    app.router.add_post(KNOWLEDGE_DIGEST_PATH, _handle_digest_preview)
     app.router.add_post(REVIEW_CANDIDATES_PATH, _handle_candidates)
     app.router.add_post(REVIEW_CONFIRM_PATH, _handle_confirm)
     app.router.add_post(REVIEW_DISCARD_PATH, _handle_discard)

@@ -209,6 +209,16 @@ def add_fake_bot_knowledge_routes(app: FastAPI, state: FakeBotKnowledgeState) ->
             return _refusal("fact_not_found", 404)
         return JSONResponse({"fact": found, "history": [found], "linked": []})
 
+    @app.post("/internal/v1/guilds/knowledge/digest-preview")
+    async def preview(request: Request) -> Response:
+        checked = await gate(request, "digest-preview", write=False)
+        if isinstance(checked, Response):
+            return checked
+        body, _ = checked
+        return JSONResponse(
+            {"guild_id": body["guild_id"], "status": "ready", "blocks": ["Summary", "Play at six."]}
+        )
+
     @app.post("/internal/v1/guilds/knowledge/data")
     async def data(request: Request) -> Response:
         checked = await gate(request, "data", write=False)

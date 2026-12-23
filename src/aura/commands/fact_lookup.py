@@ -12,7 +12,7 @@ lookup here returns nothing unless the asker holds Manage Server in that
 server right now.
 
 Text matching is plain: case- and accent-folded containment of every typed
-word (NFKC, casefold, combining marks dropped), so "mentoriat" finds
+word (NFKC, casefold, Latin accents folded), so "mentoriat" finds
 "Mentoriat" and "über" finds "Über". It selects facts for a moderator to
 look at; it never decides what an answer says.
 """
@@ -20,7 +20,6 @@ look at; it never decides what an answer says.
 from __future__ import annotations
 
 import asyncio
-import unicodedata
 from collections.abc import Sequence
 from typing import Final
 
@@ -30,6 +29,9 @@ from discord import app_commands
 
 from aura.db.models import FactStatus
 from aura.db.repository import get_fact_texts
+from aura.display_safety import safe_plain
+from aura.rendering import discord_units
+from aura.text_normalization import join_unsegmented, normalize
 
 # Discord's own limits on autocomplete: 25 choices, names of 1..100 characters.
 MAX_CHOICES: Final = 25
@@ -42,7 +44,7 @@ MAX_MATCHED_CHARS: Final = 4000
 
 
 def fold(text: str) -> str:
-    """Return `text` folded for matching: NFKC, casefold, combining marks dropped.
+    """Return `text` folded for matching: NFKC, casefold, Latin accents folded.
 
     Parameters
     ----------
@@ -54,9 +56,18 @@ def fold(text: str) -> str:
     str
         The folded text; whitespace runs become one space.
     """
-    decomposed = unicodedata.normalize("NFKD", unicodedata.normalize("NFKC", text).casefold())
-    stripped = "".join(char for char in decomposed if not unicodedata.combining(char))
-    return " ".join(stripped.split())
+    return " ".join(normalize(text).split())
+
+
+def _contains(content: str, words: Sequence[str]) -> bool:
+    """Handle both word order in keyword lists and optional Korean spacing."""
+    haystack = fold(content)
+    if all(word in haystack for word in words):
+        return True
+    if haystack.isascii() or " " not in haystack:
+        return False
+    compact = join_unsegmented(haystack)
+    return all(word in compact for word in words)
 
 
 def matches(content: str, typed: str) -> bool:
@@ -74,8 +85,7 @@ def matches(content: str, typed: str) -> bool:
     bool
         True for an empty query.
     """
-    haystack = fold(content)
-    return all(word in haystack for word in fold(typed).split())
+    return _contains(content, fold(typed).split())
 
 
 def choice_name(fact_id: int, content: str, status: FactStatus) -> str:
@@ -95,12 +105,12 @@ def choice_name(fact_id: int, content: str, status: FactStatus) -> str:
     str
         1..100 characters, no line breaks or control characters.
     """
-    clean = " ".join("".join(c if c.isprintable() else " " for c in content).split())
     marker = " (✕)" if status is FactStatus.SUPERSEDED else ""
     prefix = f"#{fact_id}{marker} · "
-    room = _CHOICE_NAME_LIMIT - len(prefix)
-    body = clean if len(clean) <= room else clean[: max(room - 1, 0)] + "…"
-    return (prefix + body)[:_CHOICE_NAME_LIMIT] or f"#{fact_id}"
+    room = _CHOICE_NAME_LIMIT - discord_units(prefix)
+    if room < 2:
+        return prefix[:_CHOICE_NAME_LIMIT]
+    return prefix + safe_plain(content[:MAX_MATCHED_CHARS], room, utf16=True)
 
 
 async def find_fact_choices(
@@ -131,7 +141,7 @@ async def find_fact_choices(
         starting with them, then facts whose text contains them. Otherwise
         facts containing every typed word, newest first.
     """
-    query = typed.strip()[:_TYPED_LIMIT].lstrip("#").strip()
+    query = typed.strip()[:_TYPED_LIMIT]
     facts = await get_fact_texts(db, guild_id=guild_id, include_superseded=include_superseded)
     ordered = await asyncio.to_thread(rank_fact_choices, facts, query)
     return [
@@ -166,12 +176,13 @@ def rank_fact_choices(facts: Sequence[FactText], query: str) -> list[FactText]:
     stops as soon as the list is full, so a busy server's common prefix
     costs no more than a rare one.
     """
+    query = fold(query).lstrip("#").strip()
     if query.isdigit() and query.isascii():
         chosen: list[FactText] = [fact for fact in facts if str(fact[0]) == query]
         seen = {fact[0] for fact in chosen}
         for rule in (
             lambda fact: str(fact[0]).startswith(query),
-            lambda fact: query in fact[1][:MAX_MATCHED_CHARS],
+            lambda fact: query in fold(fact[1][:MAX_MATCHED_CHARS]),
         ):
             for fact in facts:
                 if len(chosen) >= MAX_CHOICES:
@@ -207,8 +218,7 @@ def matching_facts(facts: Sequence[FactText], query: str, *, limit: int) -> list
     words = fold(query).split()
     found: list[FactText] = []
     for fact in facts:
-        haystack = fold(fact[1][:MAX_MATCHED_CHARS])
-        if all(word in haystack for word in words):
+        if _contains(fact[1][:MAX_MATCHED_CHARS], words):
             found.append(fact)
             if len(found) >= limit:
                 break

@@ -61,7 +61,6 @@ database, retrieval or rendering-to-Discord module.
 
 from __future__ import annotations
 
-import json
 import logging
 import unicodedata
 from dataclasses import dataclass
@@ -777,6 +776,32 @@ nothing else -- no markdown, no text outside the JSON. Numbers are JSON \
 integers, answers_question a JSON boolean."""
 
 
+_LANGUAGE_RULE: Final = """
+Final check before returning JSON. Keep all visible text in {language} ({locale}).
+Translate supporting facts faithfully. Keep restrictions, exceptions, negations,
+proper names and channel names. Use the member's wording for the activity
+when accurate. Preserve exact roles. A team member need not be the captain.
+A required condition is not necessarily sufficient. The examples illustrate
+structure only. Never
+copy English analysis into the answer or gap labels. For each missing part use
+a short literal phrase from the question. Use only letters and spaces, no
+digits. Leave the gap list empty for a complete answer.
+Answer each supported part, including all conditions that apply together.
+A seasonal exception can complement a general rule. Keep each condition with
+its fact. Never invent a default, an exception or an exclusive period.
+When the lead fully answers a specific question, return points: []. Include
+all required conditions, but skip unsolicited steps, schedules and unrelated
+details even if they concern the same event.
+Each point must be an object with text and facts, never a string.
+A relation needs two distinct facts on the requested subject. Include both
+sides of a relevant disagreement and all point citations in used_fact_numbers.
+For a remark or joke with no sincere request, use answers_question false
+and no citations. A keyword alone in a direct command counts as a request.
+A personal reaction ("That trip was amazing!") does not. Even if declining, write
+a short nonempty lead in the target language. Do not copy the question.
+"""
+
+
 _TIME_RULE: Final = """
 Calendar rule for all fields. Use the UTC question clock and resolved calendar
 outside the data blocks. A time without a day still claims it applies to the
@@ -826,7 +851,12 @@ def build_contract_messages(
         f"<<<FACTS\n{numbered_facts}\nFACTS"
     )
     return [
-        {"role": "system", "content": system_prompt + (_TIME_RULE if clock else "")},
+        {
+            "role": "system",
+            "content": system_prompt
+            + (_TIME_RULE if clock else "")
+            + _LANGUAGE_RULE.format(language=_language_name_for_locale(locale), locale=locale),
+        },
         {"role": "user", "content": user_prompt},
     ]
 
@@ -877,18 +907,14 @@ def build_proactive_contract_messages(
         f"<<<FACTS\n{numbered_facts}\nFACTS"
     )
     return [
-        {"role": "system", "content": system_prompt + (_TIME_RULE if clock else "")},
+        {
+            "role": "system",
+            "content": system_prompt
+            + (_TIME_RULE if clock else "")
+            + _LANGUAGE_RULE.format(language=_language_name_for_locale(locale), locale=locale),
+        },
         {"role": "user", "content": user_prompt},
     ]
-
-
-def _failure_reason(exc: Exception) -> str:
-    """Describe why a reply was unusable without quoting any of its content."""
-    if isinstance(exc, json.JSONDecodeError):
-        return "JSONDecodeError"
-    if isinstance(exc, ValidationError):
-        return content_free_reason(exc)
-    return str(exc)[:300]
 
 
 class _CutOffReplyError(ContractViolationError):
@@ -1032,7 +1058,7 @@ async def synthesize_contract_answer(
 
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError and ContractViolationError are ValueErrors.
-        logger.error("Answer contract reply was unusable: %s", _failure_reason(exc))
+        logger.error("Answer contract reply was unusable: %s", content_free_reason(exc))
         if isinstance(exc, _CutOffReplyError):
             note_cut_off_reply()
         else:

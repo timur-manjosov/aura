@@ -10,3 +10,5 @@
 알려줘 알려주세요 주세요 대해 대해서 관련 정보
 안녕 안녕하세요 감사합니다 고마워 오늘 내일 어제 지금
 그리고 그런데 하지만 또는
+# Common clause endings and interrogatives, never a subject in isolation.
+돼 돼요 되나요 되죠 해요 해 뭘 얼마 언제고 몇시 모여요

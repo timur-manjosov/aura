@@ -1,0 +1,92 @@
+"""Catalogue references in product code, including dynamically formed keys."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Final
+
+from aura.billing.entitlement import Standing
+from aura.commands.help import HELP_ENTRIES
+from aura.commands.operator import _PREVIEW_SETS, _PREVIEW_STYLES
+from aura.commands.proactive import _FAILURE_REASON_KEYS, _OUTCOME_REASON_KEYS
+from aura.db.backfill_runs import BackfillState
+from aura.db.care import SuggestionKind
+from aura.db.pending_facts import FactCategory, SupersessionRelationship
+from aura.db.proactive_signals import _DELIVERY_STOPS, WITHHELD_REASONS
+from aura.i18n import SUPPORTED_LOCALES, t
+from aura.onboarding.listener import WelcomeResult
+from aura.setup_flow import ChangeKind
+from aura.setup_health import Issue
+
+_ROOT: Final = Path(__file__).resolve().parents[1]
+_BOT: Final = _ROOT / "src/aura"
+_WEB: Final = _ROOT / "web/frontend"
+_LITERAL: Final = re.compile(r"""["'](\w+)["']""")
+_CALL: Final = re.compile(r"""\b(?:t|translate|command_text)\(\s*["'](\w+)["']""")
+
+
+def _shared() -> set[str]:
+    return {f"setup_change_{kind}" for kind in ChangeKind} | {f"health_{issue}" for issue in Issue}
+
+
+def _check(path: Path, sources: str, dynamic: set[str]) -> None:
+    """Check both directions without treating a prefix as a blanket exemption.
+
+    Notes
+    -----
+    Literal references include mappings, menu entries and direct calls.
+    Enumerate valid computed keys separately. This checks references, not
+    runtime reachability of each individual branch.
+    """
+    catalogue = set(json.loads(path.read_text(encoding="utf-8")))
+    missing = (dynamic | set(_CALL.findall(sources))) - catalogue
+    unused = catalogue - dynamic - set(_LITERAL.findall(sources))
+    assert not missing, sorted(missing)
+    assert not unused, sorted(unused)
+
+
+def test_bot_catalogue_references() -> None:
+    sources = "\n".join(path.read_text(encoding="utf-8") for path in _BOT.rglob("*.py"))
+    dynamic = _shared() | {entry.description_key for entry in HELP_ENTRIES}
+    dynamic.update(_FAILURE_REASON_KEYS.values(), _OUTCOME_REASON_KEYS.values())
+    dynamic.update(f"debug_signals_reason_{k}" for k in (*_DELIVERY_STOPS, *WITHHELD_REASONS))
+    dynamic.update(f"operator_set_{k}" for k in _PREVIEW_SETS)
+    dynamic.update(f"operator_style_{k}" for k in _PREVIEW_STYLES)
+    dynamic.update(f"plan_standing_{k}" for k in Standing if k != Standing.NO_SUBSCRIPTION)
+    dynamic.update(f"care_review_title_{k}" for k in SuggestionKind)
+    dynamic.update(f"care_reason_{k}" for k in SuggestionKind if k != SuggestionKind.PAST)
+    dynamic.update(f"welcome_dm_{k}" for k in WelcomeResult)
+    dynamic.update(f"digest_preview_{k}" for k in ("off", "empty", "changed", "plan"))
+    dynamic.update(f"backfill_state_{k}" for k in BackfillState)
+    dynamic.update(f"pending_category_{k}" for k in FactCategory)
+    for relation in SupersessionRelationship:
+        dynamic.add(f"pending_relationship_{relation}")
+        dynamic.add(f"pending_relationship_hint_{relation}")
+    _check(_BOT / "i18n/locales/en-US.json", sources, dynamic)
+
+
+def test_web_catalogue_references() -> None:
+    files = [
+        path
+        for directory in ("lib", "app", "components")
+        for path in (_WEB / directory).rglob("*.ts*")
+    ]
+    files.extend((_ROOT / "web/backend/aura_web").rglob("*.py"))
+    sources = "\n".join(path.read_text(encoding="utf-8") for path in files)
+    dynamic = _shared()
+    for prefix in re.findall(r'key: "((?:moment|model)_\w+)"', sources):
+        dynamic.update({f"{prefix}_title", f"{prefix}_body"})
+    for plan in ("free", "pro", "pro_plus"):
+        dynamic.update({f"pricing_{plan}_title", f"pricing_{plan}_intro"})
+    dynamic.update(
+        f"setup_permission_{k}" for k in ("view_channel", "send_messages", "embed_links")
+    )
+    _check(_WEB / "lib/locales/en-US.json", sources, dynamic)
+
+
+def test_web_health_names_the_discord_menu_entry() -> None:
+    for locale in SUPPORTED_LOCALES:
+        catalogue = json.loads((_WEB / f"lib/locales/{locale}.json").read_text(encoding="utf-8"))
+        assert t("fact_add_modal_title", locale) in catalogue["health_no_facts"]

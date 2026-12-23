@@ -31,8 +31,10 @@ from pathlib import Path
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_now_iso, write_transaction
+from aura.db.connection import connection_lock, utc_iso, utc_now_iso, write_transaction
+from aura.db.digest_state import ADVANCING, install_digest_handoffs
 from aura.db.models import Fact, FactStatus
+from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
 from aura.db.vector_sources import install_vector_triggers
 
@@ -212,12 +214,42 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     # Debian's SQLite build already defaults to this; set explicitly so the
     # promise does not depend on how a given SQLite was compiled.
     await conn.execute("PRAGMA secure_delete = ON")
-    await conn.execute("PRAGMA journal_mode = WAL")
+    # Consume the result before DDL. SQLCipher can otherwise hold an old schema snapshot.
+    await conn.execute_fetchall("PRAGMA journal_mode = WAL")
     schema_sql = await asyncio.to_thread(_SCHEMA_PATH.read_text, encoding="utf-8")
     await conn.executescript(schema_sql)
     await conn.commit()
     await install_vector_triggers(conn)
     await install_post_reservations(conn)
+    await install_digest_handoffs(conn)
+    await install_welcome_handoffs(conn)
+
+
+async def decision_time_locked(conn: aiosqlite.Connection, guild_id: int) -> str:
+    """Timestamp an insertion or retirement after acquiring the write transaction.
+
+    Notes
+    -----
+    A queued writer can outlive a digest sweep. Even if the clock has not
+    advanced since the sweep, this event belongs strictly after its closed
+    upper bound. Only an enabled schedule needs a floor. Both lookups use
+    guild indexes. Callers hold BEGIN IMMEDIATE until the decision commits.
+    """
+    now = utc_now_iso()
+    rows = await conn.execute_fetchall(
+        f"""
+        SELECT max(enabled_at, coalesce((
+            SELECT max(covered_until) FROM digest_runs
+            WHERE guild_id = config.guild_id AND {ADVANCING}
+        ), enabled_at))
+        FROM digest_config AS config WHERE guild_id = ? AND digest_enabled = 1
+        """,
+        (guild_id,),
+    )
+    row = next(iter(rows), None)
+    if row is not None and row[0] >= now:
+        return utc_iso(datetime.fromisoformat(row[0]) + datetime.resolution)
+    return now
 
 
 async def insert_fact_within_transaction(
@@ -343,7 +375,7 @@ async def create_fact(
     calling this function -- see aura.facts_service.add_fact for why the
     computation itself belongs there, one call site, not here.
     """
-    async with write_transaction(conn):
+    async with write_transaction(conn, immediate=True):
         fact = await insert_fact_within_transaction(
             conn,
             guild_id=guild_id,
@@ -351,7 +383,7 @@ async def create_fact(
             message_id=message_id,
             content=content,
             embedding=embedding,
-            created_at=utc_now_iso(),
+            created_at=await decision_time_locked(conn, guild_id),
             source_author_id=source_author_id,
         )
     return fact
@@ -406,8 +438,8 @@ async def supersede_fact(
     back (including the new insert), if old_fact_id doesn't exist, is
     already superseded, or belongs to a different guild than guild_id.
     """
-    now = utc_now_iso()
-    async with write_transaction(conn):
+    async with write_transaction(conn, immediate=True):
+        now = await decision_time_locked(conn, guild_id)
         new_fact = await insert_fact_within_transaction(
             conn,
             guild_id=guild_id,
@@ -500,8 +532,8 @@ async def supersede_fact_with_existing_successor(
     if old_fact_id == new_fact_id:
         raise SelfSupersessionError(f"Fact {old_fact_id} cannot supersede itself.")
 
-    now = utc_now_iso()
     async with write_transaction(conn, immediate=True):
+        now = await decision_time_locked(conn, guild_id)
         async with conn.execute(
             "SELECT status FROM facts WHERE id = ? AND guild_id = ?",
             (new_fact_id, guild_id),

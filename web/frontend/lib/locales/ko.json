@@ -200,7 +200,7 @@
   "health_unknown": "점검할 수 없어요. ‘{retry}’을 누르거나 Discord에서 /aura-health를 실행하세요.",
   "health_threads_off": "스레드의 자동 답변이 꺼져 있어요. 상위 채널에서 테스트하세요.",
   "health_no_channels": "선택한 채널이 없어요. 아래에서 Aura가 학습하거나 답할 채널을 선택하고 ‘{apply}’을 누르세요.",
-  "health_no_facts": "활성 사실이 없어요. ‘{review}’ 탭에서 제안을 승인하거나 Discord 메시지의 앱 메뉴에서 Add as Aura Fact를 선택하세요.",
+  "health_no_facts": "활성 사실이 없어요. ‘{review}’ 탭에서 제안을 승인하거나 Discord 메시지의 앱 메뉴에서 Aura 팩트로 추가를 선택하세요.",
   "health_locale": "지원되지 않는 언어여서 미국 영어를 사용해요. 설정에서 언어를 선택하세요.",
   "health_missing": "채널이 없거나 텍스트 채널이 아니에요. 설정에서 해제하거나 다른 채널을 선택하세요.",
   "health_archived": "보관된 대상이에요. 설정에서 활성 텍스트 채널을 선택하세요.",
@@ -557,5 +557,17 @@
   "setup_now_heading": "지금 적용 중인 설정",
   "setup_now_channels": "채널: {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "변경 사항 확인"
+  "setup_review_jump": "변경 사항 확인",
+  "digest_preview_off": "먼저 요약을 보낼 채널을 활성화하고 저장하세요.",
+  "digest_preview_empty": "아직 변경 사항이 없어요. 내용이 없는 요약은 보내지 않아요.",
+  "digest_preview_plan": "이 요금제에서는 요약이 일시 중지돼요. 설정은 유지돼요.",
+  "digest_preview_changed": "요약이 변경되었을 수 있어요. 미리보기를 다시 열어 주세요.",
+  "health_digest_failed": "요약 · 전송에 실패했어요. 채널 권한을 확인하세요. 다음 점검 때 다시 시도해요.",
+  "health_digest_unconfirmed": "요약 · 전송 여부를 확인할 수 없어요. 채널을 확인하세요. 중복 방지를 위해 이 기간의 요약은 다시 보내지 않아요.",
+  "digest_preview_button": "저장된 요약 미리보기",
+  "digest_preview_note": "현재까지의 미리보기예요. 나만 볼 수 있고 게시되지 않아요.",
+  "digest_preview_unavailable": "미리보기를 사용할 수 없어요. Discord에서 /aura-digest의 미리보기를 켜 보세요.",
+  "health_welcome_failed": "환영 메시지를 보내지 못했어요. 다음 멤버가 들어오기 전에 환영 채널과 Aura의 권한을 확인하세요.",
+  "health_welcome_unconfirmed": "환영 메시지 전송 여부를 확인할 수 없어요. 채널을 확인하세요. 같은 메시지를 다시 보내지 않아요.",
+  "site_language": "표시 언어"
 }

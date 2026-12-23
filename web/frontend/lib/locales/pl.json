@@ -200,7 +200,7 @@
   "health_unknown": "Sprawdzenie jest niedostępne. Kliknij „{retry}” lub użyj /aura-health na Discordzie.",
   "health_threads_off": "Automatyczne odpowiedzi w wątkach są wyłączone. Przetestuj na kanale głównym.",
   "health_no_channels": "Nie wybrano kanałów. Wybierz poniżej, gdzie Aura ma się uczyć lub odpowiadać, a następnie kliknij „{apply}”.",
-  "health_no_facts": "Brak aktywnych faktów. Zatwierdź propozycję w zakładce „{review}” lub wybierz Add as Aura Fact z menu Aplikacje wiadomości na Discordzie.",
+  "health_no_facts": "Brak aktywnych faktów. Zatwierdź propozycję w zakładce „{review}” lub wybierz Dodaj jako fakt Aury z menu Aplikacje wiadomości na Discordzie.",
   "health_locale": "Nieobsługiwany język. Aura używa angielskiego (USA). Wybierz język w konfiguracji.",
   "health_missing": "Brak kanału lub to nie kanał tekstowy. Usuń go z konfiguracji lub wybierz inny.",
   "health_archived": "Miejsce zarchiwizowane. W konfiguracji wybierz aktywny kanał tekstowy.",
@@ -557,5 +557,17 @@
   "setup_now_heading": "Co obowiązuje teraz",
   "setup_now_channels": "Kanały: {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "Sprawdź zmiany"
+  "setup_review_jump": "Sprawdź zmiany",
+  "digest_preview_off": "Najpierw włącz i zapisz kanał podsumowań.",
+  "digest_preview_empty": "Nie ma jeszcze zmian. Aura pomija puste podsumowania.",
+  "digest_preview_plan": "W tym planie podsumowania są wstrzymane. Ustawienia są zachowane.",
+  "digest_preview_changed": "Podsumowanie mogło się zmienić. Otwórz podgląd ponownie.",
+  "health_digest_failed": "Podsumowanie · Wysyłka nie powiodła się. Sprawdź uprawnienia kanału. Aura ponowi próbę przy następnej kontroli.",
+  "health_digest_unconfirmed": "Podsumowanie · Brak potwierdzenia wysyłki. Sprawdź kanał. Aby uniknąć duplikatów, Aura nie wyśle tego okresu ponownie.",
+  "digest_preview_button": "Podgląd zapisanego podsumowania",
+  "digest_preview_note": "Prywatny podgląd do tej chwili. Nic nie zostanie opublikowane.",
+  "digest_preview_unavailable": "Podgląd niedostępny. Wypróbuj /aura-digest z włączonym podglądem na Discordzie.",
+  "health_welcome_failed": "Powitanie · Nie udało się wysłać wiadomości. Przed kolejnym dołączeniem sprawdź kanał powitalny i uprawnienia Aury.",
+  "health_welcome_unconfirmed": "Powitanie · Brak potwierdzenia dostarczenia. Sprawdź kanał. Aura nie wyśle ponownie tej wiadomości.",
+  "site_language": "Język interfejsu"
 }

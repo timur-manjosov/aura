@@ -116,7 +116,7 @@ class TestNotConfigured:
         mock_find = AsyncMock()
         mock_synth = AsyncMock()
         with (
-            patch("aura.commands.ask.find_similar_facts", mock_find),
+            patch("aura.commands.ask.score_active_facts", mock_find),
             patch("aura.commands.ask.synthesize_answer", mock_synth),
         ):
             await _invoke_ask(interaction, "any question")
@@ -175,7 +175,7 @@ class TestBelowThresholdAndZeroFacts:
 
 
 class TestDeferralTiming:
-    async def test_defer_happens_before_find_similar_facts(
+    async def test_defer_happens_before_score_active_facts(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         # The one thing in this phase that silently breaks the entire
@@ -188,17 +188,17 @@ class TestDeferralTiming:
             call_order.append("defer")
 
         async def tracked_find(*_args: object, **_kwargs: object) -> list[object]:
-            call_order.append("find_similar_facts")
+            call_order.append("score_active_facts")
             return []
 
         settings = _fake_settings()
         interaction = _make_interaction(db=conn, embedding_model=embedding_model, settings=settings)
         interaction.response.defer = AsyncMock(side_effect=tracked_defer)
 
-        with patch("aura.commands.ask.find_similar_facts", AsyncMock(side_effect=tracked_find)):
+        with patch("aura.commands.ask.score_active_facts", AsyncMock(side_effect=tracked_find)):
             await _invoke_ask(interaction, "any question")
 
-        assert call_order == ["defer", "find_similar_facts"]
+        assert call_order == ["defer", "score_active_facts"]
 
     async def test_defer_happens_even_when_llm_is_not_configured(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding

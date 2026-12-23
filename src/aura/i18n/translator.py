@@ -193,23 +193,20 @@ class Translator:
         default_map = self._translations[self._default_locale]
         locale_map = self._translations.get(locale, default_map)
 
-        template = locale_map.get(key, default_map.get(key))
-        if template is None:
-            logger.warning(
-                "Missing translation key %r (locale %r, fallback %r)",
-                key,
-                locale,
-                self._default_locale,
-            )
-            return f"[{key}]"
-
-        try:
-            return template.format(**kwargs)
-        except (KeyError, IndexError) as exc:
-            logger.warning(
-                "Failed to format translation key %r for locale %r: %s", key, locale, exc
-            )
-            return template
+        for catalogue in (locale_map, default_map):
+            template = catalogue.get(key)
+            if template and template.strip():
+                try:
+                    return template.format(**kwargs)
+                except (KeyError, IndexError):
+                    logger.warning("Missing argument for translation %r in %r", key, locale)
+                    return template
+                except (ValueError, TypeError, AttributeError):
+                    logger.warning("Invalid translation template %r in %r", key, locale)
+            if catalogue is default_map:
+                break
+        logger.warning("Missing translation key %r (locale %r)", key, locale)
+        return f"[{key}]"
 
 
 _default_translator: Translator | None = None

@@ -44,7 +44,7 @@ Do not add, even if it seems like a natural extension:
 - `fastembed` — local CPU embedding model for semantic similarity
 - `numpy` — cosine similarity over embeddings
 - `litellm` — provider-agnostic LLM API access (BYO-key principle, no single provider hardcoded)
-- `APScheduler` — scheduled digest generation
+- `asyncio` — periodic digest checks with durable SQLite handoffs
 - `pytest`, `pytest-asyncio` — testing
 
 The web interface (Phase 4b, `web/`) is a **separate service** with its own
@@ -89,11 +89,11 @@ Its tests live in `web/backend/tests` and run in the repository's single
 
 ## LLM Usage & Model Selection
 
-Aura calls a large language model at several distinct points in the pipeline — fact extraction and supersession detection, answer synthesis from multiple linked facts, and later digest formatting. These are genuinely different tasks with different requirements, not one generic "the LLM does language stuff" job.
+Aura uses language models for fact extraction and verification, judging replacements, answer synthesis and independent answer checks. Digest and onboarding select and format stored facts locally.
 
 Because access goes through `litellm` (with OpenRouter as the planned provider, giving access to hundreds of models across dozens of providers), **never hardcode one model as "the" model for the whole project.** For each distinct LLM-calling component, reason explicitly about what that specific task needs before picking a model, and note the reasoning briefly in a comment near the call site:
 
-- **Reasoning depth** — supersession detection ("does this new message contradict or update an existing fact?") needs real judgment; formatting an already-extracted digest does not.
+- **Reasoning depth** — judging a replacement requires comparing the meaning and scope of two facts. Select the effort for each measured task.
 - **Structured output reliability** — does the task require strict, parseable JSON (fact extraction) or is free-form prose fine (synthesis)? Favor models with strong native structured-output/tool-use support for the former.
 - **Latency** — direct-query synthesis happens while a user is waiting in Discord and should feel responsive; background fact-extraction from batched messages can tolerate more latency.
 - **Cost at expected volume** — automatic extraction (Phase 3a) can run on every incoming message across every connected server; on-demand synthesis runs only per query. A per-call cost difference that's irrelevant at synthesis volume can matter a great deal at extraction volume.
@@ -138,17 +138,17 @@ One correction this also forced: through Phase 2b-3 the responder selected facts
 
 The direct-query trigger scores every active fact two ways and hands a fact to synthesis when **either** says it fits (`aura.retrieval.hybrid`):
 
-- **Embedding similarity** — `find_similar_facts`, asked for every fact — at or above `SIMILARITY_THRESHOLD` (0.40), unchanged; or
+- **Embedding similarity** from `score_active_facts` reaches `SIMILARITY_THRESHOLD` (0.40).
 - **Lexical coverage** (`aura.retrieval.lexical`) at or above `ASK_LEXICAL_COVERAGE_THRESHOLD` (0.5), provided similarity still reaches `ASK_LEXICAL_SIMILARITY_FLOOR` (0.05). Coverage is the IDF-weighted share of the question's content words a fact contains, words compared by character n-grams (bigrams for spaceless scripts), so inflection, compounds and single typos in words of seven or more letters match without a stemmer per language.
 
-Qualifying facts are ranked by similarity + `ASK_LEXICAL_RANKING_WEIGHT` (0.5) × coverage, the first `SYNTHESIS_FACT_LIMIT` (5) are kept, and link expansion runs as before. When nothing qualifies, up to three facts with coverage ≥ 0.25 are listed verbatim as "possibly related" — no model, no ledger slot.
+Two independent question clauses share one embedding and one lexical index. Each fact uses its better coverage of the two. A single compound subject stays together. The semantic snapshot provides all scores. Only the final selections need copies. Qualifying facts are ranked by similarity + `ASK_LEXICAL_RANKING_WEIGHT` (0.5) × coverage, the first `SYNTHESIS_FACT_LIMIT` (5) are kept, and link expansion runs as before. When nothing qualifies, up to three facts with coverage ≥ 0.25 are listed verbatim as "possibly related" — no model, no ledger slot.
 
 **Why.** The embedding model scores a bare keyword, an inflected form or a compound near its noise floor (about 0.20 against *any* fact), so "Mentoriate" never reached two facts about a "Mentoriat". On the quality diagnosis' 77 hand-written questions over a real guild's facts, hybrid retrieval found the facts for 73 instead of 47, with the same 6 of 24 unrelated questions selecting anything and precision 0.90 instead of 0.83; on an invented guild of 2,000 facts, 197 of 200 instead of 140 (`scripts/evaluate_ask_retrieval.py`; the private numbers are in the gitignored P2 report). The model is still paid only for judgment over facts it is handed — the words decide which facts it sees, never what it says.
 
 **Invariants.**
 - Proactive relief and extraction dedup are **not** hybrid: they call `find_similar_facts` / `score_facts` (the vectorized form of `best_similarity`, proven equal by `tests/test_similarity_equivalence.py`) with their own calibrated thresholds, and `tests/test_structural_boundaries.py` keeps every module except `aura.commands.ask` and `aura.main` from importing `aura.retrieval` -- and `aura.care.pairs`, which borrows only its tokenizer (`tokenize`, `is_spaceless_script`) to compare fact texts with each other, never its scoring.
 - Word matching never makes `/aura-ask` fail: if it cannot run (stopword files missing, a scorer bug), the selection is exactly the previous similarity-only one and one WARNING is logged. Setting `ASK_LEXICAL_SIMILARITY_FLOOR` to `SIMILARITY_THRESHOLD` and `ASK_LEXICAL_RANKING_WEIGHT=0` reproduces that selection deliberately (asserted by a test).
-- All of it — hashing the guild's facts, building or reusing its index, scoring, ranking — runs in a worker thread. The per-guild index is cached under a digest of the exact (fact ID, content) pairs it was built from, so any change to a guild's facts, including a hand edit in the database, rebuilds it; the cache is bounded (64 MB, 256 guilds).
+- Indexing, scoring and ranking run in worker threads. A vector snapshot reuses its digest of the exact (fact ID, content) pairs. A new snapshot checks the digest again, including after a hand edit in the database. The lexical cache holds at most 64 MiB and 256 guilds.
 
 **Data files.** One stopword list per supported locale in `src/aura/retrieval/stopword_lists/<locale>.txt`, applied as their union to every guild (a guild's facts may be in any language). IDF is the main protection against common words; the lists only catch question words that appear in no fact. Each file's header names the words left out because they are content words in another language ("son", "car", "ten", ...) and the collisions kept on purpose.
 
@@ -156,10 +156,9 @@ Qualifying facts are ranked by similarity + `ASK_LEXICAL_RANKING_WEIGHT` (0.5) �
 
 P4 added a second answer format for the two answering triggers, selected per
 trigger and **dark by default** (`ANSWER_FORMAT`, `PROACTIVE_ANSWER_FORMAT`,
-both `legacy`; see DEPLOYMENT.md, "The v2 answer format"). With `legacy` every
-prompt and every message is byte for byte what it was before — the legacy
-modules (`aura.synthesis`, `aura.grounding`) are not changed by the new format
-and import nothing from it.
+both `legacy`, see DEPLOYMENT.md, "The v2 answer format"). The legacy
+modules (`aura.synthesis`, `aura.grounding`) keep their own contract and
+import nothing from v2. Both formats share direct-query retrieval.
 
 **The contract** (`aura.answer_contract`). The model fills nine fields in a fixed
 order — `request_reading`, `fact_notes`, `relations` (`complementary`,
@@ -180,13 +179,12 @@ support for the requested day. Filter the evidence before an ask reservation
 and recheck each displayed statement. Preserve both sides of real conflicts.
 Never apply the care scan's retirement grace to an answer.
 
-**Code renders the gaps and the caveats.** "Not recorded: …" is a locale
-template filled with the contract's short noun phrases (held to the shape of a
-label: at most six words, no digits, no sentence punctuation), and the
-conflict / "unclear whether both apply" note is a template chosen by the
-relation kind. The model never writes a statement about the record — the
-sentence shape that made the legacy check refuse honest answers in P3. This is
-"structured fields over louder prompts" applied to the output itself.
+**Language and gaps.** Use the question language when unambiguous. Fall
+back to the caller or server locale for ambiguous requests. Check every
+displayed claim for language as well as support. Gap labels must be short
+and anchored in the question. Use the translated generic notice otherwise.
+A conflict or uncertainty note follows the relation kind. Never translate
+a stored fact during extraction or invent a missing topic.
 
 **Every displayed statement is checked against the facts it rests on**
 (`aura.answer_check`): the lead against every cited fact, each point against
@@ -236,8 +234,9 @@ report (`reports/p5-background-functions-2026-10-04.md`):
 **The digest, onboarding, `/aura-plan` and the command confirmations have card
 looks** (`aura.cards`, `aura.card_delivery`), each behind its own switch
 (`DIGEST_LOOK`, `ONBOARDING_LOOK`, `PLAN_LOOK`, `NOTICE_LOOK`, default
-`classic` = the old message byte for byte). They render existing structured
-data only: **digest and onboarding make no LLM call and import no model-calling
+`classic`). Both layouts honor the same size, source and privacy rules.
+They render existing structured data only. **Digest and onboarding make no
+LLM call and import no model-calling
 module** (asserted by `tests/test_answer_format_boundaries.py`).
 
 **Stufe 6d** gave the legacy answers the same card (`ANSWER_LOOK`,
@@ -532,8 +531,9 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   (P4 contract rule), which costs some proactive hits. Since Stufe 6g the
   proactive contract's prompt leaves a conflict about an unasked detail out of
   `relations` and reads values with a named period (a summer place) as
-  complementary; `/aura-ask`'s contract is unchanged. (3) No native-speaker
-  review of the eight non-German card texts. (4) An LLM-written digest summary
+  complementary. Direct questions still show both sides of a conflict.
+  (3) Native review of changed
+  text remains open across all nine languages. (4) An LLM-written digest summary
   is a proposal only (P5 report). (5) Resolved in P5c: a failed extraction CALL
   is held and retried like a failed verification call.
 

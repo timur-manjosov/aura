@@ -200,7 +200,7 @@
   "health_unknown": "Vérification indisponible. Cliquez sur « {retry} » ou utilisez /aura-health dans Discord.",
   "health_threads_off": "Les réponses proactives dans les fils sont désactivées. Testez dans le salon principal.",
   "health_no_channels": "Aucun salon sélectionné. Choisissez ci-dessous où Aura apprend ou répond, puis cliquez sur « {apply} ».",
-  "health_no_facts": "Aucun fait actif. Confirmez une suggestion dans « {review} » ou choisissez Add as Aura Fact dans le menu Applications d’un message Discord.",
+  "health_no_facts": "Aucun fait actif. Confirmez une suggestion dans « {review} » ou choisissez Ajouter comme fait Aura dans le menu Applications d’un message Discord.",
   "health_locale": "Langue indisponible. Aura utilise l’anglais américain. Choisissez une langue dans la configuration.",
   "health_missing": "Salon absent ou non textuel. Retirez-le ou choisissez un autre salon dans la configuration.",
   "health_archived": "Destination archivée. Sélectionnez un salon textuel actif dans la configuration.",
@@ -557,5 +557,17 @@
   "setup_now_heading": "Ce qui s'applique maintenant",
   "setup_now_channels": "Salons : {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "Vérifier les changements"
+  "setup_review_jump": "Vérifier les changements",
+  "digest_preview_off": "Activez et enregistrez d’abord un salon pour le résumé.",
+  "digest_preview_empty": "Aucun changement pour le moment. Aura ignore les résumés vides.",
+  "digest_preview_plan": "Les résumés sont en pause avec cette offre. Vos paramètres sont conservés.",
+  "digest_preview_changed": "Le résumé a peut-être changé. Rouvrez l’aperçu.",
+  "health_digest_failed": "Résumé · Échec de l’envoi. Vérifiez les permissions du salon. Aura réessaiera au prochain contrôle.",
+  "health_digest_unconfirmed": "Résumé · Envoi non confirmé. Vérifiez le salon. Pour éviter un doublon, Aura ne renverra pas ce résumé.",
+  "digest_preview_button": "Aperçu du résumé enregistré",
+  "digest_preview_note": "Aperçu privé jusqu’à maintenant. Rien n’est publié.",
+  "digest_preview_unavailable": "Aperçu indisponible. Essayez /aura-digest dans Discord avec l’aperçu activé.",
+  "health_welcome_failed": "Bienvenue · Échec de l’envoi. Vérifiez le salon de bienvenue et les permissions d’Aura avant la prochaine arrivée.",
+  "health_welcome_unconfirmed": "Bienvenue · Envoi non confirmé. Vérifiez le salon. Aura ne renverra pas ce message.",
+  "site_language": "Langue d’affichage"
 }

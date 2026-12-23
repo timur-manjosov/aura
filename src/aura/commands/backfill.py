@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING
 import discord
 from discord import app_commands
 
+from aura.commands.metadata import command_text
 from aura.commands.plan import import_refusal, send_pro_refusal
 from aura.db.backfill_runs import (
     BackfillAlreadyActiveError,
@@ -218,7 +219,7 @@ async def _handle_backfill_error(
 
 backfill_group = app_commands.Group(
     name="aura-backfill",
-    description="Read a channel's existing history for facts (moderators only).",
+    description=command_text("help_cmd_aura_backfill"),
     guild_only=True,
     default_permissions=discord.Permissions(manage_guild=True),
 )
@@ -226,11 +227,11 @@ backfill_group = app_commands.Group(
 
 @backfill_group.command(
     name="start",
-    description="Start (or resume) reading a channel's existing history for facts.",
+    description=command_text("backfill_start_description"),
 )
 @app_commands.describe(
-    channel="The channel to read. Automatic extraction must already be enabled for it.",
-    since="Optional earliest date to read from, as YYYY-MM-DD (UTC). Default: all history.",
+    channel=command_text("backfill_option_start"),
+    since=command_text("backfill_option_since"),
 )
 @app_commands.checks.has_permissions(manage_guild=True)
 async def backfill_start(
@@ -408,10 +409,8 @@ async def backfill_start(
     await interaction.response.send_message("\n".join(lines), ephemeral=True)
 
 
-@backfill_group.command(
-    name="status", description="Show what Aura's history backfills are doing in this server."
-)
-@app_commands.describe(channel="Only show this channel's backfill. Default: the whole server.")
+@backfill_group.command(name="status", description=command_text("backfill_status_description"))
+@app_commands.describe(channel=command_text("backfill_option_status"))
 @app_commands.checks.has_permissions(manage_guild=True)
 async def backfill_status(
     interaction: discord.Interaction[AuraClient],
@@ -495,8 +494,8 @@ async def backfill_status(
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-@backfill_group.command(name="pause", description="Pause a channel's backfill, keeping its place.")
-@app_commands.describe(channel="The channel whose backfill should pause.")
+@backfill_group.command(name="pause", description=command_text("backfill_pause_description"))
+@app_commands.describe(channel=command_text("backfill_option_channel"))
 @app_commands.checks.has_permissions(manage_guild=True)
 async def backfill_pause(
     interaction: discord.Interaction[AuraClient], channel: discord.TextChannel
@@ -535,8 +534,8 @@ async def backfill_pause(
     )
 
 
-@backfill_group.command(name="cancel", description="End a channel's backfill for good.")
-@app_commands.describe(channel="The channel whose backfill should end.")
+@backfill_group.command(name="cancel", description=command_text("backfill_cancel_description"))
+@app_commands.describe(channel=command_text("backfill_option_channel"))
 @app_commands.checks.has_permissions(manage_guild=True)
 async def backfill_cancel(
     interaction: discord.Interaction[AuraClient], channel: discord.TextChannel

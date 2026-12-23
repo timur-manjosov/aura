@@ -56,7 +56,7 @@ for both modes.
 | Command | Purpose | Permission | Plan |
 |---|---|---|---|
 | `/aura-ask question` | Ask about this server, with sources and a private fact list at the limit | everyone (30 s cooldown) | Free |
-| `/aura-help` | What Aura is and which commands this server has | everyone | Free |
+| `/aura-help [welcome_dm]` | List commands or request one private copy of a recent welcome | everyone | Free |
 | `/aura-facts [query]` | List active facts, or the ones closest to a text | Manage Server | Free |
 | "Add as Aura Fact" (message menu) | Turn a message into a fact | Manage Server | Free |
 | `/aura-supersede old_fact_id new_fact_id` | Retire a fact in favour of another | Manage Server | Free |
@@ -65,8 +65,8 @@ for both modes.
 | `/aura-setup` | Review channels, digest, onboarding, proactive answers and server language before saving | Manage Server | Free, subject to feature limits |
 | `/aura-health` | See readiness, channel issues and next steps for this server | Manage Server | Free |
 | `/aura-config channel [proactive] [extraction]` | Per-channel switches | Manage Server | Free learning in two channels, Pro for proactive answers |
-| `/aura-digest channel interval [enabled]` | Configure the digest | Manage Server | Pro to leave on |
-| `/aura-onboarding channel [enabled]` | Configure onboarding | Manage Server | Free |
+| `/aura-digest [channel] [interval] [enabled] [preview]` | Configure the digest or use `preview:true` alone to see the saved summary privately | Manage Server | Pro to leave on |
+| `/aura-onboarding [channel] [enabled]` | Configure onboarding | Manage Server | Free |
 | `/aura-backfill start / status / pause / cancel` | Read a channel’s history for facts | Manage Server | Free starter import, monthly on paid tiers |
 | `/aura-plan [notices]` | Plan, usage, reset dates and optional private admin notices | Manage Server | Free |
 | `/aura-debug-signals [limit]` | Proactive relief's decision trail | Manage Server | Free |

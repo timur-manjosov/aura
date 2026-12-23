@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Final
 import discord
 from discord import app_commands
 
+from aura.commands.metadata import command_text
 from aura.cooldown_stamps import forget_expired
 from aura.db.connection import utc_now
 from aura.db.deletion import DeletionCounts, MemberDeletionMode
@@ -304,7 +305,7 @@ class PrivacyView(discord.ui.View):
 
 @app_commands.command(
     name="aura-privacy",
-    description="What Aura stores about you, and how to have it deleted.",
+    description=command_text("help_cmd_aura_privacy"),
 )
 @app_commands.guild_only()
 async def privacy_command(interaction: discord.Interaction[AuraClient]) -> None:

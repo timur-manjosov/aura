@@ -63,9 +63,16 @@ _CLOCK: Final = re.compile(
     rf"|(?=\s*{_MERIDIEM})"
     rf")(?:\s*(?P<suffix>{_MERIDIEM}))?"
 )
+# Turkish time labels can introduce a list. A final full stop must not turn
+# its last HH.MM into a day.month. Never consume a dot followed by a year.
+_READING: Final = r"(?:[01]?\d|2[0-3])[.:][0-5]\d(?!\d|\.\d)"
+_MARKED_TIMES: Final = re.compile(
+    r"\bsaat(?:i|ler|leri)?\b(?:\s+kayitli)?\s*+(?::\s*)?"
+    rf"{_READING}(?:(?:\s*,\s*|\s+(?:ve|ile|veya|ya da)\s+){_READING})*"
+)
 _DOT: Final = re.compile(
-    r"(?P<hour>\bsaat\s+\d{1,2}|(?<!\d)\d{1,2}"
-    rf"(?=\.\d{{2}}\s*(?:uhr\b|{_MERIDIEM})))\.(?=\d\d)"
+    r"(?P<hour>(?<![\d.])\d{1,2}"
+    rf"(?=\.\d{{2}}\s*(?:uhr\b|['’](?:da|de|ta|te|dan|den|tan|ten)\b|{_MERIDIEM})))\.(?=\d\d)"
 )
 _BREAK: Final = re.compile(
     r"[;。、|]|\.\s+|,(?!\s*\d{4}\b)|\b(?:and|und|et|y|e|ve|i)\b|そして|그리고"
@@ -73,7 +80,17 @@ _BREAK: Final = re.compile(
 
 
 def normalize_hours(text: str) -> str:
-    """Distinguish marked clock times from dot dates."""
+    """Distinguish marked clock times from dot dates.
+
+    Notes
+    -----
+    Only an explicit time marker licenses this conversion. Keep both
+    alternatives in a dispute so the checker needs both sources.
+    """
+    if "." not in text:
+        return text
+    if "saat" in text:
+        text = _MARKED_TIMES.sub(lambda match: match[0].replace(".", ":"), text)
     return _DOT.sub(r"\g<hour>:", text)
 
 

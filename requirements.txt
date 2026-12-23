@@ -11,6 +11,8 @@ aiosqlite>=0.22.1
 sqlcipher3>=0.6.5
 fastembed>=0.10.0
 numpy>=2.5.5
+# Discord text uses Unicode grapheme boundaries. Already required by tiktoken.
+regex>=2024.11.6
 litellm>=1.113.5
 pytest>=9.2.0
 pytest-asyncio>=1.5.0

@@ -200,7 +200,7 @@
   "health_unknown": "チェックできません。「{retry}」を押すか、Discord で /aura-health を実行してください。",
   "health_threads_off": "スレッドの自動回答はオフです。親チャンネルで試してください。",
   "health_no_channels": "チャンネルが未選択です。下で Aura が学習または回答するチャンネルを選び、「{apply}」を押してください。",
-  "health_no_facts": "有効な情報がありません。「{review}」で候補を承認するか、Discord のメッセージのアプリメニューから Add as Aura Fact を選んでください。",
+  "health_no_facts": "有効な情報がありません。「{review}」で候補を承認するか、Discord のメッセージのアプリメニューから Auraのファクトとして追加 を選んでください。",
   "health_locale": "この言語は未対応のため米国英語を使います。設定で言語を選んでください。",
   "health_missing": "チャンネルがないか、テキストチャンネルではありません。設定で解除するか別の場所を選んでください。",
   "health_archived": "アーカイブ済みです。設定で有効なテキストチャンネルを選んでください。",
@@ -557,5 +557,17 @@
   "setup_now_heading": "現在の設定",
   "setup_now_channels": "チャンネル：{count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "変更を確認"
+  "setup_review_jump": "変更を確認",
+  "digest_preview_off": "まずダイジェストの投稿先を有効にして保存してください。",
+  "digest_preview_empty": "まだ変更はありません。空のダイジェストは投稿しません。",
+  "digest_preview_plan": "このプランではダイジェストは一時停止中です。設定は保持されます。",
+  "digest_preview_changed": "内容が変わった可能性があります。プレビューを開き直してください。",
+  "health_digest_failed": "ダイジェスト · 送信できませんでした。チャンネル権限を確認してください。次の確認時に再試行します。",
+  "health_digest_unconfirmed": "ダイジェスト · 送信の確認が取れません。チャンネルを確認してください。重複防止のため、この期間の再送はしません。",
+  "digest_preview_button": "保存したダイジェストをプレビュー",
+  "digest_preview_note": "現時点のプレビューです。自分にだけ表示され、投稿されません。",
+  "digest_preview_unavailable": "プレビューを表示できません。Discord で /aura-digest のプレビューを有効にしてください。",
+  "health_welcome_failed": "歓迎メッセージを送信できませんでした。次の参加者を迎える前に、歓迎チャンネルと Aura の権限を確認してください。",
+  "health_welcome_unconfirmed": "歓迎メッセージの送信を確認できませんでした。チャンネルを確認してください。再送はしません。",
+  "site_language": "表示言語"
 }

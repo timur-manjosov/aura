@@ -439,3 +439,34 @@ export function parseDataOverview(value: unknown, guildId: string): DataOverview
     privacy,
   };
 }
+
+const PREVIEW_STATES = ["ready", "plan", "empty", "off", "changed"] as const;
+const MAX_PREVIEW_BLOCKS = 2 * 25 + 4; // field labels, values and frame
+const MAX_PREVIEW_UNITS = 6000;
+
+export type DigestPreview = {
+  status: (typeof PREVIEW_STATES)[number];
+  blocks: string[];
+};
+
+/** Accept the saved guild's bounded presentation, preserving Discord line breaks. */
+export function parseDigestPreview(value: unknown, guildId: string): DigestPreview | null {
+  if (
+    !isRecord(value) ||
+    !isSnowflake(guildId) ||
+    value.guild_id !== guildId ||
+    !isOneOf(value.status, PREVIEW_STATES) ||
+    !Array.isArray(value.blocks) ||
+    (value.blocks.length > 0) !== (value.status === "ready") ||
+    value.blocks.length > MAX_PREVIEW_BLOCKS
+  ) return null;
+
+  const blocks: string[] = [];
+  let remaining = MAX_PREVIEW_UNITS;
+  for (const block of value.blocks) {
+    if (typeof block !== "string" || block.length > remaining || !block.trim()) return null;
+    remaining -= block.length;
+    blocks.push(block.split("\n").map((line) => cleanDisplayText(line, "", MAX_PREVIEW_UNITS)).join("\n"));
+  }
+  return { status: value.status, blocks };
+}

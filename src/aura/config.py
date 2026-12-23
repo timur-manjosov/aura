@@ -1543,7 +1543,8 @@ class Settings(BaseSettings):
     # for this sub-phase, and revisit this default if that line is crossed.
     onboarding_fact_limit: int = Field(default=15, ge=1, le=100)
 
-    # Per-guild, per-UTC-day ceiling on onboarding MESSAGES SENT, mirroring the
+    # UTC ceiling on channel attempts and requested private copies together.
+    # The join also suppresses quick rejoins. The cap mirrors the
     # shape of proactive_daily_cap and extraction_daily_cap (aura.db.
     # onboarding_state) but bounding something different: this is not a spend
     # control (there is no LLM call in the base case, see aura.onboarding.

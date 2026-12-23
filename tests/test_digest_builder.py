@@ -690,8 +690,8 @@ class TestBrokenChains:
             content = await build(conn)
 
         assert any("loops back" in record.getMessage() for record in caplog.records)
-        # Whatever it reports, it reports something finite and returns.
-        assert len(content.changes) == 1
+        # A cycle has no active head. It cannot supply a current statement.
+        assert content.changes == []
 
     async def test_a_two_fact_cycle_reports_no_change_rather_than_a_pair(
         self, conn: aiosqlite.Connection
@@ -708,7 +708,7 @@ class TestBrokenChains:
 
         assert content.changes == []
 
-    async def test_a_chain_longer_than_the_depth_cap_stops_and_says_so(
+    async def test_a_long_chain_collapses_all_the_way_to_the_active_head(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
         ids = [
@@ -728,7 +728,8 @@ class TestBrokenChains:
 
         assert len(content.changes) == 1
         assert content.changes[0].previous.content == "step 0"
-        assert any("longer than" in record.getMessage() for record in caplog.records)
+        assert content.changes[0].current.id == ids[-1]
+        assert content.changes[0].collapsed_steps == len(ids) - 2
 
 
 class TestEmptyWindow:

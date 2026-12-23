@@ -1,84 +1,173 @@
-"""Onboarding's durable bookkeeping: which joins have already been sent a
-summary, and the per-guild daily cap that keeps a mass-join event from
-flooding the onboarding channel.
-
-The sixth instance in this project of a shape that is now a convention rather
-than a coincidence -- a guarded write whose WHERE clause re-checks the
-decision at write time, no in-memory state -- combining two things that are
-usually separate ledgers (proactive_escalations' cooldown-and-cap shape, and
-digest_runs' claim-before-post shape) into one, because onboarding needs
-exactly one guarantee each of them provides and nothing else:
-
-**Exactly-once per join, not per member.** A member who leaves and rejoins
-gets a genuinely new join -- a new `joined_at` from Discord -- and a fresh
-onboarding message, which is the deliberate product decision documented on
-`onboarding_sends` in schema.sql: a returning member is exactly as
-context-free as a new one, and the same "here is what's currently true"
-summary is exactly as useful the second time. What must NOT happen twice is
-the *same* join being reported twice -- Discord redelivering an event after a
-resumed gateway session, or two in-process handlers racing on it -- which is
-why the claim is keyed on (guild_id, user_id, joined_at) rather than on
-(guild_id, user_id) alone.
-
-**A per-guild daily cap, because a join is not a query.** Every other daily
-cap in this project bounds LLM spend; this one exists purely to bound how many
-embeds a raid, a bot pile-on, or a legitimate invite spike can put into one
-channel in one day. No LLM is involved in the base case (see
-aura.onboarding.builder), so the cap is not a cost control -- it is the direct
-answer to "what happens on a mass join", asked explicitly by this sub-phase's
-brief rather than left to be discovered.
-"""
+"""Reserve welcome attempts across simultaneous arrivals, retries and restarts."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now, write_transaction
 
-# Mirrors MAX_DAILY_CAP in aura.db.proactive_state: the value is bound
-# directly into SQL, and an unreasonably large cap defeats the point of having
-# one at all while costing nothing to reject up front.
 MAX_DAILY_CAP: Final = 1_000_000
-
-# One statement that claims a join's onboarding send, atomically, against BOTH
-# guards at once: no row already exists for this exact (guild, user, joined_at)
-# triple, and today's count for this guild is still under the cap. Combining
-# them in one INSERT ... SELECT ... WHERE, rather than a read-then-write pair
-# under the connection lock (the shape aura.db.proactive_state uses), is what
-# makes concurrent joins near the cap boundary unable to overshoot it -- the
-# same reasoning try_claim_digest_run gives for a single guarded statement
-# over a read-then-decide pair.
-_CLAIM_SEND_SQL = """
-INSERT INTO onboarding_sends
-    (guild_id, user_id, joined_at, send_day, fact_count, sent_at)
-SELECT ?, ?, ?, ?, ?, ?
-WHERE NOT EXISTS (
-        SELECT 1 FROM onboarding_sends
-        WHERE guild_id = ? AND user_id = ? AND joined_at = ?
-    )
-    AND (
-        SELECT COUNT(*) FROM onboarding_sends WHERE guild_id = ? AND send_day = ?
-    ) < ?
+_REJOIN_WINDOW: Final = timedelta(days=1)
+_USED: Final = """
+SELECT COALESCE(
+    (SELECT attempts FROM onboarding_daily WHERE guild_id=:guild AND day=:day),
+    (SELECT count(*) FROM onboarding_sends WHERE guild_id=:guild AND send_day=:day)
+    + (SELECT count(*) FROM onboarding_sends WHERE guild_id=:guild AND dm_day=:day)
+)
 """
+_STATE_COLUMN: Final = """delivery_state TEXT NOT NULL DEFAULT 'legacy' CHECK (
+    delivery_state IN ('legacy', 'unconfirmed', 'sent', 'failed')
+)"""
+
+
+async def install_welcome_handoffs(conn: aiosqlite.Connection) -> None:
+    """Upgrade existing claims and index both parts of the shared daily cap.
+
+    Notes
+    -----
+    An old claim alone does not establish that Discord received a message.
+    Keep it for deduplication but never offer an automatic replay.
+    Backfill the unfinished UTC day once, before a member erasure could
+    remove its only receipt. Completed days still read historical receipts.
+    """
+    async with write_transaction(conn, immediate=True):
+        columns = {r[1] for r in await conn.execute_fetchall("PRAGMA table_info(onboarding_sends)")}
+        if "delivery_state" not in columns:
+            await conn.execute(f"ALTER TABLE onboarding_sends ADD COLUMN {_STATE_COLUMN}")
+            await conn.execute(
+                """INSERT INTO onboarding_daily (guild_id, day, attempts, updated_at)
+                   SELECT guild_id, send_day, count(*), max(sent_at)
+                   FROM onboarding_sends WHERE send_day >= ?
+                   GROUP BY guild_id, send_day
+                   ON CONFLICT (guild_id, day) DO NOTHING""",
+                (utc_day(utc_now()),),
+            )
+        if "dm_day" not in columns:
+            await conn.execute("ALTER TABLE onboarding_sends ADD COLUMN dm_day TEXT")
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_onboarding_dm_day "
+            "ON onboarding_sends(guild_id, dm_day) WHERE dm_day IS NOT NULL"
+        )
+        await conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_welcome_latest ON onboarding_sends(guild_id,id DESC)"
+        )
 
 
 class OnboardingSendOutcome(StrEnum):
-    """Why a join's onboarding send was granted or refused.
-
-    Distinguishing the two refusal cases is purely for a clear log line --
-    both mean "do not send" -- but an operator reading a container log
-    benefits from knowing whether a guild's cap is undersized (DAILY_CAP_
-    REACHED, repeatedly) or whether Discord redelivered an event
-    (ALREADY_SENT, a single one-off).
-    """
+    """What the listener may do with a join or a requested private copy."""
 
     CLAIMED = "claimed"
     ALREADY_SENT = "already_sent"
     DAILY_CAP_REACHED = "daily_cap_reached"
+    CHANGED = "changed"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True)
+class WelcomeReservation:
+    """Only channel handoffs need an acknowledgement in the guild health check."""
+
+    outcome: OnboardingSendOutcome
+    row_id: int | None = None
+
+
+async def reserve_welcome(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    user_id: int,
+    joined_at: str,
+    fact_count: int,
+    daily_cap: int,
+    now: datetime,
+    private: bool = False,
+    validate_locked: Callable[[], Awaitable[bool]] | None = None,
+) -> WelcomeReservation:
+    """Reserve one slot after checking both the evidence and the join.
+
+    Notes
+    -----
+    BEGIN IMMEDIATE serializes the indexed reads with the write across
+    connections. The rolling interval uses the gateway join time in both
+    directions so reversed arrivals agree. The cap uses the dispatch UTC
+    day. A copy requires the original, acknowledged join and explicit opt-in.
+    A timeout spends the slot because Discord might have accepted the send.
+    """
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    if not 0 <= daily_cap <= MAX_DAILY_CAP:
+        raise ValueError(f"daily_cap must be between 0 and {MAX_DAILY_CAP}")
+    join = datetime.fromisoformat(joined_at)
+    canonical = utc_iso(join)
+    join = join.astimezone(UTC)
+    day = utc_day(now)
+    receipt_id: int | None = None
+    async with write_transaction(conn, immediate=True):
+        if private:
+            rows = await conn.execute_fetchall(
+                """SELECT id,dm_day FROM onboarding_sends
+                   WHERE guild_id=? AND user_id=? AND joined_at=? AND delivery_state='sent'""",
+                (guild_id, user_id, canonical),
+            )
+            previous = next(iter(rows), None)
+            if previous is None:
+                return WelcomeReservation(OnboardingSendOutcome.UNAVAILABLE)
+            if previous[1] is not None:
+                return WelcomeReservation(OnboardingSendOutcome.ALREADY_SENT)
+            receipt_id = int(previous[0])
+        else:
+            duplicates = await conn.execute_fetchall(
+                """SELECT 1 FROM onboarding_sends WHERE guild_id=? AND user_id=?
+                   AND joined_at > ? AND joined_at < ? LIMIT 1""",
+                (guild_id, user_id, utc_iso(join - _REJOIN_WINDOW), utc_iso(join + _REJOIN_WINDOW)),
+            )
+            if any(duplicates):
+                return WelcomeReservation(OnboardingSendOutcome.ALREADY_SENT)
+        used = await _used_locked(conn, guild_id, day)
+        if used >= daily_cap:
+            return WelcomeReservation(OnboardingSendOutcome.DAILY_CAP_REACHED)
+        if validate_locked is not None and not await validate_locked():
+            return WelcomeReservation(OnboardingSendOutcome.CHANGED)
+        # The receipt and the daily grant either commit together or both
+        # roll back. Later deletion of the receipt cannot revoke the grant.
+        await conn.execute(
+            """INSERT INTO onboarding_daily (guild_id, day, attempts, updated_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT (guild_id, day) DO UPDATE SET attempts=excluded.attempts,
+                   updated_at=max(onboarding_daily.updated_at, excluded.updated_at)""",
+            (guild_id, day, used + 1, utc_iso(now)),
+        )
+        if receipt_id is not None:
+            await conn.execute(
+                "UPDATE onboarding_sends SET dm_day=? WHERE guild_id=? AND id=?",
+                (day, guild_id, receipt_id),
+            )
+            return WelcomeReservation(OnboardingSendOutcome.CLAIMED)
+        cursor = await conn.execute(
+            """INSERT INTO onboarding_sends
+               (guild_id,user_id,joined_at,send_day,fact_count,sent_at,delivery_state)
+               VALUES (?,?,?,?,?,?,'unconfirmed')""",
+            (guild_id, user_id, canonical, day, fact_count, utc_iso(now)),
+        )
+        return WelcomeReservation(OnboardingSendOutcome.CLAIMED, cursor.lastrowid)
+
+
+async def finish_welcome(
+    conn: aiosqlite.Connection, *, guild_id: int, row_id: int, sent: bool
+) -> None:
+    """Settle one reserved channel delivery without ever releasing its slot."""
+    async with write_transaction(conn):
+        await conn.execute(
+            """UPDATE onboarding_sends SET delivery_state=?
+               WHERE guild_id=? AND id=? AND delivery_state='unconfirmed'""",
+            ("sent" if sent else "failed", guild_id, row_id),
+        )
 
 
 async def try_claim_onboarding_send(
@@ -91,131 +180,26 @@ async def try_claim_onboarding_send(
     daily_cap: int,
     now: datetime,
 ) -> OnboardingSendOutcome:
-    """Atomically claim one member's onboarding send, or say why it was refused.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        Guild the member joined.
-    user_id
-        The joining member.
-    joined_at
-        Discord's own join timestamp as fixed-width UTC ISO-8601 text. Part of
-        the uniqueness key, so a rejoin is a new claim while a redelivery of
-        the same join is not.
-    fact_count
-        How many facts the summary covers, recorded for diagnostics.
-    daily_cap
-        Today's ceiling on onboarding messages. 0 is valid.
-    now
-        Timezone-aware moment; supplies both the timestamp and the UTC day key.
-
-    Returns
-    -------
-    OnboardingSendOutcome
-        CLAIMED when the send may proceed; ALREADY_SENT when this exact join
-        has been claimed before; DAILY_CAP_REACHED when the guild is out of
-        budget.
-
-    Raises
-    ------
-    ValueError
-        If `now` is naive, or `daily_cap` is outside [0, MAX_DAILY_CAP].
-
-    Notes
-    -----
-    Atomic and idempotent per join: both guards live inside one INSERT, so
-    concurrent claims for the same join cannot both succeed.
-
-    Call this the moment the message to send is fully decided (a resolved
-    channel, non-empty content) and *before* it is actually posted -- the same
-    ordering every claim-before-send ledger in this project uses, so that a
-    crash between the claim and the send consumes the slot rather than letting
-    a retry (there is none here; see aura.onboarding.listener) produce a
-    second message for the same join.
-
-    Both time values are caller-supplied, matching every other time-sensitive
-    function in this project: one reading of Discord's `joined_at` and one of
-    the clock drive both the uniqueness key and the daily-cap bucket, so the
-    two cannot disagree with each other.
-    """
-    if now.tzinfo is None:
-        raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
-    if not 0 <= daily_cap <= MAX_DAILY_CAP:
-        raise ValueError(f"daily_cap must be between 0 and {MAX_DAILY_CAP}, got {daily_cap}")
-
-    day = utc_day(now)
-    async with connection_lock(conn):
-        try:
-            cursor = await conn.execute(
-                _CLAIM_SEND_SQL,
-                (
-                    guild_id,
-                    user_id,
-                    joined_at,
-                    day,
-                    fact_count,
-                    utc_iso(now),
-                    guild_id,
-                    user_id,
-                    joined_at,
-                    guild_id,
-                    day,
-                    daily_cap,
-                ),
-            )
-            if cursor.rowcount == 1:
-                await conn.commit()
-                return OnboardingSendOutcome.CLAIMED
-
-            # Lost the claim -- find out which guard refused it, purely so the
-            # caller can log something more useful than "no". Read-only, so it
-            # is safe to run after rolling the (no-op) insert attempt back.
-            await conn.rollback()
-            async with conn.execute(
-                "SELECT 1 FROM onboarding_sends WHERE guild_id = ? AND user_id = ? "
-                "AND joined_at = ?",
-                (guild_id, user_id, joined_at),
-            ) as check:
-                duplicate = await check.fetchone() is not None
-        except BaseException:
-            await conn.rollback()
-            raise
-
-    return (
-        OnboardingSendOutcome.ALREADY_SENT if duplicate else OnboardingSendOutcome.DAILY_CAP_REACHED
+    """Reserve a join without acknowledgement tracking for standalone callers."""
+    reservation = await reserve_welcome(
+        conn,
+        guild_id=guild_id,
+        user_id=user_id,
+        joined_at=joined_at,
+        fact_count=fact_count,
+        daily_cap=daily_cap,
+        now=now,
     )
+    return reservation.outcome
+
+
+async def _used_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> int:
+    """Count all dispatch attempts, even if the outcome is uncertain."""
+    [row] = await conn.execute_fetchall(_USED, {"guild": guild_id, "day": day})
+    return int(row[0])
 
 
 async def count_onboarding_sends_on(conn: aiosqlite.Connection, *, guild_id: int, day: str) -> int:
-    """Return how many onboarding messages a guild has already sent on a UTC day.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        Guild whose ledger to count.
-    day
-        A UTC day key as produced by `utc_day`.
-
-    Returns
-    -------
-    int
-        Rows in `onboarding_sends` for that guild and day; 0 if there are none.
-
-    Notes
-    -----
-    Read-only, and deliberately not on the send path -- the claim above counts
-    atomically for itself. This exists for diagnostics and for the tests that
-    assert the cap holds.
-    """
+    """Read the combined guild usage for one UTC day."""
     async with connection_lock(conn):
-        async with conn.execute(
-            "SELECT COUNT(*) FROM onboarding_sends WHERE guild_id = ? AND send_day = ?",
-            (guild_id, day),
-        ) as cursor:
-            row = await cursor.fetchone()
-    return int(row[0]) if row else 0
+        return await _used_locked(conn, guild_id, day)

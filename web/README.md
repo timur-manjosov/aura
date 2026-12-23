@@ -527,6 +527,12 @@ activation or at the hosted expiry. A timeout does not extend it.
 admin reviews extraction, digest, onboarding, proactive answers and server
 language. `INTERNAL_SETUP_API_ENABLED` is off by default.
 
+The header language changes the current page session only. It never writes
+to browser storage or changes the server language. An unsupported browser
+tag falls back to `en-US`. A manager can preview a saved digest in its
+delivery language. This requires both setup and knowledge reads. A draft
+edit hides the preview until the saved settings are shown again.
+
 ### Who writes what
 
 The bot is the only database writer. The backend calls `overview`, `state`
@@ -614,9 +620,9 @@ Inside one server the sections are Setup, Knowledge, Review, Data and Plan
 
 ### Who writes what
 
-Nothing changes in the rule above: the bot is the only writer. Six more routes
-of its internal API (`aura.knowledge_api`) serve the areas:
-`POST /internal/v1/guilds/knowledge/{facts,fact,data}` (reads) and
+The bot is the only writer. Seven routes of its internal API
+(`aura.knowledge_api`) serve these areas through POST requests to
+`/internal/v1/guilds/knowledge/{facts,fact,data,digest-preview}` (reads) and
 `/internal/v1/guilds/review/{candidates,confirm,discard}`. Each names the
 acting user, and the bot checks that user's membership and Manage Server /
 Administrator permission itself, freshly, with the same function as the setup
@@ -639,11 +645,15 @@ docs/ROLLOUT.md, "Web knowledge and review (Stufe 5)", has the order.
 ### Requests
 
 - **Reads** (`GET /api/knowledge/guilds/{id}/facts|facts/{fact_id}|candidates|data`):
-  session, the per-user read limit (`AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`),
-  then Discord's answer that the user manages the server and Aura is in it
-  (the short-lived cache is allowed). Only the query keys `status`, `q` and
-  `cursor` are accepted, each at most once; a cursor is a positive integer
-  below 2^53.
+  session, Discord's answer that the user manages the server and Aura is in
+  it (the short-lived cache is allowed), then the per-user read limit
+  (`AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`). The list views accept `status`,
+  `q` or `cursor` where applicable, each at most once. A cursor is a
+  positive integer below 2^53.
+- **Digest preview** (`GET /api/knowledge/guilds/{id}/digest-preview`)
+  uses the same read checks and accepts no query arguments. The bot chooses
+  the saved target, current window and format. The web renders the summary
+  blocks without advancing delivery state.
 - **Decisions** (`POST .../candidates/{pid}/confirm|discard`): the same
   same-site checks as setup changes (JSON, `X-Aura-Request: setup`, exact
   `Origin`, `Sec-Fetch-Site`), a body of at most 1 KiB (`{}` for a discard,

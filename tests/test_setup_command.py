@@ -1102,7 +1102,7 @@ async def test_review_stays_stable_across_language_and_page_clicks(
 @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
 def test_first_answer_can_be_tried_before_capture_runs(locale: str) -> None:
     text = "\n".join(setup_ui.try_it_lines([SetupChange(ChangeKind.EXTRACTION_ON, 11)], locale))
-    assert "Add as Aura Fact" in text
+    assert t("fact_add_modal_title", locale) in text
     assert "/aura-pending" in text and "/aura-ask" in text
 
 

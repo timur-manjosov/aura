@@ -41,12 +41,15 @@ suggestion is a question to a moderator, never a change.
 
 from __future__ import annotations
 
+import calendar
 import re
-import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final
+
+from aura.answer_times import normalize_hours
+from aura.text_normalization import normalize
 
 # How many days after an event's date the fact is still treated as current.
 # One day absorbs every time zone: a date is past only once it is over
@@ -235,8 +238,27 @@ _NEXT_WEEKDAY: Final = re.compile(
 _JA_THIS_WEEKDAY: Final = re.compile(rf"今週の?(?P<weekday>[{JA_WEEKDAYS}])曜")
 _KO_THIS_WEEKDAY: Final = re.compile(rf"이번\s*주?\s*(?P<weekday>[{KO_WEEKDAYS}])요일")
 
-# Recurring markers (folded, word-bounded unless noted). One of them anywhere in
-# the fact keeps it current for good.
+# "Friday next week" and "next Friday" need different clocks. Match
+# explicit week names independently of word order. In Korean, 주 can
+# also start words such as 주제 (topic). In Japanese, 来週末 is a weekend.
+_KO_WEEK_END: Final = rf"(?=\b|\d|[{KO_WEEKDAYS}]요일|부터|까지|에|의|은|는|도|로)"
+_NAMED_WEEK: Final = re.compile(
+    r"(?P<following>\b(?:next week|nachste[nr]? woche|kommende[nr]? woche|"
+    r"proxima semana|semana (?:proxima|que viene|que vem|siguiente)|"
+    r"semaine prochaine|(?:gelecek|onumuzdeki) hafta(?:ki|dan)?|"
+    r"(?:przyszl|nastepn)(?:y tydzien|ym tygodniu|ego tygodnia))\b"
+    rf"|(?<!再)来週(?!末)|다음\s*주{_KO_WEEK_END})"
+    r"|(?P<current>\b(?:this week|diese[rn]? woche|(?:n?esta|essa) semana|"
+    r"cette semaine|bu hafta(?:ki|dan)?|t(?:en tydzien|ym tygodniu|ego tygodnia))\b"
+    rf"|今週(?!末)|이번\s*주{_KO_WEEK_END})"
+    r"|(?P<previous>\b(?:last week(?! of\b)|letzte[nr]? woche(?! (?:im|des)\b)|"
+    r"semana pass?ada|semaine derniere|gecen hafta(?:ki|dan)?|"
+    r"zeszl(?:y tydzien|ym tygodniu|ego tygodnia))\b"
+    rf"|先週(?!末)|지난\s*주{_KO_WEEK_END})"
+)
+
+# A recurrence prevents automatic age suggestions. A welcome must still
+# respect any explicit end to the schedule.
 RECURRING: Final = re.compile(
     r"\b(?:jeden|jede|jedes|jeder|immer|wochentlich|taglich|monatlich|alle\s+zwei|"
     r"montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags|"
@@ -269,6 +291,18 @@ _LASTING_AFTER: Final = re.compile(
     r"から|以降|より|以来|부터|이후|이래)"
 )
 
+RANGE_SEPARATOR: Final = re.compile(
+    r"\b(?:bis(?: zum)?|to|through|until|hasta(?: el)?|a|al|ate|au|do|kadar)\b|から|부터|'?(?:dan|den|tan|ten)|[-–—~〜]"
+)
+_END_BEFORE: Final = re.compile(
+    r"\b(?:until|through|hasta(?: el)?|ate(?: (?:o )?dia)?|bis(?: einschliesslich)?(?: zum)?|"
+    r"jusqu'(?:au|a)|do(?: dnia)?)\s*$"
+)
+_END_AFTER: Final = re.compile(r"^\s*(?:まで|까지|(?:'?(?:ya|ye|a|e)\s+)?(?:kadar|dek)\b)")
+# A bounded context includes a weekday annotation and a short preposition.
+_CONTEXT_BEFORE: Final = 32
+_CONTEXT_AFTER: Final = 16
+
 _ISO_DATE: Final = re.compile(r"(?<!\d)(?P<y>\d{4})-(?P<m>\d{1,2})-(?P<d>\d{1,2})(?!\d)")
 _DOT_DATE: Final = re.compile(
     r"(?<![\d.])(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?:(?P<y>\d{4}|\d{2})(?!\d|\.\d))?"
@@ -286,6 +320,11 @@ _MONTH_DAY: Final = re.compile(
     rf"\b(?P<month>{MONTH_ALTERNATION})\b\.?\s+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?(?!\d)"
     r"(?:\s*+,?\s*+(?P<y>\d{4})(?!\d))?"
 )
+_AGE_CONTEXT: Final = 40
+_AGE_LIMIT: Final = re.compile(
+    r"\b(?:under|over|above|below|aged?|ages|older than|younger than)\s*[-–]?\s*$"
+)
+_AGE_UNIT: Final = re.compile(r"[-\s]+years?[-\s]+olds?\b")
 _CJK_DATE: Final = re.compile(
     r"(?:(?P<y>\d{4})\s*[年년]\s*)?(?P<m>\d{1,2})\s*[月월]\s*(?P<d>\d{1,2})\s*[日일]"
 )
@@ -299,11 +338,17 @@ _RELATIVE_DAYS: Final[tuple[tuple[re.Pattern[str], int], ...]] = (
         ),
         2,
     ),
-    (re.compile(r"\b(?:tomorrow|tmrw|tmr|amanha|demain|yarin|jutro)\b|明日|あした|내일"), 1),
     (
         re.compile(
-            r"\b(?:heute|today|tonight|hoy|hoje|aujourd'hui|ce\s+soir|bugun|bu\s+aksam|"
-            r"dzis|dzisiaj)\b|今日|本日|今夜|今晩|오늘"
+            r"\b(?:tomorrow|tmrw|tmr|amanha|demain|yarin(?:ki)?|jutro|"
+            r"morgig(?:e[smnr]?)?|jutrzejsz(?:y|a|e|ego|ej|ym|ych))\b|明日|あした|내일"
+        ),
+        1,
+    ),
+    (
+        re.compile(
+            r"\b(?:heute|heutig(?:e[smnr]?)?|today|tonight|hoy|hoje|aujourd'hui|ce\s+soir|bugun(?:ku)?|bu\s+aksam|"
+            r"dzis|dzisiaj|dzisiejsz(?:y|a|e|ego|ej|ym|ych))\b|今日|本日|今夜|今晩|오늘"
         ),
         0,
     ),
@@ -315,15 +360,10 @@ _GERMAN_TOMORROW_EXCLUDED: Final = re.compile(r"\b(?:am|jeden|guten|heute)\s+mor
 _SPANISH_TOMORROW: Final = re.compile(r"(?<![a-záéíóúñ])mañana\b", re.I)
 _SPANISH_MORNING: Final = re.compile(r"\b(?:la|por\s+la|de\s+la|esta|cada)\s+mañana\b", re.I)
 
-_STRIPPED_MARKS: Final = {"Mn"}
-
 
 def fold_calendar_text(text: str) -> str:
-    """Lower-case and strip Latin diacritics, keeping CJK and Hangul as they are."""
-    lowered = unicodedata.normalize("NFKC", text).casefold().replace("ı", "i").replace("ł", "l")
-    decomposed = unicodedata.normalize("NFD", lowered)
-    kept = "".join(ch for ch in decomposed if unicodedata.category(ch) not in _STRIPPED_MARKS)
-    return unicodedata.normalize("NFC", kept)
+    """Fold calendar markers like search words, preserving kana voicing."""
+    return normalize_hours(normalize(text).replace("’", "'"))
 
 
 # Reserve explicitly labelled version numbers before any date pattern.
@@ -346,10 +386,13 @@ class FoundDate:
         The date, its year inferred when the text gave none.
     lasting_start
         True when the text only says a lasting state began or begins then.
+    period_end
+        An explicit upper bound such as "through January 5".
     """
 
     day: date
     lasting_start: bool
+    period_end: bool = False
 
 
 @dataclass(frozen=True)
@@ -396,13 +439,75 @@ def _explicit_date(year: str, month: int, day: int) -> date | None:
         return None
 
 
+def _context(folded: str, start: int, end: int) -> tuple[str, str]:
+    """Read the preposition or particle next to a date."""
+    before = folded[max(0, start - _CONTEXT_BEFORE) : start]
+    after = folded[end : end + _CONTEXT_AFTER]
+    # A Japanese weekday in parentheses can precede the particle.
+    return before, re.sub(r"^\s*[（(][^）)]{1,3}[）)]", "", after)
+
+
 def _is_lasting(folded: str, start: int, end: int) -> bool:
-    """Report whether the date at folded[start:end] is the start of a lasting state."""
-    before = folded[max(0, start - 24) : start]
-    after = folded[end : end + 16]
-    # A Japanese weekday in parentheses between the date and its particle.
-    after = re.sub(r"^\s*[（(][^）)]{1,3}[）)]", "", after)
+    """Report whether the date at folded[start:end] opens a lasting state."""
+    before, after = _context(folded, start, end)
     return bool(_LASTING_BEFORE.search(before) or _LASTING_AFTER.search(after))
+
+
+def _literal(folded: str, start: int, end: int, value: date) -> FoundDate:
+    """Keep the difference between the first day, a single date and the last day."""
+    before, after = _context(folded, start, end)
+    return FoundDate(
+        value,
+        bool(_LASTING_BEFORE.search(before) or _LASTING_AFTER.search(after)),
+        bool(_END_BEFORE.search(before) or _END_AFTER.search(after)),
+    )
+
+
+def monday(day: date) -> date:
+    """Return the first day of the UTC calendar week containing a date."""
+    return day - timedelta(days=day.weekday())
+
+
+def named_week(folded: str, anchor: date) -> FoundDate | None:
+    """Resolve an explicit calendar week against this message's UTC day.
+
+    Notes
+    -----
+    A week label identifies its Monday. It never asserts daily recurrence.
+    Two distinct weeks would require associating each event with its clause,
+    so the caller treats them as ambiguous.
+    """
+    result = None
+    for hit in _NAMED_WEEK.finditer(folded):
+        shift = int(hit["following"] is not None) - int(hit["previous"] is not None)
+        first = monday(anchor) + timedelta(weeks=shift)
+        if first > date.max - timedelta(days=calendar.SUNDAY):
+            raise ValueError("incomplete calendar week")
+        candidate = _literal(folded, *hit.span(), first)
+        if result is not None and candidate != result:
+            raise ValueError("multiple calendar weeks")
+        result = candidate
+    return result
+
+
+def _age_permission(match: re.Match[str], text: str) -> bool:
+    """Distinguish a modal verb adjacent to an age from a named calendar day.
+
+    Notes
+    -----
+    An explicit year or ordinal always wins. Only an age marker next to the
+    number can disambiguate "under 13 may attend" and "may 13-year-olds".
+    Do not mask the verb, since a real date may follow in the same sentence.
+    """
+    if match["month"] != "may" or match["y"]:
+        return False
+    start, end = match.span("d")
+    if start < match.start("month"):
+        return (
+            text[end : match.start("month")].isspace()
+            and _AGE_LIMIT.search(text[max(0, start - _AGE_CONTEXT) : start]) is not None
+        )
+    return _AGE_UNIT.match(text, end) is not None
 
 
 def _numeric_dates(
@@ -448,7 +553,7 @@ def _numeric_dates(
     for pattern in (_DAY_MONTH, _MONTH_DAY):
         for match in pattern.finditer(folded):
             named_month = MONTHS.get(match["month"])
-            if named_month is None:
+            if named_month is None or _age_permission(match, folded):
                 continue
             day = int(match["d"])
             value = (
@@ -590,7 +695,7 @@ def calendar_days(folded: str, anchor: date) -> CalendarDays:
             )
         ):
             value = value.replace(year=value.year - 1)
-        positioned.append((start, FoundDate(value, _is_lasting(folded, start, end))))
+        positioned.append((start, _literal(folded, start, end, value)))
         rest[start:end] = " " * (end - start)
     # Day names in these two languages can also mean "morning". Reuse
     # their exclusions while accepting sentence-initial and folded spellings.
@@ -643,7 +748,7 @@ def read_dates(text: str, written_at: datetime) -> DateReading:
 
     positioned: list[tuple[int, FoundDate]] = []
     for start, end, value in _numeric_dates(folded, written):
-        positioned.append((start, FoundDate(value, _is_lasting(folded, start, end))))
+        positioned.append((start, _literal(folded, start, end, value)))
     for start, value, lasting in _relative_dates(original, folded, written):
         positioned.append((start, FoundDate(value, lasting)))
     positioned.sort(key=lambda item: item[0])
@@ -702,3 +807,90 @@ def last_event_date(text: str, *, written_at: datetime) -> date | None:
     if reading.recurring or not reading.event_dates:
         return None
     return max(reading.event_dates)
+
+
+# All supported numeric forms contain a date separator, a named month or
+# an East Asian month suffix. A clock like 17:00 alone needs none of them.
+_DATE_SHAPE: Final = re.compile(rf"\d[-./]\d|[月월]|(?:{MONTH_ALTERNATION})\b")
+
+
+_DEADLINE: Final = re.compile(r"\b(?:by|until|bis|hasta|ate|jusqu|kadar|do)\b|まで|까지")
+_NAMED_WEEKDAY: Final = re.compile(
+    rf"\b(?:{WEEKDAY_ALTERNATION}|poniedzialku|wtorku|srody|czwartku|piatku|soboty|niedzieli)s?\b"
+    rf"|[{JA_WEEKDAYS}]曜|[{KO_WEEKDAYS}]요일"
+)
+
+
+def weekday_deadline(folded: str) -> bool:
+    """Identify a weekday cutoff in an already normalized instruction.
+
+    Notes
+    -----
+    A standing reporting rule can say "by Tuesday" every week. Resolving
+    an explicit calendar date or relative qualifier still takes priority.
+    """
+    return bool(_NAMED_WEEKDAY.search(folded) and _DEADLINE.search(folded))
+
+
+def added_calendar_date(source: str, candidate: str, *, written_at: datetime) -> bool:
+    """Detect an invented calendar date for a standing weekday.
+
+    Notes
+    -----
+    A timestamp anchors "this Thursday" or "tomorrow". It cannot tell
+    which week a bare deadline or recurring schedule belongs to. Leave
+    other temporal arithmetic to the independent verifier.
+    """
+    proposal = fold_calendar_text(candidate[:MAX_SCANNED_CHARS])
+    if not _DATE_SHAPE.search(proposal) or not _numeric_dates(proposal, written_at.date()):
+        return False
+    original = fold_calendar_text(source[:MAX_SCANNED_CHARS])
+    if not _NAMED_WEEKDAY.search(original):
+        return False
+    reading = read_dates(source, written_at)
+    return not reading.dates and (reading.recurring or bool(_DEADLINE.search(original)))
+
+
+def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool:
+    """Check that the original wording is still safe to repeat verbatim.
+
+    Notes
+    -----
+    Yesterday's "tomorrow" can name today's event but is already misleading
+    in a new message. Keep stable recurrences and lasting start dates. The
+    review grace period does not extend an event's advertised lifetime.
+    """
+    if written_at.tzinfo is None:
+        raise ValueError("written_at must be timezone-aware")
+    original = text[:MAX_SCANNED_CHARS]
+    folded = (
+        normalize_hours(original.lower()) if original.isascii() else fold_calendar_text(original)
+    )
+    anchor = written_at.date()
+    if anchor != today:
+        if _relative_dates(folded.replace("manana", "mañana"), folded, anchor):
+            return False
+        # A following week remains in the future until Monday. A weekday
+        # this week may already have passed within the source week.
+        for marker in _NAMED_WEEK.finditer(" ".join(folded.split())):
+            if marker["following"] is None or monday(anchor) != monday(today):
+                return False
+    if not _DATE_SHAPE.search(folded):
+        return True
+    numeric = sorted(_numeric_dates(folded, anchor))
+    if not numeric:
+        return True
+    if RECURRING.search(folded):
+        # A first meeting or an anniversary does not end a standing rule.
+        # An explicit terminal date or a closed range does.
+        previous = None
+        for start, end, day in numeric:
+            bound = _literal(folded, start, end, day).period_end
+            if previous is not None:
+                bound |= bool(RANGE_SEPARATOR.fullmatch(folded[previous:start].strip()))
+            if bound and day < today:
+                return False
+            previous = end
+        return True
+    days = (day for start, end, day in numeric if not _is_lasting(folded, start, end))
+    return max(days, default=today) >= today

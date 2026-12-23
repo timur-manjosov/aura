@@ -200,7 +200,7 @@
   "health_unknown": "Die Prüfung ist gerade nicht verfügbar. Klicke auf „{retry}“ oder nutze /aura-health in Discord.",
   "health_threads_off": "Proaktive Antworten in Threads sind aus. Teste im Hauptkanal.",
   "health_no_channels": "Keine Kanäle ausgewählt. Wähle unten aus, wo Aura lernt oder antwortet. Klicke dann auf „{apply}“.",
-  "health_no_facts": "Keine aktiven Fakten. Bestätige unter „{review}“ einen Vorschlag oder wähle in Discord im Apps-Menü einer Nachricht „Add as Aura Fact“.",
+  "health_no_facts": "Keine aktiven Fakten. Bestätige unter „{review}“ einen Vorschlag oder wähle in Discord im Apps-Menü einer Nachricht „Als Aura-Fakt hinzufügen“.",
   "health_locale": "Diese Sprache wird nicht unterstützt. Aura nutzt US-Englisch. Wähle eine Sprache in der Einrichtung.",
   "health_missing": "Kanal fehlt oder ist kein Textkanal. Entferne ihn in der Einrichtung oder wähle einen anderen.",
   "health_archived": "Ziel archiviert. Wähle in der Einrichtung einen aktiven Textkanal.",
@@ -557,5 +557,17 @@
   "setup_now_heading": "Was gerade gilt",
   "setup_now_channels": "Kanäle: {count}",
   "setup_now_digest": "{channel} · {rhythm}",
-  "setup_review_jump": "Änderungen prüfen"
+  "setup_review_jump": "Änderungen prüfen",
+  "digest_preview_off": "Aktiviere und speichere zuerst einen Kanal für die Zusammenfassung.",
+  "digest_preview_empty": "Bisher keine Änderungen. Aura überspringt leere Zusammenfassungen.",
+  "digest_preview_plan": "Die Zusammenfassung pausiert in diesem Tarif. Deine Einstellungen bleiben gespeichert.",
+  "digest_preview_changed": "Die Zusammenfassung könnte sich geändert haben. Öffne die Vorschau erneut.",
+  "health_digest_failed": "Zusammenfassung · Versand fehlgeschlagen. Prüfe die Kanalrechte. Aura versucht es beim nächsten Durchlauf erneut.",
+  "health_digest_unconfirmed": "Zusammenfassung · Zustellung unbestätigt. Prüfe den Kanal. Um Doppelposts zu vermeiden, sendet Aura diesen Zeitraum kein zweites Mal.",
+  "digest_preview_button": "Gespeicherte Zusammenfassung ansehen",
+  "digest_preview_note": "Private Vorschau bis jetzt. Es wird nichts gepostet.",
+  "digest_preview_unavailable": "Vorschau nicht verfügbar. Nutze /aura-digest in Discord mit aktivierter Vorschau.",
+  "health_welcome_failed": "Begrüßung · Versand fehlgeschlagen. Prüfe vor dem nächsten Beitritt den Willkommenskanal und Auras Rechte.",
+  "health_welcome_unconfirmed": "Begrüßung · Zustellung unbestätigt. Prüfe den Kanal. Aura wiederholt diese Begrüßung nicht.",
+  "site_language": "Anzeigesprache"
 }

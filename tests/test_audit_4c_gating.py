@@ -639,7 +639,9 @@ PAID_ENTRY_POINTS: Final = {
     "stage_distilled_candidates": {"extraction/pipeline.py", "backfill/worker.py"},
     "judge_relationship": {"extraction/pipeline.py"},
     "generate_variants_for_fact": {"facts_service.py"},
-    "build_digest": {"digest/scheduler.py"},
+    "build_digest": set(),  # pure inspection wrapper
+    "prepare_digest": {"digest/scheduler.py", "digest/builder.py"},
+    "digest_snapshot": {"digest/builder.py"},
     "build_onboarding_content": {"onboarding/listener.py"},
 }
 

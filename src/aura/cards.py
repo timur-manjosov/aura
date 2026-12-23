@@ -46,11 +46,10 @@ from aura.answer_card import (
 )
 from aura.billing import GuildPlan, PlanBasis
 from aura.db.models import Fact
-from aura.display_safety import defuse_links, safe_inline, safe_prose
+from aura.display_safety import PREVIOUS_ITEM_MAX_CHARS, safe_plain, safe_prose, summary_text
 from aura.glyphs import ARROW, OUTLINE, SOLID
 from aura.i18n import t
 from aura.rendering import (
-    collapse_display_text,
     discord_timestamp,
     link_label,
     shorten,
@@ -78,10 +77,6 @@ if TYPE_CHECKING:
 # How much of a server's name the onboarding greeting shows.
 _SERVER_NAME_MAX_CHARS: Final = 60
 
-# How much of a superseded sentence a changed-fact line shows: shorter than the
-# current one, which is what the reader came for.
-_PREVIOUS_ITEM_MAX_CHARS: Final = 90
-
 # The separator of the digest's summary line ("Neu: 3 · Geändert: 1").
 _SUMMARY_SEPARATOR: Final = " · "
 
@@ -94,14 +89,16 @@ def _fact_text(text: str, limit: int = SECTION_ITEM_MAX_CHARS) -> str:
     Stufe 6d: through `aura.display_safety.safe_inline`, so on top of the
     escaping a pasted address or invite in a fact is shown, never linked.
     """
-    return safe_inline(text, limit, at_line_start=False)
+    return summary_text(text, limit)
 
 
 def _source_meta(fact: Fact, channel_names: Mapping[int, str], locale: str) -> str:
     """Return the quiet source line of one fact: the channel as a link, then the date."""
+    if min(fact.guild_id, fact.channel_id, fact.message_id) <= 0:
+        return discord_timestamp(fact.created_at)
     name = channel_names.get(fact.channel_id)
     if name and name != str(fact.channel_id):
-        label = defuse_links(link_label(f"#{name}", CHANNEL_LABEL_MAX_CHARS))
+        label = summary_text(f"#{name}", CHANNEL_LABEL_MAX_CHARS)
     else:
         label = link_label(t("answer_source_message", locale), CHANNEL_LABEL_MAX_CHARS)
     return f"[{label}]({source_link(fact)}){SOURCE_SEPARATOR}{discord_timestamp(fact.created_at)}"
@@ -114,6 +111,7 @@ def _section(
     more_template: str,
     numbered: bool = False,
     marker: str = SOLID,
+    total: int | None = None,
 ) -> CardSection:
     """Return a section showing at most `MAX_SECTION_ITEMS` lines, the rest counted.
 
@@ -127,7 +125,7 @@ def _section(
     return CardSection(
         heading=heading,
         items=shown,
-        hidden=len(items) - len(shown),
+        hidden=(len(items) if total is None else total) - len(shown),
         more_template=more_template,
         numbered=numbered,
         marker=marker,
@@ -136,12 +134,24 @@ def _section(
 
 def _change_item(change: DigestChange, channel_names: Mapping[int, str], locale: str) -> CardItem:
     """Return one changed fact: the old wording struck through, then the current one."""
-    previous = _fact_text(change.previous.content, _PREVIOUS_ITEM_MAX_CHARS)
+    previous = _fact_text(change.previous.content, PREVIOUS_ITEM_MAX_CHARS)
     current = _fact_text(change.current.content)
     meta = _source_meta(change.current, channel_names, locale)
     if change.collapsed_steps > 0:
         meta += " " + t("digest_change_collapsed", locale, count=change.collapsed_steps)
     return CardItem(text=f"~~{previous}~~ {ARROW} {SOLID} {current}", meta=meta)
+
+
+def digest_source_channels(content: DigestContent) -> set[int]:
+    """Bound channel lookups by the visible rows in the three sections.
+
+    Notes
+    -----
+    Hidden rows only contribute to counts and never need a channel name.
+    """
+    shown = [*content.milestones[:MAX_SECTION_ITEMS], *content.new_facts[:MAX_SECTION_ITEMS]]
+    shown.extend(change.current for change in content.changes[:MAX_SECTION_ITEMS])
+    return {fact.channel_id for fact in shown}
 
 
 def build_digest_card(
@@ -189,8 +199,9 @@ def build_digest_card(
                 t("digest_card_milestones", locale),
                 [
                     CardItem(_fact_text(fact.content), _source_meta(fact, channel_names, locale))
-                    for fact in content.milestones
+                    for fact in content.milestones[:MAX_SECTION_ITEMS]
                 ],
+                total=len(content.milestones),
                 more_template=more,
             )
         )
@@ -200,8 +211,9 @@ def build_digest_card(
                 t("digest_card_new", locale),
                 [
                     CardItem(_fact_text(fact.content), _source_meta(fact, channel_names, locale))
-                    for fact in content.new_facts
+                    for fact in content.new_facts[:MAX_SECTION_ITEMS]
                 ],
+                total=len(content.new_facts),
                 more_template=more,
             )
         )
@@ -209,7 +221,11 @@ def build_digest_card(
         sections.append(
             _section(
                 t("digest_card_changed", locale),
-                [_change_item(change, channel_names, locale) for change in content.changes],
+                [
+                    _change_item(change, channel_names, locale)
+                    for change in content.changes[:MAX_SECTION_ITEMS]
+                ],
+                total=len(content.changes),
                 more_template=more,
                 marker=OUTLINE,
             )
@@ -268,12 +284,12 @@ def build_onboarding_card(
         rules numbered, then what currently holds, then the rest.
     """
     more = t("onboarding_more_items", locale, count="{count}")
-    name = shorten(collapse_display_text(server_name) or "Discord", _SERVER_NAME_MAX_CHARS)
+    name = safe_plain(server_name.strip() or "Discord", _SERVER_NAME_MAX_CHARS)
 
     def items(facts: Sequence[Fact]) -> list[CardItem]:
         return [
             CardItem(_fact_text(fact.content), _source_meta(fact, channel_names, locale))
-            for fact in facts
+            for fact in facts[:MAX_SECTION_ITEMS]
         ]
 
     sections: list[CardSection] = []
@@ -282,6 +298,7 @@ def build_onboarding_card(
             _section(
                 t("onboarding_card_rules", locale),
                 items(content.rules),
+                total=len(content.rules),
                 more_template=more,
                 numbered=True,
             )
@@ -291,12 +308,18 @@ def build_onboarding_card(
             _section(
                 t("onboarding_card_status", locale),
                 items(content.status_changes),
+                total=len(content.status_changes),
                 more_template=more,
             )
         )
     if content.other:
         sections.append(
-            _section(t("onboarding_card_other", locale), items(content.other), more_template=more)
+            _section(
+                t("onboarding_card_other", locale),
+                items(content.other),
+                total=len(content.other),
+                more_template=more,
+            )
         )
     footer = t("onboarding_card_footer", locale)
     if content.omitted_count > 0:

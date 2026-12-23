@@ -64,7 +64,9 @@ def _make_channel(channel_id: int = CHANNEL_A, *, can_post: bool = True) -> Magi
     channel.guild = MagicMock()
     channel.guild.me = MagicMock()
     channel.permissions_for = MagicMock(
-        return_value=discord.Permissions(send_messages=can_post, embed_links=can_post)
+        return_value=discord.Permissions(
+            view_channel=can_post, send_messages=can_post, embed_links=can_post
+        )
     )
     return channel
 
@@ -247,6 +249,26 @@ class TestPermissionWarning:
         config = await get_onboarding_config(conn, guild_id=GUILD_A)
         assert config is not None and config.onboarding_enabled is True
 
+    @pytest.mark.parametrize("missing", ["view_channel", "send_messages", "embed_links"])
+    async def test_each_permission_needed_at_delivery_is_checked_at_setup(
+        self, conn: aiosqlite.Connection, missing: str
+    ) -> None:
+        channel = _make_channel(can_post=True)
+        permissions = channel.permissions_for.return_value
+        setattr(permissions, missing, False)
+        interaction = _make_interaction(db=conn)
+        await _invoke(interaction, channel)
+        assert t("onboarding_permission_warning", "en-US", channel=channel.mention) in _reply(
+            interaction
+        )
+        codes = {
+            "view_channel": "health_view",
+            "send_messages": "health_send",
+            "embed_links": "health_embed",
+        }
+        for permission, key in codes.items():
+            assert (t(key, "en-US") in _reply(interaction)) == (permission == missing)
+
     async def test_a_usable_channel_produces_no_warning(self, conn: aiosqlite.Connection) -> None:
         interaction = _make_interaction(db=conn)
 
@@ -267,6 +289,8 @@ class TestPermissionWarning:
         config = await get_onboarding_config(conn, guild_id=GUILD_A)
         assert config is not None and config.onboarding_enabled is True
         assert "⚠️" not in _reply(interaction)
+        assert "RuntimeError" in caplog.text
+        assert "no cached member" not in caplog.text
 
     async def test_a_guild_with_no_cached_member_produces_no_warning(
         self, conn: aiosqlite.Connection

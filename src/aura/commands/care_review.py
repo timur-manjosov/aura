@@ -341,7 +341,6 @@ class CareReviewView(_ModeratorOnlyView):
                 await interaction.response.defer()
             return
         suggestion = self._suggestion
-        now = utc_now()
         undo: UndoView | None = None
         try:
             if resolution is None:
@@ -350,7 +349,7 @@ class CareReviewView(_ModeratorOnlyView):
                     guild_id=self._guild_id,
                     suggestion_id=suggestion.id,
                     resolved_by_id=interaction.user.id,
-                    now=now,
+                    now=utc_now(),
                 )
                 text = t("care_dismissed", self._locale)
             else:
@@ -360,7 +359,6 @@ class CareReviewView(_ModeratorOnlyView):
                     suggestion_id=suggestion.id,
                     resolution=resolution,
                     resolved_by_id=interaction.user.id,
-                    now=now,
                 )
                 text = _accepted_text(suggestion, resolution, self._locale)
                 undo = UndoView(

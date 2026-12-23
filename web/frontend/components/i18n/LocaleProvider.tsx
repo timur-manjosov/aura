@@ -2,7 +2,8 @@
 
 /**
  * The reader's language, resolved once in the browser and shared by every
- * component below it.
+ * component below it. An explicit selection lasts for this page session
+ * and never changes the guild setting or writes to browser storage.
  *
  * The locale comes from `navigator.language` after mount, exactly as the
  * single-page app did before: the server renders en-US, and the client
@@ -21,11 +22,13 @@ import type { Translate } from "@/lib/locales";
 
 type LocaleContextValue = {
   locale: string;
+  chooseLocale: (value: string) => void;
   translate: Translate;
 };
 
 const LocaleContext = createContext<LocaleContextValue>({
   locale: DEFAULT_LOCALE,
+  chooseLocale: () => {},
   translate: (key, params) => t(key, DEFAULT_LOCALE, params),
 });
 
@@ -36,14 +39,26 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const resolved = resolveLocale(typeof navigator === "undefined" ? null : navigator.language);
     setLocale(resolved);
-    document.documentElement.lang = resolved;
   }, []);
 
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
   const value = useMemo<LocaleContextValue>(
-    () => ({ locale, translate: (key, params) => t(key, locale, params) }),
+    () => ({
+      locale,
+      chooseLocale: (value) => setLocale(resolveLocale(value)),
+      translate: (key, params) => t(key, locale, params),
+    }),
     [locale],
   );
-  return <LocaleContext.Provider value={value}>{children}</LocaleContext.Provider>;
+  return (
+    <LocaleContext.Provider value={value}>
+      <title>{value.translate("meta_title")}</title>
+      {children}
+    </LocaleContext.Provider>
+  );
 }
 
 /** The current locale and its `translate` function. */

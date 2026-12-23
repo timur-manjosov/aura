@@ -16,9 +16,12 @@ Imports Discord and the renderer only: no model, no database.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import Any, Final
 
 import discord
 
@@ -28,6 +31,7 @@ from aura.answer_card import (
     card_to_embed,
     card_to_layout_view,
     components_v2_available,
+    fit_section_layout,
 )
 from aura.config import CardStyle
 
@@ -35,9 +39,111 @@ logger = logging.getLogger(__name__)
 
 _BAD_REQUEST = 400
 
+# One minute per Discord step accommodates normal route waits while a stuck
+# route cannot monopolize an entire queue. This is a deadline, not a retry.
+SUMMARY_TIMEOUT_SECONDS: Final = 60.0
+
+
+async def wait_for_summary_step[T](operation: Awaitable[T]) -> T:
+    """Bound a lookup, a send or an interaction's wait for its turn.
+
+    Notes
+    -----
+    An expired lookup leaves capacity available. An expired send has already
+    consumed its reservation because the recipient may have received it.
+    External cancellation must still reach the owner of the task.
+    """
+    async with asyncio.timeout(SUMMARY_TIMEOUT_SECONDS):
+        return await operation
+
+
+def summary_refused(error: Exception) -> bool:
+    """Distinguish a known refusal from an ambiguous timeout or server error."""
+    return isinstance(error, discord.RateLimited) or (
+        isinstance(error, discord.HTTPException)
+        and HTTPStatus.BAD_REQUEST <= error.status < HTTPStatus.INTERNAL_SERVER_ERROR
+        and error.status != HTTPStatus.REQUEST_TIMEOUT
+    )
+
 
 def _use_container(style: CardStyle) -> bool:
     return style is CardStyle.CONTAINER and components_v2_available()
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedMessage:
+    """A complete message and its optional Components V2 presentation.
+
+    Notes
+    -----
+    Finish all rendering before a durable handoff. A preview uses these
+    exact objects, including line omissions and the footer.
+    """
+
+    embed: discord.Embed
+    container: discord.ui.LayoutView | None = None
+    actions: discord.ui.View | None = None
+
+    @classmethod
+    def _with_views(
+        cls, embed: discord.Embed, card: AnswerCard, *, container: bool
+    ) -> PreparedMessage:
+        """Create Discord UI objects only on the gateway loop."""
+        return cls(
+            embed,
+            card_to_layout_view(card) if container else None,
+            card_actions_view(card),
+        )
+
+    @classmethod
+    def from_card(cls, card: AnswerCard, style: CardStyle) -> PreparedMessage:
+        """Prepare an already assembled short reply synchronously."""
+        return cls._with_views(card_to_embed(card), card, container=_use_container(style))
+
+    @classmethod
+    async def from_summary_card(
+        cls, build: Callable[[], AnswerCard], style: CardStyle
+    ) -> PreparedMessage:
+        """Prepare a potentially large summary without blocking the gateway.
+
+        Notes
+        -----
+        Resolve guild names on the caller's loop. One worker then formats the
+        text and fits both representations before the delivery reservation.
+        The fallback embed has its own limits and may show more lines.
+        """
+        container = _use_container(style)
+
+        def render() -> tuple[discord.Embed, AnswerCard]:
+            card = build()
+            return card_to_embed(card), fit_section_layout(card) if container else card
+
+        embed, layout = await asyncio.to_thread(render)
+        return cls._with_views(embed, layout, container=container)
+
+    async def send(
+        self,
+        channel: discord.abc.Messageable,
+        *,
+        can_fallback: Callable[[], Awaitable[bool]] | None = None,
+    ) -> bool:
+        """Return False if a rejected container's fallback is no longer valid."""
+        mentions = discord.AllowedMentions.none()
+        if self.container is not None:
+            try:
+                await channel.send(view=self.container, allowed_mentions=mentions)
+                return True
+            except discord.HTTPException as exc:
+                if exc.status != _BAD_REQUEST:
+                    raise
+            if can_fallback is not None and not await can_fallback():
+                return False
+            logger.warning("Discord refused a container. Sending the prepared embed.")
+        if self.actions is None:
+            await channel.send(embed=self.embed, allowed_mentions=mentions)
+        else:
+            await channel.send(embed=self.embed, allowed_mentions=mentions, view=self.actions)
+        return True
 
 
 async def send_card_to_channel(
@@ -70,24 +176,7 @@ async def send_card_to_channel(
         When the send fails for any reason other than a refused container (the
         caller's own failure path handles it, exactly as for the classic embed).
     """
-    mentions = discord.AllowedMentions.none()
-    if _use_container(style):
-        try:
-            await channel.send(view=card_to_layout_view(card), allowed_mentions=mentions)
-            return
-        except discord.HTTPException as exc:
-            if exc.status != _BAD_REQUEST:
-                raise
-            if can_fallback is not None and not await can_fallback():
-                return
-            logger.warning(
-                "Discord refused a %s card as a container; sending it as an embed", card.kind.value
-            )
-    actions = card_actions_view(card)
-    if actions is None:
-        await channel.send(embed=card_to_embed(card), allowed_mentions=mentions)
-        return
-    await channel.send(embed=card_to_embed(card), allowed_mentions=mentions, view=actions)
+    await PreparedMessage.from_card(card, style).send(channel, can_fallback=can_fallback)
 
 
 async def reply_with_card(

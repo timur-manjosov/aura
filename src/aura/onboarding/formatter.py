@@ -20,9 +20,10 @@ from __future__ import annotations
 import discord
 
 from aura.db.models import Fact
+from aura.display_safety import summary_text
 from aura.i18n import DEFAULT_LOCALE, t
 from aura.onboarding.builder import OnboardingContent
-from aura.rendering import discord_timestamp, fit_lines, inline_fact_text, source_link
+from aura.rendering import ITEM_TEXT_LIMIT, discord_timestamp, fit_lines, source_link
 
 # How many entries one section lists before collapsing the rest into a count.
 # Same value and same reasoning as the digest's _MAX_ITEMS_PER_SECTION: it is
@@ -68,32 +69,21 @@ def onboarding_locale(guild: discord.Guild | None) -> str:
 
 
 def _fact_line(fact: Fact) -> str:
-    """Render one fact as a single bulleted line.
-
-    Parameters
-    ----------
-    fact
-        The fact to render.
-
-    Returns
-    -------
-    str
-        The sentence as a markdown link to its source message, plus its date.
-        Escaped and truncated by `aura.rendering.inline_fact_text`.
-    """
-    return (
-        f"• [{inline_fact_text(fact.content)}]({source_link(fact)}) · "
-        f"{discord_timestamp(fact.created_at)}"
-    )
+    """Render bounded member text and only an intact, non-erased source."""
+    label = summary_text(fact.content, ITEM_TEXT_LIMIT)
+    if min(fact.guild_id, fact.channel_id, fact.message_id) > 0:
+        label = f"[{label}]({source_link(fact)})"
+    return f"• {label} · {discord_timestamp(fact.created_at)}"
 
 
 def _fit_section(facts: list[Fact], locale: str) -> str:
     """Join as many fact lines as fit one onboarding field. See aura.rendering.fit_lines."""
     return fit_lines(
-        [_fact_line(fact) for fact in facts],
+        [_fact_line(fact) for fact in facts[:_MAX_ITEMS_PER_SECTION]],
         locale,
         max_items=_MAX_ITEMS_PER_SECTION,
         more_items_key="onboarding_more_items",
+        total=len(facts),
     )
 
 
@@ -111,8 +101,8 @@ def build_onboarding_embed(
     locale
         Language to render in.
     privacy_line
-        PRIVACY_INFO_ENABLED (P7a): add the line telling new members that Aura
-        reads some channels, and where to read more.
+        Explain possible processing of configured channels and point to
+        the privacy command only when that command is available.
 
     Returns
     -------

@@ -10,10 +10,9 @@ in schema.sql above the table; the short version is that "may Aura speak here"
 is a property each channel answers for itself, while "where does this server's
 digest go" is one question about one server with exactly one answer.
 
-**A guild with no row is OFF.** get_enabled_digest_configs simply never returns
-it, which is the only read the scheduler makes -- there is no code path where an
-unconfigured guild has to be recognised as a special case, because it is
-indistinguishable from a guild that does not exist.
+**A guild with no row is OFF.** The scheduler reads enabled configurations
+and their boundaries together. The final handoff reads the same projection
+alongside the current facts. A removed configuration cancels the delivery.
 
 This module owns exactly one table and imports nothing from aura.db.repository,
 for the same isolation reason its two siblings give: a configuration switch is
@@ -23,23 +22,33 @@ stay separable from the facts it schedules.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
-from datetime import datetime
+from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 from typing import Final
 
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_now_iso, write_transaction
+from aura.db.connection import connection_lock, utc_iso, utc_now_iso, write_transaction
+from aura.db.digest_state import ADVANCING
 
 logger = logging.getLogger(__name__)
 
-_READ_CONFIG = (
+_FIELDS: Final = (
     "SELECT guild_id, channel_id, interval_seconds, digest_enabled, enabled_at, "
     "config.updated_by_id, config.updated_at, guild_locale.locale "
-    "FROM digest_config AS config LEFT JOIN guild_locale USING (guild_id)"
 )
+_TABLES: Final = "FROM digest_config AS config LEFT JOIN guild_locale USING (guild_id)"
+DIGEST_SETTINGS_SQL: Final = _FIELDS + _TABLES
+_SCHEDULES: Final = f"""
+    {_FIELDS}, (
+        SELECT MAX(covered_until) FROM digest_runs
+        WHERE guild_id = config.guild_id AND {ADVANCING}
+    ) {_TABLES} WHERE digest_enabled = 1 ORDER BY guild_id
+"""
 
 # A stored interval outside this range cannot have come from the slash command,
 # whose choices are a fixed set (see aura.digest.intervals). It can only come
@@ -94,7 +103,8 @@ class DigestConfig(BaseModel):
     locale: str | None = None
 
 
-def _row_to_config(row: sqlite3.Row) -> DigestConfig:
+def digest_config_from_row(row: sqlite3.Row) -> DigestConfig:
+    """Parse the shared settings projection from a schedule, lookup or handoff."""
     return DigestConfig(
         guild_id=row[0],
         channel_id=row[1],
@@ -248,57 +258,37 @@ async def get_digest_config(conn: aiosqlite.Connection, *, guild_id: int) -> Dig
     sensible thing to switch back on).
     """
     async with connection_lock(conn):
-        async with conn.execute(
-            f"{_READ_CONFIG} WHERE guild_id = ?",
-            (guild_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-    return None if row is None else _row_to_config(row)
+        rows = await conn.execute_fetchall(f"{DIGEST_SETTINGS_SQL} WHERE guild_id = ?", (guild_id,))
+    row = next(iter(rows), None)
+    return None if row is None else digest_config_from_row(row)
 
 
-async def get_enabled_digest_configs(conn: aiosqlite.Connection) -> list[DigestConfig]:
-    """Return every guild whose digest is switched on and sanely configured.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-
-    Returns
-    -------
-    list[DigestConfig]
-        Enabled guilds whose stored interval is within the accepted range,
-        ordered by guild ID. A guild that is off, absent, or out of range is
-        simply not in the list.
-
-    Notes
-    -----
-    The scheduler's one read, and deliberately the only place a guild's digest
-    settings enter the scheduling path: a guild that is off, or that has no row
-    at all, is simply absent from the result rather than being represented and
-    then filtered out somewhere downstream where the filter could be forgotten.
-
-    A row with an out-of-range interval is dropped with a warning rather than
-    clamped or defaulted. It cannot be produced by set_digest_config, so its
-    only source is a hand-edited database -- and inventing a schedule for it
-    would post unprompted messages on a cadence no moderator ever chose, which
-    is worse than not posting. The warning names the guild so the row can be
-    found and fixed.
-
-    Not guild-scoped, unlike every other read in this project: the scheduler is
-    the one caller, it runs for the whole process rather than on behalf of one
-    server's moderator, and its whole job is asking "which guilds are due". Each
-    config it returns is then acted on strictly within its own guild.
-    """
-    async with connection_lock(conn):
-        async with conn.execute(
-            f"{_READ_CONFIG} WHERE digest_enabled = 1 ORDER BY guild_id",
-        ) as cursor:
-            rows = await cursor.fetchall()
-
-    configs: list[DigestConfig] = []
+def _schedules(
+    rows: Iterable[sqlite3.Row], due_at: datetime | None
+) -> list[tuple[DigestConfig, str | None]]:
+    """Isolate a malformed setting or timestamp to its own guild."""
+    schedules: list[tuple[DigestConfig, str | None]] = []
     for row in rows:
-        config = _row_to_config(row)
+        try:
+            last = row[8]
+            if due_at is not None and MIN_INTERVAL_SECONDS <= row[2] <= MAX_INTERVAL_SECONDS:
+                enabled = datetime.fromisoformat(row[4])
+                baseline = (
+                    max(enabled, datetime.fromisoformat(last)) if last is not None else enabled
+                )
+                if baseline > due_at:
+                    logger.warning("Digest clock behind last boundary for guild %s", row[0])
+                    continue
+                if due_at - baseline < timedelta(seconds=row[2]):
+                    continue
+            config = digest_config_from_row(row)
+            if config.enabled_at.tzinfo is None or (
+                last is not None and utc_iso(datetime.fromisoformat(last)) != last
+            ):
+                raise ValueError("Invalid digest timestamp")
+        except (ValueError, TypeError, OverflowError):
+            logger.warning("Skipping malformed digest schedule for guild %s", row[0])
+            continue
         if not MIN_INTERVAL_SECONDS <= config.interval_seconds <= MAX_INTERVAL_SECONDS:
             logger.warning(
                 "Skipping the digest for guild %s: its stored interval of %s second(s) is "
@@ -309,5 +299,27 @@ async def get_enabled_digest_configs(conn: aiosqlite.Connection) -> list[DigestC
                 MAX_INTERVAL_SECONDS,
             )
             continue
-        configs.append(config)
-    return configs
+        schedules.append((config, last))
+    return schedules
+
+
+async def digest_schedules(
+    conn: aiosqlite.Connection, *, due_at: datetime | None = None
+) -> list[tuple[DigestConfig, str | None]]:
+    """Read enabled schedules and their watermarks in one indexed statement.
+
+    Notes
+    -----
+    Idle guilds need no additional database calls on a sweep. Validate rows
+    off the event loop so a large installation does not delay the gateway.
+    """
+    async with connection_lock(conn):
+        rows = await conn.execute_fetchall(_SCHEDULES)
+    return await asyncio.to_thread(
+        _schedules, rows, due_at.astimezone(UTC) if due_at is not None else None
+    )
+
+
+async def get_enabled_digest_configs(conn: aiosqlite.Connection) -> list[DigestConfig]:
+    """Return all valid enabled configurations in guild order."""
+    return [config for config, _ in await digest_schedules(conn)]

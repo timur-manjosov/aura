@@ -21,6 +21,8 @@ import {
   isRowId,
   parseCandidatePage,
   parseDataOverview,
+  parseDigestPreview,
+  type DigestPreview,
   parseDecision,
   parseFactDetail,
   parseFactPage,
@@ -87,6 +89,12 @@ export function fetchDataOverview(guildId: string): Promise<ApiResult<DataOvervi
     return Promise.resolve(INVALID);
   }
   return requestParsed(path, (value) => parseDataOverview(value, guildId));
+}
+
+export function fetchDigestPreview(guildId: string): Promise<ApiResult<DigestPreview>> {
+  const path = knowledgePath(guildId, "/digest-preview");
+  if (path === null) return Promise.resolve(INVALID);
+  return requestParsed(path, (value) => parseDigestPreview(value, guildId));
 }
 
 function decide(guildId: string, pendingId: number, action: "confirm" | "discard", body: object): Promise<ApiResult<Decision>> {

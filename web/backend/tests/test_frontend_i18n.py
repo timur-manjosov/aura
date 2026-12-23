@@ -211,6 +211,17 @@ class TestTranslateBehaviour:
 
         assert output == "Hi {name}"
 
+    def test_blank_entries_follow_the_missing_entry_path(self) -> None:
+        output = run_in_node("""
+            import { translate } from './lib/i18n.ts';
+            const catalogues = { 'en-US': { greet: 'Hi {name}', blank: '' }, de: { greet: ' ' } };
+            console.log(JSON.stringify([
+              translate(catalogues, 'greet', 'de', {name: 'Ina'}),
+              translate(catalogues, 'blank', 'de'),
+            ]));
+        """)
+        assert json.loads(output) == ["Hi Ina", "[blank]"]
+
     def test_every_real_key_resolves_in_every_real_locale(self) -> None:
         """The end-to-end contract, over the shipped catalogues rather than fixtures."""
         output = run_in_node(
@@ -251,12 +262,11 @@ class TestResolveLocale:
     def test_an_exact_match_wins(self) -> None:
         assert self._resolve("pt-BR") == "pt-BR"
 
-    def test_a_region_variant_falls_back_to_its_language(self) -> None:
-        """de-AT must reach German, not English."""
-        assert self._resolve("de-AT") == "de"
-
-    def test_portuguese_from_portugal_reaches_the_brazilian_catalogue(self) -> None:
-        assert self._resolve("pt-PT") == "pt-BR"
+    @pytest.mark.parametrize(
+        "tag", ["de-AT", "es-419", "ja-JP", "xx-YY", "pt-PT", "es", "pt", "de-", "ko-!"]
+    )
+    def test_only_a_supported_tag_selects_a_catalogue(self, tag: str) -> None:
+        assert self._resolve(tag) == DEFAULT_LOCALE
 
     def test_english_from_anywhere_reaches_the_default(self) -> None:
         assert self._resolve("en-GB") == "en-US"
@@ -374,3 +384,11 @@ class TestEveryBillingRefusalHasASentence:
 
         for key in self.billing_error_keys().values():
             assert key in catalogue, key
+
+
+@pytest.mark.parametrize("locale", sorted(REQUIRED_LOCALES))
+def test_locale_keys_are_unique_and_nonempty(locale: str) -> None:
+    content = (LOCALES_DIR / f"{locale}.json").read_text(encoding="utf-8")
+    entries = json.loads(content, object_pairs_hook=list)
+    assert len(entries) == len(dict(entries))
+    assert all(key.strip() for key, _value in entries)

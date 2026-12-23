@@ -32,6 +32,7 @@ import discord
 from discord import app_commands
 
 from aura.billing.plan_gate import tiers_on
+from aura.commands.metadata import command_text
 from aura.commands.notices import send_confirmation
 from aura.commands.plan import plan_refusal_text, pro_feature_refusal, send_pro_refusal
 from aura.db.guild_locale import guild_locale
@@ -69,15 +70,12 @@ async def _handle_config_command_error(
 
 @app_commands.command(
     name="aura-config",
-    description="Configure Aura for this server (moderators only).",
+    description=command_text("help_cmd_aura_config"),
 )
 @app_commands.describe(
-    channel="The channel to configure.",
-    proactive="Whether Aura may volunteer answers in that channel (on) or must stay silent (off).",
-    extraction=(
-        "Whether Aura may automatically read that channel's messages for facts "
-        "(on) or must not (off)."
-    ),
+    channel=command_text("config_option_channel"),
+    proactive=command_text("config_option_proactive"),
+    extraction=(command_text("config_option_extraction")),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)

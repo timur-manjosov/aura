@@ -24,6 +24,7 @@ import discord
 from discord import app_commands
 
 from aura.commands.fact_lookup import active_fact_autocomplete
+from aura.commands.metadata import command_text
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
     FactAlreadySupersededError,
@@ -256,11 +257,11 @@ async def _handle_supersede_command_error(
 
 @app_commands.command(
     name="aura-supersede",
-    description="Mark an existing fact as superseded by another (moderators only).",
+    description=command_text("help_cmd_aura_supersede"),
 )
 @app_commands.describe(
-    old_fact_id="The ID (the #N shown by /aura-facts) of the fact that's no longer true.",
-    new_fact_id="The ID (the #N shown by /aura-facts) of the fact that replaces it.",
+    old_fact_id=command_text("supersede_option_old"),
+    new_fact_id=command_text("supersede_option_new"),
 )
 @app_commands.guild_only()
 @app_commands.checks.has_permissions(manage_guild=True)

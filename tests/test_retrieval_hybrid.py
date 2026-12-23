@@ -353,3 +353,191 @@ class TestRetrieveForQuestion:
         for index, outcome in enumerate(outcomes):
             assert outcome == ([] if index % 2 else [4])
         assert await ask(after, "Sommerfest") == [4]
+
+
+@pytest.mark.parametrize(
+    ("question", "subject"),
+    [
+        (
+            "Atölye eğitimi ne zaman ve yanımda hangi belgeleri getirmeliyim?",
+            "Atölye eğitimi her pazar saat 14.00'te.",
+        ),
+        (
+            "Wo ist der Programmierkurs und welche Materialien brauche ich fürs Mittagessen?",
+            "Der Programmierkurs ist im Raum 9.",
+        ),
+        (
+            "When is the autumn fair and which materials should participants provide?",
+            "The autumn fair starts on Tuesday.",
+        ),
+        (
+            "¿Cuándo es la exposición escolar y qué materiales necesito para participar?",
+            "La exposición escolar es el jueves.",
+        ),
+        ("When should I register and what equipment should I bring?", "Register online."),
+        ("Quando é a reunião? Que documentos preciso apresentar?", "A reunião é na quarta."),
+        ("Quand est le concert ? Quels vêtements faut-il apporter ?", "Le concert est en mai."),
+        ("Kiedy jest zbiórka i jaki sprzęt jest wymagany?", "Zbiórka jest w grudniu."),
+        ("料理教室はいつですか？必要な材料は何ですか？", "料理教室は金曜の朝です。"),
+        ("料理教室はいつですか？必要な材料は何ですか？", "必要な材料は卵です。"),
+        ("水泳部の受付はどこですか？そしてどの書類が必要ですか？", "水泳部の受付はプールです。"),
+        ("음악동아리는언제모여요? 필요한교재는뭐예요?", "음악 동아리는 월요일에 모여요."),
+        ("음악동아리는언제모여요? 필요한교재는뭐예요?", "필요한 교재는 교과서입니다."),
+        ("공연은 어디예요? 준비물을 어떻게 챙겨야 해요?", "공연은 광장입니다."),
+        ("합창단은언제모여요 그리고준비물은무엇인가요", "합창단은 수요일에 모여요."),
+    ],
+)
+async def test_two_requests_can_have_independent_support(question: str, subject: str) -> None:
+    """An unsupported second question cannot hide a documented first answer."""
+    found = await retrieve_for_question(
+        [
+            (make_fact(1, subject), 0.31),
+            (make_fact(2, "Different"), 0.31),
+            (make_fact(3, subject), 0.01),
+        ],
+        question=question,
+        guild_id=GUILD,
+        config=CONFIG,
+        cache=LexicalIndexCache(),
+    )
+    assert [f.id for f in found.facts] == [1]
+
+
+async def test_joint_topic_does_not_match_an_ordinary_conjunction() -> None:
+    """A single subject joined by 'and' must not qualify on one generic noun."""
+    found = await retrieve_for_question(
+        [(make_fact(1, "The club code"), 0.31)],
+        question="What are club rules and liability requirements?",
+        guild_id=GUILD,
+        config=CONFIG,
+        cache=LexicalIndexCache(),
+    )
+    assert not found.facts
+
+
+def test_all_score_views_match_pair_selection_even_at_exact_boundaries() -> None:
+    """Compare the vector path with the scalar definition, including fallback lists."""
+    from dataclasses import replace
+
+    import numpy as np
+
+    from aura.fact_texts import FactTexts
+    from aura.vector_index import SimilarityScores
+
+    rng = random.Random(12)
+    values = (0.0, 0.0499, 0.05, 0.39, 0.40, 0.41, 0.8, 1.0, float("nan"), float("inf"), -0.3)
+    weights = (0.0, 0.24, 0.25, 0.49, 0.5, 0.9, 1.0)
+    for count in (0, 1, 5, 40, 500):
+        facts = tuple(make_fact(i) for i in rng.sample(range(1, 1000), count))
+        for _ in range(10):
+            scores = [rng.choice(values) for _ in facts]
+            batch = SimilarityScores(
+                FactTexts(tuple((f.id, f.content) for f in facts)),
+                np.array([f.id for f in facts], dtype=np.int64),
+                np.array(scores, dtype=np.float64),
+                facts,
+            )
+            pairs = list(zip(facts, scores, strict=True))
+            for limit in (-1, 0, 1, 5, 16):
+                config = replace(CONFIG, fact_limit=limit)
+                for coverage in ({}, {f.id: rng.choice(weights) for f in facts}):
+                    result = assemble_retrieval(
+                        batch, coverage, config, lexical_available=bool(coverage)
+                    )
+                    expected = assemble_retrieval(
+                        pairs, coverage, config, lexical_available=bool(coverage)
+                    )
+                    assert result == expected
+
+
+async def test_score_view_keeps_stable_related_facts_and_similarity_fallback() -> None:
+    """A missing lexical index must still use the original semantic field."""
+    import numpy as np
+
+    from aura.vector_index import VectorIndex
+
+    vector = np.array([1.0, 0.0], dtype=np.float32)
+    facts = [
+        make_fact(i, "Festival" if i != 3 else "Painting").model_copy(
+            update={
+                "embedding": np.array(
+                    [1.0, 5.0] if i != 3 else [0.0, 1.0], dtype=np.float32
+                ).tobytes()
+            }
+        )
+        for i in (4, 3, 2, 1)
+    ]
+    silence = np.zeros_like(vector).tobytes()
+    facts.extend(
+        make_fact(i, "Other").model_copy(update={"embedding": silence}) for i in range(5, 25)
+    )
+    index = VectorIndex.build(facts, (), vector.size)
+    snapshot = index.compare_all(vector)
+    assert not snapshot.values.flags.writeable
+    assert snapshot.texts is index.texts
+    cache = LexicalIndexCache()
+    uncertain = await retrieve_for_question(
+        snapshot, question="Festival food", guild_id=GUILD, config=CONFIG, cache=cache
+    )
+    assert [f.id for f in uncertain.related_facts] == [1, 2, 4]
+    uncertain.related_facts[0].content = "Unrelated"
+    with patch.object(cache, "index_for", side_effect=RuntimeError):
+        fallback = await retrieve_for_question(
+            index.compare_all(np.array([0.0, 1.0])),
+            question="Festival",
+            guild_id=GUILD,
+            config=CONFIG,
+            cache=cache,
+        )
+    assert not fallback.lexical_available
+    assert [f.id for f in fallback.facts] == [3, 1, 2, 4]
+    assert fallback.facts[1].content == "Festival"
+
+
+async def test_word_index_reads_unchanged_texts_once_per_snapshot() -> None:
+    """Different embeddings over the same texts need only one set fingerprint.
+
+    Notes
+    -----
+    Warm hits should not serialize the server's texts again. Two simultaneous
+    questions can hold different generations. Even a late read of the older one
+    must use its own labels without changing a later search's results.
+    """
+    import hashlib
+
+    import numpy as np
+
+    from aura.vector_index import VectorIndex
+
+    def snapshot(subject: str) -> VectorIndex:
+        facts = [
+            make_fact(i, text).model_copy(
+                update={"embedding": np.array([1.0, 5.0], dtype=np.float32).tobytes()}
+            )
+            for i, text in ((2, "Clouds"), (1, subject))
+        ]
+        return VectorIndex.build(facts, (), 2)
+
+    cache = LexicalIndexCache()
+    early, late = snapshot("Festival"), snapshot("Museum")
+
+    async def lookup(index: VectorIndex, query: str, scale: float = 1.0) -> list[int]:
+        retrieval = await retrieve_for_question(
+            index.compare_all(np.array([scale, 0.0])),
+            question=query,
+            guild_id=GUILD,
+            config=CONFIG,
+            cache=cache,
+        )
+        assert retrieval.lexical_available
+        return [f.id for f in retrieval.facts]
+
+    with patch("hashlib.blake2b", wraps=hashlib.blake2b) as fingerprint:
+        assert await lookup(early, "Festival") == [1]
+        assert await lookup(early, "Clouds", 2.0) == [2]
+        assert fingerprint.call_count == 1
+        assert await lookup(late, "Festival") == []
+        assert await lookup(early, "Festival") == [1]
+        assert await lookup(late, "Museum") == [1]
+        assert fingerprint.call_count == 2
+    assert cache.statistics().guilds == 1

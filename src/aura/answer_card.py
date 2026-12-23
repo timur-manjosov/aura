@@ -51,11 +51,13 @@ import discord
 
 from aura.answer_contract import AnswerPoint, ContractAnswer, RelationKind
 from aura.db.models import Fact
-from aura.display_safety import defuse_links
+from aura.display_safety import defuse_links, safe_inline
 from aura.i18n import t
+from aura.language import anchored_topic
 from aura.rendering import (
     collapse_display_text,
     discord_timestamp,
+    discord_units,
     escape_display_markdown,
     inline_fact_text,
     link_label,
@@ -356,14 +358,16 @@ def plain_answer_text(card: AnswerCard) -> str:
     return "\n".join(lines)
 
 
-def _answer_notes(answer: ContractAnswer, locale: str) -> tuple[str, ...]:
+def _answer_notes(answer: ContractAnswer, locale: str, question: str | None) -> tuple[str, ...]:
     """Return the code-rendered notes of an answer: its caveats, then its gaps."""
     notes = [
         t(key, locale) for kind, key in _RELATION_NOTE_KEYS.items() if answer.has_relation(kind)
     ]
     if answer.not_covered_topics:
+        if not all(anchored_topic(topic, question, locale) for topic in answer.not_covered_topics):
+            return (*notes, t("answer_note_partial", locale))
         topics = t("answer_list_separator", locale).join(
-            defuse_links(escape_display_markdown(topic, at_line_start=False))
+            safe_inline(topic, len(topic) + 1, at_line_start=False)
             for topic in answer.not_covered_topics
         )
         notes.append(t("answer_not_recorded", locale, topics=topics))
@@ -390,8 +394,8 @@ def build_answer_card(
     facts
         The facts the answer was synthesized from; every cited ID must be here.
     question
-        The asker's question, shown at the top; ignored for proactive relief,
-        whose top line is its framing label.
+        The question anchors gap labels in both modes. Only a direct answer
+        displays the question itself.
     locale
         The reader's locale, for every label.
     channel_names
@@ -428,7 +432,7 @@ def build_answer_card(
     display_numbers = {fact.id: number for number, fact in enumerate(cited, start=1)}
 
     kind = MessageKind.PROACTIVE if proactive else MessageKind.ANSWER
-    notes = _answer_notes(answer, locale)
+    notes = _answer_notes(answer, locale, question)
     sources = tuple(
         _source_line(number, fact, channel_names, locale)
         for number, fact in enumerate(cited, start=1)
@@ -616,7 +620,7 @@ def _sources_fields(lines: Sequence[str]) -> list[str]:
     current: list[str] = []
     for line in lines:
         candidate = "\n".join([*current, line])
-        if current and len(candidate) > EMBED_FIELD_VALUE_LIMIT:
+        if current and discord_units(candidate) > EMBED_FIELD_VALUE_LIMIT:
             values.append("\n".join(current))
             current = [line]
         else:
@@ -686,7 +690,7 @@ def _section_fields(section: CardSection) -> list[tuple[str, str]]:
     current: list[str] = []
     for line in section_lines(section, subtext=False):
         candidate = "\n".join([*current, line])
-        if current and len(candidate) > EMBED_FIELD_VALUE_LIMIT:
+        if current and discord_units(candidate) > EMBED_FIELD_VALUE_LIMIT:
             values.append("\n".join(current))
             current = [line]
         else:
@@ -756,7 +760,15 @@ def _embed_with_sections(base: discord.Embed, card: AnswerCard) -> discord.Embed
             embed.add_field(name=name, value=value, inline=False)
         if current.footer:
             embed.set_footer(text=shorten(current.footer, EMBED_FOOTER_LIMIT))
-        if len(embed) <= EMBED_TOTAL_LIMIT and len(fields) + len(source_fields) <= (
+        units = sum(
+            discord_units(name) + discord_units(value) for name, value in [*fields, *source_fields]
+        )
+        units += sum(
+            discord_units(text)
+            for text in (embed.author.name, embed.title, embed.description, embed.footer.text)
+            if text
+        )
+        if units <= EMBED_TOTAL_LIMIT and len(fields) + len(source_fields) <= (
             EMBED_FIELD_COUNT_LIMIT
         ):
             return embed
@@ -818,8 +830,8 @@ def _section_texts(card: AnswerCard) -> list[str]:
 
 def layout_text_length(card: AnswerCard) -> int:
     """Return how many text characters `card_to_layout_view` would send for `card`."""
-    return sum(len(text) for text in _layout_texts(card) if text) + sum(
-        len(text) for text in _section_texts(card)
+    return sum(discord_units(text) for text in _layout_texts(card) if text) + sum(
+        discord_units(text) for text in _section_texts(card)
     )
 
 
@@ -885,6 +897,23 @@ def card_to_layout_view(card: AnswerCard, *, caption: str | None = None) -> disc
     return view
 
 
+def fit_section_layout(card: AnswerCard, *, budget: int = COMPONENTS_V2_TEXT_LIMIT) -> AnswerCard:
+    """Choose whole section items within the container budget.
+
+    Notes
+    -----
+    Fitting only touches immutable data. Summary workers can run the
+    repeated length checks before the Discord loop creates the view.
+    Keep the original card for the independent embed budget.
+    """
+    while layout_text_length(card) > budget:
+        shorter = _without_last_item(card)
+        if shorter is None:
+            break
+        card = shorter
+    return card
+
+
 def _layout_view_with_sections(card: AnswerCard, *, caption: str | None) -> discord.ui.LayoutView:
     """Render a card with sections as one container, dropping lines until it fits.
 
@@ -895,13 +924,8 @@ def _layout_view_with_sections(card: AnswerCard, *, caption: str | None) -> disc
     from the end of the longest section, one at a time, until the text is under
     4,000 characters; the section then says how many it no longer shows.
     """
-    budget = COMPONENTS_V2_TEXT_LIMIT - (len(caption) if caption else 0)
-    current: AnswerCard = card
-    while layout_text_length(current) > budget:
-        shorter = _without_last_item(current)
-        if shorter is None:
-            break
-        current = shorter
+    budget = COMPONENTS_V2_TEXT_LIMIT - (discord_units(caption) if caption else 0)
+    current = fit_section_layout(card, budget=budget)
     top, body, sources, footer = _layout_texts(current)
     container: discord.ui.Container[discord.ui.LayoutView] = discord.ui.Container(
         accent_colour=ACCENT_COLORS[current.kind]

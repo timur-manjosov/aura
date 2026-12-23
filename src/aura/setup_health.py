@@ -59,7 +59,11 @@ class Issue(StrEnum):
     PLAN_CAPTURE = "plan_capture"
     PLAN_PROACTIVE = "plan_proactive"
     PLAN_DIGEST = "plan_digest"
+    DIGEST_FAILED = "digest_failed"
+    DIGEST_UNCONFIRMED = "digest_unconfirmed"
     PLAN_WELCOME = "plan_welcome"
+    WELCOME_FAILED = "welcome_failed"
+    WELCOME_UNCONFIRMED = "welcome_unconfirmed"
     CAPTURE_LIMIT = "capture_limit"
     REVIEW = "review"
     MONTH_BRAKE = "month_brake"
@@ -279,11 +283,25 @@ async def server_health(
     ) not in SUPPORTED_LOCALES:
         general.add(Issue.LOCALE)
     async with connection_lock(conn):
-        [(exists, notice_id)] = await conn.execute_fetchall(
+        [(exists, notice_id, digest_status, welcome_status)] = await conn.execute_fetchall(
             """SELECT EXISTS(SELECT 1 FROM facts WHERE guild_id = :guild AND status = 'active'),
-                      (SELECT channel_id FROM plan_notices WHERE guild_id = :guild)""",
-            {"guild": guild.id},
+                      (SELECT channel_id FROM plan_notices WHERE guild_id = :guild),
+                      (SELECT CASE WHEN delivery_pending = 1 THEN 'unconfirmed' ELSE outcome END
+                       FROM digest_runs WHERE guild_id = :guild AND channel_id = :digest
+                       ORDER BY id DESC LIMIT 1),
+                      (SELECT delivery_state FROM onboarding_sends
+                       WHERE guild_id = :guild ORDER BY id DESC LIMIT 1)""",
+            {"guild": guild.id, "digest": state.digest_channel_id},
         )
+    if digest_status == "post_failed":
+        general.add(Issue.DIGEST_FAILED)
+    elif digest_status == "unconfirmed":
+        general.add(Issue.DIGEST_UNCONFIRMED)
+    if state.onboarding_channel_id is not None:
+        if welcome_status == "failed":
+            general.add(Issue.WELCOME_FAILED)
+        elif welcome_status == "unconfirmed":
+            general.add(Issue.WELCOME_UNCONFIRMED)
     if not exists:
         general.add(Issue.NO_FACTS)
     if (

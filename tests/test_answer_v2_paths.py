@@ -956,3 +956,39 @@ class TestComponentsV2Unavailable:
         from aura.answer_card import components_v2_available
 
         assert components_v2_available()
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+async def test_member_question_sets_the_language_of_all_v2_steps(
+    conn: aiosqlite.Connection, proactive: bool
+) -> None:
+    """An English fact may answer a Korean question on an English server."""
+    from aura.i18n import t
+
+    fact, message = await _proactive_setup(conn)
+    question = "규칙은 어디에 있고 회비는 얼마인가요?"
+    message.content = question
+    answer = _contract_for(
+        fact, lead="규칙은 #welcome에 있어요.", not_covered_topics=["membership fee"]
+    )
+    synth = AsyncMock(return_value=answer)
+    check = AsyncMock(return_value=GroundingOutcome.GROUNDED)
+    module = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    with (
+        patch(module + ".synthesize_contract_answer", synth),
+        patch(module + ".verify_answer_v2", check),
+    ):
+        if proactive:
+            result = await _respond(
+                conn, message, _settings(proactive_answer_format="v2", proactive_model="pro/active")
+            )
+            assert result.posted
+            content = message.channel.send.await_args.kwargs["embed"].description
+        else:
+            interaction = _interaction(conn, _MatchingModel(), _v2())
+            await _ask(interaction, question)
+            content = _sent(interaction)["embed"].description
+    assert synth.await_args.args[2] == "ko"
+    assert check.await_args.kwargs["locale"] == "ko"
+    assert t("answer_note_partial", "ko") in content
+    assert "membership fee" not in content

@@ -27,7 +27,7 @@ export const metadata: Metadata = {
   // The documented production origin (DEPLOYMENT.md). Link previews need an
   // absolute image URL, and this is only used to build that URL.
   metadataBase: new URL("https://aura.timurmanjosov.com"),
-  title,
+  // LocaleProvider renders the single document title on both server and client.
   description,
   openGraph: { type: "website", siteName: "Aura", title, description, images: [SOCIAL_IMAGE] },
   twitter: { card: "summary_large_image", title, description, images: [SOCIAL_IMAGE] },

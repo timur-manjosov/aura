@@ -5,8 +5,7 @@ model call. Given every active fact of one server, this module answers two
 questions in a worker thread, cheaply enough for 2,000 facts:
 
 * **Which pairs say the same thing?** (`duplicate_pairs`) Two facts whose
-  characters overlap almost completely -- one is the other with an
-  introduction added, or a word changed -- and that name the same numbers.
+  claims match after removing at most one neutral introductory label.
   Decided here, in code: a duplicate is a matter of wording, and the judge has
   no category for it.
 * **Which pairs might replace or contradict each other?**
@@ -36,7 +35,6 @@ from __future__ import annotations
 import logging
 import math
 import re
-import unicodedata
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -45,6 +43,7 @@ from typing import Final
 import numpy as np
 
 from aura.retrieval.lexical import is_spaceless_script, tokenize
+from aura.text_normalization import comparable, join_unsegmented, normalize
 
 logger: Final = logging.getLogger(__name__)
 
@@ -58,166 +57,40 @@ DUPLICATE_MIN_SIMILARITY: Final = 0.75
 # "Quiz on Friday." inside a five-sentence fact is a part, not a duplicate.
 DUPLICATE_MIN_LENGTH_RATIO: Final = 0.45
 
-# Words that turn "the same text with something added" into a different
-# claim: a negation, a cancellation, a move. Folded (see aura.retrieval.lexical
-# .normalize). Spaceless-script entries are matched as substrings.
-_CHANGE_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        # de
-        "nicht",
-        "kein",
-        "keine",
-        "keinen",
-        "nie",
-        "niemals",
-        "abgesagt",
-        "fallt",
-        "faellt",
-        "ausgefallen",
-        "verschoben",
-        "verlegt",
-        "geandert",
-        "mehr",
-        "statt",
-        "stattdessen",
-        "nur",
-        "ausser",
-        # en
-        "not",
-        "no",
-        "never",
-        "cancelled",
-        "canceled",
-        "postponed",
-        "moved",
-        "longer",
-        "instead",
-        "only",
-        "except",
-        "isn",
-        "aren",
-        "won",
-        "don",
-        "doesn",
-        # es / pt
-        "nunca",
-        "cancelado",
-        "cancelada",
-        "suspendido",
-        "suspendida",
-        "aplazado",
-        "aplazada",
-        "trasladado",
-        "trasladada",
-        "nao",
-        "adiado",
-        "adiada",
-        "solo",
-        "so",
-        "apenas",
-        "excepto",
-        "exceto",
-        "mas",
-        # fr
-        "ne",
-        "pas",
-        "plus",
-        "jamais",
-        "annule",
-        "annulee",
-        "reporte",
-        "reportee",
-        "deplace",
-        "deplacee",
-        "seulement",
-        "sauf",
-        # tr
-        "degil",
-        "yok",
-        "iptal",
-        "ertelendi",
-        "ertelenmistir",
-        "sadece",
-        "haric",
-        # pl
-        "odwolany",
-        "odwolane",
-        "odwolana",
-        "przeniesiony",
-        "przeniesione",
-        "tylko",
-        "oprocz",
-    }
-)
-_SPACELESS_CHANGE_WORDS: Final[tuple[str, ...]] = (
-    "ない",
-    "ません",
-    "中止",
-    "延期",
-    "休み",
-    "変更",
-    "のみ",
-    "だけ",
-    "안 ",
-    "않",
-    "취소",
-    "연기",
-    "없",
-    "변경",
-    "만 ",
+# Only known labels before a separator are presentation. A new condition in
+# any language, even a single suffix without a space, stays available for review.
+_NOTICE: Final = re.compile(
+    r"(?:(?:quick |friendly )?(?:reminder|notice)(?: from (?:the )?(?:mods|team|moderators))?|"
+    r"(?:kurz zur |kurze )?erinnerung|(?:kurzer )?hinweis(?: vom (?:orga-)?team)?|"
+    r"recordatorio(?: del equipo)?|lembrete(?: da moderacao)?|"
+    r"(?:petit )?rappel(?: de l['’]equipe)?|"
+    r"(?:moderatorlerden )?(?:kisa )?hatirlatma|"
+    r"(?:krotkie )?przypomnienie(?: od moderacji)?|"
+    r"念のため|(?:運営からの)?お知らせ|(?:운영진)?안내)"
 )
 
 
-def _flat(text: str) -> str:
-    """Return a fact's words joined by single spaces, normalized."""
-    return " ".join(tokenize(text))
-
-
-def _without_spaces(flat: str) -> str:
-    """Return the flat form with every space removed (for spaceless scripts)."""
-    return flat.replace(" ", "")
+def _body(text: str) -> str:
+    """Preserve claim punctuation, order, accents, numbers and conditions."""
+    return join_unsegmented(" ".join(comparable(text).split())).rstrip(".。!")
 
 
 def added_words(shorter: str, longer: str) -> str | None:
-    """Return what `longer` adds around the whole of `shorter`, or None if it is not inside.
+    """Return a leading label if the two bodies are otherwise identical.
 
-    Parameters
-    ----------
-    shorter, longer
-        Two facts.
-
-    Returns
-    -------
-    str or None
-        The longer fact's remaining words (flat form) when the shorter fact's
-        words occur in it as one contiguous run, else None. A fact that is
-        entirely in a spaceless script is compared without spaces.
+    Notes
+    -----
+    Both inputs are normalized by the caller. A suffix, including an
+    exception after the shared sentence, is never discarded as boilerplate.
     """
-    short_flat, long_flat = _flat(shorter), _flat(longer)
-    if not short_flat or not long_flat:
+    if not shorter:
         return None
-    padded_long = f" {long_flat} "
-    needle = f" {short_flat} "
-    if needle in padded_long:
-        return padded_long.replace(needle, " ", 1).strip()
-    short_dense, long_dense = _without_spaces(short_flat), _without_spaces(long_flat)
-    if is_spaceless_script(short_dense) and short_dense in long_dense:
-        return long_dense.replace(short_dense, " ", 1).strip()
+    if shorter == longer:
+        return ""
+    label, separator, body = longer.partition(":")
+    if separator and body.lstrip() == shorter and label.strip():
+        return normalize(label.strip())
     return None
-
-
-def _changes_the_claim(extra: str) -> bool:
-    """Report whether added words negate, cancel or limit the shared text."""
-    if any(word in _CHANGE_WORDS for word in extra.split()):
-        return True
-    spaced = f"{extra} "
-    return any(marker in spaced for marker in _SPACELESS_CHANGE_WORDS)
-
-
-def _numbers(text: str) -> frozenset[str]:
-    """Return the numbers a fact names (dates, times, limits), leading zeros dropped."""
-    folded = unicodedata.normalize("NFKC", text)
-    return frozenset(number.lstrip("0") or "0" for number in _DIGITS.findall(folded))
 
 
 # The longest fact text the code compares word by word. Extraction writes one
@@ -241,12 +114,8 @@ def is_duplicate(first: str, second: str, similarity: float) -> bool:
     Returns
     -------
     bool
-        False for a fact longer than `MAX_COMPARED_CHARS`. Otherwise True
-        when every word of the shorter fact occurs, as one run in the
-        same order, in the longer; the words the longer adds hold no negation,
-        cancellation, move or limit ("nicht", "fällt aus", "only", "中止");
-        both name the same numbers; their lengths are similar; and their
-        similarity reaches `DUPLICATE_MIN_SIMILARITY`.
+        True for the same bounded claim, optionally prefixed by a known
+        reminder label, at or above the embedding and length floors.
 
     Notes
     -----
@@ -261,16 +130,11 @@ def is_duplicate(first: str, second: str, similarity: float) -> bool:
         return False
     if len(first) > MAX_COMPARED_CHARS or len(second) > MAX_COMPARED_CHARS:
         return False
-    if _numbers(first) != _numbers(second):
+    shorter, longer = sorted((_body(first), _body(second)), key=len)
+    if not longer or len(shorter) / len(longer) < DUPLICATE_MIN_LENGTH_RATIO:
         return False
-    shorter, longer = sorted((first, second), key=lambda text: len(_flat(text)))
-    short_length, long_length = len(_flat(shorter)), len(_flat(longer))
-    if long_length == 0 or short_length / long_length < DUPLICATE_MIN_LENGTH_RATIO:
-        return False
-    extra = added_words(shorter, longer)
-    if extra is None:
-        return False
-    return not _changes_the_claim(extra)
+    label = added_words(shorter, longer)
+    return label is not None and (not label or _NOTICE.fullmatch(label) is not None)
 
 
 # --- judge candidates -------------------------------------------------------
@@ -299,9 +163,6 @@ _SIMILARITY_BLOCK_ROWS: Final = 256
 
 _STEM_LENGTH: Final = 6
 _MIN_WORD_LENGTH: Final = 4
-
-_DIGITS: Final = re.compile(r"\d+")
-_WHITESPACE: Final = re.compile(r"\s+")
 
 
 @dataclass(frozen=True)

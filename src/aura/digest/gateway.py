@@ -55,6 +55,10 @@ class ClientDigestGateway:
     def __init__(self, client: discord.Client) -> None:
         self._client = client
 
+    async def wait_until_ready(self) -> None:
+        """Wait for guild and permission caches before a restart sweep."""
+        await self._client.wait_until_ready()
+
     async def resolve_channel(self, channel_id: int) -> discord.TextChannel | None:
         """Return a channel ID as a postable text channel, or None with a logged reason.
 
@@ -92,7 +96,7 @@ class ClientDigestGateway:
             except discord.HTTPException as exc:
                 # NotFound (deleted), Forbidden (access revoked) and every
                 # transient API error land here; all mean "not postable now".
-                logger.warning("Digest channel %s could not be fetched: %s", channel_id, exc)
+                logger.warning("Digest channel %s unavailable (HTTP %s)", channel_id, exc.status)
                 return None
 
         if not isinstance(channel, discord.TextChannel):

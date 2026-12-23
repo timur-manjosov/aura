@@ -40,7 +40,7 @@ from fastembed import TextEmbedding
 from aura.db.fact_variants import FactVariant
 from aura.db.models import Fact
 from aura.vector_index import EMBEDDING_DTYPE as EMBEDDING_DTYPE
-from aura.vector_index import VectorIndex, active_index
+from aura.vector_index import SimilarityScores, VectorIndex, active_index
 
 logger = logging.getLogger(__name__)
 
@@ -454,6 +454,25 @@ async def best_matches(
         return [indexes[vector.size].best(vector) for vector in embeddings]
 
     return await asyncio.to_thread(match)
+
+
+async def score_active_facts(
+    conn: aiosqlite.Connection,
+    model: TextEmbedding,
+    *,
+    guild_id: int,
+    query: str,
+) -> SimilarityScores:
+    """Return one version's unsorted cosine scores for a second ranking step.
+
+    Notes
+    -----
+    The word ranker needs all scores, even a weak semantic match. Ranking
+    by cosine and copying every fact here would just be undone by that step.
+    """
+    embedding = await embed_text(model, query)
+    index = await active_index(conn, guild_id, embedding.size)
+    return await asyncio.to_thread(index.compare_all, embedding)
 
 
 async def find_similar_facts(

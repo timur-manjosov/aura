@@ -340,13 +340,22 @@ def discord_timestamp(moment: datetime) -> str:
     return f"<t:{int(moment.timestamp())}:d>"
 
 
-def fit_lines(lines: list[str], locale: str, *, max_items: int, more_items_key: str) -> str:
+def discord_units(text: str) -> int:
+    """Budget in UTF-16 units so supplementary characters fit every client."""
+    return len(text.encode("utf-16-le", errors="replace")) // 2
+
+
+def fit_lines(
+    lines: list[str], locale: str, *, max_items: int, more_items_key: str, total: int | None = None
+) -> str:
     """Join as many rendered lines as fit, and say how many were left out.
 
     Parameters
     ----------
     lines
-        Already-rendered lines, in the order they should appear.
+        Already-rendered prefix in display order.
+    total
+        Full count if the caller only rendered the first few lines.
     locale
         Locale for the overflow note.
     max_items
@@ -376,18 +385,21 @@ def fit_lines(lines: list[str], locale: str, *, max_items: int, more_items_key: 
     case is reachable only by a pathological fact, and is still preferable to
     an empty field value, which Discord rejects outright.
     """
+    count = len(lines) if total is None else total
     kept: list[str] = []
     used = 0
     for index, line in enumerate(lines[:max_items]):
-        would_omit = len(lines) - index - 1
-        reserve = len(t(more_items_key, locale, count=would_omit)) + 1 if would_omit > 0 else 0
-        cost = len(line) + (1 if kept else 0)
+        would_omit = count - index - 1
+        reserve = (
+            discord_units(t(more_items_key, locale, count=would_omit)) + 1 if would_omit > 0 else 0
+        )
+        cost = discord_units(line) + (1 if kept else 0)
         if used + cost + reserve > FIELD_VALUE_LIMIT:
             break
         kept.append(line)
         used += cost
 
-    omitted = len(lines) - len(kept)
+    omitted = count - len(kept)
     if omitted > 0:
         kept.append(t(more_items_key, locale, count=omitted))
     return "\n".join(kept)

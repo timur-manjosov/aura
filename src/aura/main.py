@@ -263,6 +263,10 @@ class AuraClient(discord.Client):
                     knowledge_enabled=self.settings.internal_knowledge_api_enabled,
                     review_enabled=self.settings.internal_review_api_enabled,
                     policy=data_policy_from_settings(self.settings),
+                    digest_settings=self.settings
+                    if self.settings.internal_setup_api_enabled
+                    else None,
+                    digest_gate=plan_gate,
                 ),
                 discord=self,
             )
@@ -986,7 +990,10 @@ def create_client(translator: Translator, settings: Settings) -> AuraClient:
     # options use a catalog key in their locale_str extras.
     @client.tree.command(
         name=translator.t("ping_command_name", DEFAULT_LOCALE),
-        description=translator.t("ping_command_description", DEFAULT_LOCALE),
+        description=app_commands.locale_str(
+            translator.t("ping_command_description", DEFAULT_LOCALE),
+            aura_key="ping_command_description",
+        ),
     )
     async def ping(interaction: discord.Interaction) -> None:
         """Reply with a translated pong so users can confirm Aura is responsive.

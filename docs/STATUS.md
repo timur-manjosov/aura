@@ -1,6 +1,66 @@
 # Project status
 
-## Run 1 · Local verification on the branch based on `c644299` (#34)
+## Run 2 · Verified on the branch based on `f8d0416` (#35)
+
+### Digest (6k)
+
+- The scheduler reads due windows together. One indexed statement reads
+  each period's changes and optional care count. One read inside the claim
+  transaction rechecks those inputs and the settings together. The bot also
+  checks plan access again before handing off to Discord. An empty interval
+  advances the cursor. A care count alone never creates a message.
+- `/aura-digest preview:true` and the saved dashboard preview use the delivery
+  renderer without claiming a window. The dashboard displays the content and
+  sources. The Discord client controls the final layout.
+- An interrupted handoff can lose one delivery. The bot records uncertainty
+  and skips automatic replay. A definite refusal keeps the window open.
+  Check `/aura-health` or the server check in the dashboard.
+- `python scripts/benchmark_summaries.py` measures SQL count, elapsed time
+  and event-loop delay. It compares immediate sends with a simulated 20 ms
+  delay per digest, and exercises 100 arrivals against 2,000 rules.
+
+### Onboarding (6l)
+
+- Automatic welcomes use the configured channel. One active selection per
+  burst is refreshed on knowledge changes and UTC rollover. Each reservation
+  rechecks the selected facts. Rules precede current status and other facts.
+  Queued joins can share one failed channel lookup. A new arrival or a
+  settings change allows a fresh lookup immediately.
+- Rapid rejoins share a welcome. A recipient can request one updated DM via
+  `/aura-help welcome_dm:true` after an acknowledged welcome while the join
+  receipt exists and the channel remains readable. Both routes consume the
+  same UTC daily allowance. Member erasure cannot refund it.
+- Both summaries are model-free. The two looks share safe text boundaries,
+  source handling and omission counts. A placeholder alone never triggers
+  a post. Setup and health name missing permissions.
+
+### Nine languages (6n)
+
+- The word index handles unsegmented Japanese and Korean, folded Latin
+  matching and multiple requests. All active facts participate in ranking.
+  Only the final selections are copied. Calendar checks distinguish ages,
+  dates, releases and times. A repeating schedule can have a last day.
+  Welcomes and v2 answers respect recognized end dates. A weekday in a
+  named week follows the original message clock, including across New Year.
+  See [calendar conventions](CONFIGURATION.md#languages).
+- The independent v2 check also evaluates language. Unverified gap labels
+  fall back to a translated notice. Both paths check for a time or item
+  request answered with an unrelated detail. Proactive v2 also filters
+  recognizable expressions of disbelief and attributed bot quotes.
+- Capture keeps the source language. The GLM 5.3 Flash verifier checks the
+  expected structured response. The replacement judge distinguishes
+  explicit absence from a proposed change.
+- The [offline checks](ROADMAP.md) cover both storage engines, synthetic
+  Discord and web journeys, catalogue parity and multilingual retrieval.
+  Separate provider samples used invented data. Short unaccented questions,
+  cross-language retrieval and fine distinctions between necessary and
+  sufficient conditions remain review cases. Keep native sign-off open for
+  all changed bot and web strings, including English and German.
+- Native reviewers should check command descriptions, summary permissions,
+  private copies, the privacy line, delivery warnings, preview states,
+  language selection, mixed-language questions and the partial-answer notice.
+
+## Run 1 · Merged in #35
 
 ### Calendar evidence (6g.1)
 
@@ -45,9 +105,9 @@ weeks can reduce recall. A passing sample cannot prove zero future errors.
   Unknown health is separate from readiness. `/aura-debug-signals` adds
   delivery reasons. `python scripts/benchmark_setup.py` measures query counts,
   latency and event-loop delay on synthetic servers.
-- Automatic posts can use a server language override. Interactive replies
-  use the caller’s locale. All nine catalogs have the new keys. Native
-  language review remains open.
+- Automatic summaries can use a server language override. Interactive
+  controls use the caller’s locale. See the [language rules](CONFIGURATION.md)
+  for v2 answers.
 
 ### Operator and release work
 
@@ -55,8 +115,9 @@ Follow [rollout](ROLLOUT.md) and [deployment](../DEPLOYMENT.md) before
 enabling changes. Verify application intents, actual Discord delivery,
 provider configuration, customer support for former managers, billing
 emails and recovery in a test deployment. No live settings or launch
-approval follow from these checks. Next are 6k, 6l and 6n, then 6o, 6m
-and 6p, targeted fixes and the stage 7 launch gates in the [roadmap](ROADMAP.md).
+approval follow from these checks. Run 3 covers privacy (6o), operations
+(6m) and the twenty-server rehearsal (6p). Targeted fixes and the stage 7
+launch gates follow in the [roadmap](ROADMAP.md).
 
 ---
 

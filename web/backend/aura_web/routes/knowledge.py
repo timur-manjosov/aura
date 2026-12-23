@@ -474,6 +474,24 @@ async def review_candidates(
     return _answer(candidates_payload(guild, view))
 
 
+@router.get("/guilds/{guild_id}/digest-preview")
+async def digest_preview(
+    guild_id: str, request: Request, context: ServiceContext = Depends(get_context)
+) -> Response:
+    """Read only the saved schedule. No caller-supplied target or time range."""
+    if request.query_params:
+        return _refusal(ErrorCode.INVALID_REQUEST, 400)
+    checked = await _readable_guild(guild_id, request, context)
+    if isinstance(checked, Response):
+        return checked
+    canonical, actor, _ = checked
+    try:
+        view = await context.bot_knowledge.digest_preview(guild_id=canonical, actor_user_id=actor)
+    except BotKnowledgeError as exc:
+        return _bot_refusal(exc)
+    return _answer(view)
+
+
 @router.get("/guilds/{guild_id}/data")
 async def knowledge_data(
     guild_id: str, request: Request, context: ServiceContext = Depends(get_context)

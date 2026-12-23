@@ -199,7 +199,9 @@ class TestFailureReleasesTheWindow:
     async def test_a_failed_post_does_not_advance_the_boundary(
         self, conn: aiosqlite.Connection
     ) -> None:
-        run_id = await _claim(conn, since=NOW - timedelta(days=7), now=NOW)
+        run_id = await _claim(
+            conn, since=NOW - timedelta(days=7), now=NOW, outcome=DigestRunOutcome.UNCONFIRMED
+        )
         assert run_id is not None
 
         await mark_digest_run_failed(conn, run_id=run_id)
@@ -211,7 +213,9 @@ class TestFailureReleasesTheWindow:
     ) -> None:
         # The point of releasing the window: the next tick, an hour later, must
         # be able to claim the same window again rather than waiting a week.
-        run_id = await _claim(conn, since=NOW - timedelta(days=7), now=NOW)
+        run_id = await _claim(
+            conn, since=NOW - timedelta(days=7), now=NOW, outcome=DigestRunOutcome.UNCONFIRMED
+        )
         assert run_id is not None
         await mark_digest_run_failed(conn, run_id=run_id)
 
@@ -253,7 +257,9 @@ class TestFailureReleasesTheWindow:
     async def test_marking_the_same_run_failed_twice_is_idempotent(
         self, conn: aiosqlite.Connection
     ) -> None:
-        run_id = await _claim(conn, since=NOW - timedelta(days=7), now=NOW)
+        run_id = await _claim(
+            conn, since=NOW - timedelta(days=7), now=NOW, outcome=DigestRunOutcome.UNCONFIRMED
+        )
         assert run_id is not None
 
         await mark_digest_run_failed(conn, run_id=run_id)

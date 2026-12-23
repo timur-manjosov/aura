@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Final, cast
 import discord
 from discord import app_commands
 
+from aura.commands.metadata import command_text
 from aura.commands.operator import _handle_operator_budget_error, _is_operator
 from aura.config import MAX_SQLITE_INTEGER
 from aura.db.connection import connection_lock, utc_iso, utc_now
@@ -43,8 +44,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _MODE_CHOICES: Final = [
-    app_commands.Choice(name="delete the facts from their messages", value="delete_facts"),
-    app_commands.Choice(name="keep the facts, remove the link", value="unlink"),
+    app_commands.Choice(name=command_text("operator_mode_delete"), value="delete_facts"),
+    app_commands.Choice(name=command_text("operator_mode_unlink"), value="unlink"),
 ]
 
 
@@ -73,16 +74,18 @@ def parse_discord_id(raw: str | None) -> int | None:
 
 privacy_group = app_commands.Group(
     name="aura-operator-privacy",
-    description="Operator-only: deletion requests that arrived by contact, and their status.",
+    description=command_text("operator_privacy_description"),
     guild_only=True,
 )
 
 
-@privacy_group.command(name="forget-member", description="Delete a member's data.")
+@privacy_group.command(
+    name="forget-member", description=command_text("operator_forget_member_description")
+)
 @app_commands.describe(
-    user_id="The member's Discord user ID.",
-    server_id="Only this server (default: every server).",
-    mode="What happens to facts taken from their messages (default: delete them).",
+    user_id=command_text("operator_option_member"),
+    server_id=command_text("operator_option_scope"),
+    mode=command_text("operator_option_mode"),
 )
 @app_commands.choices(mode=_MODE_CHOICES)
 @app_commands.check(_is_operator)
@@ -135,8 +138,10 @@ async def forget_member_command(
     )
 
 
-@privacy_group.command(name="forget-server", description="Delete a server's data (not billing).")
-@app_commands.describe(server_id="The server's Discord ID.")
+@privacy_group.command(
+    name="forget-server", description=command_text("operator_forget_server_description")
+)
+@app_commands.describe(server_id=command_text("operator_option_server"))
 @app_commands.check(_is_operator)
 async def forget_server_command(
     interaction: discord.Interaction[AuraClient], server_id: str
@@ -170,7 +175,7 @@ async def forget_server_command(
 
 
 @privacy_group.command(
-    name="lookup-authors", description="Look up authors of facts stored before P7a."
+    name="lookup-authors", description=command_text("operator_authors_description")
 )
 @app_commands.check(_is_operator)
 async def lookup_authors_command(interaction: discord.Interaction[AuraClient]) -> None:
@@ -201,7 +206,7 @@ async def lookup_authors_command(interaction: discord.Interaction[AuraClient]) -
     )
 
 
-@privacy_group.command(name="status", description="Counts only: ledger, departures, authors.")
+@privacy_group.command(name="status", description=command_text("operator_status_description"))
 @app_commands.check(_is_operator)
 async def status_command(interaction: discord.Interaction[AuraClient]) -> None:
     """Show the data obligations' state as counts.

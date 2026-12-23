@@ -19,6 +19,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import aiosqlite
+import discord
 import pytest
 
 from aura.db.connection import utc_iso
@@ -139,7 +140,14 @@ class TestCategoryPriority:
         announcement_id = await add_fact(conn, content="A tournament is happening next week.")
         await categorize(conn, fact_id=announcement_id, category=FactCategory.ANNOUNCEMENT)
 
-        content = await build(conn)
+        # The relative announcement must belong to this synthetic join, not a
+        # past week encoded in a placeholder message ID.
+        await conn.execute(
+            "UPDATE facts SET message_id=? WHERE id=?",
+            (discord.utils.time_snowflake(NOW), announcement_id),
+        )
+        await conn.commit()
+        content = await build_onboarding_content(conn, guild_id=GUILD_A, limit=15, today=NOW.date())
 
         assert [f.content for f in content.rules] == ["No spoilers outside #spoilers."]
         assert [f.content for f in content.status_changes] == [

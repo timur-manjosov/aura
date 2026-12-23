@@ -317,3 +317,35 @@ class TestTheCall:
             f"LLM usage: purpose={USAGE_PURPOSE} model=openrouter/fake/check prompt_tokens=900 "
             "completion_tokens=60 finish_reason=stop"
         ]
+
+
+@pytest.mark.parametrize("locale", ["ja", "ko"])
+async def test_english_sentence_cannot_pass_as_local_prose(locale: str) -> None:
+    with patch(
+        "aura.answer_check.litellm.acompletion", AsyncMock(return_value=_response(GOOD))
+    ) as send:
+        result = await verify_answer_v2(
+            STATEMENTS, FACTS, settings=_settings(), timeout_seconds=5, locale=locale
+        )
+    assert result is GroundingOutcome.UNGROUNDED
+    send.assert_not_awaited()
+
+
+async def test_checker_must_reject_an_explicit_language_issue() -> None:
+    response = _response(_verdict(("L", ["wrong_language"], False), ("P1", [], True)))
+    with patch("aura.answer_check.litellm.acompletion", AsyncMock(return_value=response)) as send:
+        result = await verify_answer_v2(
+            STATEMENTS, FACTS, settings=_settings(), timeout_seconds=5, locale="fr"
+        )
+    assert result is GroundingOutcome.UNGROUNDED
+    messages = send.await_args.kwargs["messages"]
+    assert "French (fr)" in messages[0]["content"]
+    assert "wrong_language" in messages[0]["content"]
+    assert "The cup starts" not in messages[0]["content"]
+
+
+async def test_statement_mismatch_keeps_log_fields_fixed(caplog: pytest.LogCaptureFixture) -> None:
+    outcome = await _check(_verdict(("L", [], True), ("synthetic-statement", [], True)))
+    assert outcome is GroundingOutcome.CHECK_FAILED
+    assert "synthetic-statement" not in caplog.text
+    assert "ValueError" in caplog.text

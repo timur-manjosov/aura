@@ -10,8 +10,8 @@ synthesis. When a cap or the brake says no, the asker gets a private
 notice and up to three retrieved facts at no model cost.
 
 **Which facts an answer is built from** is decided by aura.retrieval.hybrid:
-every active fact is scored by embedding similarity (find_similar_facts, asked
-for all of them) and by how much of the question's own wording it contains,
+every active fact is scored by embedding similarity (score_active_facts)
+and by how much of the question's own wording it contains,
 and a fact qualifies on either. A keyword, an inflected form or a compound
 finds the fact that contains it even where the embedding scores it as noise.
 
@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
@@ -57,6 +56,7 @@ from aura.answer_dates import AnswerTime
 from aura.billing import PlanGate
 from aura.billing.plan_gate import tiers_on
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
+from aura.commands.metadata import command_text
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
 from aura.db.connection import utc_now
@@ -64,13 +64,14 @@ from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.models import Fact
 from aura.db.repository import facts_still_current
 from aura.discord_context import channel_display_name, fact_channel_names
-from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
+from aura.embeddings import SYNTHESIS_FACT_LIMIT, score_active_facts
 from aura.grounding import (
     ASK_GROUNDING_TIMEOUT_SECONDS,
     GroundingOutcome,
     verify_answer_grounded,
 )
 from aura.i18n import t
+from aura.language import question_locale
 from aura.links_service import expand_with_linked_facts
 from aura.plans.answers import claim_ask_on_plan
 from aura.plans.calendar import month_window
@@ -108,13 +109,6 @@ _FREE_ANSWER_FACT_LIMIT: Final = 3
 # How much of a guild ID a log line may carry: enough to tell a handful of
 # guilds apart while reading the log, not enough to identify one.
 _LOGGED_GUILD_ID_DIGITS: Final = 4
-
-# find_similar_facts' top_k for "every active fact". The hybrid gate needs each
-# fact's similarity, not only the five most similar: a fact that ranks sixth by
-# embedding may be the one that contains the asked word. find_similar_facts
-# already scores every fact and only then cuts the list, so asking for all of
-# them costs nothing extra.
-_EVERY_ACTIVE_FACT: Final = sys.maxsize
 
 
 def _truncate(content: str, limit: int) -> str:
@@ -673,10 +667,17 @@ async def _answer_in_v2(
             sources=disputed,
         )
         return
+    disputed_answer = answer.has_relation(RelationKind.SAME_DETAIL_CONFLICT) or answer.has_relation(
+        RelationKind.UNCLEAR_IF_SAME
+    )
     if not answer.used_fact_ids or (
-        not answer.answers_question
-        and not answer.has_relation(RelationKind.SAME_DETAIL_CONFLICT)
-        and not answer.has_relation(RelationKind.UNCLEAR_IF_SAME)
+        not disputed_answer
+        and (
+            not answer.answers_question
+            or clock.missing_requested_detail(
+                question, answer.used_fact_ids, answer.not_covered_topics, answer.lead
+            )
+        )
     ):
         logger.info("/aura-ask v2 answer in guild %s: no supported answer", guild_label)
         gap = "ask_date_gap" if clock.target.bounded else "ask_no_info"
@@ -709,6 +710,7 @@ async def _answer_in_v2(
         settings=settings,
         timeout_seconds=ASK_GROUNDING_TIMEOUT_SECONDS,
         clock=clock,
+        locale=locale,
     )
     logger.info(
         "/aura-ask v2 answer in guild %s: %s (%d point(s), %d source(s), answers_question=%s)",
@@ -783,8 +785,8 @@ class _AskCooldown(app_commands.checks.Cooldown):
         return remaining
 
 
-@app_commands.command(name="aura-ask", description="Ask Aura a question about this server.")
-@app_commands.describe(question="What do you want to know?")
+@app_commands.command(name="aura-ask", description=command_text("help_cmd_aura_ask"))
+@app_commands.describe(question=command_text("ask_option_question"))
 @app_commands.guild_only()
 @app_commands.checks.dynamic_cooldown(lambda _: _AskCooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS))
 async def ask_command(interaction: discord.Interaction[AuraClient], question: str) -> None:
@@ -821,6 +823,8 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # exactly the legacy reply, and only a deployment that selects v2 takes the
     # card branches.
     answer_v2 = settings.answer_format is AnswerFormat.V2
+    if answer_v2:
+        locale = question_locale(question, locale)
     answer_component = ModelComponent.ANSWER_V2 if answer_v2 else ModelComponent.SYNTHESIS
     # Stufe 6d: ANSWER_LOOK=card draws the legacy replies as cards too -- the
     # same text, arranged as the v2 format arranges its own. Classic, the
@@ -855,11 +859,10 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     else:
         question = question[:_MAX_QUESTION_CHARS]
 
-    results = await find_similar_facts(
-        db, model, guild_id=interaction.guild_id, query=question, top_k=_EVERY_ACTIVE_FACT
-    )
+    # The whole field participates in ranking. Do not retain it across
+    # synthesis, where the model and network can keep a task open for minutes.
     retrieval = await retrieve_for_question(
-        results,
+        await score_active_facts(db, model, guild_id=interaction.guild_id, query=question),
         question=question,
         guild_id=interaction.guild_id,
         config=HybridRetrievalConfig.from_settings(settings, fact_limit=SYNTHESIS_FACT_LIMIT),
@@ -893,6 +896,13 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
             synthesis_facts or related,
             original=original,
         )
+        if clock.target.directive:
+            await _send_card(
+                interaction,
+                build_notice_card(MessageKind.RELATED, t("ask_rephrase", locale), question=None),
+                style=settings.answer_card_style,
+            )
+            return
         synthesis_facts = clock.select(synthesis_facts)
         related = clock.select(related) if not relevant_facts else []
         relevant_facts = clock.select(relevant_facts) or synthesis_facts
