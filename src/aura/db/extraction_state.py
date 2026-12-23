@@ -49,6 +49,7 @@ from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
 from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
+from aura.db.source_guard import queued_locked
 
 # One statement that checks the cap and writes the row, for the reason this
 # module's docstring gives. ON CONFLICT is absent rather than forgotten: this
@@ -72,6 +73,7 @@ MAX_DAILY_CAP: Final = 1_000_000
 class ExtractionCallOutcome(StrEnum):
     """Whether a distillation call was allowed to spend, and why not if it wasn't."""
 
+    BATCH_CHANGED = "batch_changed"
     GRANTED = "granted"
     DAILY_CAP_REACHED = "daily_cap_reached"
 
@@ -143,6 +145,7 @@ async def try_acquire_extraction_call_slot(
     daily_cap: int,
     now: datetime,
     budget: BudgetPolicy | None = None,
+    message_ids: list[int] | None = None,
 ) -> ExtractionCallAttempt:
     """Atomically take one slot from the guild's daily distillation budget.
 
@@ -164,12 +167,15 @@ async def try_acquire_extraction_call_slot(
     budget
         Operator policy for the same transaction. Production passes its
         settings. A refusal raises `BudgetExhausted` before any mutation.
+    message_ids
+        Live capture supplies the sources of the chosen batch. If withdrawn,
+        return BATCH_CHANGED without recording a call or clearing the queue.
 
     Returns
     -------
     ExtractionCallAttempt
         GRANTED with the post-write count when a slot was taken;
-        DAILY_CAP_REACHED with the current count when it was not.
+        DAILY_CAP_REACHED or BATCH_CHANGED with the current count otherwise.
 
     Raises
     ------
@@ -210,20 +216,27 @@ async def try_acquire_extraction_call_slot(
     called_at = utc_iso(now)
 
     async with budgeted_write(conn, day=day, ledger=Ledger.EXTRACTION, budget=budget):
-        cursor = await conn.execute(
-            _ACQUIRE_CALL_SLOT_SQL,
-            (guild_id, channel_id, message_count, called_at, day, guild_id, day, daily_cap),
-        )
-        granted = cursor.rowcount == 1
+        outcome = ExtractionCallOutcome.BATCH_CHANGED
+        if message_ids is None or (
+            len(message_ids) == message_count
+            and await queued_locked(conn, guild_id, channel_id, message_ids)
+        ):
+            cursor = await conn.execute(
+                _ACQUIRE_CALL_SLOT_SQL,
+                (guild_id, channel_id, message_count, called_at, day, guild_id, day, daily_cap),
+            )
+            outcome = (
+                ExtractionCallOutcome.GRANTED
+                if cursor.rowcount == 1
+                else ExtractionCallOutcome.DAILY_CAP_REACHED
+            )
         async with conn.execute(
             "SELECT COUNT(*) FROM extraction_calls WHERE guild_id = ? AND call_day = ?",
             (guild_id, day),
         ) as count_cursor:
             row = await count_cursor.fetchone()
         return ExtractionCallAttempt(
-            outcome=ExtractionCallOutcome.GRANTED
-            if granted
-            else ExtractionCallOutcome.DAILY_CAP_REACHED,
+            outcome=outcome,
             daily_count=int(row[0]) if row else 0,
             daily_cap=daily_cap,
         )

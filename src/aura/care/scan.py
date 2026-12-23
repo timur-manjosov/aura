@@ -69,11 +69,12 @@ from aura.db.care import (
     try_acquire_care_call_slot,
     write_scan_state,
 )
-from aura.db.connection import utc_day, utc_iso, utc_now
+from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.models import Fact
 from aura.db.pending_facts import get_milestone_fact_ids
-from aura.db.repository import get_active_facts
+from aura.db.repository import facts_still_current, get_active_facts
+from aura.db.vector_sources import selection_version_locked
 from aura.embeddings import EMBEDDING_DTYPE
 from aura.extraction.supersession import RelationshipJudgement, judge_relationship
 from aura.fact_time import fact_written_at as fact_written_at
@@ -333,7 +334,11 @@ async def scan_guild(
     today = utc_day(now)
     await mark_obsolete_suggestions(db, guild_id=guild_id)
 
+    async with connection_lock(db):
+        version = await selection_version_locked(db, guild_id)
     all_facts = sorted(await get_active_facts(db, guild_id), key=lambda fact: fact.id)
+    if not all_facts:
+        return report
     if len(all_facts) > settings.care_max_facts:
         logger.info(
             "Care scan of guild %s looks at its newest %d of %d active facts",
@@ -463,6 +468,7 @@ async def scan_guild(
     await write_scan_state(
         db,
         guild_id=guild_id,
+        expected_version=version,
         state=ScanState(
             facts_digest=digest_of_facts,
             scanned_day=today,
@@ -536,6 +542,7 @@ async def _judge_pairs(
                 guild_id=older.guild_id,
                 daily_cap=daily_cap,
                 care_daily_cap=settings.care_daily_judgements,
+                pair=(older.id, newer.id),
                 now=now,
                 budget=settings,
             )
@@ -545,13 +552,15 @@ async def _judge_pairs(
         if not granted:
             stop(ScanOutcome.CAP_REACHED, index)
             return
+        if not await facts_still_current(db, guild_id=older.guild_id, facts=(older, newer)):
+            return
         report.judge_calls += 1
         with capture_call_failure() as trace:
             try:
-                judgement = await asyncio.wait_for(
-                    judge(predecessor=older.content, candidate=newer.content, model=model),
-                    timeout=settings.care_judge_timeout_seconds,
-                )
+                async with asyncio.timeout(settings.care_judge_timeout_seconds):
+                    judgement = await judge(
+                        predecessor=older.content, candidate=newer.content, model=model
+                    )
             except TimeoutError:
                 note_call_timeout()
                 judgement = None

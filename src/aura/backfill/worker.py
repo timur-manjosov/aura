@@ -823,6 +823,8 @@ async def _distill_and_stage(
         now=now,
         supersession_daily_cap=supersession_cap,
     )
+    if staged is None:
+        return None
     return staged, calls_spent
 
 

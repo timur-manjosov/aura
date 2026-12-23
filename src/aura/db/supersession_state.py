@@ -23,6 +23,8 @@ _CARE_INSERT: Final = (
     "INSERT INTO care_calls (guild_id, called_at, call_day) SELECT :guild, :called_at, :day"
     + _SHARED_LIMIT
     + f" AND {_CARE_COUNT} < :care_cap"
+    + " AND (:older IS NULL OR (SELECT COUNT(*) FROM facts WHERE guild_id=:guild"
+    " AND id IN (:older,:newer) AND status='active')=2)"
 )
 _EXTRACTION_INSERT: Final = (
     "INSERT INTO supersession_calls (guild_id, pending_fact_id, called_at, call_day) "
@@ -115,6 +117,7 @@ async def reserve_judgement(
     now: datetime,
     pending_fact_id: int | None = None,
     care_daily_cap: int | None = None,
+    pair: tuple[int, int] | None = None,
     budget: BudgetPolicy | None = None,
 ) -> SupersessionCallAttempt:
     """Claim a judge slot for either a candidate or the care sub-budget.
@@ -139,6 +142,8 @@ async def reserve_judgement(
         "cap": daily_cap,
         "pending": pending_fact_id,
         "care_cap": care_daily_cap,
+        "older": pair[0] if pair else None,
+        "newer": pair[1] if pair else None,
     }
     sql = _CARE_INSERT if care_daily_cap is not None else _EXTRACTION_INSERT
     async with budgeted_write(

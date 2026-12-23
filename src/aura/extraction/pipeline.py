@@ -69,12 +69,14 @@ from aura.db.extraction_queue import (
     read_batch,
     remove_queued_message,
 )
-from aura.db.extraction_state import try_acquire_extraction_call_slot
+from aura.db.extraction_state import ExtractionCallOutcome, try_acquire_extraction_call_slot
 from aura.db.models import Fact
 from aura.db.pending_facts import (
+    Draft,
     PendingFact,
+    hint_current,
     record_relationship_judgement,
-    stage_pending_fact,
+    stage_batch,
 )
 from aura.db.source_guard import source_allowed
 from aura.db.supersession_state import try_acquire_supersession_call_slot
@@ -589,6 +591,7 @@ async def _flush_channel(
             channel_id=channel_id,
             message_count=len(batch),
             daily_cap=capture_cap,
+            message_ids=message_ids,
             now=now,
             budget=settings,
         )
@@ -604,6 +607,8 @@ async def _flush_channel(
             channel_id,
         )
         await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
+        return False
+    if attempt.outcome is ExtractionCallOutcome.BATCH_CHANGED:
         return False
     if not attempt.granted and tiers_on(plan_gate):
         # Stufe 6a: over the day's fair use the batch waits for the next UTC
@@ -698,7 +703,7 @@ async def _flush_channel(
     if distilled:
         if not await still_queued(db, batch):
             return False
-        await stage_distilled_candidates(
+        staged = await stage_distilled_candidates(
             db,
             model,
             guild_id=guild_id,
@@ -707,7 +712,10 @@ async def _flush_channel(
             settings=settings,
             now=now,
             supersession_daily_cap=supersession_cap,
+            require_queued=True,
         )
+        if staged is None:
+            return False
 
     await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
     logger.info(
@@ -805,125 +813,65 @@ async def stage_distilled_candidates(
     settings: Settings,
     now: datetime,
     supersession_daily_cap: int | None = None,
-) -> int:
-    """Embed, dedup-check, stage and (where flagged) judge every candidate in a batch.
-
-    Parameters
-    ----------
-    db
-        Open database connection.
-    model
-        The loaded embedding model.
-    guild_id
-        Guild the batch belongs to.
-    batch
-        The queued messages the candidates were distilled from, used to resolve
-        each candidate's origin reference.
-    distilled
-        What the distillation model returned.
-    settings
-        Loaded configuration: the dedup threshold, the judgment cap, the model.
-    now
-        Timezone-aware moment for the judgment ledger's day key.
-    supersession_daily_cap
-        Stufe 6a: the plan's daily supersession hints, or None (the default,
-        and always with PLAN_TIERS_ENABLED off) for SUPERSESSION_DAILY_CAP.
-
-    Returns
-    -------
-    int
-        How many candidates this call actually staged -- NOT `len(distilled)`
-        whenever the UNIQUE constraint absorbs a repeat, which is what a caller
-        tracking progress (`aura.backfill.worker`) has to count rather than
-        assume.
+    require_queued: bool = False,
+) -> int | None:
+    """Stage proposals from one channel, or return None to rebuild a stale batch.
 
     Notes
     -----
-    PUBLIC, and shared with backfill on purpose. Phase 3b applies this exact
-    chain to a channel's existing history, and the phase brief is explicit that
-    the recognition logic is reused rather than reimplemented: the dedup
-    comparison, the threshold, the judgement call and its cap all have to behave
-    identically whether a message arrived a minute ago or two years ago, or the
-    two paths would quietly diverge into two definitions of what a candidate is.
-    The only thing backfill supplies differently is where the QueuedMessage
-    values come from -- built in memory from Discord's history rather than read
-    back out of extraction_queue -- which this function never needed to know.
-
-    Embeds all candidates in ONE batched inference call rather than one per
-    candidate, and reads the guild's active facts ONCE rather than per
-    candidate, per CLAUDE.md's Performance section: the naive shape here is N
-    calls to find_similar_facts, which is N embeddings and N full table scans
-    for a set of sentences that arrived together.
-
-    The dedup check is advisory and says so in what it writes: it records the
-    single best-matching active fact and its score when that score clears
-    EXTRACTION_DEDUP_SIMILARITY_THRESHOLD, so the moderator reviewing the
-    candidate can see "this may replace fact #12" and choose. It never
-    supersedes anything and never blocks staging -- a candidate that looks like
-    a duplicate is still staged, because deciding that two sentences are the
-    same claim is exactly the judgement CLAUDE.md keeps with the human.
-
-    Phase 3a-3 adds one paid call on top of that hint, and its placement is the
-    whole of its cost control: it runs INSIDE the `above_threshold` branch and
-    only for a candidate this call actually staged. Two consequences worth
-    stating rather than leaving to be read out of the control flow:
-
-      * An unflagged candidate -- the overwhelming majority -- never reaches a
-        judgment call at all, which is what keeps this a small slice of
-        extraction's volume rather than a second per-candidate cost.
-      * A candidate that was ALREADY staged (stage_pending_fact returns None on
-        the crash-retry path, absorbed by the UNIQUE constraint) is not judged
-        again. Its judgment, if it got one, is already stored; re-judging it
-        would pay twice for the same answer.
+    Both capture and backfill use one embedding pass and one guild lookup.
+    Live batches also require all queue references at commit. A failed
+    check leaves the cursor and surviving references available for retry.
+    Separate, budgeted judgements only run on freshly inserted hints. A
+    failed judgement never rolls back a reviewable proposal.
     """
-    by_message_id = {message.message_id: message for message in batch}
-    contents = [candidate.content for candidate in distilled]
-    embeddings = await embed_texts(model, contents)
-    matches = await best_matches(db, guild_id, embeddings)
-    if await withheld(db, batch):
+    if not distilled:
         return 0
-
-    staged_count = 0
-    for candidate, embedding, (similar_fact, similar_score) in zip(
-        distilled, embeddings, matches, strict=True
+    if not batch or any(
+        item.guild_id != guild_id or item.channel_id != batch[0].channel_id for item in batch
     ):
-        source = by_message_id.get(candidate.message_id)
-        if source is None:
-            # Unreachable: _validate_distilled already mapped every message
-            # number back through this same batch. Checked rather than asserted
-            # because the alternative is an unhandled KeyError that loses the
-            # whole batch's other candidates.
+        raise ValueError("Candidates require a single source channel")
+    if await withheld(db, batch):
+        return None
+    authors = {item.message_id: item.author_id for item in batch}
+    embeddings = await embed_texts(model, [item.content for item in distilled])
+    matches = await best_matches(db, guild_id, embeddings)
+    drafts: list[Draft] = []
+    predecessors: dict[int, Fact] = {}
+    for candidate, embedding, (similar, score) in zip(distilled, embeddings, matches, strict=True):
+        if candidate.message_id not in authors:
             logger.error("Candidate refers to an unavailable source. Skipping it.")
             continue
-
-        above_threshold = (
-            similar_fact is not None
-            and similar_score >= settings.extraction_dedup_similarity_threshold
+        hint = None
+        if similar is not None and score >= settings.extraction_dedup_similarity_threshold:
+            predecessors[similar.id] = similar
+            hint = similar.id
+        drafts.append(
+            Draft(
+                message_id=candidate.message_id,
+                content=candidate.content,
+                embedding=embedding.astype(EMBEDDING_DTYPE, copy=False).tobytes(),
+                category=candidate.category,
+                similar_fact_id=hint,
+                similar_fact_score=score if hint is not None else None,
+            )
         )
-
-        staged = await stage_pending_fact(
-            db,
-            guild_id=guild_id,
-            channel_id=source.channel_id,
-            message_id=source.message_id,
-            content=candidate.content,
-            embedding=embedding.astype(EMBEDDING_DTYPE, copy=False).tobytes(),
-            category=candidate.category,
-            similar_fact_id=similar_fact.id if above_threshold and similar_fact else None,
-            similar_fact_score=similar_score if above_threshold else None,
-            source_author_id=source.author_id,
-        )
-        if staged is None:
-            logger.info("Skipped a duplicate or withdrawn candidate")
-            continue
-
-        staged_count += 1
-
-        if above_threshold and similar_fact is not None:
+    staged = await stage_batch(
+        db,
+        guild_id=guild_id,
+        channel_id=batch[0].channel_id,
+        authors=authors,
+        drafts=drafts,
+        require_queued=require_queued,
+    )
+    if staged is None:
+        return None
+    for item in staged:
+        if item.similar_fact_id is not None:
             await _judge_staged_candidate(
                 db,
-                candidate=staged,
-                predecessor=similar_fact,
+                candidate=item,
+                predecessor=predecessors[item.similar_fact_id],
                 settings=settings,
                 now=now,
                 daily_cap=(
@@ -933,7 +881,7 @@ async def stage_distilled_candidates(
                 ),
             )
 
-    return staged_count
+    return len(staged)
 
 
 async def _judge_staged_candidate(
@@ -1002,6 +950,8 @@ async def _judge_staged_candidate(
             )
             return
 
+        if not await hint_current(db, candidate, predecessor):
+            return
         judgement = await judge_relationship(
             predecessor=predecessor.content, candidate=candidate.content, model=model
         )

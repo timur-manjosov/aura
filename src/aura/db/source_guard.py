@@ -6,13 +6,16 @@ copy of a member's identity to remember that it has been erased.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from itertools import batched
 from typing import Final, Protocol
 from weakref import WeakKeyDictionary, WeakSet
 
 import aiosqlite
+
+_ID_CHUNK: Final = 500
 
 type Source = tuple[int, int | None]  # message, author
 
@@ -45,6 +48,32 @@ async def withheld_sources(
     if not sources or policy is None:
         return set()
     return await policy.withheld(guild_id, sources)
+
+
+async def queued_locked(
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    channel_id: int,
+    message_ids: Collection[int],
+) -> bool:
+    """Check that the entire live batch still exists under a write reservation.
+
+    Notes
+    -----
+    Apply at both budget reservation and staging. A withdrawal between
+    those steps keeps the spent slot, while invalidating the result.
+    Bound parameter counts even for large batches.
+    """
+    for ids in batched(message_ids, _ID_CHUNK):
+        placeholders = ",".join("?" for _ in ids)
+        [(count,)] = await conn.execute_fetchall(
+            "SELECT COUNT(*) FROM extraction_queue WHERE guild_id=? AND channel_id=? "
+            f"AND message_id IN ({placeholders})",
+            (guild_id, channel_id, *ids),
+        )
+        if count != len(ids):
+            return False
+    return bool(message_ids)
 
 
 async def source_allowed(
