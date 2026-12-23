@@ -232,3 +232,132 @@ async def test_history_partial_page_is_deferred_without_exposing_its_contents(
             )
     channel.history.assert_called_once()
     assert _MARKER not in caplog.text
+
+
+@pytest.mark.parametrize("sent", [False, True])
+async def test_settlement_takes_one_driver_request_and_resists_late_replies(
+    store: LocalStore, sent: bool
+) -> None:
+    """A second, contradictory reply must not revise the first outcome."""
+    from aura.db.connection import utc_iso, write_transaction
+    from aura.db.digest_state import (
+        DigestRunOutcome,
+        confirm_digest_run,
+        mark_digest_run_failed,
+        try_claim_digest_run,
+    )
+    from aura.db.onboarding_state import finish_welcome, reserve_welcome
+    from aura.db.proactive_posts import hold_post_locked, settle_post
+    from tests.privacy_data import BEFORE, CHANNEL_A, GUILD_A, MEMBER, REQUEST
+
+    async with store.open() as db:
+        run = await try_claim_digest_run(
+            db,
+            guild_id=GUILD_A,
+            channel_id=CHANNEL_A,
+            covered_from=utc_iso(BEFORE),
+            covered_until=utc_iso(REQUEST),
+            new_fact_count=1,
+            milestone_count=0,
+            updated_fact_count=0,
+            outcome=DigestRunOutcome.UNCONFIRMED,
+            cutoff=utc_iso(BEFORE),
+            now=REQUEST,
+        )
+        welcome = await reserve_welcome(
+            db,
+            guild_id=GUILD_A,
+            user_id=MEMBER,
+            joined_at=utc_iso(BEFORE),
+            fact_count=1,
+            daily_cap=1,
+            now=REQUEST,
+        )
+        async with write_transaction(db, immediate=True):
+            post = await hold_post_locked(db, guild_id=GUILD_A, now=REQUEST)
+        assert run is not None and welcome.row_id is not None
+        for outcome in (sent, not sent):
+            with patch.object(db, "_execute", wraps=db._execute) as dispatched:
+                settle_digest = confirm_digest_run if outcome else mark_digest_run_failed
+                await settle_digest(db, run_id=run)
+                await finish_welcome(db, guild_id=GUILD_A, row_id=welcome.row_id, sent=outcome)
+                await settle_post(db, guild_id=GUILD_A, reservation=post, posted=outcome)
+                assert dispatched.await_count == 3
+            assert not db.in_transaction
+        assert await db.execute_fetchall("SELECT outcome, delivery_pending FROM digest_runs") == [
+            ("posted" if sent else "post_failed", 0)
+        ]
+        assert await db.execute_fetchall("SELECT delivery_state FROM onboarding_sends") == [
+            ("sent" if sent else "failed",)
+        ]
+        assert await db.execute_fetchall("SELECT pending FROM proactive_posts") == (
+            [(0,)] if sent else []
+        )
+
+
+async def test_shutdown_joins_an_acknowledgement_already_on_the_worker(store: LocalStore) -> None:
+    """A positive transport reply must survive cancellation inside its receipt write."""
+    import threading
+
+    from aura.db.connection import connection_lock, write_transaction
+    from aura.db.proactive_posts import hold_post_locked, settle_post
+    from tests.privacy_data import GUILD_A, REQUEST
+
+    async with store.open() as db:
+        async with write_transaction(db, immediate=True):
+            post = await hold_post_locked(db, guild_id=GUILD_A, now=REQUEST)
+        loop = asyncio.get_running_loop()
+        writing, release = asyncio.Event(), threading.Event()
+
+        def wait_to_commit() -> int:
+            loop.call_soon_threadsafe(writing.set)
+            assert release.wait(timeout=20)
+            return 1
+
+        await db.create_function("hold_receipt", 0, wait_to_commit)
+        await db.executescript("""
+            CREATE TEMP TRIGGER hold_post AFTER UPDATE ON proactive_posts
+            BEGIN SELECT hold_receipt(); END;
+        """)
+        job = asyncio.create_task(settle_post(db, guild_id=GUILD_A, reservation=post, posted=True))
+        try:
+            await asyncio.wait_for(writing.wait(), timeout=10)
+            job.cancel()
+            tick = asyncio.Event()
+            loop.call_soon(tick.set)
+            await tick.wait()
+            assert not job.done() and connection_lock(db).locked()
+        finally:
+            release.set()
+            await asyncio.gather(job, return_exceptions=True)
+        assert job.cancelled() and not db.in_transaction
+        assert await db.execute_fetchall("SELECT pending FROM proactive_posts") == [(0,)]
+
+
+async def test_an_acknowledged_reply_waits_for_a_busy_writer_during_shutdown(
+    store: LocalStore,
+) -> None:
+    """A brief lock wait is part of recording the known result, too."""
+    from aura.db.connection import connection_lock, write_transaction
+    from aura.db.proactive_posts import hold_post_locked, settle_post
+    from tests.privacy_data import GUILD_A, REQUEST
+
+    async with store.open() as db:
+        async with write_transaction(db, immediate=True):
+            post = await hold_post_locked(db, guild_id=GUILD_A, now=REQUEST)
+        entered = asyncio.Event()
+
+        async def confirm() -> None:
+            entered.set()
+            await settle_post(db, guild_id=GUILD_A, reservation=post, posted=True)
+
+        async with connection_lock(db):
+            job = asyncio.create_task(confirm())
+            await entered.wait()
+            assert job.cancel()
+            tick = asyncio.Event()
+            asyncio.get_running_loop().call_soon(tick.set)
+            await tick.wait()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+        assert await db.execute_fetchall("SELECT pending FROM proactive_posts") == [(0,)]

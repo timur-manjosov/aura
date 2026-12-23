@@ -10,7 +10,14 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now, write_transaction
+from aura.db.connection import (
+    connection_lock,
+    settle_delivery,
+    utc_day,
+    utc_iso,
+    utc_now,
+    write_transaction,
+)
 
 MAX_DAILY_CAP: Final = 1_000_000
 _REJOIN_WINDOW: Final = timedelta(days=1)
@@ -162,12 +169,12 @@ async def finish_welcome(
     conn: aiosqlite.Connection, *, guild_id: int, row_id: int, sent: bool
 ) -> None:
     """Settle one reserved channel delivery without ever releasing its slot."""
-    async with write_transaction(conn):
-        await conn.execute(
-            """UPDATE onboarding_sends SET delivery_state=?
-               WHERE guild_id=? AND id=? AND delivery_state='unconfirmed'""",
-            ("sent" if sent else "failed", guild_id, row_id),
-        )
+    await settle_delivery(
+        conn,
+        """UPDATE onboarding_sends SET delivery_state=?
+           WHERE guild_id=? AND id=? AND delivery_state='unconfirmed'""",
+        ("sent" if sent else "failed", guild_id, row_id),
+    )
 
 
 async def try_claim_onboarding_send(

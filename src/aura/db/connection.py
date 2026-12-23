@@ -229,6 +229,36 @@ async def write_on_worker_locked[T](
     Group a conditional write with its commit to avoid per-statement handoffs.
     """
 
+    return await write_through(_commit_locked(conn, write))
+
+
+async def settle_delivery(
+    conn: aiosqlite.Connection, sql: str, parameters: tuple[str | int, ...]
+) -> None:
+    """Finish an already known delivery result, including the lock wait.
+
+    Notes
+    -----
+    Only use a single conditional receipt update or release. Late replies
+    cannot revise settled outcomes. Cancellation during shutdown must not
+    turn a known result back into an uncertain one. No network I/O here.
+    """
+
+    def settle(db: sqlite3.Connection) -> None:
+        db.execute(sql, parameters)
+
+    async def record() -> None:
+        async with connection_lock(conn):
+            await _commit_locked(conn, settle)
+
+    await write_through(record())
+
+
+def _commit_locked[T](
+    conn: aiosqlite.Connection, write: Callable[[sqlite3.Connection], T]
+) -> Coroutine[object, object, T]:
+    """Build one worker transaction. The caller shields its full lifetime."""
+
     def perform(db: sqlite3.Connection) -> T:
         if db.in_transaction:
             raise RuntimeError("A write requires an idle connection")
@@ -241,7 +271,7 @@ async def write_on_worker_locked[T](
             db.rollback()
             raise
 
-    return await write_through(_worker_locked(conn, perform))
+    return _worker_locked(conn, perform)
 
 
 async def write_through[T](operation: Coroutine[object, object, T]) -> T:

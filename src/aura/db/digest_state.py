@@ -11,7 +11,7 @@ from typing import Final
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_iso, write_transaction
+from aura.db.connection import connection_lock, settle_delivery, utc_iso, write_transaction
 
 
 class DigestRunOutcome(StrEnum):
@@ -212,11 +212,11 @@ async def try_claim_digest_run(
 
 async def confirm_digest_run(conn: aiosqlite.Connection, *, run_id: int) -> None:
     """Record a positive acknowledgement exactly once."""
-    async with write_transaction(conn):
-        await conn.execute(
-            "UPDATE digest_runs SET delivery_pending = 0 WHERE id = ? AND delivery_pending = 1",
-            (run_id,),
-        )
+    await settle_delivery(
+        conn,
+        "UPDATE digest_runs SET delivery_pending = 0 WHERE id = ? AND delivery_pending = 1",
+        (run_id,),
+    )
 
 
 async def mark_digest_run_failed(conn: aiosqlite.Connection, *, run_id: int) -> None:
@@ -227,12 +227,12 @@ async def mark_digest_run_failed(conn: aiosqlite.Connection, *, run_id: int) -> 
     A disconnected client cannot tell whether Discord accepted the message.
     Only a definite refusal or a local stop before sending permits this write.
     """
-    async with write_transaction(conn):
-        await conn.execute(
-            "UPDATE digest_runs SET outcome = ?, delivery_pending = 0 "
-            "WHERE id = ? AND delivery_pending = 1",
-            (DigestRunOutcome.POST_FAILED, run_id),
-        )
+    await settle_delivery(
+        conn,
+        "UPDATE digest_runs SET outcome = ?, delivery_pending = 0 "
+        "WHERE id = ? AND delivery_pending = 1",
+        (DigestRunOutcome.POST_FAILED, run_id),
+    )
 
 
 async def get_digest_runs(

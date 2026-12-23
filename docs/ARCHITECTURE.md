@@ -143,9 +143,12 @@ revision requires a fresh read. Capture and signal admission share a
 writer lock with deletion. A single worker request checks capacity and
 commits each append. Even transaction status checks run on the driver
 thread. A cancelled transaction joins its queued start before releasing
-the lock. Recheck the worker adapter in `db.connection` on aiosqlite
-upgrades using `tests/test_capture_window.py`, `tests/test_ops_service.py`
-and `tests/test_privacy_interruptions.py`.
+the lock. After a definitive delivery result, the acknowledgement waits
+through shutdown cancellation, including its initial lock wait. A lost
+reply still leaves the handoff uncertain. Recheck the worker adapter in
+`db.connection` on aiosqlite upgrades using `tests/test_capture_window.py`,
+`tests/test_ops_service.py`, `tests/test_privacy_interruptions.py` and
+`tests/test_ops_transport.py`.
 
 ## Data flow of the four triggers
 
