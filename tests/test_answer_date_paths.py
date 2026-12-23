@@ -39,6 +39,8 @@ async def conn() -> AsyncIterator[aiosqlite.Connection]:
     ("question", "locale"),
     [
         ("What time tomorrow?", "en-US"),
+        ("겜의밤 낼 몇시에 시작함", "ko"),
+        ("ya oyun gecesi yarn kacta basliyo", "tr"),
         ("When on Saturday, December 19?", "en-US"),
         ("Wann geht es Samstagabend los?", "de"),
         ("Kann ich den Raum tagsüber nutzen?", "de"),

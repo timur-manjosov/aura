@@ -348,7 +348,11 @@ _RELATIVE_DAYS: Final[tuple[tuple[re.Pattern[str], int], ...]] = (
     (
         re.compile(
             r"\b(?:tomorrow|tmrw|tmr|amanha|demain|yarin(?:ki)?|jutro|"
-            r"morgig(?:e[smnr]?)?|jutrzejsz(?:y|a|e|ego|ej|ym|ych))\b|明日|あした|내일"
+            r"morgig(?:e[smnr]?)?|jutrzejsz(?:y|a|e|ego|ej|ym|ych))\b|明日|あした|내일|"
+            # Require a time cue for abbreviated chat spellings. English
+            # yarn and the Korean verb in 돈 낼 사람 are not dates.
+            r"\byarn(?=\s+(?:kacta|saat|ne\s+zaman|sabah|aksam)\b)|"
+            r"(?<!\w)낼(?:은|도)?(?=\s*(?:몇\s*시|언제|오전|오후|아침|저녁|밤|\d{1,2}\s*시))"
         ),
         1,
     ),
