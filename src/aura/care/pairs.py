@@ -32,12 +32,13 @@ as they are): crude, but language-free, and it makes "Stammtisch" and
 
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 import re
 from collections import defaultdict
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, field
 from typing import Final
 
 import numpy as np
@@ -101,6 +102,19 @@ def added_words(shorter: str, longer: str) -> str | None:
 MAX_COMPARED_CHARS: Final = 4000
 
 
+def _wording(text: str) -> tuple[str, str]:
+    """Return a full claim and the one shorter claim it could safely duplicate."""
+    if len(text) > MAX_COMPARED_CHARS:
+        return "", ""
+    full = _body(text)
+    _, separator, suffix = full.partition(":")
+    shorter = suffix.lstrip()
+    if not separator or not shorter or len(shorter) / len(full) < DUPLICATE_MIN_LENGTH_RATIO:
+        return full, ""
+    label = added_words(shorter, full)
+    return full, shorter if label and _NOTICE.fullmatch(label) else ""
+
+
 def is_duplicate(first: str, second: str, similarity: float) -> bool:
     """Report whether one fact is the other with an introduction or a closing added.
 
@@ -128,13 +142,10 @@ def is_duplicate(first: str, second: str, similarity: float) -> bool:
     """
     if not math.isfinite(similarity) or similarity < DUPLICATE_MIN_SIMILARITY:
         return False
-    if len(first) > MAX_COMPARED_CHARS or len(second) > MAX_COMPARED_CHARS:
-        return False
-    shorter, longer = sorted((_body(first), _body(second)), key=len)
-    if not longer or len(shorter) / len(longer) < DUPLICATE_MIN_LENGTH_RATIO:
-        return False
-    label = added_words(shorter, longer)
-    return label is not None and (not label or _NOTICE.fullmatch(label) is not None)
+    left, short_left = _wording(first)
+    right, short_right = _wording(second)
+    # Do not strip labels from both sides of the comparison.
+    return bool(left and right and (left in (right, short_right) or short_left == right))
 
 
 # --- judge candidates -------------------------------------------------------
@@ -158,8 +169,9 @@ DEFAULT_NEIGHBOURS_PER_FACT: Final = 3
 _MAX_KEY_SHARE: Final = 0.05
 _MIN_KEY_CAP: Final = 3
 
-# Rows of the similarity matrix computed at once.
-_SIMILARITY_BLOCK_ROWS: Final = 256
+# Look ahead this far per row before refilling against the remaining capacity.
+_LOOKAHEAD: Final = 16
+_SIMILARITY_BLOCK_ROWS: Final = 16
 
 _STEM_LENGTH: Final = 6
 _MIN_WORD_LENGTH: Final = 4
@@ -233,31 +245,180 @@ def _normalized_matrix(facts: Sequence[CareFact]) -> np.ndarray:
     return np.nan_to_num(unit, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
 
-def _subject_overlaps(facts: Sequence[CareFact]) -> dict[tuple[int, int], float]:
-    """Return the IDF-weighted subject overlap of every pair sharing a rare key."""
-    count = len(facts)
-    keys = [_subject_keys(fact.content) for fact in facts]
-    postings: dict[str, list[int]] = defaultdict(list)
-    for index, fact_keys in enumerate(keys):
-        for key in fact_keys:
-            postings[key].append(index)
-    cap = max(_MIN_KEY_CAP, int(count * _MAX_KEY_SHARE))
-    idf = {key: math.log((count + 1) / (len(rows) + 0.5)) for key, rows in postings.items()}
-    weight = [sum(max(idf[key], 0.0) for key in fact_keys) for fact_keys in keys]
-    shared: dict[tuple[int, int], float] = defaultdict(float)
-    for key, rows in postings.items():
-        if len(rows) < 2 or len(rows) > cap:
-            continue
-        value = max(idf[key], 0.0)
-        for position, first in enumerate(rows):
-            for second in rows[position + 1 :]:
-                shared[(first, second)] += value
-    overlaps: dict[tuple[int, int], float] = {}
-    for (first, second), total in shared.items():
-        smaller = min(weight[first], weight[second])
-        if smaller > 0:
-            overlaps[(first, second)] = min(1.0, total / smaller)
-    return overlaps
+class _Subjects:
+    """A posting list per rare key. Never expand a list into all of its pairs."""
+
+    def __init__(self, facts: Sequence[CareFact]) -> None:
+        count = len(facts)
+        keys = [sorted(_subject_keys(fact.content)) for fact in facts]
+        rows: dict[str, list[int]] = defaultdict(list)
+        for index, terms in enumerate(keys):
+            for term in terms:
+                rows[term].append(index)
+        cap = max(_MIN_KEY_CAP, int(count * _MAX_KEY_SHARE))
+        idf = {k: math.log((count + 1) / (len(v) + 0.5)) for k, v in rows.items()}
+        self.weight = np.array([sum(idf[k] for k in terms) for terms in keys], dtype=np.float64)
+        postings = {k: (np.array(v), idf[k]) for k, v in rows.items() if 2 <= len(v) <= cap}
+        self.hits = [[postings[k] for k in terms if k in postings] for terms in keys]
+
+    def overlap(self, row: int) -> np.ndarray:
+        """Calculate just one row in the same key order on every hash seed."""
+        shared = np.zeros_like(self.weight)
+        if self.hits[row]:
+            for indices, value in self.hits[row]:
+                shared[indices] += value
+            smaller = np.minimum(self.weight[row], self.weight)
+            np.divide(shared, smaller, out=shared, where=smaller > 0)
+            np.minimum(shared, 1.0, out=shared)
+        return shared
+
+
+@dataclass(frozen=True)
+class DuplicateWindow:
+    """A live scan can offer only disjoint, previously unseen duplicate pairs."""
+
+    budget: int
+    occupied: frozenset[int] = frozenset()
+    known: frozenset[tuple[int, int]] = frozenset()
+
+
+@dataclass(frozen=True)
+class _Scores:
+    """Shared, immutable data for both rankings, in increasing fact ID order."""
+
+    ids: list[int]
+    unit: np.ndarray
+    full: np.ndarray
+    short: np.ndarray
+    repeated: np.ndarray
+    subjects: _Subjects
+    similarity: float
+    overlap: float
+    floor: float
+
+    def duplicate_text(self, row: int) -> np.ndarray:
+        """Use exact string interning, including the scalar test's length and label gates."""
+        return (
+            (self.full[row] != 0)
+            & (self.full != 0)
+            & (
+                (self.full[row] == self.full)
+                | (self.short[row] == self.full)
+                | (self.full[row] == self.short)
+            )
+        )
+
+
+# The first three fields are the exact global sort key. The last two
+# preserve both components of the score for the judge.
+type _Edge = tuple[float, int, int, float, float]
+
+
+def _first(indices: np.ndarray, scores: np.ndarray) -> np.ndarray:
+    """Select a page including deterministic low-ID ties at the partition boundary."""
+    values = scores[indices]
+    if indices.size > _LOOKAHEAD:
+        cutoff = np.partition(values, -_LOOKAHEAD)[-_LOOKAHEAD]
+        above = indices[values > cutoff]
+        tied = indices[values == cutoff][: _LOOKAHEAD - len(above)]
+        indices = np.concatenate((above, tied))
+    return indices[np.argsort(-scores[indices], kind="stable")]
+
+
+@dataclass
+class _Ranking:
+    """Merge a page per row in global order, skipping only permanently full endpoints.
+
+    Notes
+    -----
+    Capacity can only fall. Once a page is consumed, each edge on it has
+    either been accepted (recorded in `used`) or touches a full endpoint.
+    Hence a refill finds exactly the next live edge, including when a row's
+    first several pages all lost their partners to higher-ranked rows.
+    """
+
+    scores: _Scores
+    remaining: np.ndarray
+    duplicates: bool
+    used: dict[int, set[int]] = field(default_factory=lambda: defaultdict(set))
+
+    start: int = -1
+    block: np.ndarray | None = None
+
+    def _similarity(self, i: int) -> np.ndarray:
+        """Use one bounded matrix block and the same BLAS reduction on every refill."""
+        start = i - i % _SIMILARITY_BLOCK_ROWS
+        if start != self.start or self.block is None:
+            unit = self.scores.unit
+            # Only the upper triangle can contribute. Keep absolute column
+            # indices so the subject postings, ties and discarded IDs agree.
+            rows = unit[start : start + _SIMILARITY_BLOCK_ROWS]
+            self.block = np.zeros((len(rows), len(unit)), dtype=unit.dtype)
+            np.matmul(rows, unit[start:].T, out=self.block[:, start:])
+            self.start = start
+        return self.block[i - start]
+
+    def _page(self, i: int) -> tuple[list[_Edge], bool]:
+        data = self.scores
+        if self.duplicates and not data.repeated[i]:
+            return [], False
+        cosines = self._similarity(i)
+        minimum = DUPLICATE_MIN_SIMILARITY if self.duplicates else min(data.similarity, data.floor)
+        if float(cosines[i + 1 :].max()) < minimum:
+            return [], False
+        available = self.remaining > 0
+        available[: i + 1] = False
+        if i in self.used:
+            available[list(self.used[i])] = False
+        similarity = cosines.astype(np.float64)
+        overlap = data.subjects.overlap(i)
+        if self.duplicates:
+            eligible = data.duplicate_text(i) & (similarity >= DUPLICATE_MIN_SIMILARITY)
+            priority = similarity
+        else:
+            eligible = (similarity >= data.similarity) | (
+                (overlap >= data.overlap) & (similarity >= data.floor)
+            )
+            if data.repeated[i]:
+                eligible &= ~(data.duplicate_text(i) & (similarity >= DUPLICATE_MIN_SIMILARITY))
+            priority = similarity + 0.5 * overlap
+        indices = np.flatnonzero(available & eligible)
+        page = [
+            (-float(priority[j]), i, int(j), float(similarity[j]), float(overlap[j]))
+            for j in _first(indices, priority)
+        ]
+        return page, len(indices) > len(page)
+
+    def _row(self, i: int) -> Iterator[_Edge]:
+        """Retain only a small page across yields, never a dense score vector."""
+        while self.remaining[i]:
+            page, more = self._page(i)
+            for edge in page:
+                if not self.remaining[i]:
+                    return
+                if self.remaining[edge[2]]:
+                    yield edge
+            if not more:
+                return
+
+    def select(self, budget: int | None = None) -> tuple[FactPair, ...]:
+        """Admit an edge at the heap head only if both endpoints still have room."""
+        if (budget is not None and budget <= 0) or (
+            self.duplicates and not self.scores.repeated.any()
+        ):
+            return ()
+        ids = self.scores.ids
+        rows = (self._row(i) for i in range(len(ids) - 1))
+        result: list[FactPair] = []
+        for _, i, j, sim, overlap in heapq.merge(*rows):
+            if self.remaining[i] and self.remaining[j]:
+                self.used[i].add(j)
+                self.remaining[i] -= 1
+                self.remaining[j] -= 1
+                result.append(FactPair(ids[i], ids[j], sim, overlap))
+                if len(result) == budget:
+                    break
+        return tuple(result)
 
 
 @dataclass(frozen=True)
@@ -283,6 +444,7 @@ def choose_pairs(
     subject_overlap: float = DEFAULT_SUBJECT_OVERLAP,
     subject_similarity_floor: float = DEFAULT_SUBJECT_SIMILARITY_FLOOR,
     neighbours_per_fact: int = DEFAULT_NEIGHBOURS_PER_FACT,
+    duplicate_window: DuplicateWindow | None = None,
 ) -> PairChoice:
     """Find the duplicate pairs and the judge candidates among a server's facts.
 
@@ -298,6 +460,9 @@ def choose_pairs(
         as long as its similarity reaches the floor.
     neighbours_per_fact
         How many partners each fact may contribute (at least 1).
+    duplicate_window
+        Limit duplicate output to actionable suggestions in the live scan.
+        The default returns every duplicate for offline analysis.
 
     Returns
     -------
@@ -311,8 +476,11 @@ def choose_pairs(
 
     Notes
     -----
-    CPU-bound (a FACTS x FACTS matrix product): call it in a worker thread.
-    Memory stays at 256 rows of the similarity matrix at a time.
+    CPU-bound. Run in a worker. For N facts of width D with T terms,
+    storage is O(N * (D + page size) + T + history + output). There is
+    no quadratic intermediate graph. The first pass costs O(N² D) plus
+    posting-list visits. A refill scores at most one fixed-size block
+    and permanently retires a page of edges, even under saturation.
     """
     if neighbours_per_fact < 1:
         raise ValueError("neighbours_per_fact must be at least 1")
@@ -332,53 +500,45 @@ def choose_pairs(
     if len(facts) < 2:
         return PairChoice(duplicates=(), candidates=())
 
-    unit = _normalized_matrix(facts)
-    overlaps = _subject_overlaps(facts)
-    count = len(facts)
-    duplicate_floor = min(DUPLICATE_MIN_SIMILARITY, pair_similarity)
-    pair_similarities: dict[tuple[int, int], float] = {}
-    # Row blocks, so memory stays at BLOCK x FACTS floats however many facts
-    # there are (a full FACTS x FACTS matrix at 5,000 facts is 100 MB).
-    for start in range(0, count, _SIMILARITY_BLOCK_ROWS):
-        block = unit[start : start + _SIMILARITY_BLOCK_ROWS] @ unit.T
-        rows, cols = np.nonzero(block >= duplicate_floor)
-        for row, col in zip(rows.tolist(), cols.tolist(), strict=True):
-            first = start + row
-            if col > first:
-                pair_similarities[(first, col)] = float(block[row, col])
-    for (first, second), overlap in overlaps.items():
-        if overlap < subject_overlap or (first, second) in pair_similarities:
-            continue
-        value = float(unit[first] @ unit[second])
-        if value >= subject_similarity_floor:
-            pair_similarities[(first, second)] = value
-    duplicates: list[FactPair] = []
-    scored: list[FactPair] = []
-    for (first, second), sim in pair_similarities.items():
-        if not math.isfinite(sim):
-            continue
-        a, b = facts[first], facts[second]
-        older, newer = (a, b) if a.fact_id < b.fact_id else (b, a)
-        pair = FactPair(older.fact_id, newer.fact_id, sim, overlaps.get((first, second), 0.0))
-        if is_duplicate(older.content, newer.content, sim):
-            duplicates.append(pair)
-            continue
-        if sim >= pair_similarity or (
-            pair.subject_overlap >= subject_overlap and sim >= subject_similarity_floor
-        ):
-            scored.append(pair)
+    ordered = sorted(facts, key=lambda f: f.fact_id)
+    ids = [f.fact_id for f in ordered]
+    count = len(ids)
+    terms: dict[str, int] = {"": 0}
+    labels = np.array(
+        [
+            [terms.setdefault(word, len(terms)) for word in _wording(fact.content)]
+            for fact in ordered
+        ]
+    )
+    full, short = labels.T.copy()
+    frequency = np.bincount(full, minlength=len(terms))
+    stripped = np.bincount(short, minlength=len(terms))
+    repeated = (full != 0) & (
+        (frequency[full] > 1) | (stripped[full] > 0) | ((short != 0) & (frequency[short] > 0))
+    )
+    scores = _Scores(
+        ids,
+        _normalized_matrix(ordered),
+        full,
+        short,
+        repeated,
+        _Subjects(ordered),
+        pair_similarity,
+        subject_overlap,
+        subject_similarity_floor,
+    )
 
-    scored.sort(key=lambda pair: (-pair.priority, pair.older_id, pair.newer_id))
-    taken: dict[int, int] = defaultdict(int)
-    candidates: list[FactPair] = []
-    for pair in scored:
-        if (
-            taken[pair.older_id] >= neighbours_per_fact
-            or taken[pair.newer_id] >= neighbours_per_fact
-        ):
-            continue
-        taken[pair.older_id] += 1
-        taken[pair.newer_id] += 1
-        candidates.append(pair)
-    duplicates.sort(key=lambda pair: (-pair.similarity, pair.older_id, pair.newer_id))
-    return PairChoice(duplicates=tuple(duplicates), candidates=tuple(candidates))
+    # Offline analysis can request all duplicates. A real scan never has
+    # room to present a quadratic list of offers to its moderators.
+    if duplicate_window is None:
+        duplicates = _Ranking(scores, np.full(count, count), True).select()
+    else:
+        positions = {identifier: i for i, identifier in enumerate(ids)}
+        room = np.array([int(key not in duplicate_window.occupied) for key in ids])
+        matching = _Ranking(scores, room, True)
+        for a, b in duplicate_window.known:
+            if a in positions and b in positions:
+                matching.used[positions[a]].add(positions[b])
+        duplicates = matching.select(duplicate_window.budget)
+    candidates = _Ranking(scores, np.full(count, neighbours_per_fact), False).select()
+    return PairChoice(duplicates=duplicates, candidates=candidates)

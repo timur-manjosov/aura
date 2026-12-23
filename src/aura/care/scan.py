@@ -43,7 +43,7 @@ import numpy as np
 
 from aura.billing.plan_gate import PlanGate, tiers_on
 from aura.care.dates import is_past_event
-from aura.care.pairs import CareFact, FactPair, PairChoice, choose_pairs
+from aura.care.pairs import CareFact, DuplicateWindow, FactPair, PairChoice, choose_pairs
 from aura.care.wake import CareScanWaker
 from aura.config import ModelComponent, Settings
 from aura.db.care import (
@@ -177,7 +177,11 @@ class _Analysis:
 
 
 def _analyse(
-    facts: list[Fact], milestone_ids: set[int], settings: Settings, today: datetime
+    facts: list[Fact],
+    milestone_ids: set[int],
+    settings: Settings,
+    today: datetime,
+    window: DuplicateWindow,
 ) -> _Analysis:
     """Choose pairs and find past events; CPU only, run in a worker thread."""
     care_facts: list[CareFact] = []
@@ -194,6 +198,7 @@ def _analyse(
         subject_overlap=settings.care_subject_overlap,
         subject_similarity_floor=settings.care_subject_similarity_floor,
         neighbours_per_fact=settings.care_neighbours_per_fact,
+        duplicate_window=window,
     )
     today_date = today.astimezone(UTC).date()
     past = tuple(
@@ -228,6 +233,19 @@ class _Suggester:
             (older, newer) for _, older, newer, _ in known if newer is not None
         }
         self.facts_in_open_suggestion: set[int] = set()
+
+    def duplicate_window(self, by_id: dict[int, Fact]) -> DuplicateWindow:
+        """Apply the same content-specific exclusions as make() before ranking."""
+        known = frozenset(
+            (a, b)
+            for kind, a, b, digest in self._known
+            if kind == SuggestionKind.DUPLICATE.value
+            and b is not None
+            and a in by_id
+            and b in by_id
+            and digest == pair_digest(by_id[a].content, by_id[b].content)
+        )
+        return DuplicateWindow(self.budget, frozenset(self.facts_in_open_suggestion), known)
 
     def available(self, older: int, newer: int | None) -> bool:
         """Keep both ends of a proposed decision free until it is recorded."""
@@ -354,7 +372,6 @@ async def scan_guild(
     newest_seen = previous.max_fact_id if previous is not None else 0
 
     milestone_ids = await get_milestone_fact_ids(db, guild_id=guild_id)
-    analysis = await asyncio.to_thread(_analyse, facts, milestone_ids, settings, now)
 
     made_today = await count_suggestions_made_on(db, guild_id=guild_id, day=today)
     open_now = await count_open_suggestions(db, guild_id=guild_id)
@@ -421,6 +438,9 @@ async def scan_guild(
         await suggester.make(kind, older, newer, digest, SuggestionSource.JUDGE)
 
     # 2. Duplicates, by code.
+    analysis = await asyncio.to_thread(
+        _analyse, facts, milestone_ids, settings, now, suggester.duplicate_window(by_id)
+    )
     for pair in analysis.choice.duplicates:
         if not suggester.available(pair.older_id, pair.newer_id):
             continue
@@ -430,12 +450,10 @@ async def scan_guild(
         )
 
     # 3. The judge, on the narrowest pairs nobody has decided yet.
-    duplicate_pairs = {(pair.older_id, pair.newer_id) for pair in analysis.choice.duplicates}
     to_judge = [
         pair
         for pair in analysis.choice.candidates
         if suggester.available(pair.older_id, pair.newer_id)
-        and (pair.older_id, pair.newer_id) not in duplicate_pairs
         and (pair.older_id, pair.newer_id) not in suggester.pairs_with_suggestion
         and verdicts.get((pair.older_id, pair.newer_id), ("", None))[0]
         != pair_digest(by_id[pair.older_id].content, by_id[pair.newer_id].content)
