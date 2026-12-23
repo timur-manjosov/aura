@@ -24,7 +24,6 @@ from aura.db.digest_state import (
     DigestRunOutcome,
     confirm_digest_run,
     due_cutoff,
-    last_covered_until_locked,
     mark_digest_run_failed,
     try_claim_digest_run,
 )
@@ -348,12 +347,13 @@ async def preview_digest(
     message = await _render(
         content, config, guild, look=settings.digest_look, card_style=settings.answer_card_style
     )
-    # Another writer can finish while the final boundary read yields.
+    # One final read must observe both a delivery and any intervening erasure.
     with observe(db, guild.id) as selection:
         async with connection_lock(db):
-            if not await snapshot.current_locked(db, config):
-                return DigestPreview("changed")
-            if last != await last_covered_until_locked(db, guild_id=guild.id) or selection.expired:
+            if (
+                not await snapshot.current_locked(db, config, preview_boundary=last)
+                or selection.expired
+            ):
                 return DigestPreview("changed")
     if not gate_permits(plan_gate, guild.id, Capability.DIGEST):
         return DigestPreview("plan")

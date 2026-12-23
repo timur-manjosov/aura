@@ -124,9 +124,14 @@ async def test_preview_queues_once_to_read_and_once_to_validate(pair: DBPair) ->
         return value.status
 
     render = scheduler._render
-    with patch.object(lock, "acquire", wraps=lock.acquire) as queued:
+    with (
+        patch.object(lock, "acquire", wraps=lock.acquire) as queued,
+        patch.object(db, "_execute", wraps=db._execute) as work,
+    ):
         assert await preview() == "ready"
     assert queued.await_count == 2
+    # The final comparison sees settings, sources and watermark together.
+    assert work.await_count == 3
 
     from typing import Any
 

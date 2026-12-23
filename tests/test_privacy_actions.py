@@ -169,32 +169,39 @@ async def test_digest_preview_invalidated_at_last_read(store: LocalStore) -> Non
         fact = await digest.add_fact(db, created_at=digest.NOW)
         guild = MagicMock(spec=discord.Guild, id=digest.GUILD_A, preferred_locale="de")
         guild.get_channel.return_value = None
-        last = scheduler.last_covered_until
-        calls = 0
+        # A concurrent erasure commits just before the last validation read.
+        # The reader holds its own connection lock throughout this handoff.
+        from typing import Any
 
-        async def check(*args: object, **kwargs: object) -> str | None:
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                await execute_fact_deletion(
+        query = db.execute_fetchall
+        reads = 0
+
+        async def check(sql: str, *args: Any, **kwargs: Any) -> Any:
+            nonlocal reads
+            if "WITH retired AS" in sql:
+                reads += 1
+                if reads == 2:
+                    await execute_fact_deletion(
+                        writer,
+                        ledger,
+                        guild_id=digest.GUILD_A,
+                        fact_id=fact,
+                        fact_created_at=digest.NOW,
+                        reason=DeletionReason.ADMIN_REQUEST,
+                        now=REQUEST,
+                    )
+            return await query(sql, *args, **kwargs)
+
+        async with store.open() as writer:
+            with patch.object(db, "execute_fetchall", side_effect=check):
+                result = await scheduler.preview_digest(
                     db,
-                    ledger,
-                    guild_id=digest.GUILD_A,
-                    fact_id=fact,
-                    fact_created_at=digest.NOW,
-                    reason=DeletionReason.ADMIN_REQUEST,
-                    now=REQUEST,
+                    guild=guild,
+                    settings=_settings(),
+                    plan_gate=PlanGate.unenforced(),
+                    now=digest.NOW,
                 )
-            return await last(db, guild_id=digest.GUILD_A)
-
-        with patch.object(scheduler, "last_covered_until", side_effect=check):
-            result = await scheduler.preview_digest(
-                db,
-                guild=guild,
-                settings=_settings(),
-                plan_gate=PlanGate.unenforced(),
-                now=digest.NOW,
-            )
+        assert reads == 2
         assert result.status == "changed" and result.message is None
 
 

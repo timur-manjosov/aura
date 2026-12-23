@@ -7,6 +7,7 @@ import operator
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
+from types import EllipsisType
 from typing import Final
 
 import aiosqlite
@@ -14,6 +15,7 @@ import aiosqlite
 from aura.db.care import OPEN_SUGGESTION_COUNT
 from aura.db.connection import connection_lock
 from aura.db.digest_config import DIGEST_SETTINGS_SQL, DigestConfig, digest_config_from_row
+from aura.db.digest_state import ADVANCING
 
 # Cap both work axes of the equality check while holding the writer lock.
 # At most 16 fixed-width records and 32 KiB of Unicode storage per side.
@@ -61,7 +63,12 @@ WHERE f.guild_id = :guild AND f.created_at <= :until AND
     (f.status = 'active' OR (f.superseded_at > :since AND f.superseded_at <= :until))
 UNION ALL
 SELECT saved.*, CASE WHEN :care THEN ({OPEN_SUGGESTION_COUNT}) END, NULL, NULL
-FROM (SELECT 1) LEFT JOIN ({DIGEST_SETTINGS_SQL} WHERE :validate AND guild_id = :guild) saved ON TRUE
+FROM (SELECT 1) LEFT JOIN (
+    {DIGEST_SETTINGS_SQL} WHERE :validate AND guild_id = :guild
+      AND (:dispatch OR :boundary IS (
+            SELECT MAX(covered_until) FROM digest_runs WHERE guild_id=:guild AND {ADVANCING}
+      ))
+) saved ON TRUE
 WHERE :care OR :validate
 ORDER BY event_time, fact_id
 """
@@ -77,11 +84,21 @@ class DigestSnapshot:
     rows: Sequence[sqlite3.Row]
     care_open: int | None
 
-    async def current_locked(self, conn: aiosqlite.Connection, config: DigestConfig) -> bool:
+    async def current_locked(
+        self,
+        conn: aiosqlite.Connection,
+        config: DigestConfig,
+        *,
+        preview_boundary: str | EllipsisType | None = ...,
+    ) -> bool:
         """Check exact equality under the claim's writer lock.
 
         Notes
         -----
+        A preview must read its watermark and evidence in the same statement.
+        None means no delivery yet. Dispatch validates time in its claim and
+        must still allow a fallback against its own outstanding reservation.
+
         A count or a list of IDs misses edited text, redacted sources and
         category changes. The second indexed read is proportional to changes
         in the window, independent of the number of chain hops. Compare
@@ -91,7 +108,13 @@ class DigestSnapshot:
         if self.guild_id != config.guild_id:
             return False
         current, settings = await _snapshot_locked(
-            conn, self.guild_id, self.since, self.until, self.care_open is not None, validate=True
+            conn,
+            self.guild_id,
+            self.since,
+            self.until,
+            self.care_open is not None,
+            validate=True,
+            preview_boundary=preview_boundary,
         )
         if settings != config or len(current.rows) != len(self.rows):
             return False
@@ -101,13 +124,28 @@ class DigestSnapshot:
 
 
 async def _snapshot_locked(
-    conn: aiosqlite.Connection, guild_id: int, since: str, until: str, care: bool, *, validate: bool
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    since: str,
+    until: str,
+    care: bool,
+    *,
+    validate: bool,
+    preview_boundary: str | EllipsisType | None = ...,
 ) -> tuple[DigestSnapshot, DigestConfig | None]:
     """Unpack the optional metadata once for the whole window."""
     rows = iter(
         await conn.execute_fetchall(
             _WINDOW,
-            {"guild": guild_id, "since": since, "until": until, "care": care, "validate": validate},
+            {
+                "guild": guild_id,
+                "since": since,
+                "until": until,
+                "care": care,
+                "validate": validate,
+                "dispatch": preview_boundary is ...,
+                "boundary": None if preview_boundary is ... else preview_boundary,
+            },
         )
     )
     settings = None
