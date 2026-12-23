@@ -123,7 +123,7 @@ from aura.db.connection import utc_day, utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.extraction_queue import QueuedMessage, queued_message_ids
 from aura.db.pending_facts import staged_message_ids
-from aura.db.source_guard import withheld_sources
+from aura.db.source_guard import watch_purges, withheld_sources
 from aura.discord_context import channel_display_name
 from aura.extraction.distiller import DistillationUnavailable, distill_facts
 from aura.extraction.pipeline import should_extract, stage_distilled_candidates
@@ -760,8 +760,9 @@ async def _distill_and_stage(
     # count of calls includes them once the batch is finished or given up.
     calls_spent = 1 + VERIFICATION_RETRIES.failures(retry_key)
     if isinstance(distilled, DistillationUnavailable):
-        # P5c: the distillation call did not complete (a provider outage, a
-        # refused key) -- held exactly like a failed verification below.
+        if await withheld(db, ordered):
+            return None
+        watch_purges(db, VERIFICATION_RETRIES)
         return _hold_or_give_up(
             run=run,
             batch_size=len(ordered),
@@ -784,6 +785,9 @@ async def _distill_and_stage(
             settings=settings,
         )
         if isinstance(verified, VerificationUnavailable):
+            if await withheld(db, ordered):
+                return None
+            watch_purges(db, VERIFICATION_RETRIES)
             return _hold_or_give_up(
                 run=run,
                 batch_size=len(ordered),
@@ -866,6 +870,7 @@ def _hold_or_give_up(
         now,
         max_attempts=settings.extraction_verify_max_attempts,
         base_delay_seconds=settings.extraction_verify_retry_delay_seconds,
+        guild_id=run.guild_id,
     )
     if failures is not None:
         logger.warning(

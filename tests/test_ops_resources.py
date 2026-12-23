@@ -190,3 +190,96 @@ async def test_restored_rows_follow_retention_before_first_read(
             assert await db.execute_fetchall("SELECT 1 FROM facts")
             assert not db.in_transaction
             assert not any(file.stat().st_size > 0 for file in store.directory.glob("*-wal"))
+
+
+async def test_quiet_web_writes_release_their_locks() -> None:
+    from aura.internal_access import GuildLocks
+
+    locks = GuildLocks()
+    async with locks.hold(GUILD_A):
+        async with locks.hold(GUILD_B):
+            assert len(locks) == 2
+        assert list(locks._locks) == [GUILD_A]
+    assert len(locks) == 0
+
+
+def test_cost_alert_only_needs_a_process_bucket() -> None:
+    alarm = MonthBrakeAlarm()
+    for expected in [True, False]:
+        assert (
+            alarm.note(guild_id=GUILD_A, month="2026-03", cost_eur=3.0, threshold_eur=1.0)
+            is expected
+        )
+    assert str(GUILD_A) not in repr(alarm.raised)
+
+
+@pytest.mark.parametrize("when", ["during", "after"])
+async def test_purge_retires_deferred_capture(store: LocalStore, when: str) -> None:
+    from aura.billing import PlanGate
+    from aura.extraction.distiller import DISTILLATION_UNAVAILABLE
+    from aura.extraction.pipeline import flush_due_batches
+    from aura.extraction.verify_retry import VERIFICATION_RETRIES, live_key
+    from aura.privacy.ledger import DeletionReason
+    from aura.privacy.requests import execute_guild_purge, reapply_ledger
+    from tests.privacy_data import BEFORE, CHANNEL_A, snowflake
+    from tests.test_extraction_pipeline import _settings as pipeline_settings
+    from tests.test_privacy_capture import queue
+
+    async with store.open() as db, store.ledger() as ledger:
+        await reapply_ledger(db, ledger, bind_empty=True)
+        assert await queue(db, snowflake(BEFORE))
+        key = live_key(CHANNEL_A)
+        VERIFICATION_RETRIES.clear(key)
+
+        async def purge() -> None:
+            await execute_guild_purge(
+                db, ledger, guild_id=GUILD_A, reason=DeletionReason.ADMIN_REQUEST, now=REQUEST
+            )
+
+        async def defer(*args: object, **kwargs: object) -> object:
+            if when == "during":
+                await purge()
+            return DISTILLATION_UNAVAILABLE
+
+        try:
+            with patch("aura.extraction.pipeline.distill_facts", side_effect=defer) as provider:
+                await flush_due_batches(
+                    db,
+                    object(),
+                    settings=pipeline_settings(),
+                    now=REQUEST,
+                    plan_gate=PlanGate.unenforced(),
+                )
+            provider.assert_awaited_once()
+            if when == "after":
+                assert VERIFICATION_RETRIES.failures(key) == 1
+                await purge()
+            assert VERIFICATION_RETRIES.failures(key) == 0
+        finally:
+            VERIFICATION_RETRIES.clear(key)
+
+
+async def test_busy_welcome_queue_bounds_admission_and_releases_capacity(store: LocalStore) -> None:
+    from aura.onboarding import listener
+    from tests.test_onboarding_listener import _settings as welcome_settings
+
+    settings = welcome_settings()
+    async with store.open() as db:
+        with patch.object(listener, "_MAX_GUILD_JOINS", 1), patch.object(listener, "_MAX_JOINS", 2):
+            async with listener._arrival(db, GUILD_A, settings, private=False) as first:
+                assert first is not None
+                with patch.object(first[0].turn, "acquire", side_effect=AssertionError):
+                    async with listener._arrival(db, GUILD_A, settings, private=True) as excess:
+                        assert excess is None
+                async with listener._arrival(db, GUILD_B, settings, private=False) as second:
+                    assert second is not None
+                    async with listener._arrival(db, GUILD_B + 1, settings, private=False) as busy:
+                        assert busy is None
+                    assert len(listener._WAVES) == 2
+            assert not listener._WAVES
+            with pytest.raises(asyncio.CancelledError):
+                async with listener._arrival(db, GUILD_A, settings, private=True) as retry:
+                    assert retry is not None
+                    raise asyncio.CancelledError
+            assert not listener._WAVES
+            assert db not in listener._ACTIVE_JOINS

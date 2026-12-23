@@ -41,10 +41,14 @@ from aura.discord_transport import discord_step
 from aura.onboarding.builder import OnboardingContent, build_onboarding_content
 from aura.onboarding.formatter import build_onboarding_embed, onboarding_locale
 from aura.onboarding.gateway import OnboardingGateway
+from aura.operations import Incident, alarms_for
 from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
 _MAX_SELECTIONS: Final = 2
+_MAX_GUILD_JOINS: Final = 256
+_MAX_JOINS: Final = 2048
+_ACTIVE_JOINS: Final[dict[aiosqlite.Connection, int]] = {}
 
 
 class WelcomeResult(StrEnum):
@@ -84,7 +88,7 @@ _WAVES: Final[dict[tuple[aiosqlite.Connection, int, int, int], _Wave]] = {}
 @asynccontextmanager
 async def _arrival(
     db: aiosqlite.Connection, guild_id: int, settings: Settings, *, private: bool
-) -> AsyncIterator[tuple[_Wave, int]]:
+) -> AsyncIterator[tuple[_Wave, int] | None]:
     """Serialize sends to one destination without holding a database lock.
 
     Notes
@@ -94,6 +98,13 @@ async def _arrival(
     The single bot loop registers and releases waiters without an await.
     """
     key = (db, guild_id, settings.onboarding_fact_limit, settings.onboarding_daily_cap)
+    active = _ACTIVE_JOINS.get(db, 0)
+    current = _WAVES.get(key)
+    if active >= _MAX_JOINS or (current is not None and current.waiting >= _MAX_GUILD_JOINS):
+        alarms_for(db).failed(Incident.WELCOME)
+        yield None
+        return
+    _ACTIVE_JOINS[db] = active + 1
     wave = _WAVES.setdefault(key, _Wave())
     wave.waiting += 1
     wave.arrivals += 1
@@ -112,6 +123,10 @@ async def _arrival(
         wave.waiting -= 1
         if not wave.waiting:
             del _WAVES[key]
+        _ACTIVE_JOINS[db] -= 1
+        if not _ACTIVE_JOINS[db]:
+            del _ACTIVE_JOINS[db]
+            alarms_for(db).healthy(Incident.WELCOME)
 
 
 async def _prepare(
@@ -352,10 +367,10 @@ async def _welcome(
         return WelcomeResult.UNAVAILABLE
     guild_id = member.guild.id
     try:
-        async with _arrival(db, guild_id, settings, private=copy_locale is not None) as (
-            wave,
-            ticket,
-        ):
+        async with _arrival(db, guild_id, settings, private=copy_locale is not None) as admitted:
+            if admitted is None:
+                return WelcomeResult.UNAVAILABLE
+            wave, ticket = admitted
             for _ in range(_MAX_SELECTIONS):
                 with observe(db, guild_id, on_change=wave.forget_selection) as selection:
                     result = await _dispatch(

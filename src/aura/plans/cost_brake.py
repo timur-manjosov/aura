@@ -45,6 +45,7 @@ import aiosqlite
 from aura.billing.entitlement import PlanTier
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
+from aura.cooldown_stamps import member_bucket
 from aura.db.connection import connection_lock, utc_day
 from aura.db.cross_guild_budget import (
     Ledger,
@@ -193,7 +194,7 @@ class MonthBrakeAlarm:
     Attributes
     ----------
     raised
-        (guild ID, month's first day) pairs already alarmed.
+        (process-local bucket, month's first day) pairs already alarmed.
     """
 
     capacity: int = _MAX_ALARM_WINDOWS
@@ -216,7 +217,7 @@ class MonthBrakeAlarm:
         bool
             Whether this call logged.
         """
-        key = (guild_id, month)
+        key = (member_bucket(guild_id), month)
         if key in self.raised:
             return False
         self.raised[key] = None

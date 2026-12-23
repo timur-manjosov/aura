@@ -338,7 +338,9 @@ Keep the latest matching ledger when restoring an older main snapshot.
   the current knowledge base and the independent deletion ledger are durable.
   Keep these under operator review. Report mode alone cannot bound disk use.
 - Runtime guards are independent of plan quotas. The bot admits up to 2,048
-  concurrent message dispatches. Each database admits up to 64 concurrent
+  concurrent message dispatches and 2,048 pending welcomes (256 per guild).
+  Excess arrivals do not reserve a send. The operator gets a capacity alarm.
+  Each database admits up to 64 concurrent
   optional variant jobs. At capacity the bot keeps the canonical fact,
   skips enrichment and raises a deduplicated alarm. Deletion cancels
   detached jobs. Shutdown joins jobs before closing the database.

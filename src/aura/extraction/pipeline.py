@@ -78,7 +78,7 @@ from aura.db.pending_facts import (
     record_relationship_judgement,
     stage_batch,
 )
-from aura.db.source_guard import source_allowed
+from aura.db.source_guard import source_allowed, watch_purges
 from aura.db.supersession_state import try_acquire_supersession_call_slot
 from aura.db.volatile import expire_sources
 from aura.embeddings import EMBEDDING_DTYPE, best_matches, embed_texts
@@ -661,8 +661,7 @@ async def _flush_channel(
         # held exactly like a failed verification below.
         return await _hold_or_give_up_after_failed_call(
             db,
-            channel_id=channel_id,
-            message_ids=message_ids,
+            batch=batch,
             settings=settings,
             now=now,
             call="distillation",
@@ -678,8 +677,7 @@ async def _flush_channel(
         if isinstance(verified, VerificationUnavailable):
             return await _hold_or_give_up_after_failed_call(
                 db,
-                channel_id=channel_id,
-                message_ids=message_ids,
+                batch=batch,
                 settings=settings,
                 now=now,
                 call="verification",
@@ -740,8 +738,7 @@ async def _end_batch(db: aiosqlite.Connection, *, channel_id: int, message_ids: 
 async def _hold_or_give_up_after_failed_call(
     db: aiosqlite.Connection,
     *,
-    channel_id: int,
-    message_ids: list[int],
+    batch: list[QueuedMessage],
     settings: Settings,
     now: datetime,
     call: Literal["distillation", "verification"],
@@ -752,10 +749,8 @@ async def _hold_or_give_up_after_failed_call(
     ----------
     db
         Open database connection.
-    channel_id
-        The batch's channel.
-    message_ids
-        The batch's messages, cleared only when the batch is given up.
+    batch
+        The batch whose references must still be live to schedule a retry.
     settings
         Loaded configuration: the attempt bound and the first pause.
     now
@@ -775,11 +770,17 @@ async def _hold_or_give_up_after_failed_call(
     would lose every fact in it to an outage; see aura.extraction.verify_retry
     for the bound. Both calls count against the same attempts of one batch.
     """
+    if not await still_queued(db, batch):
+        return False
+    channel_id = batch[0].channel_id
+    message_ids = [row.message_id for row in batch]
+    watch_purges(db, VERIFICATION_RETRIES)
     failures = VERIFICATION_RETRIES.record_failure(
         live_key(channel_id),
         now,
         max_attempts=settings.extraction_verify_max_attempts,
         base_delay_seconds=settings.extraction_verify_retry_delay_seconds,
+        guild_id=batch[0].guild_id,
     )
     if failures is None:
         logger.error(

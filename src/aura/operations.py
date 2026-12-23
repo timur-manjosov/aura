@@ -21,6 +21,7 @@ ALARM_INTERVAL: Final = 300.0
 class Incident(StrEnum):
     """Fixed keys and actions keep account details out of messages and memory."""
 
+    WELCOME = "Welcome queue full. Check join volume, Discord limits and channel access."
     WINDOW = "Memory cleanup delayed. Check storage locks and the local monitor."
     HISTORY = "Capture history unavailable. Check gateway limits and channel access."
     CAPTURE = "Capture reference capacity reached. Check the extraction queue and workers."
