@@ -255,6 +255,56 @@ async def _pauses_locked(
     return problems
 
 
+@dataclass(frozen=True, slots=True)
+class HealthReadings:
+    """One server's private status before channel permission projection."""
+
+    has_facts: bool
+    notice_id: int | None
+    digest_status: str | None
+    welcome_status: str | None
+    pauses: Mapping[Issue, tuple[int, ...]]
+
+
+async def read_health_locked(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    gate: PlanGate,
+    state: SetupState,
+    settings: Settings,
+    now: datetime,
+    decision: SetupPlan,
+) -> HealthReadings:
+    """Collect all health readings under the caller's connection lock.
+
+    Notes
+    -----
+    The dashboard can read switches and counters in one turn. No permission
+    calculation or channel traversal should delay a queued writer.
+    """
+    [(exists, notice_id, digest_status, welcome_status)] = await conn.execute_fetchall(
+        """SELECT EXISTS(SELECT 1 FROM facts WHERE guild_id = :guild AND status = 'active'),
+                  (SELECT channel_id FROM plan_notices WHERE guild_id = :guild),
+                  (SELECT CASE WHEN delivery_pending = 1 THEN 'unconfirmed' ELSE outcome END
+                   FROM digest_runs WHERE guild_id = :guild AND channel_id = :digest
+                   ORDER BY id DESC LIMIT 1),
+                  (SELECT delivery_state FROM onboarding_sends
+                   WHERE guild_id = :guild ORDER BY id DESC LIMIT 1)""",
+        {"guild": guild_id, "digest": state.digest_channel_id},
+    )
+    pauses = await _pauses_locked(
+        conn,
+        guild_id=guild_id,
+        gate=gate,
+        settings=settings,
+        state=state,
+        now=now,
+        decision=decision,
+    )
+    return HealthReadings(bool(exists), notice_id, digest_status, welcome_status, pauses)
+
+
 async def server_health(
     conn: aiosqlite.Connection,
     *,
@@ -266,6 +316,7 @@ async def server_health(
     now: datetime,
     channels: Mapping[int, ChannelFacts] | None = None,
     decision: SetupPlan | None = None,
+    readings: HealthReadings | None = None,
 ) -> ServerHealth:
     """Inspect one server with bounded database round trips and no network I/O.
 
@@ -284,50 +335,39 @@ async def server_health(
         state.locale if state.locale is not None else str(guild.preferred_locale)
     ) not in SUPPORTED_LOCALES:
         general.add(Issue.LOCALE)
-    async with connection_lock(conn):
-        [(exists, notice_id, digest_status, welcome_status)] = await conn.execute_fetchall(
-            """SELECT EXISTS(SELECT 1 FROM facts WHERE guild_id = :guild AND status = 'active'),
-                      (SELECT channel_id FROM plan_notices WHERE guild_id = :guild),
-                      (SELECT CASE WHEN delivery_pending = 1 THEN 'unconfirmed' ELSE outcome END
-                       FROM digest_runs WHERE guild_id = :guild AND channel_id = :digest
-                       ORDER BY id DESC LIMIT 1),
-                      (SELECT delivery_state FROM onboarding_sends
-                       WHERE guild_id = :guild ORDER BY id DESC LIMIT 1)""",
-            {"guild": guild.id, "digest": state.digest_channel_id},
-        )
-        # Enter the writer queue once for all health readings. Never wait
-        # on Discord or compute channel permissions while holding the lock.
-        pauses = await _pauses_locked(
-            conn,
-            guild_id=guild.id,
-            gate=gate,
-            settings=settings,
-            state=state,
-            now=now,
-            decision=decision,
-        )
-    if digest_status == "post_failed":
+    if readings is None:
+        async with connection_lock(conn):
+            readings = await read_health_locked(
+                conn,
+                guild_id=guild.id,
+                gate=gate,
+                state=state,
+                settings=settings,
+                now=now,
+                decision=decision,
+            )
+    if readings.digest_status == "post_failed":
         general.add(Issue.DIGEST_FAILED)
-    elif digest_status == "unconfirmed":
+    elif readings.digest_status == "unconfirmed":
         general.add(Issue.DIGEST_UNCONFIRMED)
     if state.onboarding_channel_id is not None:
-        if welcome_status == "failed":
+        if readings.welcome_status == "failed":
             general.add(Issue.WELCOME_FAILED)
-        elif welcome_status == "unconfirmed":
+        elif readings.welcome_status == "unconfirmed":
             general.add(Issue.WELCOME_UNCONFIRMED)
-    if not exists:
+    if not readings.has_facts:
         general.add(Issue.NO_FACTS)
     if (
         decision.limits is not None
-        and notice_id is not None
-        and not private_target(guild.get_channel(notice_id), guild)
+        and readings.notice_id is not None
+        and not private_target(guild.get_channel(readings.notice_id), guild)
     ):
         general.add(Issue.NOTICES)
     if channels is None:
         channels = await read_channel_facts(guild, configured_channels(state))
     issues = _permissions(state, settings, channels)
     issues.update((reason, ()) for reason in general)
-    issues.update(pauses)
+    issues.update(readings.pauses)
     return ServerHealth(
         language,
         dict(sorted(issues.items())),

@@ -49,7 +49,7 @@ _SNAPSHOT: Final = """
 """
 
 
-async def _snapshot(
+async def load_current_setup_locked(
     conn: aiosqlite.Connection, guild_id: int, restrict: frozenset[int] | None = None
 ) -> SetupState:
     """Read all switches at the same instant under the caller's lock."""
@@ -84,7 +84,7 @@ async def load_current_setup(
     """
     restrict = None if channel_ids is None else frozenset(channel_ids)
     async with connection_lock(conn):
-        return await _snapshot(conn, guild_id, restrict)
+        return await load_current_setup_locked(conn, guild_id, restrict)
 
 
 async def _persist(
@@ -172,7 +172,7 @@ async def apply_setup(
     skipped: dict[SetupChange, tuple[ChannelProblem, ...]] = {}
     try:
         async with write_transaction(conn, immediate=True):
-            current = await _snapshot(conn, guild_id)
+            current = await load_current_setup_locked(conn, guild_id)
             if current != expected:
                 return ApplyReport(ApplyOutcome.STALE)
             language = current.locale != locale
@@ -187,7 +187,7 @@ async def apply_setup(
             await _persist(conn, guild_id, actor_id, checked.accepted)
             if language:
                 await set_locale_locked(conn, guild_id=guild_id, actor_id=actor_id, locale=locale)
-            after = await _snapshot(conn, guild_id)
+            after = await load_current_setup_locked(conn, guild_id)
     except Exception as exc:
         logger.warning("Setup transaction failed (%s)", type(exc).__name__)
         status = ChangeStatus.FAILED
@@ -236,7 +236,7 @@ async def configure_channel(
         if switch is not None
     )
     async with write_transaction(conn, immediate=True):
-        current = await _snapshot(conn, guild_id)
+        current = await load_current_setup_locked(conn, guild_id)
         refused = _refusal(gate, guild_id, current, changes)
         if refused is None:
             await _persist(conn, guild_id, actor_id, changes)

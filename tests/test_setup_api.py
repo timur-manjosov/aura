@@ -1209,3 +1209,69 @@ async def test_channel_preview_work_depends_on_permission_sets() -> None:
         again = await setup_api.channel_payloads(guild.text_channels, facts)
         assert not again[0]["problems"]["proactive"]
         assert rows[0]["problems"]["proactive"]
+
+
+async def test_dashboard_waits_for_the_writer_once_without_occupying_channel_workers(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Queued database readers must not occupy the limited permission workers."""
+    from aura.db.connection import connection_lock
+    from tests.test_setup_health import healthy_settings
+
+    harness.api.settings = healthy_settings()
+    harness.api.intents = discord.Intents.all()
+    harness.api.loading = asyncio.Semaphore(1)
+    writer = connection_lock(harness.conn)
+    acquire = writer.acquire
+    queued_with_channel_worker: list[bool] = []
+
+    async def observed() -> bool:
+        queued_with_channel_worker.append(harness.api.loading.locked())
+        return await acquire()
+
+    monkeypatch.setattr(writer, "acquire", observed)
+    assert (await harness.state())["health"] is not None
+    assert queued_with_channel_worker == [False]
+    assert not writer.locked() and not harness.api.loading.locked()
+
+
+async def test_dashboard_health_and_switches_precede_permission_projection(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later commit belongs to the next view, with no writer held over the gateway."""
+    from aura import setup_api
+    from aura.db.connection import connection_lock
+    from aura.setup_flow import ChannelFacts
+    from tests.test_setup_health import active, healthy_settings
+
+    harness.api.settings = healthy_settings()
+    harness.api.intents = discord.Intents.all()
+    original = setup_api.read_channel_facts
+
+    async def project(guild: discord.Guild, ids: set[int]) -> dict[int, ChannelFacts]:
+        assert not connection_lock(harness.conn).locked()
+        await active(harness.conn, GUILD)
+        return await original(guild, ids)
+
+    with monkeypatch.context() as context:
+        context.setattr(setup_api, "read_channel_facts", project)
+        first = await harness.state()
+    second = await harness.state()
+    assert "no_facts" in first["health"]["issues"]
+    assert "no_facts" not in second["health"]["issues"]
+
+
+async def test_optional_health_read_failure_preserves_the_setup(harness: Harness) -> None:
+    """An unavailable diagnosis never turns a readable setup into a success claim."""
+    from unittest.mock import patch
+
+    from tests.test_setup_health import healthy_settings
+
+    harness.api.settings = healthy_settings()
+    harness.api.intents = discord.Intents.all()
+    with patch("aura.setup_health._pauses_locked", side_effect=RuntimeError) as failed:
+        view = await harness.state()
+    failed.assert_awaited_once()
+    assert view["health"] is None
+    next_view = await harness.state()
+    assert view["state"] == next_view["state"] and next_view["health"] is not None
