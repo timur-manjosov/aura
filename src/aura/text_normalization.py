@@ -27,7 +27,9 @@ def comparable(text: str) -> str:
     """Fold width and case and remove invisible formatting, keeping diacritics."""
     if text.isascii():
         return text.casefold()
-    visible = _NON_ASCII_RUN.sub(_without_format_characters, text)
+    # A printable string contains no format characters, even in scripts
+    # outside the compact Latin lookup below.
+    visible = text if text.isprintable() else _NON_ASCII_RUN.sub(_without_format_characters, text)
     return unicodedata.normalize("NFKC", visible).casefold()
 
 
@@ -66,15 +68,22 @@ def normalize(text: str) -> str:
     Marks are removed only after a Latin letter. Elsewhere a mark can carry
     meaning, and after NFC the common ones are part of their letter anyway.
 
-    No ASCII character is a format character or a combining mark, so both
-    character-by-character steps look only at runs of non-ASCII characters;
-    German text with a few umlauts is then nearly as cheap as plain ASCII.
+    Width and case folding must precede the compact lookup. If any
+    remaining mark might depend on a neighbour, use the contextual
+    rule for the entire string. Neither path retains any user text.
     """
     if text.isascii():
         # Nothing below could change an ASCII string except its case.
         return text.casefold()
-    folded = comparable(text).translate(_UNDECOMPOSABLE_LATIN)
-    decomposed = unicodedata.normalize("NFD", folded)
+    folded = comparable(text)
+    if not _CONTEXTUAL.search(folded):
+        return folded.translate(_LATIN_TABLE)
+    return _remove_accents(folded)
+
+
+def _remove_accents(text: str) -> str:
+    """Apply the reference rule, preserving marks after non-Latin bases."""
+    decomposed = unicodedata.normalize("NFD", text.translate(_UNDECOMPOSABLE_LATIN))
     pieces: list[str] = []
     copied_up_to = 0
     for run in _NON_ASCII_RUN.finditer(decomposed):
@@ -103,3 +112,23 @@ def _without_format_characters(run: re.Match[str]) -> str:
 def _is_latin(character: str) -> bool:
     """Report whether a character is a Latin letter."""
     return unicodedata.name(character, "").startswith("LATIN")
+
+
+# Basic and extended Latin through Extended-B, Latin Extended Additional
+# and general punctuation. No combining mark starts a decomposition in
+# these ranges. Each folded character therefore contributes independently.
+_BLOCKS: Final = ((0, 0x024F), (0x1E00, 0x1EFF), (0x2000, 0x206F))
+_CONTEXTUAL: Final = re.compile("[^" + "".join(f"{chr(a)}-{chr(b)}" for a, b in _BLOCKS) + "]")
+
+
+def _latin_table() -> dict[int, str]:
+    """Derive the fast substitutions from the reference rule at import time."""
+    return {
+        code: plain
+        for start, end in _BLOCKS
+        for code in range(start, end + 1)
+        if (plain := _remove_accents(chr(code))) != chr(code)
+    }
+
+
+_LATIN_TABLE: Final = _latin_table()
