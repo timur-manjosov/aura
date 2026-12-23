@@ -12,7 +12,7 @@ needs to be able to write.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from fastapi import Request
@@ -23,6 +23,7 @@ from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError, DiscordClient
+from aura_web.health import WebHealth
 from aura_web.price_book import PriceBook
 from aura_web.sessions import (
     OAuthStateStore,
@@ -60,6 +61,7 @@ class ServiceContext:
     # plan changes (per user and per server) and plan page reads.
     price_book: PriceBook
     plan_limiter: SetupLimiter
+    health: WebHealth = field(default_factory=WebHealth)
 
 
 def get_context(request: Request) -> ServiceContext:
@@ -139,6 +141,25 @@ async def resolve_active_session(
     if not session.tokens.is_expired(now=utc_now()):
         return token, session
 
+    previous = session.tokens
+    async with session.refresh_lock:
+        if context.sessions.get(token) is not session:
+            return None
+        if session.tokens is not previous:
+            return token, session
+        return await _refresh(context, token, session)
+
+
+async def _refresh(
+    context: ServiceContext, token: str, session: Session
+) -> tuple[str, Session] | None:
+    """Rotate a single login while unrelated sessions proceed independently.
+
+    Notes
+    -----
+    A refresh grant can be single-use. The store can retire its session
+    during the HTTP call, in which case the new grant must also be retired.
+    """
     if session.tokens.refresh_token is None:
         logger.info("Session's access token expired with no refresh token; ending it")
         context.sessions.delete(token)
@@ -147,17 +168,21 @@ async def resolve_active_session(
     try:
         refreshed = await context.discord.refresh_tokens(session.tokens.refresh_token)
     except DiscordAuthError as exc:
-        logger.info("Discord refused a token refresh (%s); ending the session", exc)
+        logger.info("Discord refused a token refresh (%s); ending the session", type(exc).__name__)
         context.sessions.delete(token)
         return None
     except DiscordAPIError as exc:
         # Unavailability is NOT a reason to destroy a session -- the
         # credential is probably still good and we simply could not ask.
         # The request fails; the login survives the outage.
-        logger.warning("Could not refresh a Discord token (%s); failing this request", exc)
+        logger.warning(
+            "Could not refresh a Discord token (%s); failing this request", type(exc).__name__
+        )
         raise
 
-    context.sessions.replace_tokens(token, refreshed)
+    if not context.sessions.replace_tokens(token, refreshed):
+        await context.discord.revoke_token(refreshed.access_token)
+        return None
     return token, session
 
 

@@ -27,6 +27,37 @@ DEPLOYMENT.md has the background of each feature ("The v2 answer format (P4)"
 and "Background functions and message looks (P5)"). This page is the order and
 the checks.
 
+## Run 3 · Privacy and operations
+
+1. **Verify locally.** Run `python scripts/privacy_acceptance.py` and
+   `python scripts/ops_acceptance.py` with the development dependencies.
+   They use synthetic accounts, local databases and service doubles.
+   `python scripts/benchmark_operations.py` times both drivers, including
+   the maximum delay of a 1 ms event-loop timer per sample. Compare runs
+   on an idle host with the same dependencies and workload. Separate the
+   idle sweep from processing 20 expired departures. Compare 100 distinct
+   log sites with 100 reports of a single incident. These are local timings.
+   The integrated load rehearsal is still ahead.
+2. **Preserve both files.** Follow [the runbook](../DEPLOYMENT.md#privacy-and-recovery-6o-6m).
+   The first #36 upgrade needs a stopped, matching cold set. Later backups
+   use `backup-pair`. Keep a separately verified newest ledger and trusted
+   head. Rehearse restore into a new directory before cutover.
+3. **Upgrade the bot first.** Review the journal conversion, added columns,
+   diagnostic indexes, detached counters and applied checkpoint. Check
+   both `author_looked_up` flags, diagnostic `actor_tag` columns and the
+   ledger's late attribution references. Confirm the legacy capture bodies
+   were retired. A fresh encrypted installation uses
+   `bootstrap` only. Avoid old images and mixed key generations.
+4. **Rebuild both web services.** Check the local liveness route and
+   `/api/health?ready=1`. Reauthenticate after backend restart. Test private
+   member actions and the dashboard wording in a synthetic server.
+5. **Authorize each policy separately.** Review scheduled retention in
+   report mode first. A switch rollback cannot undo approved erasures.
+   Keep the deletion log current during application rollback. Do not edit
+   its rows. Confirm restricted monitoring and off-host backup delivery.
+6. **Next gate.** Run 4 exercises twenty servers under load and outages.
+   Native review and stage 7 legal approval are separate requirements.
+
 ## Run 2 · Digest, onboarding and languages
 
 1. **Verify offline.** Use Python 3.13 and the local embedding model.
@@ -135,8 +166,7 @@ and both styles and holds each message to Discord's limits
 ## Switching one setting on
 
 1. Take a backup as in DEPLOYMENT.md, "Redeploying after a code change"
-   (database backup, `.env` copy with mode 600, a rollback tag of the running
-   image).
+   (verified pair, separate secret escrow and the previous image).
 2. Append only this step's line to `~/projects/aura/.env`, for example
    `NOTICE_LOOK=card`, or, for the answer format, `ANSWER_FORMAT=v2` together
    with `ANSWER_V2_CHECK_MODEL=<checker>` and, where the P4 report says so, the
@@ -489,14 +519,9 @@ suggestion(s) per guild per UTC day`, and per scanned server one content-free
 line `Care scan of guild <id>: <n> facts, <n> new suggestion(s), <n> judge
 call(s), <n> pair(s) waiting, outcome <outcome>`. In Discord, `/aura-pending`
 lists the suggestions after the candidates, or names why the check paused.
-The scan's state per server:
-
-```
-docker compose exec aura python -c "import sqlite3; c=sqlite3.connect('data/aura.db'); print(c.execute('SELECT guild_id, scanned_at, outcome, pairs_waiting FROM care_scan_state').fetchall()); print(c.execute('SELECT guild_id, kind, status, COUNT(*) FROM care_suggestions GROUP BY 1,2,3').fetchall())"
-```
-
-(With `DATABASE_ENCRYPTION_KEY` set, read it through the bot's own tooling
-instead; the plain `sqlite3` module cannot open the file.)
+Review the private pending queue on that server. Use the paired backup and
+inspection procedure in [DEPLOYMENT.md](../DEPLOYMENT.md) for storage drills.
+Keep guild and suggestion details out of service logs and support tickets.
 
 **Rollback**, each on its own, then restart the bot: `CARE_SCAN_ENABLED=false`
 stops new scans and calls (open suggestions stay decidable);

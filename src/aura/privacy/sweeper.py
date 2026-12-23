@@ -3,7 +3,7 @@
 One cycle (`run_purge_cycle`), run at start-up's end and then every
 DATA_PURGE_CHECK_INTERVAL_SECONDS by `run_purge_sweeper`:
 
-1. **Ledger.** Every recorded deletion is re-applied (see
+1. **Ledger.** Pending and restored operations are re-applied (see
    `aura.privacy.requests.reapply_ledger`). Always on, whatever the mode:
    requested deletions are not the purge job's to postpone.
 2. **Servers Aura left.** For every departure whose period has ended: if Aura
@@ -27,16 +27,23 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Protocol
 
 import aiosqlite
 
 from aura.config import DataPurgeMode, Settings
-from aura.db.connection import utc_now
-from aura.db.deletion import DeletionCounts, RetentionPolicy, apply_retention, purge_guild
+from aura.db.connection import connection_lock, utc_now
+from aura.db.deletion import (
+    DeletionCounts,
+    RetentionPolicy,
+    apply_retention,
+    checkpoint_erasure,
+    purge_guild,
+)
 from aura.db.guild_departures import clear_departure, due_departures
-from aura.privacy.ledger import DeletionLedger, DeletionReason
-from aura.privacy.requests import execute_guild_purge, reapply_ledger
+from aura.privacy.ledger import DeletionLedger
+from aura.privacy.requests import execute_departure, reapply_ledger
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +58,11 @@ class GuildPresence(Protocol):
     def is_member_of(self, guild_id: int) -> bool:
         """Report whether Aura is in this server right now (an unavailable server counts)."""
         ...
+
+
+def _absent(presence: GuildPresence, guild_id: int) -> bool:
+    """Read both gateway signals in the claim's critical section."""
+    return presence.is_ready() and not presence.is_member_of(guild_id)
 
 
 @dataclass
@@ -102,6 +114,25 @@ def retention_policy(settings: Settings) -> RetentionPolicy:
     )
 
 
+async def prepare_for_service(
+    db: aiosqlite.Connection, *, settings: Settings, now: datetime
+) -> None:
+    """Finish local cleanup before any restored row becomes visible.
+
+    Notes
+    -----
+    Apply age limits only in delete mode. Always checkpoint: an interrupted
+    scrub may already have removed the rows while old WAL frames survived.
+    Determining guild membership still requires a connected gateway.
+    """
+    if settings.data_purge_mode is DataPurgeMode.DELETE:
+        counts = await apply_retention(db, now=now, policy=retention_policy(settings))
+        if counts.total:
+            logger.info("Startup retention removed or detached %d records.", counts.total)
+    async with connection_lock(db):
+        await checkpoint_erasure(db)
+
+
 async def run_purge_cycle(
     db: aiosqlite.Connection,
     ledger: DeletionLedger,
@@ -140,18 +171,26 @@ async def run_purge_cycle(
         for departure in await due_departures(db, now=now):
             # The last check before anything is destroyed: Discord's own
             # current answer, not the mark written when Aura left.
+            if not presence.is_ready():
+                report.skipped_not_ready = True
+                break
             if presence.is_member_of(departure.guild_id):
-                await clear_departure(db, guild_id=departure.guild_id)
-                report.returned.append(departure.guild_id)
+                if await clear_departure(db, guild_id=departure.guild_id, expected=departure):
+                    report.returned.append(departure.guild_id)
                 continue
             if deleting:
-                report.purged[departure.guild_id] = await execute_guild_purge(
+                result = await execute_departure(
                     db,
                     ledger,
-                    guild_id=departure.guild_id,
-                    reason=DeletionReason.LEFT_SERVER,
+                    departure=departure,
+                    still_absent=partial(_absent, presence, departure.guild_id),
                     now=now,
                 )
+                if result is not None:
+                    report.purged[departure.guild_id] = result
+                elif not presence.is_ready():
+                    report.skipped_not_ready = True
+                    break
             else:
                 report.would_purge[departure.guild_id] = await purge_guild(
                     db, guild_id=departure.guild_id, before=now, dry_run=True

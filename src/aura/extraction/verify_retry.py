@@ -50,6 +50,7 @@ MAX_TRACKED_KEYS: Final = 10_000
 class _Failures:
     count: int
     next_attempt_at: datetime
+    guild_id: int | None
 
 
 class VerificationRetries:
@@ -91,6 +92,7 @@ class VerificationRetries:
         *,
         max_attempts: int,
         base_delay_seconds: float,
+        guild_id: int | None = None,
     ) -> int | None:
         """Count one failed distillation or verification call of `key` and schedule the next attempt.
 
@@ -103,7 +105,9 @@ class VerificationRetries:
         max_attempts
             How many attempts a batch gets in total.
         base_delay_seconds
-            The pause after the first failure; it doubles after each further one.
+            The pause after the first failure. It doubles after each further one.
+        guild_id
+            Scope used to retire both kinds of deferred work on a purge.
 
         Returns
         -------
@@ -117,7 +121,7 @@ class VerificationRetries:
         if count >= max_attempts:
             return None
         delay = timedelta(seconds=base_delay_seconds * 2 ** (count - 1))
-        self._entries[key] = _Failures(count=count, next_attempt_at=now + delay)
+        self._entries[key] = _Failures(count=count, next_attempt_at=now + delay, guild_id=guild_id)
         while len(self._entries) > MAX_TRACKED_KEYS:
             self._entries.popitem(last=False)
         return count
@@ -130,6 +134,11 @@ class VerificationRetries:
     def clear(self, key: tuple[str, int]) -> None:
         """Forget `key`: its batch succeeded, was given up, or no longer exists."""
         self._entries.pop(key, None)
+
+    def forget_guild(self, guild_id: int) -> None:
+        """Drop a retiring guild's deferred calls in one bounded pass."""
+        for key in [key for key, entry in self._entries.items() if entry.guild_id == guild_id]:
+            self.clear(key)
 
     def reset(self) -> None:
         """Forget every key (tests)."""

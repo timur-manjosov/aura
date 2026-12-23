@@ -108,15 +108,30 @@ class TestComplimentaryGuilds:
         )
 
     @pytest.mark.parametrize(
-        "entry", ["abc", "0", "-5", "1.5", "9223372036854775808", "١٢٣", "1e18"]
+        "entry",
+        [
+            "abc",
+            "0",
+            "-5",
+            "1.5",
+            "9223372036854775808",
+            "١٢٣",
+            "1e18",
+            pytest.param("1" * 10_000, id="overlong"),
+        ],
     )
-    def test_an_entry_that_is_not_a_guild_id_refuses_startup_and_is_named(self, entry: str) -> None:
+    @pytest.mark.parametrize(
+        "name", ["billing_complimentary_guild_ids", "billing_complimentary_plus_guild_ids"]
+    )
+    def test_invalid_guild_entry_is_reported_by_position(self, entry: str, name: str) -> None:
         with pytest.raises(ValidationError) as raised:
-            settings(billing_complimentary_guild_ids=f"100000000000000001,{entry}")
+            settings(**{name: f"100000000000000001,{entry}"})
 
-        # Named by the validator's own message -- the one part of the error
-        # that survives hide_input_in_errors, and the part an operator reads.
-        assert entry in str(raised.value)
+        [diagnostic] = raised.value.errors(include_input=False)
+        assert (
+            diagnostic["msg"]
+            == f"Value error, {name.upper()} has an invalid guild ID at position 2."
+        )
 
 
 class TestOtherBillingSettings:

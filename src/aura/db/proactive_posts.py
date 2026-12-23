@@ -13,7 +13,7 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_day, utc_iso, write_transaction
+from aura.db.connection import connection_lock, settle_delivery, utc_day, utc_iso, write_transaction
 
 _RECORD_POST_SQL: Final = (
     "INSERT INTO proactive_posts (guild_id, posted_at, post_day) VALUES (?, ?, ?)"
@@ -47,10 +47,9 @@ async def settle_post(
 ) -> None:
     """Settle only this pending handoff. Repeated settlement is harmless."""
     query = "UPDATE proactive_posts SET pending = 0" if posted else "DELETE FROM proactive_posts"
-    async with write_transaction(conn):
-        await conn.execute(
-            query + " WHERE guild_id = ? AND id = ? AND pending = 1", (guild_id, reservation)
-        )
+    await settle_delivery(
+        conn, query + " WHERE guild_id = ? AND id = ? AND pending = 1", (guild_id, reservation)
+    )
 
 
 async def record_proactive_post(

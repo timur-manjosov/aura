@@ -480,7 +480,7 @@ class TestTheKeyCheck:
         assert result is KeyCheckResult.UNVERIFIED
         (line,) = caplog.records
         assert line.levelno == logging.WARNING
-        assert "invalid_request_error/weird" in line.getMessage()
+        assert "invalid_request_error" in line.getMessage() and "weird" not in line.getMessage()
         assert "sk_test_secret" not in line.getMessage()
 
     async def test_an_unexpected_exception_in_the_probe_is_swallowed_by_type(

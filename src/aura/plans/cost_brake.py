@@ -34,6 +34,7 @@ Imports aura.billing, aura.config, aura.db and aura.plans.
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
@@ -44,25 +45,19 @@ import aiosqlite
 from aura.billing.entitlement import PlanTier
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
+from aura.cooldown_stamps import member_bucket
 from aura.db.connection import connection_lock, utc_day
 from aura.db.cross_guild_budget import (
     Ledger,
     cost_per_call_usd,
     ledger_calls_expression,
+    ledger_count,
     ledger_table,
 )
 from aura.plans.calendar import month_window
 from aura.plans.limits import PlanLimits
 
 logger = logging.getLogger(__name__)
-
-# How much of a guild ID the alarm line may carry (as aura.commands.ask).
-_LOGGED_GUILD_ID_DIGITS: Final = 4
-
-
-def _guild_label(guild_id: int) -> str:
-    return f"{str(guild_id)[:_LOGGED_GUILD_ID_DIGITS]}…"
-
 
 _DAILY_COUNTS: Final = (
     " UNION ALL ".join(
@@ -71,7 +66,8 @@ _DAILY_COUNTS: Final = (
         for item in Ledger
         for table, column in (ledger_table(item),)
     )
-    + " ORDER BY guild_id"
+    + " UNION ALL SELECT guild_id,purpose,COUNT(*) FROM detached_calls "
+    "WHERE call_day=:day GROUP BY guild_id,purpose ORDER BY guild_id"
 )
 _CEILINGS: Final = {item: Decimal(str(cost_per_call_usd(item))) for item in Ledger}
 
@@ -156,12 +152,7 @@ async def _month_cost_locked(
     """
     rates = _typical_costs(settings)
     window = month_window(now)
-    query = "SELECT " + ", ".join(
-        f"(SELECT {ledger_calls_expression(item)} FROM {table} "
-        f"WHERE guild_id = :guild AND {column} BETWEEN :first AND :last)"
-        for item in rates
-        for table, column in (ledger_table(item),)
-    )
+    query = "SELECT " + ", ".join(ledger_count(item, month=True) for item in rates)
     [row] = await conn.execute_fetchall(
         query, {"guild": guild_id, "first": window.first_day, "last": window.last_day}
     )
@@ -193,6 +184,9 @@ async def month_above_line(
         return cost > month_threshold_eur(settings, limits)
 
 
+_MAX_ALARM_WINDOWS: Final = 10_000
+
+
 @dataclass
 class MonthBrakeAlarm:
     """Logs the operator alarm once per guild per month (per process).
@@ -200,10 +194,11 @@ class MonthBrakeAlarm:
     Attributes
     ----------
     raised
-        (guild ID, month's first day) pairs already alarmed.
+        (process-local bucket, month's first day) pairs already alarmed.
     """
 
-    raised: set[tuple[int, str]] = field(default_factory=set)
+    capacity: int = _MAX_ALARM_WINDOWS
+    raised: OrderedDict[tuple[int, str], None] = field(default_factory=OrderedDict)
 
     def note(self, *, guild_id: int, month: str, cost_eur: float, threshold_eur: float) -> bool:
         """Log the alarm line unless it was logged for this guild this month.
@@ -211,7 +206,7 @@ class MonthBrakeAlarm:
         Parameters
         ----------
         guild_id
-            The braked guild (only its first digits are logged).
+            Used only for the in-memory cooldown.
         month
             The month's first day key.
         cost_eur, threshold_eur
@@ -222,15 +217,16 @@ class MonthBrakeAlarm:
         bool
             Whether this call logged.
         """
-        key = (guild_id, month)
+        key = (member_bucket(guild_id), month)
         if key in self.raised:
             return False
-        self.raised.add(key)
+        self.raised[key] = None
+        while len(self.raised) > self.capacity:
+            self.raised.popitem(last=False)
         logger.error(
-            "Monthly cost brake: guild %s is estimated at EUR %.2f this month against "
-            "a line of EUR %.2f; its AI answers fall back to the fact list until the "
-            "month ends. Capture continues. Logged once per guild and month.",
-            _guild_label(guild_id),
+            "Monthly cost brake. Estimated EUR %.2f for one guild against EUR %.2f. "
+            "Answers fall back to the fact list until month end. Capture continues. "
+            "Check per-plan estimates.",
             cost_eur,
             threshold_eur,
         )

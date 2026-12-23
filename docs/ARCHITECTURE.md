@@ -50,7 +50,7 @@ flowchart LR
 | `AuraClient` | `aura.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_raw_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_raw_bulk_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
 | Commands | `aura.commands` | One module per command or group; every module exposes one `register_*` function. |
 | Setup | `aura.setup_flow`, `aura.setup_store`, `aura.setup_health`, `aura.commands.setup`, `aura.setup_api` | Shared decisions, transactional saves and diagnostics for Discord and web |
-| Background tasks | created in `setup_hook` with `asyncio.create_task` | Extraction sweeper, knowledge-care sweeper, digest scheduler, backfill worker, purge sweeper, and (with `DATA_DELETION_ENABLED`) the one-time author lookup. Each loops until cancelled in `close()`. |
+| Background tasks | created in `setup_hook` with `asyncio.create_task` | The extraction and care sweepers, digest scheduler, backfill worker and purge sweeper run until shutdown. With `DATA_DELETION_ENABLED`, a separate legacy author lookup can finish normally and resume unfinished work on a later startup. |
 | Knowledge care | `aura.care` (`dates`, `pairs`, `scan`, `wake`), `aura.db.care`, `aura.commands.care_review`, `aura.commands.fact_lookup` | Finds active facts that replace, contradict or repeat each other, and one-off events that are over, and stores them as suggestions for `/aura-pending` (Stufe 6h). Dates and duplicates are code; only the supersession judge is a model call. Nothing changes until a moderator presses a button. |
 | Knowledge model | `aura.db.repository`, `aura.db.models`, `schema.sql` | Facts, supersession and links. |
 | Ledgers | `aura.db.*_state`, `aura.db.care`, `aura.db.cross_guild_budget` | One durable daily cap per paid call type (proactive, extraction, supersession, variants, backfill, `/aura-ask`, knowledge care) and the cross-guild budget over all seven. Knowledge care shares the guild's daily supersession budget with extraction. |
@@ -58,6 +58,8 @@ flowchart LR
 | Answering | `aura.synthesis`, `aura.grounding` (legacy); `aura.answer_contract`, `aura.answer_check`, `aura.answer_card` (v2) | The model call that writes an answer and the second model that checks it. |
 | Rendering | `aura.rendering`, `aura.theme`, `aura.cards`, `aura.card_delivery`, `aura.display_safety`, `aura.glyphs` | Every fact line, embed and card. Since Stufe 6d every member-written text in a new look passes `aura.display_safety` exactly once (no markup, mention or clickable address survives), and every symbol Aura draws is on `aura.glyphs`' list of characters no client turns into a colour emoji. |
 | i18n | `aura.i18n`, `src/aura/i18n/locales/*.json` | `t(key, locale, **kwargs)` with `en-US` as fallback; nine locales. |
+| Service lifecycle | `aura.main.serve`, `aura.readiness`, `aura.operations` | Readiness, recurring worker and disk checks, deduplicated incidents and shutdown. |
+| Recovery | `aura.db.maintenance`, `aura.db.recovery`, `aura.db.bootstrap` | Private online snapshots, integrity checks, initialization and offline restore with replay. |
 | Billing (bot side) | `aura.billing` | Entitlement rules, the plan gate and the internal API. |
 | Data obligations | `aura.privacy`, `aura.db.deletion`, `aura.db.encryption` | Deletion rules, the ledger, the purge job, export, encryption at rest. |
 | Web backend | `web/backend/aura_web` | Discord OAuth2, the dashboard API, Stripe checkout/portal/webhook and reconciliation. Opens no database. |
@@ -102,7 +104,7 @@ tables are bookkeeping:
 | Tables | Purpose |
 |---|---|
 | `fact_variants` | Audited paraphrases of a fact, used only to score it. |
-| `pending_facts`, `extraction_queue` | Extraction candidates awaiting review; messages waiting for their batch. |
+| `pending_facts`, `extraction_queue` | Distilled candidates and queued references. Raw queued text lives in `temp.volatile_sources` during the live window. |
 | `proactive_channel_config`, `extraction_channel_config`, `digest_config`, `onboarding_config` | Per-channel and per-guild switches set by moderators. |
 | `proactive_escalations`, `extraction_calls`, `supersession_calls`, `variant_calls`, `ask_calls`, `backfill_calls`, `care_calls` | The daily-cap ledgers. |
 | `care_suggestions`, `care_pair_verdicts`, `care_scan_state` | Knowledge care: open and decided suggestions (a decided one is never shown again for the same texts), the judge's verdict per pair of fact texts (never paid for twice), and how each server's last scan ended. Derived from facts; none of it is a fifth part of the knowledge model. |
@@ -115,9 +117,44 @@ tables are bookkeeping:
 | `backfill_runs` | Progress through channel history. |
 | `guild_subscriptions`, `stripe_processed_events` | Stripe subscription snapshots and applied events. Never deleted by any rule. |
 | `guild_departures` | Servers Aura has left, for the purge job. |
+| `privacy_checkpoint` | Last applied prefix of the separate deletion ledger. |
+| `detached_calls` | Paid slots with no remaining candidate or variant source. |
 
-The deletion ledger is a second file (`DELETION_LEDGER_PATH`) that is never
-restored with a database backup.
+Keep `DELETION_LEDGER_PATH` current across main database recovery. The bot
+writes an intent first, commits the main change, checks WAL truncation, then
+records completion and advances the main prefix. Each step can be repeated.
+A restore starts from its older prefix. The gate runs before event handlers
+or internal API reads. The two files have separate transactions.
+
+`db.source_guard` also applies withdrawal cutoffs to later capture and
+imports. Reopening capture permits new messages only. The first legacy
+author lookup applies earlier requests. For these late attributions the
+journal binds only the affected server and message references to the request,
+so a backup taken before the lookup cannot undo it. Sources attributed at
+creation need no additional references. An unknown author still requires
+review. On erasure the bot releases cached lexical and
+vector indexes, volatile queue entries and summary selections. Current
+delivery and export paths recheck evidence or reject a changed snapshot.
+
+Erasure stages ID sets in memory with `INSERT … SELECT`. The driver
+performs the dependent changes in one request. Before commit the bot
+identifies detached jobs. It cancels them after commit and holds the
+operation lock through WAL truncation. A failed checkpoint leaves the
+request pending. Report-only retention uses counts in a read transaction.
+
+During one gateway dispatch, both listeners can use the same source
+decision only for the exact connection, server, message, author and
+journal revision. Withdrawal and dispatch exit clear it. A changed
+revision requires a fresh read. Capture and signal admission share a
+writer lock with deletion. A single worker request checks capacity and
+commits each append. Even transaction status checks run on the driver
+thread. A cancelled transaction joins its queued start before releasing
+the lock. After a definitive delivery result, the acknowledgement waits
+through shutdown cancellation, including its initial lock wait. A lost
+reply still leaves the handoff uncertain. Recheck the worker adapter in
+`db.connection` on aiosqlite upgrades using `tests/test_capture_window.py`,
+`tests/test_ops_service.py`, `tests/test_privacy_interruptions.py` and
+`tests/test_ops_transport.py`.
 
 ## Data flow of the four triggers
 
@@ -161,7 +198,7 @@ stage candidates:
 flowchart LR
     MSG[Message] --> F0{Human guild text,<br/>channel opted in}
     F0 --> F1{Fact-worthiness<br/>local score}
-    F1 --> Q[(extraction_queue)]
+    F1 --> Q[(References and volatile text)]
     Q -->|batch window or size| CAP{Extraction cap}
     CAP --> D[Distillation call]
     D --> V{Verification<br/>if configured}
@@ -208,7 +245,9 @@ use the following interfaces.
    `/guilds/plan-usage`, `/guilds/billing/authorize` and `/guilds/billing/checkout`.
    The web service reads provider state. The bot checks the internal credential,
    authorizes user actions, serializes checkout and publishes committed plan
-   versions. It holds no Stripe credentials.
+   versions. It holds no Stripe credentials. The same credential protects
+   `POST /internal/v1/ready`. The web health route uses this probe and its
+   local reconciliation outcome only when the caller requests readiness.
 3. **Internal setup** (`INTERNAL_SETUP_API_ENABLED`). The same API serves
    `/guilds/setup/overview`, `/state` and `/apply` under the setup prefix.
    Overview uses one bounded batch of up to twelve guilds. Detail and apply

@@ -58,9 +58,10 @@ def _every_command_name() -> set[str]:
 @pytest.fixture(autouse=True)
 def _startup_isolated() -> Iterator[None]:
     with (
-        patch("aura.main.verify_data_obligations_schema", AsyncMock(return_value=[])),
+        patch("aura.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
         patch("aura.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
         patch("aura.main.reapply_ledger", AsyncMock()),
+        patch("aura.main.prepare_for_service", AsyncMock()),
         patch("aura.main.run_purge_sweeper", AsyncMock()),
         patch("aura.main.run_author_lookup", AsyncMock()),
     ):
@@ -75,10 +76,10 @@ async def _registered_by_setup_hook(settings: Settings) -> set[str]:
         for target, value in (
             ("aura.main.connect_database", AsyncMock(return_value=client.db)),
             ("aura.main.load_subscription_records", AsyncMock(return_value=[])),
-            ("aura.main.init_schema", AsyncMock()),
-            ("aura.main.verify_signal_schema", AsyncMock()),
-            ("aura.main.verify_pending_facts_schema", AsyncMock()),
-            ("aura.main.verify_subscriptions_schema", AsyncMock()),
+            ("aura.db.bootstrap.init_schema", AsyncMock()),
+            ("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
+            ("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
+            ("aura.db.bootstrap.verify_subscriptions_schema", AsyncMock()),
             ("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
             ("aura.main.QuestionDetector.create", AsyncMock()),
             ("aura.main.create_fact_worthiness_detector", AsyncMock()),

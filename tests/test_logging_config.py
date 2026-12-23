@@ -35,7 +35,7 @@ def test_invalid_level_warning_is_visible_not_silent(capsys: pytest.CaptureFixtu
     # ends up on the container's stdout in production too.
     configure_logging("NOT_A_REAL_LEVEL")
     captured = capsys.readouterr()
-    assert "NOT_A_REAL_LEVEL" in captured.out
+    assert "Unknown LOG_LEVEL" in captured.out and "NOT_A_REAL_LEVEL" not in captured.out
 
 
 def test_empty_string_level_falls_back_to_info() -> None:

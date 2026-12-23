@@ -24,6 +24,7 @@ lose a write to an interleaving one, and no lock is needed to say so.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -119,10 +120,10 @@ class DiscordUser:
     this service knows about a person.
     """
 
-    id: str
-    username: str
-    global_name: str | None
-    avatar: str | None
+    id: str = field(repr=False)
+    username: str = field(repr=False)
+    global_name: str | None = field(repr=False)
+    avatar: str | None = field(repr=False)
 
 
 @dataclass
@@ -133,6 +134,57 @@ class Session:
     tokens: DiscordTokens
     created_at: datetime
     expires_at: datetime
+    refresh_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
+
+
+def _deadline(item: Session | datetime) -> datetime:
+    return item.expires_at if isinstance(item, Session) else item
+
+
+@dataclass(slots=True)
+class _ExpiryOrder:
+    """Track deadline order without a second copy of any session key.
+
+    Notes
+    -----
+    A fixed TTL makes insertion order deadline order on a forward clock.
+    Inspect only the expired prefix and one live entry, O(1 + expired).
+    A backwards clock step can put an earlier deadline behind a live one.
+    Scan all records when that deadline arrives and rediscover any remaining
+    inversions. Removing an entry early can only cause an extra scan.
+    """
+
+    scan_at: datetime | None = None
+
+    def _remember(self, deadline: datetime) -> None:
+        if self.scan_at is None or deadline < self.scan_at:
+            self.scan_at = deadline
+
+    def expired[T: (Session, datetime)](
+        self, entries: OrderedDict[str, T], now: datetime, incoming: datetime | None
+    ) -> list[str]:
+        full = self.scan_at is not None and now >= self.scan_at
+        if full or not entries:
+            self.scan_at = None
+        expired = []
+        previous = None
+        for key, item in entries.items():
+            deadline = _deadline(item)
+            if now >= deadline:
+                expired.append(key)
+            elif not full:
+                break
+            else:
+                if previous is not None and deadline < previous:
+                    self._remember(deadline)
+                previous = deadline
+        if (
+            incoming is not None
+            and entries
+            and incoming < _deadline(next(reversed(entries.values())))
+        ):
+            self._remember(incoming)
+        return expired
 
 
 class SessionStore:
@@ -143,6 +195,7 @@ class SessionStore:
         *,
         ttl_seconds: int,
         max_sessions: int,
+        on_discard: Callable[[str], None] | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         if ttl_seconds <= 0:
@@ -150,7 +203,9 @@ class SessionStore:
         if max_sessions <= 0:
             raise ValueError("max_sessions must be positive")
         self._ttl = timedelta(seconds=ttl_seconds)
+        self._expiry = _ExpiryOrder()
         self._max_sessions = max_sessions
+        self._on_discard = on_discard
         self._clock = clock
         # Insertion-ordered so eviction can drop the oldest record without
         # scanning for a minimum timestamp.
@@ -179,7 +234,7 @@ class SessionStore:
         survive the login, and there is no code path here that lets one in.
         """
         now = self._clock()
-        self._purge_expired(now)
+        self._purge_expired(now, incoming=now + self._ttl)
         self._evict_to_fit(self._max_sessions - 1)
 
         token = secrets.token_urlsafe(_TOKEN_BYTES)
@@ -218,7 +273,7 @@ class SessionStore:
         if session is None:
             return None
         if self._clock() >= session.expires_at:
-            del self._sessions[key]
+            self._drop(key)
             return None
         return session
 
@@ -247,6 +302,8 @@ class SessionStore:
         session = self.get(token)
         if session is None:
             return False
+        if session.tokens.access_token != tokens.access_token:
+            self._discard(session)
         session.tokens = tokens
         return True
 
@@ -266,15 +323,34 @@ class SessionStore:
         """
         if not token:
             return None
-        return self._sessions.pop(_digest(token), None)
+        return self._drop(_digest(token))
+
+    def expire(self) -> None:
+        """Release idle sessions and their guild snapshots on a quiet service."""
+        self._purge_expired(self._clock())
+
+    def clear(self) -> None:
+        """Release local credentials without sending requests during shutdown."""
+        while self._sessions:
+            _, session = self._sessions.popitem(last=False)
+            self._discard(session)
+
+    def _drop(self, key: str) -> Session | None:
+        session = self._sessions.pop(key, None)
+        if session is not None:
+            self._discard(session)
+        return session
+
+    def _discard(self, session: Session) -> None:
+        if self._on_discard is not None:
+            self._on_discard(session.tokens.access_token)
 
     def __len__(self) -> int:
         return len(self._sessions)
 
-    def _purge_expired(self, now: datetime) -> None:
-        expired = [key for key, session in self._sessions.items() if now >= session.expires_at]
-        for key in expired:
-            del self._sessions[key]
+    def _purge_expired(self, now: datetime, *, incoming: datetime | None = None) -> None:
+        for key in self._expiry.expired(self._sessions, now, incoming):
+            self._drop(key)
 
     def _evict_to_fit(self, target_size: int) -> None:
         """Drop oldest-first until the store is no larger than target_size.
@@ -287,7 +363,7 @@ class SessionStore:
         """
         evicted = 0
         while len(self._sessions) > max(target_size, 0):
-            self._sessions.popitem(last=False)
+            self._drop(next(iter(self._sessions)))
             evicted += 1
         if evicted:
             logger.warning(
@@ -321,6 +397,7 @@ class OAuthStateStore:
         if max_states <= 0:
             raise ValueError("max_states must be positive")
         self._ttl = timedelta(seconds=ttl_seconds)
+        self._expiry = _ExpiryOrder()
         self._max_states = max_states
         self._clock = clock
         self._states: OrderedDict[str, datetime] = OrderedDict()
@@ -335,7 +412,7 @@ class OAuthStateStore:
             ones, are evicted to keep the store within its size ceiling.
         """
         now = self._clock()
-        self._purge_expired(now)
+        self._purge_expired(now, incoming=now + self._ttl)
         self._evict_to_fit(self._max_states - 1)
 
         state = secrets.token_urlsafe(_TOKEN_BYTES)
@@ -369,12 +446,19 @@ class OAuthStateStore:
             return False
         return self._clock() < expires_at
 
+    def expire(self) -> None:
+        """Remove unused OAuth handshakes even when nobody signs in."""
+        self._purge_expired(self._clock())
+
+    def clear(self) -> None:
+        """Discard incomplete handshakes at shutdown."""
+        self._states.clear()
+
     def __len__(self) -> int:
         return len(self._states)
 
-    def _purge_expired(self, now: datetime) -> None:
-        expired = [key for key, expires_at in self._states.items() if now >= expires_at]
-        for key in expired:
+    def _purge_expired(self, now: datetime, *, incoming: datetime | None = None) -> None:
+        for key in self._expiry.expired(self._states, now, incoming):
             del self._states[key]
 
     def _evict_to_fit(self, target_size: int) -> None:

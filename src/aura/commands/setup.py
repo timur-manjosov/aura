@@ -50,6 +50,7 @@ from aura.commands.metadata import command_text
 from aura.commands.plan import plan_name, plan_refusal_text, pro_feature_refusal
 from aura.db.guild_locale import effective_locale
 from aura.digest.intervals import DigestInterval, describe_interval
+from aura.discord_transport import DISCORD_FAILURES, discord_step
 from aura.display_safety import safe_plain
 from aura.glyphs import BRAND_ACCENT, OUTLINE, SOLID
 from aura.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, t
@@ -149,6 +150,10 @@ class SetupOpenGate:
         self._clock = clock
         self._last_open: OrderedDict[int, float] = OrderedDict()
         self.loading = asyncio.Semaphore(concurrency)
+
+    def forget_guild(self, guild_id: int) -> None:
+        """Drop a retired server's setup cooldown."""
+        self._last_open.pop(guild_id, None)
 
     def claim(self, guild_id: int) -> float | None:
         """Claim an opening for a server.
@@ -611,9 +616,13 @@ def _embed(title: str, description: str) -> discord.Embed:
 async def _send_ephemeral(interaction: discord.Interaction[Any], text: str) -> None:
     """Answer an interaction privately, whether or not it was answered already."""
     if interaction.response.is_done():
-        await interaction.followup.send(text, ephemeral=True, allowed_mentions=_NO_MENTIONS)
+        await discord_step(
+            interaction.followup.send(text, ephemeral=True, allowed_mentions=_NO_MENTIONS)
+        )
     else:
-        await interaction.response.send_message(text, ephemeral=True, allowed_mentions=_NO_MENTIONS)
+        await discord_step(
+            interaction.response.send_message(text, ephemeral=True, allowed_mentions=_NO_MENTIONS)
+        )
 
 
 # --- the view ----------------------------------------------------------------------
@@ -984,8 +993,10 @@ class SetupWizardView(discord.ui.View):
         return select
 
     async def _show(self, interaction: discord.Interaction[Any]) -> None:
-        await interaction.response.edit_message(
-            embed=self.render(interaction.guild), view=self, allowed_mentions=_NO_MENTIONS
+        await discord_step(
+            interaction.response.edit_message(
+                embed=self.render(interaction.guild), view=self, allowed_mentions=_NO_MENTIONS
+            )
         )
 
     # -- authorisation --
@@ -1046,7 +1057,7 @@ class SetupWizardView(discord.ui.View):
         None
         """
         logger.error("Setup assistant failed on a click: %s", type(error).__name__)
-        with contextlib.suppress(discord.HTTPException):
+        with contextlib.suppress(*DISCORD_FAILURES):
             await _send_ephemeral(interaction, t("setup_error", self._locale))
 
     # -- selects --
@@ -1124,12 +1135,14 @@ class SetupWizardView(discord.ui.View):
     async def _cancel(self, interaction: discord.Interaction[Any]) -> None:
         self._finished = True
         self.stop()
-        await interaction.response.edit_message(
-            embed=_embed(
-                t("setup_title_summary", self._locale), t("setup_cancelled", self._locale)
-            ),
-            view=None,
-            allowed_mentions=_NO_MENTIONS,
+        await discord_step(
+            interaction.response.edit_message(
+                embed=_embed(
+                    t("setup_title_summary", self._locale), t("setup_cancelled", self._locale)
+                ),
+                view=None,
+                allowed_mentions=_NO_MENTIONS,
+            )
         )
 
     # -- apply --
@@ -1141,23 +1154,35 @@ class SetupWizardView(discord.ui.View):
             return
         self._finished = True
         self.stop()
-        await interaction.response.edit_message(
-            embed=_embed(t("setup_title_summary", self._locale), t("setup_applying", self._locale)),
-            view=None,
-            allowed_mentions=_NO_MENTIONS,
+        await discord_step(
+            interaction.response.edit_message(
+                embed=_embed(
+                    t("setup_title_summary", self._locale), t("setup_applying", self._locale)
+                ),
+                view=None,
+                allowed_mentions=_NO_MENTIONS,
+            )
         )
         client = interaction.client
         db = getattr(client, "db", None)
         guild = interaction.guild
         if db is None or guild is None:
-            await interaction.edit_original_response(
-                embed=_embed(t("setup_title_summary", self._locale), t("setup_error", self._locale))
+            await discord_step(
+                interaction.edit_original_response(
+                    embed=_embed(
+                        t("setup_title_summary", self._locale), t("setup_error", self._locale)
+                    )
+                )
             )
             return
         gate = getattr(client, "plan_gate", None)
         if gate is None:
-            await interaction.edit_original_response(
-                embed=_embed(t("setup_title_summary", self._locale), t("setup_error", self._locale))
+            await discord_step(
+                interaction.edit_original_response(
+                    embed=_embed(
+                        t("setup_title_summary", self._locale), t("setup_error", self._locale)
+                    )
+                )
             )
             return
         report = await apply_setup(
@@ -1195,10 +1220,16 @@ class SetupWizardView(discord.ui.View):
         text = render_result(
             report, locale=self._locale, refusal=refusal, dashboard_url=self._dashboard_url
         )
-        with contextlib.suppress(discord.HTTPException):
-            await interaction.edit_original_response(
-                embed=_embed(t("setup_title_result", self._locale), text),
-                allowed_mentions=_NO_MENTIONS,
+        try:
+            await discord_step(
+                interaction.edit_original_response(
+                    embed=_embed(t("setup_title_result", self._locale), text),
+                    allowed_mentions=_NO_MENTIONS,
+                )
+            )
+        except DISCORD_FAILURES as exc:
+            logger.warning(
+                "Setup result unconfirmed (%s). Reopen setup to verify.", type(exc).__name__
             )
         # P7a, exactly as /aura-config: after the admin's own reply, so a slow or
         # refused post never delays or fails it.
@@ -1227,11 +1258,13 @@ class SetupWizardView(discord.ui.View):
             return
         self._finished = True
         embed = _embed(t("setup_title_summary", self._locale), t("setup_expired", self._locale))
-        with contextlib.suppress(discord.HTTPException):
+        with contextlib.suppress(*DISCORD_FAILURES):
             if self._last_interaction is not None:
-                await self._last_interaction.edit_original_response(embed=embed, view=None)
+                await discord_step(
+                    self._last_interaction.edit_original_response(embed=embed, view=None)
+                )
             elif self.message is not None:
-                await self.message.edit(embed=embed, view=None)
+                await discord_step(self.message.edit(embed=embed, view=None))
 
 
 # --- opening it ------------------------------------------------------------------------
@@ -1265,12 +1298,12 @@ async def open_setup_wizard(interaction: discord.Interaction[AuraClient]) -> Non
             interaction, t("setup_busy", locale, seconds=max(1, round(wait + 0.5)))
         )
         return
-    await interaction.response.defer(ephemeral=True, thinking=True)
+    await discord_step(interaction.response.defer(ephemeral=True, thinking=True))
     client = interaction.client
     db = client.db
     guild = interaction.guild
     if db is None or guild is None:
-        await interaction.followup.send(t("setup_error", locale), ephemeral=True)
+        await discord_step(interaction.followup.send(t("setup_error", locale), ephemeral=True))
         return
     async with OPEN_GATE.loading:
         current = await load_current_setup(db, guild_id=interaction.guild_id)
@@ -1285,12 +1318,14 @@ async def open_setup_wizard(interaction: discord.Interaction[AuraClient]) -> Non
         privacy_notice=settings.privacy_info_enabled,
         dashboard_url=settings.billing_dashboard_url,
     )
-    view.message = await interaction.followup.send(
-        embed=view.render(guild),
-        view=view,
-        ephemeral=True,
-        wait=True,
-        allowed_mentions=_NO_MENTIONS,
+    view.message = await discord_step(
+        interaction.followup.send(
+            embed=view.render(guild),
+            view=view,
+            ephemeral=True,
+            wait=True,
+            allowed_mentions=_NO_MENTIONS,
+        )
     )
 
 
@@ -1367,7 +1402,7 @@ async def _handle_setup_command_error(
         cause = getattr(error, "original", error)
         logger.error("Unhandled error in /aura-setup: %s", type(cause).__name__)
         message = t("setup_error", locale)
-    with contextlib.suppress(discord.HTTPException):
+    with contextlib.suppress(*DISCORD_FAILURES):
         await _send_ephemeral(interaction, message)
 
 

@@ -122,6 +122,7 @@ from aura.internal_json import (
     snowflake_to_int,
 )
 from aura.knowledge_api import KnowledgeApi, register_knowledge_routes
+from aura.operations import Incident, alarms_for
 from aura.plans.calendar import month_window
 from aura.setup_api import SetupApi, register_setup_routes
 
@@ -132,6 +133,7 @@ INTERNAL_API_PREFIX = "/internal/v1"
 # A snapshot is a few hundred bytes and a 200-guild plan request a few kilobytes.
 # 64 KiB is generous for both and still refuses a body big enough to matter.
 MAX_REQUEST_BYTES = 64 * 1024
+_API_SHUTDOWN_SECONDS = 10.0
 
 # Discord caps a user at 200 guilds, and the web backend only ever asks about
 # the guilds one user manages.
@@ -426,6 +428,7 @@ class _Dependencies:
     gate: PlanGate
     clock: Callable[[], datetime]
     discord: InternalDiscord | None = None
+    ready: Callable[[], Awaitable[bool]] | None = None
 
 
 _DEPENDENCIES = web.AppKey("billing_dependencies", _Dependencies)
@@ -443,6 +446,22 @@ async def _read_json_object(request: web.Request) -> dict[str, Any] | web.Respon
     if payload is None:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
     return payload
+
+
+async def _handle_ready(request: web.Request) -> web.Response:
+    """Return one bit of authenticated operational state."""
+    parsed = await _read_json_object(request)
+    if isinstance(parsed, web.Response):
+        return parsed
+    if parsed:
+        return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
+    probe = request.app[_DEPENDENCIES].ready
+    ok = probe is not None and await probe()
+    return web.json_response(
+        {"status": "ok" if ok else "unavailable"},
+        status=200 if ok else 503,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def _handle_sync_state(request: web.Request) -> web.Response:
@@ -647,6 +666,9 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
     # compared against. A weak one never gets this far (create_internal_api_app).
     expected = f"Bearer {secret.get_secret_value()}".encode("ascii")
 
+    # Static route handlers only. A healthy read cannot clear a failed write.
+    failed: set[Callable[[web.Request], Awaitable[web.StreamResponse]]] = set()
+
     @web.middleware
     async def middleware(
         request: web.Request, handler: Callable[[web.Request], Awaitable[web.StreamResponse]]
@@ -665,8 +687,7 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
         web.StreamResponse
             The handler's response, or a JSON error body: 401 for a missing or
             wrong secret, 404/405/413 for the routing and size failures aiohttp
-            raises, and 500 for anything else, which is logged with a
-            traceback.
+            raises, and 500 for anything else, logged by type only.
 
         Notes
         -----
@@ -682,14 +703,17 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
         except UnicodeEncodeError:
             presented_bytes = b""
         if not hmac.compare_digest(presented_bytes, expected):
-            logger.warning(
-                "Refused an internal billing API request from %s: missing or wrong shared secret",
-                request.remote,
-            )
+            logger.warning("Internal API authentication declined")
             return _error(InternalApiErrorCode.UNAUTHORIZED, 401)
 
+        alarms = alarms_for(request.app[_DEPENDENCIES].conn)
         try:
-            return await handler(request)
+            response = await handler(request)
+            if response.status < 400 and handler in failed:
+                failed.remove(handler)
+                if not failed:
+                    alarms.healthy(Incident.INTERNAL)
+            return response
         except web.HTTPNotFound:
             return _error(InternalApiErrorCode.NOT_FOUND, 404)
         except web.HTTPMethodNotAllowed:
@@ -699,7 +723,8 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
         except web.HTTPException as exc:
             return web.json_response({"error": "http_error"}, status=exc.status)
         except Exception:
-            logger.exception("Internal billing API request to %s failed", request.path[:100])
+            failed.add(handler)
+            alarms.failed(Incident.INTERNAL)
             return _error(InternalApiErrorCode.INTERNAL_ERROR, 500)
 
     return middleware
@@ -714,6 +739,7 @@ def create_internal_api_app(
     setup: SetupApi | None = None,
     knowledge: KnowledgeApi | None = None,
     discord: InternalDiscord | None = None,
+    ready: Callable[[], Awaitable[bool]] | None = None,
 ) -> web.Application:
     """Build the aiohttp application, without starting a listener.
 
@@ -768,7 +794,10 @@ def create_internal_api_app(
         middlewares=[_authentication_middleware(secret)],
         client_max_size=MAX_REQUEST_BYTES,
     )
-    app[_DEPENDENCIES] = _Dependencies(conn=conn, gate=gate, clock=clock, discord=discord)
+    app[_DEPENDENCIES] = _Dependencies(
+        conn=conn, gate=gate, clock=clock, discord=discord, ready=ready
+    )
+    app.router.add_post(f"{INTERNAL_API_PREFIX}/ready", _handle_ready)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/sync-state", _handle_sync_state)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/apply", _handle_apply)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/guilds/plans", _handle_plans)
@@ -827,6 +856,7 @@ async def start_internal_api(
     setup: SetupApi | None = None,
     knowledge: KnowledgeApi | None = None,
     discord: InternalDiscord | None = None,
+    ready: Callable[[], Awaitable[bool]] | None = None,
 ) -> InternalApiServer:
     """Start listening on the configured address.
 
@@ -867,11 +897,18 @@ async def start_internal_api(
         than run looking healthy while every guild silently stays on Free.
     """
     app = create_internal_api_app(
-        conn, gate, secret=secret, clock=clock, setup=setup, knowledge=knowledge, discord=discord
+        conn,
+        gate,
+        secret=secret,
+        clock=clock,
+        setup=setup,
+        knowledge=knowledge,
+        discord=discord,
+        ready=ready,
     )
     # aiohttp's access log is off: every request here is service-to-service,
     # and the apply path already logs each state change with its reason.
-    runner = web.AppRunner(app, access_log=None)
+    runner = web.AppRunner(app, access_log=None, shutdown_timeout=_API_SHUTDOWN_SECONDS)
     await runner.setup()
     site = web.TCPSite(runner, host=host, port=port)
     try:

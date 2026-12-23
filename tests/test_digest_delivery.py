@@ -448,7 +448,7 @@ async def test_digest_deadline_preserves_the_handoff_boundary(pair: DBPair, stag
 
     async with asyncio.timeout(5):
         with (
-            patch("aura.card_delivery.SUMMARY_TIMEOUT_SECONDS", 0.0),
+            patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
             patch.object(target, operation, stalled),
         ):
             assert await _tick(db, gw) == 0
@@ -608,3 +608,50 @@ async def test_handoff_reads_settings_and_window_together(
     assert updated is not None
     async with connection_lock(db):
         assert await snapshot.current_locked(db, updated)
+
+
+@pytest.mark.parametrize(
+    ("count", "width", "offload"), [(5, 80, False), (60, 80, True), (1, 10000, True)]
+)
+async def test_exact_recheck_bounds_work_inside_the_claim(
+    pair: DBPair, count: int, width: int, offload: bool
+) -> None:
+    """Changing just the last character invalidates both comparison paths."""
+    from aura.db.connection import connection_lock, write_transaction
+    from aura.db.digest_config import get_digest_config
+    from aura.db.digest_source import digest_snapshot
+
+    db, other = pair
+    await ready_guild(db, FakeGateway(), with_content=False)
+    config = await get_digest_config(db, guild_id=GUILD_A)
+    assert config is not None
+    content = "文" * width
+    for _ in range(count):
+        last = await add_fact(db, content=content, created_at=NOW)
+    snapshot = await digest_snapshot(
+        db, guild_id=GUILD_A, since=utc_iso(NOW - DAY), until=utc_iso(NOW)
+    )
+    assert len(snapshot.rows) == count
+    with patch("aura.db.digest_source.asyncio.to_thread", wraps=asyncio.to_thread) as dispatch:
+        async with connection_lock(db):
+            assert await snapshot.current_locked(db, config)
+        assert bool(dispatch.await_count) == offload
+    async with write_transaction(other):
+        await other.execute("UPDATE facts SET content=? WHERE id=?", (content[:-1] + "本", last))
+    async with connection_lock(db):
+        assert not await snapshot.current_locked(db, config)
+
+
+async def test_one_worker_request_per_digest_boundary_or_claim(pair: DBPair) -> None:
+    """No separate cursor fetch or close while the writer is occupied."""
+    db, other = pair
+    start = NOW - 7 * DAY
+    with patch.object(db, "execute_fetchall", wraps=db.execute_fetchall) as requests:
+        assert await last_covered_until(db, guild_id=GUILD_A) is None
+        winner = await _claim(db, since=start, now=NOW)
+        assert winner is not None
+        assert await _claim(db, since=start, now=NOW) is None
+        assert await last_covered_until(db, guild_id=GUILD_A) == utc_iso(NOW)
+        assert requests.call_count == 4
+    [run] = await get_digest_runs(other, guild_id=GUILD_A, limit=2)
+    assert run.id == winner and not db.in_transaction

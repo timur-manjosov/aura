@@ -1025,7 +1025,7 @@ class TestGuildLocks:
             async with locks.hold(guild_id):
                 pass
 
-        assert len(locks) == 3
+        assert len(locks) == 0
 
     async def test_a_full_table_of_locks_in_use_refuses_a_new_server(self) -> None:
         locks = GuildLocks(capacity=1, wait_seconds=0.05)

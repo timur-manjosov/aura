@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Final
+from typing import Final, Protocol
+from weakref import WeakSet
 
 # Keep the existing 128-bit lexical cache key.
 _DIGEST_BYTES: Final = 16
@@ -35,6 +37,12 @@ def fact_set_digest(facts: Sequence[tuple[int, str]]) -> bytes:
     return hasher.digest()
 
 
+class TextConsumer(Protocol):
+    """A derived cache, never a dependency on a particular search algorithm."""
+
+    def invalidate(self, guild_id: int) -> None: ...
+
+
 @dataclass(frozen=True, eq=False, repr=False)
 class FactTexts:
     """One generation of immutable (fact ID, text) pairs.
@@ -48,6 +56,32 @@ class FactTexts:
     """
 
     pairs: tuple[tuple[int, str], ...]
+    _mutex: threading.Lock = field(default_factory=threading.Lock, init=False)
+    _consumers: WeakSet[TextConsumer] = field(default_factory=WeakSet, init=False)
+    _expired: threading.Event = field(default_factory=threading.Event, init=False)
+
+    def subscribe(self, consumer: TextConsumer) -> bool:
+        """Check validity and subscribe under one lock before publication."""
+        with self._mutex:
+            if self._expired.is_set():
+                return False
+            self._consumers.add(consumer)
+            return True
+
+    def expire(self, guild_id: int) -> None:
+        """Drop all derived caches, including work that finishes after erasure.
+
+        Notes
+        -----
+        Notify after releasing the subscription lock. A concurrent publisher
+        holds its own cache mutex while subscribing in the opposite direction.
+        """
+        with self._mutex:
+            self._expired.set()
+            consumers = list(self._consumers)
+            self._consumers.clear()
+        for consumer in consumers:
+            consumer.invalidate(guild_id)
 
     @cached_property
     def digest(self) -> bytes:

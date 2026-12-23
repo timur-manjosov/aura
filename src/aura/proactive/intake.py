@@ -64,6 +64,7 @@ class IntakeCounter:
         self._max_keys = max_keys
         self._counts: Counter[tuple[int, str, IntakeReason]] = Counter()
         self._last_flush: datetime | None = None
+        self._draining: dict[int, Counter[tuple[int, str, IntakeReason]]] = {}
         self.dropped = 0
 
     def note(self, guild_id: int, reason: IntakeReason, *, now: datetime) -> None:
@@ -91,6 +92,13 @@ class IntakeCounter:
             self.dropped += 1
             return
         self._counts[key] += 1
+
+    def forget_guild(self, guild_id: int) -> None:
+        """Withdraw live and queued aggregates before a purge can finish."""
+        for batch in (self._counts, *self._draining.values()):
+            for key in list(batch):
+                if key[0] == guild_id:
+                    del batch[key]
 
     def pending(self) -> dict[tuple[int, str, IntakeReason], int]:
         """Return a copy of the counts not yet written."""
@@ -137,8 +145,11 @@ class IntakeCounter:
         if not self._counts:
             return
         batch, self._counts = self._counts, Counter()
+        self._draining[id(batch)] = batch
         try:
             await add_intake_counts(conn, batch, now=now)
         except Exception:
             self.dropped += sum(batch.values())
             logger.warning("Could not write %d proactive intake counts; dropped", len(batch))
+        finally:
+            del self._draining[id(batch)]

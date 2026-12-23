@@ -107,6 +107,7 @@ from aura.db.proactive_signals import SynthesisOutcome
 from aura.db.proactive_state import record_extra_answer_call
 from aura.db.repository import facts_still_current
 from aura.discord_context import channel_display_name, fact_channel_names
+from aura.discord_transport import discord_step
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
 from aura.grounding import (
     PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
@@ -721,15 +722,19 @@ async def _respond_in_v2(
     )
     try:
         if settings.answer_card_style is CardStyle.CONTAINER and components_v2_available():
-            await channel.send(
-                view=card_to_layout_view(card), allowed_mentions=discord.AllowedMentions.none()
+            await discord_step(
+                channel.send(
+                    view=card_to_layout_view(card), allowed_mentions=discord.AllowedMentions.none()
+                )
             )
         else:
-            await channel.send(
-                embed=card_to_embed(card), allowed_mentions=discord.AllowedMentions.none()
+            await discord_step(
+                channel.send(
+                    embed=card_to_embed(card), allowed_mentions=discord.AllowedMentions.none()
+                )
             )
-    except Exception:
-        logger.exception("Proactive post failed in channel %s", getattr(channel, "id", "<unknown>"))
+    except Exception as exc:
+        logger.error("Proactive post unconfirmed (%s)", type(exc).__name__)
         return attempts.ended(
             SynthesisOutcome.SEND_FAILED, answers_question=answer.answers_question
         )
@@ -1008,17 +1013,17 @@ async def respond_with_synthesis(
             privacy_line=settings.privacy_info_enabled,
         )
         try:
-            await send_card_to_channel(
-                channel, card, style=settings.answer_card_style, can_fallback=guard.ready
+            await discord_step(
+                send_card_to_channel(
+                    channel, card, style=settings.answer_card_style, can_fallback=guard.ready
+                )
             )
             if guard.stop is not None:
                 return attempts.ended(
                     guard.stop, delivery_stop=guard.reason, answers_question=result.answers_question
                 )
-        except Exception:
-            logger.exception(
-                "Proactive post failed in channel %s", getattr(channel, "id", "<unknown>")
-            )
+        except Exception as exc:
+            logger.error("Proactive post unconfirmed (%s)", type(exc).__name__)
             return attempts.ended(
                 SynthesisOutcome.SEND_FAILED, answers_question=result.answers_question
             )
@@ -1031,13 +1036,13 @@ async def respond_with_synthesis(
         privacy_line=settings.privacy_info_enabled,
     )
     try:
-        await channel.send(embed=embed)
-    except Exception:
+        await discord_step(channel.send(embed=embed))
+    except Exception as exc:
         # A post can fail for reasons entirely outside Aura's control: the
         # channel was deleted, send permissions were revoked, Discord returned
         # an error. Fail closed -- no post recorded -- and let the caller record
         # the outcome. CancelledError is a BaseException and still propagates.
-        logger.exception("Proactive post failed in channel %s", getattr(channel, "id", "<unknown>"))
+        logger.error("Proactive post unconfirmed (%s)", type(exc).__name__)
         return attempts.ended(
             SynthesisOutcome.SEND_FAILED, answers_question=result.answers_question
         )

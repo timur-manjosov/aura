@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable
 from datetime import UTC, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
@@ -58,12 +59,15 @@ from aura.billing.plan_gate import tiers_on
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
 from aura.commands.metadata import command_text
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
+from aura.cooldown_stamps import member_bucket
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
 from aura.db.connection import utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.models import Fact
 from aura.db.repository import facts_still_current
+from aura.db.source_guard import observe
 from aura.discord_context import channel_display_name, fact_channel_names
+from aura.discord_transport import DISCORD_FAILURES, discord_step, temporary
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, score_active_facts
 from aura.grounding import (
     ASK_GROUNDING_TIMEOUT_SECONDS,
@@ -375,6 +379,24 @@ def _fact_list_embed(note: str, facts: list[Fact]) -> discord.Embed:
     )
 
 
+async def _answer_delivery(operation: Awaitable[object]) -> bool:
+    """Stop after an ambiguous handoff. Preserve explicit formatting refusals.
+
+    Notes
+    -----
+    A channel may already contain the reply when an acknowledgement is
+    lost. Only the existing HTTP 400 path may send a different format.
+    """
+    try:
+        await discord_step(operation)
+    except DISCORD_FAILURES as exc:
+        if isinstance(exc, discord.HTTPException) and not temporary(exc):
+            raise
+        logger.error("Discord could not confirm an answer (%s)", type(exc).__name__)
+        return False
+    return True
+
+
 async def _sources_ready(
     interaction: discord.Interaction[AuraClient],
     sources: list[Fact],
@@ -401,7 +423,9 @@ async def _sources_ready(
         key = "ask_facts_changed"
     if not ephemeral and not await _remove_public_deferral(interaction):
         return False
-    await interaction.followup.send(t(key, str(interaction.locale)), ephemeral=True)
+    await _answer_delivery(
+        interaction.followup.send(t(key, str(interaction.locale)), ephemeral=True)
+    )
     return False
 
 
@@ -434,7 +458,7 @@ async def _send_free_answer(
     if not await _remove_public_deferral(interaction):
         return
     if await _sources_ready(interaction, sources, ephemeral=True):
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await _answer_delivery(interaction.followup.send(embed=embed, ephemeral=True))
 
 
 async def _remove_public_deferral(interaction: discord.Interaction[AuraClient]) -> bool:
@@ -446,10 +470,10 @@ async def _remove_public_deferral(interaction: discord.Interaction[AuraClient]) 
     put a member's private quota response in the deferred public slot.
     """
     try:
-        await interaction.delete_original_response()
+        await discord_step(interaction.delete_original_response())
     except discord.NotFound:
         return True
-    except discord.HTTPException:
+    except DISCORD_FAILURES:
         logger.warning("/aura-ask could not clear a deferred public response")
         return False
     return True
@@ -505,15 +529,21 @@ async def _send_card(
     extra: dict[str, Any] = {} if actions is None else {"view": actions}
     try:
         if style is CardStyle.CONTAINER:
-            await interaction.followup.send(
-                view=card_to_layout_view(card), ephemeral=ephemeral, allowed_mentions=no_mentions
+            await _answer_delivery(
+                interaction.followup.send(
+                    view=card_to_layout_view(card),
+                    ephemeral=ephemeral,
+                    allowed_mentions=no_mentions,
+                )
             )
         else:
-            await interaction.followup.send(
-                embed=card_to_embed(card),
-                ephemeral=ephemeral,
-                allowed_mentions=no_mentions,
-                **extra,
+            await _answer_delivery(
+                interaction.followup.send(
+                    embed=card_to_embed(card),
+                    ephemeral=ephemeral,
+                    allowed_mentions=no_mentions,
+                    **extra,
+                )
             )
     except discord.HTTPException as exc:
         if exc.status != 400:
@@ -525,8 +555,10 @@ async def _send_card(
             interaction, sources, ephemeral=ephemeral
         ):
             return
-        await interaction.followup.send(
-            card_to_plain_text(card), ephemeral=ephemeral, allowed_mentions=no_mentions, **extra
+        await _answer_delivery(
+            interaction.followup.send(
+                card_to_plain_text(card), ephemeral=ephemeral, allowed_mentions=no_mentions, **extra
+            )
         )
 
 
@@ -582,7 +614,7 @@ async def _send_deadline_notice(
             ephemeral=True,
         )
         return
-    await interaction.followup.send(t("ask_timeout", locale), ephemeral=True)
+    await _answer_delivery(interaction.followup.send(t("ask_timeout", locale), ephemeral=True))
 
 
 async def _answer_in_v2(
@@ -759,12 +791,12 @@ async def _handle_ask_command_error(
         locale = str(interaction.locale)
         message = t("ask_cooldown", locale, seconds=max(1, round(error.retry_after)))
         if interaction.response.is_done():
-            await interaction.followup.send(message, ephemeral=True)
+            await _answer_delivery(interaction.followup.send(message, ephemeral=True))
         else:
-            await interaction.response.send_message(message, ephemeral=True)
+            await _answer_delivery(interaction.response.send_message(message, ephemeral=True))
         return
 
-    logger.error("Unhandled error in /aura-ask", exc_info=error)
+    logger.error("Unhandled error in /aura-ask (%s)", type(error).__name__)
 
 
 class _AskCooldown(app_commands.checks.Cooldown):
@@ -788,7 +820,10 @@ class _AskCooldown(app_commands.checks.Cooldown):
 @app_commands.command(name="aura-ask", description=command_text("help_cmd_aura_ask"))
 @app_commands.describe(question=command_text("ask_option_question"))
 @app_commands.guild_only()
-@app_commands.checks.dynamic_cooldown(lambda _: _AskCooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS))
+@app_commands.checks.dynamic_cooldown(
+    lambda _: _AskCooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS),
+    key=lambda interaction: member_bucket(interaction.user.id),
+)
 async def ask_command(interaction: discord.Interaction[AuraClient], question: str) -> None:
     """Answer question by synthesizing across the guild's relevant active facts, with sources.
 
@@ -806,6 +841,34 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     None
     """
     assert interaction.guild_id is not None  # guaranteed by guild_only()
+    db = interaction.client.db
+    task = asyncio.current_task()
+    if db is None or task is None:
+        await _process_question(interaction, question)
+        return
+
+    def stop_question() -> None:
+        task.cancel()
+
+    with observe(
+        db,
+        interaction.guild_id,
+        user_id=interaction.user.id,
+        on_change=stop_question,
+        erasure_only=True,
+    ) as request:
+        try:
+            await _process_question(interaction, question)
+        except asyncio.CancelledError:
+            if not request.expired or task.cancelling() > 1:
+                raise
+            task.uncancel()
+            await _remove_public_deferral(interaction)
+
+
+async def _process_question(interaction: discord.Interaction[AuraClient], question: str) -> None:
+    """Run inside the invoker's erasure scope, including the first await."""
+    assert interaction.guild_id is not None
     assert interaction.channel_id is not None  # guaranteed by guild_only(): always a real channel
     locale = str(interaction.locale)
 
@@ -814,7 +877,8 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     # the slow work below starts, is not an edge case to catch later --
     # get this wrong and the feature fails on every single use, not
     # occasionally.
-    await interaction.response.defer()
+    if not await _answer_delivery(interaction.response.defer()):
+        return
 
     client = interaction.client
     settings = client.settings
@@ -841,7 +905,7 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
                 style=settings.answer_card_style,
             )
             return
-        await interaction.followup.send(t("ask_not_configured", locale))
+        await _answer_delivery(interaction.followup.send(t("ask_not_configured", locale)))
         return
 
     db = client.db
@@ -951,11 +1015,13 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
         if related:
             if not await _sources_ready(interaction, related):
                 return
-            await interaction.followup.send(
-                embed=_fact_list_embed(t("ask_no_info_related", locale), related)
+            await _answer_delivery(
+                interaction.followup.send(
+                    embed=_fact_list_embed(t("ask_no_info_related", locale), related)
+                )
             )
         else:
-            await interaction.followup.send(t("ask_no_info", locale))
+            await _answer_delivery(interaction.followup.send(t("ask_no_info", locale)))
         return
 
     # The slot is claimed here and nowhere earlier: only now is a paid call
@@ -1072,7 +1138,7 @@ async def _answer_in_legacy(
                 style=settings.answer_card_style,
             )
             return
-        await interaction.followup.send(t("ask_error", locale))
+        await _answer_delivery(interaction.followup.send(t("ask_error", locale)))
         return
 
     # Filtered against synthesis_facts, not relevant_facts: a fact the model
@@ -1092,8 +1158,8 @@ async def _answer_in_legacy(
                 style=settings.answer_card_style,
             )
         else:
-            await interaction.followup.send(
-                embed=discord.Embed(description=t("ask_no_info", locale))
+            await _answer_delivery(
+                interaction.followup.send(embed=discord.Embed(description=t("ask_no_info", locale)))
             )
         return
     # Only independently checked model text can reach the source recheck.
@@ -1116,10 +1182,10 @@ async def _answer_in_legacy(
         )
         return
     if grounding is GroundingOutcome.UNGROUNDED:
-        await interaction.followup.send(t("ask_grounding_rejected", locale))
+        await _answer_delivery(interaction.followup.send(t("ask_grounding_rejected", locale)))
         return
     if grounding is GroundingOutcome.CHECK_FAILED:
-        await interaction.followup.send(t("ask_grounding_unverified", locale))
+        await _answer_delivery(interaction.followup.send(t("ask_grounding_unverified", locale)))
         return
 
     if cards_on:
@@ -1160,7 +1226,7 @@ async def _answer_in_legacy(
     # debug tools, a good answer has value to everyone who can see the
     # channel it was asked in.
     if await _sources_ready(interaction, cited_facts):
-        await interaction.followup.send(embed=embed)
+        await _answer_delivery(interaction.followup.send(embed=embed))
 
 
 ask_command.error(_handle_ask_command_error)

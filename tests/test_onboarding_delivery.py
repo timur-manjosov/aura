@@ -788,7 +788,7 @@ async def test_blocked_welcome_releases_its_turn(pair: DBPair, stage: str) -> No
     with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
         async with asyncio.timeout(5):
             with (
-                patch("aura.card_delivery.SUMMARY_TIMEOUT_SECONDS", 0.0),
+                patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
                 patch.object(target, operation, stalled),
             ):
                 await _deliver(db, gw, member)
@@ -821,7 +821,7 @@ async def test_a_waiting_private_request_can_expire_without_reserving(pair: DBPa
         try:
             async with asyncio.timeout(5):
                 await stalled.wait()
-                with patch("aura.card_delivery.SUMMARY_TIMEOUT_SECONDS", 0.0):
+                with patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0):
                     result = await request_welcome_copy(
                         _member(),
                         db=db,

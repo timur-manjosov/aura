@@ -34,6 +34,7 @@ from aura.db.cross_guild_budget import BudgetPolicy
 from aura.db.models import FactStatus
 from aura.db.repository import RepositoryError, decision_time_locked, retire_fact_within_transaction
 from aura.db.supersession_state import reserve_judgement
+from aura.db.vector_sources import selection_version_locked
 
 _DIGEST_LENGTH: Final = 32
 
@@ -589,6 +590,7 @@ async def try_acquire_care_call_slot(
     care_daily_cap: int,
     now: datetime,
     budget: BudgetPolicy | None = None,
+    pair: tuple[int, int] | None = None,
 ) -> bool:
     """Atomically take one judge slot from the guild's daily supersession budget.
 
@@ -609,6 +611,8 @@ async def try_acquire_care_call_slot(
     budget
         Operator policy for the same transaction. Production passes its
         settings. A refusal raises `BudgetExhausted` before any mutation.
+    pair
+        Production scans supply both fact IDs to condition the reservation on live sources.
 
     Returns
     -------
@@ -633,6 +637,7 @@ async def try_acquire_care_call_slot(
             guild_id=guild_id,
             daily_cap=daily_cap,
             care_daily_cap=care_daily_cap,
+            pair=pair,
             budget=budget,
             now=now,
         )
@@ -673,7 +678,13 @@ async def read_scan_state(conn: aiosqlite.Connection, *, guild_id: int) -> ScanS
     )
 
 
-async def write_scan_state(conn: aiosqlite.Connection, *, guild_id: int, state: ScanState) -> None:
+async def write_scan_state(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    state: ScanState,
+    expected_version: tuple[object, int] | None = None,
+) -> None:
     """Store how a scan of the guild ended.
 
     Parameters
@@ -684,12 +695,19 @@ async def write_scan_state(conn: aiosqlite.Connection, *, guild_id: int, state: 
         The server.
     state
         The scan's state.
+    expected_version
+        Generation held by the scanner across analysis and external calls.
 
-    Returns
-    -------
-    None
+    Notes
+    -----
+    A discarded source set must never recreate a purged digest. Compare
+    under the same writer reservation as publication.
     """
-    async with write_transaction(conn):
+    async with write_transaction(conn, immediate=True):
+        if expected_version is not None and expected_version != await selection_version_locked(
+            conn, guild_id
+        ):
+            return
         await conn.execute(
             """
             INSERT INTO care_scan_state

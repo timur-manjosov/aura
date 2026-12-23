@@ -15,6 +15,7 @@ from fastembed import TextEmbedding
 from aura.commands.fact_lookup import any_fact_autocomplete, matching_facts
 from aura.commands.metadata import command_text
 from aura.commands.notices import send_confirmation
+from aura.commands.review import ReviewView
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
     RepositoryError,
@@ -25,6 +26,7 @@ from aura.db.repository import (
     get_predecessor_ids,
     reinstate_fact,
 )
+from aura.db.source_guard import SourceWithdrawn, source_allowed, watch_snapshot
 from aura.display_safety import safe_inline
 from aura.embeddings import find_similar_facts
 from aura.facts_service import add_fact
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 # choice made here -- see discord.ui.TextInput's docs ("Can only be up to
 # 4000 characters"). Truncate to this, never guess or hardcode a different one.
 _TEXT_INPUT_MAX_LENGTH = 4000
+_EDIT_TIMEOUT_SECONDS = 120.0
 
 _LIST_DISPLAY_LIMIT = 20
 # Comfortably under an embed field value's 1024-character hard cap, and
@@ -86,7 +89,9 @@ class AddFactModal(discord.ui.Modal):
         prefill_content: str,
         source_author_id: int | None = None,
     ) -> None:
-        super().__init__(title=_truncate(t("fact_add_modal_title", locale), 45))
+        super().__init__(
+            title=_truncate(t("fact_add_modal_title", locale), 45), timeout=_EDIT_TIMEOUT_SECONDS
+        )
         self._db = db
         self._model = model
         self._guild_id = guild_id
@@ -97,12 +102,25 @@ class AddFactModal(discord.ui.Modal):
         default = _truncate(prefill_content, _TEXT_INPUT_MAX_LENGTH) if prefill_content else None
         self.content_input: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
             style=discord.TextStyle.paragraph,
-            default=default,
             max_length=_TEXT_INPUT_MAX_LENGTH,
             required=True,
         )
+        # Setting the default after construction avoids a second copy as submitted text.
+        self.content_input.default = default
         label_text = _truncate(t("fact_add_modal_label", locale), 45)
         self.add_item(discord.ui.Label(text=label_text, component=self.content_input))
+
+        watch_snapshot(db, self)
+
+    def discard_snapshot(self, guild_id: int | None, user_id: int | None) -> None:
+        """Discard the source if its author or server is withdrawn."""
+        if (guild_id is None or self._guild_id == guild_id) and (
+            user_id is None or user_id == self._source_author_id
+        ):
+            self._source_author_id = None
+            self._message_id = 0
+            self.content_input.default = None
+            self.stop()
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
         """Validate and store the submitted content, replying ephemerally either way.
@@ -117,6 +135,11 @@ class AddFactModal(discord.ui.Modal):
         None
         """
         locale = str(interaction.locale)
+        if interaction.guild_id != self._guild_id or not interaction.permissions.manage_guild:
+            await interaction.response.send_message(
+                t("fact_permission_error", locale), ephemeral=True
+            )
+            return
         content = (self.content_input.value or "").strip()
 
         if not content:
@@ -125,15 +148,28 @@ class AddFactModal(discord.ui.Modal):
             )
             return
 
-        fact = await add_fact(
-            self._db,
-            self._model,
-            guild_id=self._guild_id,
-            channel_id=self._channel_id,
-            message_id=self._message_id,
-            content=content,
-            source_author_id=self._source_author_id,
-        )
+        try:
+            message_id, author_id = self._message_id, self._source_author_id
+            if (
+                not message_id
+                or not await source_allowed(self._db, self._guild_id, message_id, author_id)
+                or not self._message_id
+            ):
+                raise SourceWithdrawn
+            fact = await add_fact(
+                self._db,
+                self._model,
+                guild_id=self._guild_id,
+                channel_id=self._channel_id,
+                message_id=message_id,
+                content=content,
+                source_author_id=author_id,
+            )
+        except SourceWithdrawn:
+            await interaction.response.send_message(
+                t("privacy_source_unavailable", locale), ephemeral=True
+            )
+            return
         await send_confirmation(interaction, t("fact_add_success", locale, fact_id=fact.id))
 
     async def on_error(  # type: ignore[override]
@@ -215,6 +251,13 @@ async def add_fact_context_menu(
     assert model is not None  # setup_hook always finishes before commands go live
 
     locale = str(interaction.locale)
+    if message.guild.id != interaction.guild_id or not await source_allowed(
+        db, message.guild.id, message.id, message.author.id
+    ):
+        await interaction.response.send_message(
+            t("privacy_source_unavailable", locale), ephemeral=True
+        )
+        return
     modal = AddFactModal(
         db=db,
         model=model,
@@ -225,7 +268,11 @@ async def add_fact_context_menu(
         prefill_content=message.content,
         source_author_id=message.author.id,
     )
-    await interaction.response.send_modal(modal)
+    try:
+        await interaction.response.send_modal(modal)
+    finally:
+        # Discord submits the field on confirmation. Keep no chat prefill in its view store.
+        modal.content_input.default = None
 
 
 _FactNumber = app_commands.Range[int, 1, 9007199254740991]
@@ -466,7 +513,7 @@ async def _respond_with_fact_detail(
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
-class ReactivateView(discord.ui.View):
+class ReactivateView(ReviewView):
     """ "Reactivate" on a retired fact's own view: the undo of a supersession.
 
     Every press is re-authorised (the invoker, the same server, Manage Server
@@ -490,7 +537,7 @@ class ReactivateView(discord.ui.View):
         self._locale = locale
         self._invoker_id = invoker_id
         self._done = False
-        self.message: discord.Message | None = None
+        watch_snapshot(db, self)
         button: discord.ui.Button[ReactivateView] = discord.ui.Button(
             label=t("fact_reactivate_button", locale), style=discord.ButtonStyle.primary
         )

@@ -28,12 +28,15 @@ import discord
 from discord import app_commands
 
 from aura.commands.metadata import command_text
-from aura.cooldown_stamps import forget_expired
+from aura.commands.review import ReviewView
+from aura.config import DataPurgeMode
+from aura.cooldown_stamps import claim, member_bucket
 from aura.db.connection import utc_now
-from aura.db.deletion import DeletionCounts, MemberDeletionMode
+from aura.db.deletion import DeletionCounts, MemberDeletionMode, member_counts
+from aura.db.source_guard import watch_snapshot
 from aura.i18n import t
 from aura.privacy.ledger import DeletionReason
-from aura.privacy.requests import execute_member_deletion
+from aura.privacy.requests import execute_member_deletion, set_automatic_pause
 
 if TYPE_CHECKING:
     from aura.config import Settings
@@ -44,13 +47,13 @@ logger = logging.getLogger(__name__)
 _CONFIRMATION_TIMEOUT_SECONDS: Final = 120.0
 
 # One executed request per member per this many seconds: a request is
-# idempotent, but every one is a ledger entry re-applied at each start.
+# idempotent, but each accepted request creates a durable receipt.
 REQUEST_COOLDOWN_SECONDS: Final = 300.0
 
 _SCOPE_ALL: Final = "all"
 _SCOPE_THIS: Final = "this"
 
-# Member ID -> monotonic time of their last executed request, this process.
+# Anonymous process-local bucket -> monotonic time of the last accepted request.
 _last_request: dict[int, float] = {}
 
 
@@ -73,7 +76,15 @@ def privacy_text(settings: Settings, locale: str) -> str:
     lines = [
         t("privacy_what", locale),
         t("privacy_ai", locale),
-        t("privacy_retention", locale, days=settings.guild_purge_grace_days),
+        t("privacy_options", locale),
+        t("privacy_ledger", locale),
+        t(
+            "privacy_retention"
+            if settings.data_purge_mode is DataPurgeMode.DELETE
+            else "privacy_retention_off",
+            locale,
+            days=settings.guild_purge_grace_days,
+        ),
         t(
             "privacy_delete_hint" if settings.data_deletion_enabled else "privacy_contact_hint",
             locale,
@@ -108,11 +119,11 @@ def result_text(counts: DeletionCounts, mode: MemberDeletionMode, locale: str) -
 
 
 def _too_soon(user_id: int, now: float) -> bool:
-    last = _last_request.get(user_id)
+    last = _last_request.get(member_bucket(user_id))
     return last is not None and now - last < REQUEST_COOLDOWN_SECONDS
 
 
-class DeletionConfirmView(discord.ui.View):
+class DeletionConfirmView(ReviewView):
     """The member's choice of scope and mode, and the confirm/cancel step."""
 
     def __init__(self, *, locale: str, invoker_id: int, guild_id: int, contact: str) -> None:
@@ -124,7 +135,6 @@ class DeletionConfirmView(discord.ui.View):
         self.scope = _SCOPE_ALL
         self.mode = MemberDeletionMode.DELETE_FACTS
         self._resolved = False
-        self.message: discord.Message | None = None
         self._scope_select: discord.ui.Select[DeletionConfirmView] = discord.ui.Select(
             options=[
                 discord.SelectOption(
@@ -167,7 +177,7 @@ class DeletionConfirmView(discord.ui.View):
         bool
             True only for the invoking member.
         """
-        if interaction.user.id != self._invoker_id:
+        if interaction.user.id != self._invoker_id or interaction.guild_id != self._guild_id:
             await interaction.response.send_message(
                 t("privacy_wrong_user", self._locale), ephemeral=True
             )
@@ -193,6 +203,8 @@ class DeletionConfirmView(discord.ui.View):
     @discord.ui.button(style=discord.ButtonStyle.danger, row=2)
     async def confirm(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
         """Execute the deletion for the invoking member only."""
+        if not await self.interaction_check(interaction):
+            return
         if self._resolved:
             if not interaction.response.is_done():
                 await interaction.response.defer()
@@ -200,13 +212,16 @@ class DeletionConfirmView(discord.ui.View):
         self._resolved = True
         self.stop()
         now_monotonic = time.monotonic()
-        if _too_soon(self._invoker_id, now_monotonic):
+        if not claim(
+            _last_request,
+            member_bucket(self._invoker_id),
+            now=now_monotonic,
+            window=REQUEST_COOLDOWN_SECONDS,
+        ):
             await interaction.response.edit_message(
                 content=t("privacy_too_soon", self._locale), embed=None, view=None
             )
             return
-        forget_expired(_last_request, now=now_monotonic, window=REQUEST_COOLDOWN_SECONDS)
-        _last_request[self._invoker_id] = now_monotonic
         await interaction.response.defer()
         client = interaction.client
         db = getattr(client, "db", None)
@@ -224,8 +239,8 @@ class DeletionConfirmView(discord.ui.View):
                 now=utc_now(),
             )
         except Exception:
-            logger.exception("A member's deletion request failed; nothing was committed")
-            _last_request.pop(self._invoker_id, None)
+            logger.exception("A deletion request could not be confirmed")
+            _last_request.pop(member_bucket(self._invoker_id), None)
             await interaction.edit_original_response(
                 content=t("privacy_delete_failed", self._locale, contact=self._contact),
                 embed=None,
@@ -262,14 +277,17 @@ class DeletionConfirmView(discord.ui.View):
 
 
 class PrivacyView(discord.ui.View):
-    """The privacy summary's buttons: the policy link and, when enabled, "delete my data"."""
+    """Per-server inspection and consent controls, plus optional erasure."""
 
     def __init__(self, *, settings: Settings, locale: str, invoker_id: int, guild_id: int) -> None:
         super().__init__(timeout=_CONFIRMATION_TIMEOUT_SECONDS)
         self._settings = settings
         self._locale = locale
-        self._invoker_id = invoker_id
+        self._owner = member_bucket(invoker_id)
         self._guild_id = guild_id
+        self.access.label = t("privacy_access_button", locale)
+        self.pause.label = t("privacy_pause_button", locale)
+        self.resume.label = t("privacy_resume_button", locale)
         if settings.privacy_policy_url is not None:
             self.add_item(
                 discord.ui.Button(
@@ -285,18 +303,94 @@ class PrivacyView(discord.ui.View):
             delete.callback = self._open_confirmation  # type: ignore[method-assign]
             self.add_item(delete)
 
+    @discord.ui.button(style=discord.ButtonStyle.primary, row=0)
+    async def access(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        await self._records(interaction, paused=None)
+
+    @discord.ui.button(style=discord.ButtonStyle.secondary, row=1)
+    async def pause(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        await self._records(interaction, paused=True)
+
+    @discord.ui.button(style=discord.ButtonStyle.secondary, row=1)
+    async def resume(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        await self._records(interaction, paused=False)
+
+    async def _records(self, interaction: discord.Interaction, *, paused: bool | None) -> None:
+        """Show only the invoker's categories and the committed preference.
+
+        Notes
+        -----
+        Buttons set an explicit target state. A duplicate interaction cannot
+        silently turn processing back on. Setting a preference never opts the
+        member into a paid plan or changes server quotas.
+        """
+        if (
+            member_bucket(interaction.user.id) != self._owner
+            or interaction.guild_id != self._guild_id
+        ):
+            await interaction.response.send_message(
+                t("privacy_wrong_user", self._locale), ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        client = interaction.client
+        db = getattr(client, "db", None)
+        ledger = getattr(client, "deletion_ledger", None)
+        try:
+            if db is None or ledger is None:
+                raise RuntimeError("Storage unavailable")
+            if paused is not None:
+                await set_automatic_pause(
+                    db,
+                    ledger,
+                    user_id=interaction.user.id,
+                    guild_id=self._guild_id,
+                    paused=paused,
+                    now=utc_now(),
+                )
+            async with ledger.operations:
+                stopped = await ledger.paused(self._guild_id, interaction.user.id)
+                receipts = await ledger.member_entries(self._guild_id, interaction.user.id)
+                records = await member_counts(
+                    db, guild_id=self._guild_id, user_id=interaction.user.id
+                )
+            separate = t(
+                "privacy_separate_counts",
+                self._locale,
+                billing=records.pop("billing"),
+                receipts=receipts,
+            )
+            message = "\n".join(
+                (
+                    t("privacy_counts", self._locale, **records),
+                    separate,
+                    t("privacy_paused" if stopped else "privacy_resumed", self._locale),
+                )
+            )
+        except Exception as exc:
+            logger.error("Privacy summary unavailable (%s)", type(exc).__name__)
+            message = t("privacy_retry", self._locale)
+        await interaction.followup.send(
+            message, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
+
     async def _open_confirmation(self, interaction: discord.Interaction) -> None:
-        if interaction.user.id != self._invoker_id:
+        if (
+            member_bucket(interaction.user.id) != self._owner
+            or interaction.guild_id != self._guild_id
+        ):
             await interaction.response.send_message(
                 t("privacy_wrong_user", self._locale), ephemeral=True
             )
             return
         view = DeletionConfirmView(
             locale=self._locale,
-            invoker_id=self._invoker_id,
+            invoker_id=interaction.user.id,
             guild_id=self._guild_id,
             contact=self._settings.privacy_contact or "",
         )
+        if (db := getattr(interaction.client, "db", None)) is not None:
+            watch_snapshot(db, view)
         await interaction.response.send_message(
             t("privacy_delete_confirm_text", self._locale), view=view, ephemeral=True
         )

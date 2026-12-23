@@ -16,6 +16,7 @@ than configuring something subtly wrong.
 
 from __future__ import annotations
 
+import logging
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Final, Literal
 from urllib.parse import urlparse
@@ -101,8 +102,7 @@ def _require_absolute_http_url(value: str, field_name: str) -> str:
     parsed = urlparse(value)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError(
-            f"{field_name} must be an absolute http(s) URL including a host, got {value!r}. "
-            + ENV_EXAMPLE_HINT
+            f"{field_name} must be an absolute http(s) URL including a host. " + ENV_EXAMPLE_HINT
         )
     return value
 
@@ -179,7 +179,7 @@ def parse_trusted_proxy_addresses(value: str) -> frozenset[IPv4Address | IPv6Add
         except ValueError:
             raise ValueError(
                 "TRUSTED_PROXY_ADDRESSES must be single IP addresses separated by commas "
-                f"(no hostnames, networks or ports), got {entry!r}."
+                "(no hostnames, networks or ports)."
             ) from None
         if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
             address = address.ipv4_mapped
@@ -437,6 +437,15 @@ class WebSettings(BaseSettings):
 
     _price_catalog: PriceCatalog | None = PrivateAttr(default=None)
 
+    @field_validator("log_level")
+    @classmethod
+    def _level(cls, value: str) -> str:
+        """Reject unknown levels before a logging library can echo their input."""
+        level = value.strip().upper()
+        if level not in logging.getLevelNamesMapping():
+            raise ValueError("AURA_WEB_LOG_LEVEL must name a logging level.")
+        return level
+
     @field_validator("discord_client_id", "bot_internal_api_url")
     @classmethod
     def _reject_blank_required_values(cls, value: str, info: object) -> str:
@@ -484,8 +493,7 @@ class WebSettings(BaseSettings):
         """
         if not value.isdigit():
             raise ValueError(
-                f"DISCORD_CLIENT_ID must be a numeric Discord snowflake, got {value!r}. "
-                + ENV_EXAMPLE_HINT
+                "DISCORD_CLIENT_ID must be a numeric Discord snowflake. " + ENV_EXAMPLE_HINT
             )
         return value
 
@@ -694,9 +702,7 @@ class WebSettings(BaseSettings):
         if not stripped or not all(
             character.isalnum() or character in "_-." for character in stripped
         ):
-            raise ValueError(
-                f"cookie names must be non-empty and alphanumeric/._- only, got {value!r}"
-            )
+            raise ValueError("cookie names must be non-empty and alphanumeric/._- only.")
         return stripped
 
 
@@ -731,4 +737,4 @@ def load_web_settings() -> WebSettings:
             str(error.get("ctx", {}).get("error", error["msg"]))
             for error in exc.errors(include_input=False)
         ]
-        raise WebConfigurationError(" ".join(messages)) from exc
+        raise WebConfigurationError(" ".join(messages)) from None

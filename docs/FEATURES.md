@@ -148,12 +148,12 @@ candidates, and a supersession judgement is a proposal shown to the moderator.
 
 | Feature | Entry point | Modules | Tests | Status |
 |---|---|---|---|---|
-| Privacy summary and member deletion | `/aura-privacy` (everyone; delete button with `DATA_DELETION_ENABLED`) | `aura.commands.privacy`, `aura.privacy.requests`, `aura.db.deletion` | `test_p7a_commands`, `test_p7a_surface`, `test_data_deletion` | dark (`PRIVACY_INFO_ENABLED`) |
+| Private counts, pause, resume and deletion | `/aura-privacy` (everyone, deletion requires `DATA_DELETION_ENABLED`) | `aura.commands.privacy`, `aura.privacy.requests`, `aura.db.deletion` | `test_privacy_actions`, `test_p7a_commands`, `test_p7a_surface`, `test_data_deletion` | dark (`PRIVACY_INFO_ENABLED`) |
 | Delete one fact | `/aura-forget fact_id` | `aura.commands.data_admin` | `test_p7a_commands` | dark (`DATA_DELETION_ENABLED`) |
 | Delete a server's data | `/aura-delete-server-data` (confirmed by typing the server name) | `aura.commands.data_admin` | `test_p7a_commands` | dark (`DATA_DELETION_ENABLED`) |
 | Export | `/aura-export` (CSV and Markdown) | `aura.commands.data_admin`, `aura.privacy.export` | `test_p7a_commands` | dark (`DATA_EXPORT_ENABLED`) |
 | Operator deletions | `/aura-operator-privacy forget-member / forget-server / lookup-authors / status` | `aura.commands.operator_privacy`, `aura.privacy.author_lookup` | `test_operator_privacy_command` | dark (`DATA_DELETION_ENABLED`) |
-| Deletion ledger | re-applied at every start and every purge tick | `aura.privacy.ledger` | `test_deletion_ledger` | active |
+| Deletion ledger | verify at startup, apply outstanding entries before serving and on each purge tick | `aura.privacy.ledger`, `.history`, `.requests` | `test_deletion_ledger`, `test_privacy_recovery`, `test_privacy_lifecycle` | active |
 | Purge job and retention | background task | `aura.privacy.sweeper`, `aura.db.guild_departures` | `test_data_deletion` | runs; deletes only with `DATA_PURGE_MODE=delete` |
 | Encryption at rest | SQLCipher, `python -m aura.db.maintenance` | `aura.db.encryption`, `aura.db.maintenance` | `test_database_encryption` | dark (`DATABASE_ENCRYPTION_KEY`) |
 | Capture notice, AI label, privacy line | answers, welcome message, channel notice | `aura.privacy.notices`, answer paths | `test_p7a_answer_paths`, `test_p7a_surface` | dark (`PRIVACY_INFO_ENABLED`, `AI_LABEL_ENABLED`) |

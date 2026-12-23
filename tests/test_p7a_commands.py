@@ -160,12 +160,17 @@ class TestPrivacyCommand:
         labels = {getattr(item, "label", None) for item in view.children}
         assert {"Privacy policy", "Delete my data"} <= labels
 
-    async def test_without_deletion_there_is_no_button_only_the_contact(
+    async def test_without_deletion_members_can_still_inspect_and_pause(
         self, db: aiosqlite.Connection, ledger: DeletionLedger
     ) -> None:
         settings = _settings(data_deletion_enabled=False)
         view = PrivacyView(settings=settings, locale="en-US", invoker_id=MEMBER, guild_id=GUILD_A)
-        assert {getattr(item, "label", None) for item in view.children} == {"Privacy policy"}
+        assert {getattr(item, "label", None) for item in view.children} == {
+            "Privacy policy",
+            "My records",
+            "Pause automatic use",
+            "Resume automatic use",
+        }
         assert "write to privacy@example.org" in privacy_text(settings, "en-US")
 
 
@@ -205,16 +210,13 @@ class TestMemberDeletion:
         )
         assert await _count(db, "SELECT COUNT(*) FROM facts WHERE id = ?", ids["a_other_fact"]) == 0
 
-    async def test_even_past_the_button_check_only_the_owners_id_is_used(
+    async def test_confirmation_requires_the_original_interaction_scope(
         self, db: aiosqlite.Connection, ledger: DeletionLedger
     ) -> None:
         ids = await populate(db)
         view = DeletionConfirmView(locale="en-US", invoker_id=OTHER, guild_id=GUILD_A, contact="c")
-        # The callback reached directly with someone else's interaction: the
-        # deletion still concerns the view's owner, never the clicker.
         await view.confirm.callback(_interaction(db, ledger, user_id=MEMBER))
-        [entry] = await ledger.entries()
-        assert entry.user_id == OTHER
+        assert not await ledger.entries()
         assert (
             await _count(db, "SELECT COUNT(*) FROM facts WHERE id = ?", ids["a_member_fact"]) == 1
         )
@@ -357,7 +359,7 @@ class TestDeleteServerData:
             await _count(db, "SELECT COUNT(*) FROM guild_subscriptions WHERE guild_id = ?", GUILD_A)
             == 1
         )
-        assert "Billing records are kept" in interaction.followup.send.call_args.args[0]
+        assert "Billing, trial and import limits" in interaction.followup.send.call_args.args[0]
 
     async def test_a_wrong_name_deletes_nothing(
         self, db: aiosqlite.Connection, ledger: DeletionLedger

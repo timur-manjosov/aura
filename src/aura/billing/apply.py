@@ -45,7 +45,7 @@ class DoublePaymentAlarm:
 
     One ERROR line per guild per `DOUBLE_PAYMENT_ALARM_INTERVAL`, in memory
     only: a restart forgets it and may alarm once more, the safe direction.
-    The line names the guild and the subscription IDs, never a member.
+    Only the count is public to logs. Resolve affected accounts in Stripe.
     """
 
     def __init__(
@@ -86,13 +86,10 @@ class DoublePaymentAlarm:
         while len(self._last) > self._max_guilds:
             self._last.popitem(last=False)
         logger.error(
-            "OPERATOR ALARM: guild %s has %d subscriptions granting a paid plan (%s): it is "
-            "paying more than once. Each payer can cancel their own subscription in the billing "
-            "portal; a refund is the operator's step in Stripe (DEPLOYMENT.md, \"Two payers for "
-            "one server\"). /aura-plan and the dashboard show the count to the guild's admins.",
-            guild_id,
+            "OPERATOR ALARM. One server has %d subscriptions granting a paid plan. "
+            "Review concurrent subscriptions and refunds in Stripe. "
+            "See Two payers for one server in DEPLOYMENT.md.",
             len(granting),
-            ", ".join(sorted(granting)),
         )
         return True
 
@@ -172,15 +169,13 @@ async def _commit_and_publish(
         expected_version=expected_version,
         now=now,
     )
-    source = f"event {event_id} ({event_type})" if event_id is not None else "reconciliation"
+    source = "webhook" if event_id is not None else "reconciliation"
 
     if result.outcome is ApplyOutcome.APPLIED and result.record is not None:
         gate.record_applied(result.record)
         logger.info(
-            "Applied Stripe subscription %s for guild %s from %s: status=%s, "
+            "Applied Stripe update from %s. Status=%s, "
             "cancel_at_period_end=%s, plan=%s, version %d",
-            snapshot.subscription_id,
-            snapshot.guild_id,
             source,
             snapshot.status.value,
             snapshot.cancel_at_period_end,
@@ -189,23 +184,16 @@ async def _commit_and_publish(
         )
         if result.previous_guild_id is not None:
             logger.warning(
-                "Stripe subscription %s moved from guild %s to guild %s: its metadata was "
-                "changed in Stripe, which only the operator can do",
-                snapshot.subscription_id,
-                result.previous_guild_id,
-                snapshot.guild_id,
+                "Subscription moved between servers. Check the metadata change in Stripe.",
             )
         granting = gate.plan_for(snapshot.guild_id).standing.granting_subscription_ids
         if len(granting) > 1:
             DOUBLE_PAYMENT_ALARM.note(snapshot.guild_id, granting, now=now)
     elif result.outcome is ApplyOutcome.DUPLICATE_EVENT:
-        logger.info(
-            "Ignored %s for subscription %s: already applied", source, snapshot.subscription_id
-        )
+        logger.info("Ignored duplicate Stripe update from %s", source)
     else:
         logger.info(
-            "Refused a stale snapshot of subscription %s from %s: version is now %d",
-            snapshot.subscription_id,
+            "Refused a stale snapshot from %s. Version is now %d",
             source,
             result.version,
         )

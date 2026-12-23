@@ -42,7 +42,7 @@ naming the problem. Several settings are also checked against each other:
 | `DISCORD_TOKEN` | secret string | empty | — | empty | The bot token. Startup fails if it is missing or blank. |
 | `DATABASE_PATH` | string | `data/aura.db` | — | `data/aura.db` | The SQLite (or SQLCipher) database file. |
 | `EMBEDDING_MODEL` | string | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | — | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | The fastembed model loaded at startup. Changing it makes every stored embedding incompatible; the Docker image bakes in the default. |
-| `LOG_LEVEL` | string | `INFO` | — | `INFO` | Log level of Aura's own loggers. `discord`, `LiteLLM` and `aiosqlite` never log below INFO. |
+| `LOG_LEVEL` | string | `INFO` | — | `INFO` | Application log level. SDK payloads and exception traces are excluded from service logs. |
 
 ### LLM access and model choice
 
@@ -300,27 +300,70 @@ retry increases both cost estimates without adding another delivered answer.
 When the monthly and daily lines both apply, the later reset takes priority.
 These estimates control admission. Verify actual charges with the provider.
 
-### Data obligations (P7a)
+### Data obligations and recovery (6o, 6m)
 
-Everything here ships dark. The ledger re-application and the purge job always run; with `DATA_PURGE_MODE=report` the purge job only logs what it would delete.
+Replay, memory-only message windows and cleanup of legacy queue bodies
+are active on upgrade. The member interface, encryption and scheduled
+deletion have separate settings. See [the upgrade and recovery procedure](../DEPLOYMENT.md#privacy-and-recovery-6o-6m).
+Keep the latest matching ledger when restoring an older main snapshot.
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `DATABASE_ENCRYPTION_KEY` | secret string (optional) | unset | — | commented out | **Dark switch.** 64 hex characters: SQLCipher encryption of the database, its backups and the ledger. With a key, a plaintext, wrongly keyed or missing file is refused at start. |
-| `DELETION_LEDGER_PATH` | string | `data/deletion-ledger.db` | — | `data/deletion-ledger.db` | The deletion ledger file. Must not be `DATABASE_PATH`. |
-| `DATA_PURGE_MODE` | `report` / `delete` | `report` | — | `report` | **Dark switch.** `report` logs what the purge job would delete; `delete` deletes. |
+| `DATABASE_ENCRYPTION_KEY` | secret string (optional) | unset | — | commented out | 64 hex characters for SQLCipher. Migrate both files or use encrypted bootstrap. With a configured key the bot refuses a missing or unreadable main file. The shorter spelling `DB_ENCRYPTION_KEY` is refused. |
+| `DELETION_LEDGER_PATH` | string | `data/deletion-ledger.db` | — | `data/deletion-ledger.db` | Separate journal of requests, including pause/resume. A migrated store requires its existing history. |
+| `DATA_PURGE_MODE` | `report` / `delete` | `report` | — | `report` | `report` only counts scheduled cleanup. `delete` applies retention at startup and on sweeps, with gateway confirmation for departures. |
 | `GUILD_PURGE_GRACE_DAYS` | int | `30` | ≥ 1, ≤ 365 | `30` | Days between leaving a server and purging its data. |
 | `DATA_PURGE_CHECK_INTERVAL_SECONDS` | float | `3600.0` | ≥ 60.0, ≤ 86400.0 | `3600` | How often the purge job runs. |
-| `PROACTIVE_SIGNAL_RETENTION_DAYS` | int | `90` | ≥ 1, ≤ 3650 | `90` | Retention of the proactive diagnostic rows. |
+| `PROACTIVE_SIGNAL_RETENTION_DAYS` | int | `90` | ≥ 1, ≤ 3650 | `90` | Age limit for diagnostics. Keep detached current-month escalation charges until the month ends. |
 | `ASK_MEMBER_ID_RETENTION_DAYS` | int | `2` | ≥ 1, ≤ 3650 | `2` | Days after which the member ID on `/aura-ask` counters is replaced by 0. |
 | `ONBOARDING_SEND_RETENTION_DAYS` | int | `30` | ≥ 1, ≤ 3650 | `30` | Retention of the welcome records. |
 | `DATA_DELETION_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-forget`, `/aura-delete-server-data`, `/aura-operator-privacy` and the member's delete button. Requires `PRIVACY_INFO_ENABLED`. |
 | `DATA_EXPORT_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-export`. |
 | `EXPORT_COOLDOWN_SECONDS` | float | `600.0` | ≥ 60.0, ≤ 86400.0 | `600` | Cooldown between two exports. |
-| `PRIVACY_INFO_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-privacy` and shows the privacy line under answers, the capture notice and the welcome line. Requires `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`. |
+| `PRIVACY_INFO_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers private counts and pause/resume in `/aura-privacy` and shows the privacy line under answers, the capture notice and the welcome line. Requires `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`. |
 | `PRIVACY_POLICY_URL` | string (optional) | unset | — | commented out (`https://example.org/privacy`) | Absolute https URL of the privacy policy. |
 | `PRIVACY_CONTACT` | string (optional) | unset | — | commented out (`privacy@example.org`) | One short line naming the privacy contact. |
 | `AI_LABEL_ENABLED` | bool | `false` | — | `false` | **Dark switch.** "🤖 AI-generated" on both answer types. |
+
+### Operational boundaries
+
+- Plan capture trims its held references by age and allowance in both
+  modes. In delete mode, also expire idle references on the sweep after
+  `PLAN_HELD_QUEUE_DAYS` when tiers are on, expired checkout leases and
+  previous UTC welcome-day totals.
+  Age out operational call history, post counters, terminal import runs and
+  older digest runs after 90 days. Preserve the latest digest state and
+  covered window. Age expiry runs on a sweep, so it can lag the cutoff.
+- Billing snapshots (including recorded payer IDs), processed events,
+  trial and starter-import history,
+  the current knowledge base and the independent deletion ledger are durable.
+  Keep these under operator review. Report mode alone cannot bound disk use.
+- Runtime guards are independent of plan quotas. The bot admits up to 2,048
+  concurrent message dispatches and 2,048 pending welcomes (256 per guild).
+  Excess arrivals do not reserve a send. The operator gets a capacity alarm.
+  Each database admits up to 64 concurrent
+  optional variant jobs. At capacity the bot keeps the canonical fact,
+  skips enrichment and raises a deduplicated alarm. Deletion cancels
+  detached jobs. Shutdown joins jobs before closing the database.
+  The temporary capture window holds at most
+  2,048 bodies of up to 8,192 characters for the batch window plus a 60-second
+  margin. Reads reject expired bodies immediately. The worker and an
+  independent local monitor prune the window. Cold reads use at most 20
+  fetches per channel and 100 total per sweep. A rate limit or three
+  consecutive failures pause cold reads for at least 30 seconds. A longer
+  SDK retry delay wins. Warm processing continues and the next sweep rotates
+  the starting point. At 65,536 queued references or 1,000,000 signals per server the
+  affected table stops admitting rows and raises an alarm. Existing records
+  remain. Review the worker and retention before accepting more traffic.
+- The vector cache admits up to 64 servers and 128 MiB of estimated data.
+  The lexical cache admits up to 256 servers and 64 MiB. These estimates do
+  not cap process RSS. Monitor actual memory, storage and WAL growth.
+- The monitor samples every 30 seconds. Disk pressure means less than 5%
+  or 512 MiB available on either volume. Warnings have per-site cooldowns,
+  with separate lifecycle tracking for operator alarms. The bot and web
+  keep at most 512 warning sites each. Compose rotates logs and gives the
+  bot 60 seconds to stop. HTTP readiness and scheduler alarms are described
+  in [monitoring](../DEPLOYMENT.md#monitoring-and-response).
 
 ## Web backend settings (`web/.env`)
 
@@ -395,6 +438,13 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 
 ### Client address and rate limits
 
+The web process uses different temporary keyed identifiers for each
+allowance map. It sweeps inactive entries every minute after both a
+full refill period and one quiet minute. Neither login nor logout
+replenishes a limit. The configured ceilings and least-recently-used
+eviction still apply. The same worker expires sessions, unfinished sign-ins
+and user guild lists. Readiness reports cleanup failures and stopped jobs.
+
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
 | `AURA_WEB_TRUSTED_PROXY_ADDRESSES` | string | empty | — | commented out | Peer addresses whose `X-Forwarded-For` is believed (single IPs). `web/docker-compose.yml` sets it. |
@@ -431,14 +481,14 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_LOG_LEVEL` | string | `INFO` | — | commented out (`INFO`) | Log level of the web backend. |
+| `AURA_WEB_LOG_LEVEL` | string | `INFO` | — | commented out (`INFO`) | Python logging level name. Access events use route categories, method, HTTP version and status without URL parameters or client addresses. |
 
 ## Variables read outside the settings classes
 
 | Variable | Read by | Default | Effect |
 |---|---|---|---|
 | `AURA_WEB_HOST` | `aura_web.__main__` (`os.environ`) | `0.0.0.0` | Listen address of the web backend. |
-| `AURA_WEB_PORT` | `aura_web.__main__` (`os.environ`) | `8080` | Listen port of the web backend. |
+| `AURA_WEB_PORT` | `aura_web.__main__` (`os.environ`) | `8080` | Web listen port. Use one to five decimal digits, 1–65535. |
 | `AURA_WEB_BACKEND_ORIGIN` | `web/frontend/next.config.mjs`, at build time | `http://127.0.0.1:8080` (the frontend Dockerfile passes `http://backend:8080`) | Where the frontend proxies `/api/*`. Baked into the build. |
 | `AURA_WEB_FRONTEND_PORT` | `web/docker-compose.yml` only | `3000` | Host port the frontend is published on (`127.0.0.1` only). |
 | `DATABASE_ENCRYPTION_NEW_KEY` | `python -m aura.db.maintenance rekey` | — | The new key when re-encrypting a file. |

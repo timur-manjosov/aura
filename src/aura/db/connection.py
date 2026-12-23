@@ -35,17 +35,67 @@ in-memory database) gets its own lock tied to whichever loop actually uses it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Coroutine
-from contextlib import asynccontextmanager
+import sqlite3
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
+from typing import Any, Literal, cast
 from weakref import WeakKeyDictionary
 
 import aiosqlite
 
-_connection_locks: WeakKeyDictionary[aiosqlite.Connection, asyncio.Lock] = WeakKeyDictionary()
+
+class OperationLock(asyncio.Lock):
+    """Stop ordinary access to a store whose deletion replay failed.
+
+    Notes
+    -----
+    A replay spans several transactions. Park other users between those
+    transactions without holding the lock needed by the replay task.
+    Recheck admission after each acquisition, including existing waiters.
+    Normal operation adds no extra wait or database round trip.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pending_replay = False
+        self._owner: asyncio.Task[object] | None = None
+        self._settled = asyncio.Event()
+
+    async def acquire(self) -> Literal[True]:
+        await super().acquire()
+        while self._owner is not None and asyncio.current_task() is not self._owner:
+            self.release()
+            await self._settled.wait()
+            await super().acquire()
+        if self.pending_replay and asyncio.current_task() is not self._owner:
+            self.release()
+            raise RuntimeError("Storage unavailable until deletion replay succeeds.")
+        return True
+
+    @contextmanager
+    def replay(self) -> Iterator[None]:
+        """Run under the ledger operation lock. Only full success permits reads."""
+        if self._owner is not None:
+            raise RuntimeError("Deletion replay is already in progress.")
+        self._owner = asyncio.current_task()
+        self._settled.clear()
+        try:
+            yield
+        except BaseException:
+            self.pending_replay = True
+            raise
+        else:
+            self.pending_replay = False
+        finally:
+            self._owner = None
+            self._settled.set()
 
 
-def connection_lock(conn: aiosqlite.Connection) -> asyncio.Lock:
+_connection_locks: WeakKeyDictionary[aiosqlite.Connection, OperationLock] = WeakKeyDictionary()
+
+
+def connection_lock(conn: aiosqlite.Connection) -> OperationLock:
     """Return this connection's operation-serialization lock, creating it on first use.
 
     Parameters
@@ -75,9 +125,52 @@ def connection_lock(conn: aiosqlite.Connection) -> asyncio.Lock:
     """
     lock = _connection_locks.get(conn)
     if lock is None:
-        lock = asyncio.Lock()
+        lock = OperationLock()
         _connection_locks[conn] = lock
     return lock
+
+
+def _worker_locked[T](
+    conn: aiosqlite.Connection, operation: Callable[[sqlite3.Connection], T]
+) -> Coroutine[object, object, T]:
+    """Schedule an operation on the connection's own thread under its lock.
+
+    Notes
+    -----
+    Even reading in_transaction can wait on a native mutex while a trigger
+    needs Python. Never do that on the event loop. Keep the driver's worker
+    interface here. Materialize results on the worker, never return cursors.
+    """
+    if not connection_lock(conn).locked():
+        raise RuntimeError("The operation lock must cover a worker request.")
+
+    def perform() -> T:
+        nonlocal operation
+        try:
+            return operation(conn._conn)
+        finally:
+            # aiosqlite holds the last callable until the next queue read.
+            del operation
+
+    dispatch = cast(Callable[[Callable[[], T]], Coroutine[object, object, T]], conn._execute)
+    return dispatch(perform)
+
+
+async def idle_rows_locked(
+    conn: aiosqlite.Connection, sql: str, parameters: tuple[int | None, ...] = ()
+) -> list[tuple[Any, ...]]:
+    """Withhold uncommitted reads from probes, delivery and reusable indexes.
+
+    Notes
+    -----
+    Test the transaction and execute the bounded query in one worker request.
+    All callers treat an empty result as unavailable.
+    """
+
+    def read(db: sqlite3.Connection) -> list[tuple[Any, ...]]:
+        return [] if db.in_transaction else db.execute(sql, parameters).fetchall()
+
+    return await _worker_locked(conn, read)
 
 
 @asynccontextmanager
@@ -101,19 +194,108 @@ async def write_transaction(
     during BEGIN or COMMIT. Never await external services in this block.
     """
     async with connection_lock(conn):
-        if conn.in_transaction:
+        async with staged_transaction_locked(conn, lambda _: None, immediate=immediate):
+            yield
+
+
+@asynccontextmanager
+async def staged_transaction_locked[T](
+    conn: aiosqlite.Connection,
+    stage: Callable[[sqlite3.Connection], T],
+    *,
+    immediate: bool,
+    dry_run: bool = False,
+) -> AsyncIterator[T]:
+    """Run the first unit of work on the driver, then allow local checks.
+
+    Notes
+    -----
+    The caller holds the lock through publication. A successful dry run
+    always rolls back. Its deferred mode supports read-only count queries.
+    A failed admission must leave another owner's transaction untouched.
+    """
+    owned = False
+
+    def begin(db: sqlite3.Connection) -> T:
+        nonlocal owned
+        if db.in_transaction:
+            raise RuntimeError("A write requires an idle connection")
+        owned = True
+        if immediate:
+            db.execute("BEGIN IMMEDIATE")
+        elif dry_run or db.isolation_level is None:
+            db.execute("BEGIN")
+        return stage(db)
+
+    try:
+        # Join a queued BEGIN before deciding whose work we may roll back.
+        result = await write_through(_worker_locked(conn, begin))
+        yield result
+        if not dry_run:
+            await conn.commit()
+    except BaseException:
+        if owned:
+            await write_through(conn.rollback())
+        raise
+    else:
+        if dry_run:
+            await write_through(conn.rollback())
+
+
+async def write_on_worker_locked[T](
+    conn: aiosqlite.Connection, write: Callable[[sqlite3.Connection], T]
+) -> T:
+    """Commit a short synchronous operation on the connection's own thread.
+
+    Notes
+    -----
+    The caller holds the operation lock through admission and cancellation.
+    Group a conditional write with its commit to avoid per-statement handoffs.
+    """
+
+    return await write_through(_commit_locked(conn, write))
+
+
+async def settle_delivery(
+    conn: aiosqlite.Connection, sql: str, parameters: tuple[str | int, ...]
+) -> None:
+    """Finish an already known delivery result, including the lock wait.
+
+    Notes
+    -----
+    Only use a single conditional receipt update or release. Late replies
+    cannot revise settled outcomes. Cancellation during shutdown must not
+    turn a known result back into an uncertain one. No network I/O here.
+    """
+
+    def settle(db: sqlite3.Connection) -> None:
+        db.execute(sql, parameters)
+
+    async def record() -> None:
+        async with connection_lock(conn):
+            await _commit_locked(conn, settle)
+
+    await write_through(record())
+
+
+def _commit_locked[T](
+    conn: aiosqlite.Connection, write: Callable[[sqlite3.Connection], T]
+) -> Coroutine[object, object, T]:
+    """Build one worker transaction. The caller shields its full lifetime."""
+
+    def perform(db: sqlite3.Connection) -> T:
+        if db.in_transaction:
             raise RuntimeError("A write requires an idle connection")
         try:
-            if immediate:
-                await conn.execute("BEGIN IMMEDIATE")
-            elif conn.isolation_level is None:
-                # This driver mode never opens a transaction on first DML.
-                await conn.execute("BEGIN")
-            yield
-            await conn.commit()
+            db.execute("BEGIN IMMEDIATE")
+            result = write(db)
+            db.commit()
+            return result
         except BaseException:
-            await conn.rollback()
+            db.rollback()
             raise
+
+    return _worker_locked(conn, perform)
 
 
 async def write_through[T](operation: Coroutine[object, object, T]) -> T:
@@ -123,14 +305,20 @@ async def write_through[T](operation: Coroutine[object, object, T]) -> T:
     -----
     A cancellation can arrive after the SQLite worker committed but before
     its caller sees the result. Keep a strong reference and join the local
-    operation before propagating cancellation. The operation must acquire
-    its own lock and must never wait for an external service.
+    operation before propagating even repeated cancellation. The operation
+    owns its lock, or is the rollback of an already locked transaction.
+    Never wait for an external service here.
     """
     task = asyncio.create_task(operation)
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        await asyncio.shield(task)
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        task.result()  # Surface a failed write even if its caller was cancelled.
         raise
 
 

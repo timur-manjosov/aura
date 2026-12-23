@@ -155,6 +155,8 @@ class LexicalIndexCache:
 
         with self._lock:
             self._builds += 1
+            if isinstance(facts, FactTexts) and not facts.subscribe(self):
+                return index
             self._forget(guild_id)
             if index.estimated_bytes > self._max_bytes:
                 self._note_uncached(guild_id, index.estimated_bytes)
@@ -165,6 +167,12 @@ class LexicalIndexCache:
                 self._forget(next(iter(self._entries)))
                 self._evictions += 1
         return index
+
+    def invalidate(self, guild_id: int) -> None:
+        """Remove the derived tokens synchronously with their source generation."""
+        with self._lock:
+            self._forget(guild_id)
+            self._noted_uncached_guilds.discard(guild_id)
 
     def statistics(self) -> CacheStatistics:
         """Return a consistent snapshot of the cache's counters.

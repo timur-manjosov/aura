@@ -40,9 +40,20 @@ logger = logging.getLogger(__name__)
 # so a provider passed through un-normalised still fails safe.
 _CUT_OFF_FINISH_REASONS: Final = frozenset({"length", "max_tokens"})
 
-# A finish reason is provider-controlled text, not Aura's; bounded so an
-# unexpected value cannot land whole in a log line.
-_MAX_LOGGED_FINISH_REASON_CHARS: Final = 32
+# Only public categories belong in a usage event. Even a short prefix of
+# a provider-controlled string can carry user text.
+_FINISH_LABELS: Final = _CUT_OFF_FINISH_REASONS | frozenset(
+    {
+        "stop",
+        "content_filter",
+        "tool_calls",
+        "function_call",
+        "end_turn",
+        "stop_sequence",
+    }
+)
+# Bound diagnostic counters to the signed 32-bit range.
+_MAX_TOKEN_COUNT: Final = 2**31 - 1
 
 
 def _finish_reason(response: ModelResponse) -> str | None:
@@ -57,7 +68,7 @@ def _token_count(usage: object, field: str) -> int | None:
     """Return one integer token count from a usage object, or None if it is not one."""
     value = getattr(usage, field, None)
     # bool is an int subclass; a True here would be a provider bug, not a count.
-    if isinstance(value, int) and not isinstance(value, bool):
+    if type(value) is int and 0 <= value <= _MAX_TOKEN_COUNT:
         return value
     return None
 
@@ -109,9 +120,9 @@ def log_llm_usage(response: ModelResponse, *, purpose: str, model: str) -> None:
     """
     record_call_success()
     finish_reason = _finish_reason(response)
-    shown_reason = (
-        "none" if finish_reason is None else finish_reason[:_MAX_LOGGED_FINISH_REASON_CHARS]
-    )
+    shown_reason = "none"
+    if finish_reason is not None:
+        shown_reason = finish_reason if finish_reason in _FINISH_LABELS else "other"
     usage = getattr(response, "usage", None)
     prompt_tokens = _token_count(usage, "prompt_tokens")
     completion_tokens = _token_count(usage, "completion_tokens")

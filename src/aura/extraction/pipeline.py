@@ -7,7 +7,7 @@ Five stages, cheapest first, each only reached if the previous one passed:
   2. channel opted in by a moderator (one indexed DB read)
   3. fact-worthiness above threshold (local CPU, free -- see
      aura.extraction.fact_worthiness)
-  4. enqueue into the durable batch (one row)
+  4. enqueue a durable reference and keep the live text in memory
 
 and then, minutes later and entirely separately, the sweeper closes the batch:
 
@@ -69,16 +69,21 @@ from aura.db.extraction_queue import (
     read_batch,
     remove_queued_message,
 )
-from aura.db.extraction_state import try_acquire_extraction_call_slot
+from aura.db.extraction_state import ExtractionCallOutcome, try_acquire_extraction_call_slot
 from aura.db.models import Fact
 from aura.db.pending_facts import (
+    Draft,
     PendingFact,
+    hint_current,
     record_relationship_judgement,
-    stage_pending_fact,
+    stage_batch,
 )
+from aura.db.source_guard import source_allowed, watch_purges
 from aura.db.supersession_state import try_acquire_supersession_call_slot
+from aura.db.volatile import expire_sources
 from aura.embeddings import EMBEDDING_DTYPE, best_matches, embed_texts
 from aura.extraction.distiller import DistillationUnavailable, DistilledFact, distill_facts
+from aura.extraction.sources import ColdReads, SourceLoader, resolve, still_queued, withheld
 from aura.extraction.supersession import judge_relationship
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
 from aura.extraction.verify_retry import VERIFICATION_RETRIES, live_key
@@ -283,8 +288,8 @@ async def handle_extraction_message(
         assert message.guild is not None  # guaranteed by should_extract
 
         # Free, no I/O, and first: with no model configured for extraction
-        # there is nothing that could ever drain the queue, so enqueueing would
-        # accumulate raw message text forever for a pipeline that cannot run.
+        # the worker cannot drain the queue. Do not retain source references
+        # or fill the live text window for a disabled pipeline.
         if not settings.is_llm_configured(ModelComponent.EXTRACTION):
             return
 
@@ -295,8 +300,7 @@ async def handle_extraction_message(
             return
 
         # Phase 4c: automatic extraction is a Pro trigger. After the channel
-        # switch, before any embedding inference and before any raw message
-        # text is written to the queue.
+        # switch, before embedding or opening a live text window.
         if not tiers_on(plan_gate):
             if not plan_gate.allows_pro(message.guild.id):
                 return
@@ -313,6 +317,8 @@ async def handle_extraction_message(
             # (aura.plans.capture). Checked before any raw text is stored.
             return
 
+        if not await source_allowed(db, message.guild.id, message.id, message.author.id):
+            return
         score = await detector.question_likeness(message.content)
         if score < settings.extraction_fact_worthiness_threshold:
             return
@@ -328,13 +334,14 @@ async def handle_extraction_message(
             now=utc_now(),
             author_id=message.author.id,
             withdrawn=withdrawn,
+            window_seconds=settings.extraction_batch_window_seconds,
         )
         if tiers_on(plan_gate):
             await bound_held_queue(
                 db, plan_gate, guild_id=message.guild.id, settings=settings, now=utc_now()
             )
     except Exception:
-        logger.exception("Extraction intake failed for message %s", _log_reference(message))
+        logger.exception("Extraction intake failed")
 
 
 async def withdraw_message(db: aiosqlite.Connection, *, channel_id: int, message_id: int) -> None:
@@ -407,6 +414,7 @@ async def flush_due_batches(
     settings: Settings,
     now: datetime,
     plan_gate: PlanGate,
+    load_source: SourceLoader | None = None,
 ) -> int:
     """Distill and stage every batch whose window has closed.
 
@@ -452,15 +460,23 @@ async def flush_due_batches(
     not due yet" becomes testable at the exact moment it matters instead of
     depending on the wall clock at test time.
     """
+    await expire_sources(db)
     channels = await due_channels(
         db, window_seconds=settings.extraction_batch_window_seconds, now=now
     )
 
     flushed = 0
-    for channel_id in channels:
+    cold = ColdReads(db, load_source) if load_source is not None else None
+    for channel_id in cold.channels(channels) if cold is not None else channels:
         try:
             if await _flush_channel(
-                db, model, channel_id=channel_id, settings=settings, now=now, plan_gate=plan_gate
+                db,
+                model,
+                channel_id=channel_id,
+                settings=settings,
+                now=now,
+                plan_gate=plan_gate,
+                load_source=cold,
             ):
                 flushed += 1
         except Exception:
@@ -476,6 +492,7 @@ async def _flush_channel(
     settings: Settings,
     now: datetime,
     plan_gate: PlanGate,
+    load_source: ColdReads | None = None,
 ) -> bool:
     """Distill one channel's due batch and stage what it produced. Returns whether it ran.
 
@@ -560,6 +577,13 @@ async def _flush_channel(
         capture_cap = verdict.capture_daily_batches
         supersession_cap = verdict.supersession_daily_hints
 
+    if load_source is not None and not await is_extraction_enabled(db, channel_id=channel_id):
+        await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
+        return False
+    batch = await resolve(db, batch, load_source, should_extract)
+    if not batch:
+        return False
+    message_ids = [message.message_id for message in batch]
     try:
         attempt = await try_acquire_extraction_call_slot(
             db,
@@ -567,6 +591,7 @@ async def _flush_channel(
             channel_id=channel_id,
             message_count=len(batch),
             daily_cap=capture_cap,
+            message_ids=message_ids,
             now=now,
             budget=settings,
         )
@@ -582,6 +607,8 @@ async def _flush_channel(
             channel_id,
         )
         await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
+        return False
+    if attempt.outcome is ExtractionCallOutcome.BATCH_CHANGED:
         return False
     if not attempt.granted and tiers_on(plan_gate):
         # Stufe 6a: over the day's fair use the batch waits for the next UTC
@@ -623,6 +650,8 @@ async def _flush_channel(
         await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
         return False
 
+    if not await still_queued(db, batch):
+        return False
     distilled = await distill_facts(
         batch, channel_name=batch[0].channel_name, model=extraction_model
     )
@@ -631,8 +660,7 @@ async def _flush_channel(
         # held exactly like a failed verification below.
         return await _hold_or_give_up_after_failed_call(
             db,
-            channel_id=channel_id,
-            message_ids=message_ids,
+            batch=batch,
             settings=settings,
             now=now,
             call="distillation",
@@ -640,14 +668,15 @@ async def _flush_channel(
     if distilled:
         # P5: every candidate read again against its batch when
         # EXTRACTION_VERIFY_MODEL is set (aura.extraction.verifier).
+        if not await still_queued(db, batch):
+            return False
         verified = await verify_if_configured(
             batch, distilled, channel_name=batch[0].channel_name, settings=settings
         )
         if isinstance(verified, VerificationUnavailable):
             return await _hold_or_give_up_after_failed_call(
                 db,
-                channel_id=channel_id,
-                message_ids=message_ids,
+                batch=batch,
                 settings=settings,
                 now=now,
                 call="verification",
@@ -670,7 +699,9 @@ async def _flush_channel(
         return True
 
     if distilled:
-        await stage_distilled_candidates(
+        if not await still_queued(db, batch):
+            return False
+        staged = await stage_distilled_candidates(
             db,
             model,
             guild_id=guild_id,
@@ -679,7 +710,10 @@ async def _flush_channel(
             settings=settings,
             now=now,
             supersession_daily_cap=supersession_cap,
+            require_queued=True,
         )
+        if staged is None:
+            return False
 
     await _end_batch(db, channel_id=channel_id, message_ids=message_ids)
     logger.info(
@@ -703,8 +737,7 @@ async def _end_batch(db: aiosqlite.Connection, *, channel_id: int, message_ids: 
 async def _hold_or_give_up_after_failed_call(
     db: aiosqlite.Connection,
     *,
-    channel_id: int,
-    message_ids: list[int],
+    batch: list[QueuedMessage],
     settings: Settings,
     now: datetime,
     call: Literal["distillation", "verification"],
@@ -715,10 +748,8 @@ async def _hold_or_give_up_after_failed_call(
     ----------
     db
         Open database connection.
-    channel_id
-        The batch's channel.
-    message_ids
-        The batch's messages, cleared only when the batch is given up.
+    batch
+        The batch whose references must still be live to schedule a retry.
     settings
         Loaded configuration: the attempt bound and the first pause.
     now
@@ -738,11 +769,17 @@ async def _hold_or_give_up_after_failed_call(
     would lose every fact in it to an outage; see aura.extraction.verify_retry
     for the bound. Both calls count against the same attempts of one batch.
     """
+    if not await still_queued(db, batch):
+        return False
+    channel_id = batch[0].channel_id
+    message_ids = [row.message_id for row in batch]
+    watch_purges(db, VERIFICATION_RETRIES)
     failures = VERIFICATION_RETRIES.record_failure(
         live_key(channel_id),
         now,
         max_attempts=settings.extraction_verify_max_attempts,
         base_delay_seconds=settings.extraction_verify_retry_delay_seconds,
+        guild_id=batch[0].guild_id,
     )
     if failures is None:
         logger.error(
@@ -777,131 +814,65 @@ async def stage_distilled_candidates(
     settings: Settings,
     now: datetime,
     supersession_daily_cap: int | None = None,
-) -> int:
-    """Embed, dedup-check, stage and (where flagged) judge every candidate in a batch.
-
-    Parameters
-    ----------
-    db
-        Open database connection.
-    model
-        The loaded embedding model.
-    guild_id
-        Guild the batch belongs to.
-    batch
-        The queued messages the candidates were distilled from, used to resolve
-        each candidate's origin reference.
-    distilled
-        What the distillation model returned.
-    settings
-        Loaded configuration: the dedup threshold, the judgment cap, the model.
-    now
-        Timezone-aware moment for the judgment ledger's day key.
-    supersession_daily_cap
-        Stufe 6a: the plan's daily supersession hints, or None (the default,
-        and always with PLAN_TIERS_ENABLED off) for SUPERSESSION_DAILY_CAP.
-
-    Returns
-    -------
-    int
-        How many candidates this call actually staged -- NOT `len(distilled)`
-        whenever the UNIQUE constraint absorbs a repeat, which is what a caller
-        tracking progress (`aura.backfill.worker`) has to count rather than
-        assume.
+    require_queued: bool = False,
+) -> int | None:
+    """Stage proposals from one channel, or return None to rebuild a stale batch.
 
     Notes
     -----
-    PUBLIC, and shared with backfill on purpose. Phase 3b applies this exact
-    chain to a channel's existing history, and the phase brief is explicit that
-    the recognition logic is reused rather than reimplemented: the dedup
-    comparison, the threshold, the judgement call and its cap all have to behave
-    identically whether a message arrived a minute ago or two years ago, or the
-    two paths would quietly diverge into two definitions of what a candidate is.
-    The only thing backfill supplies differently is where the QueuedMessage
-    values come from -- built in memory from Discord's history rather than read
-    back out of extraction_queue -- which this function never needed to know.
-
-    Embeds all candidates in ONE batched inference call rather than one per
-    candidate, and reads the guild's active facts ONCE rather than per
-    candidate, per CLAUDE.md's Performance section: the naive shape here is N
-    calls to find_similar_facts, which is N embeddings and N full table scans
-    for a set of sentences that arrived together.
-
-    The dedup check is advisory and says so in what it writes: it records the
-    single best-matching active fact and its score when that score clears
-    EXTRACTION_DEDUP_SIMILARITY_THRESHOLD, so the moderator reviewing the
-    candidate can see "this may replace fact #12" and choose. It never
-    supersedes anything and never blocks staging -- a candidate that looks like
-    a duplicate is still staged, because deciding that two sentences are the
-    same claim is exactly the judgement CLAUDE.md keeps with the human.
-
-    Phase 3a-3 adds one paid call on top of that hint, and its placement is the
-    whole of its cost control: it runs INSIDE the `above_threshold` branch and
-    only for a candidate this call actually staged. Two consequences worth
-    stating rather than leaving to be read out of the control flow:
-
-      * An unflagged candidate -- the overwhelming majority -- never reaches a
-        judgment call at all, which is what keeps this a small slice of
-        extraction's volume rather than a second per-candidate cost.
-      * A candidate that was ALREADY staged (stage_pending_fact returns None on
-        the crash-retry path, absorbed by the UNIQUE constraint) is not judged
-        again. Its judgment, if it got one, is already stored; re-judging it
-        would pay twice for the same answer.
+    Both capture and backfill use one embedding pass and one guild lookup.
+    Live batches also require all queue references at commit. A failed
+    check leaves the cursor and surviving references available for retry.
+    Separate, budgeted judgements only run on freshly inserted hints. A
+    failed judgement never rolls back a reviewable proposal.
     """
-    by_message_id = {message.message_id: message for message in batch}
-    contents = [candidate.content for candidate in distilled]
-    embeddings = await embed_texts(model, contents)
-    matches = await best_matches(db, guild_id, embeddings)
-
-    staged_count = 0
-    for candidate, embedding, (similar_fact, similar_score) in zip(
-        distilled, embeddings, matches, strict=True
+    if not distilled:
+        return 0
+    if not batch or any(
+        item.guild_id != guild_id or item.channel_id != batch[0].channel_id for item in batch
     ):
-        source = by_message_id.get(candidate.message_id)
-        if source is None:
-            # Unreachable: _validate_distilled already mapped every message
-            # number back through this same batch. Checked rather than asserted
-            # because the alternative is an unhandled KeyError that loses the
-            # whole batch's other candidates.
-            logger.error(
-                "Distilled candidate cites message %s, which is not in its own batch; skipping",
-                candidate.message_id,
-            )
+        raise ValueError("Candidates require a single source channel")
+    if await withheld(db, batch):
+        return None
+    authors = {item.message_id: item.author_id for item in batch}
+    embeddings = await embed_texts(model, [item.content for item in distilled])
+    matches = await best_matches(db, guild_id, embeddings)
+    drafts: list[Draft] = []
+    predecessors: dict[int, Fact] = {}
+    for candidate, embedding, (similar, score) in zip(distilled, embeddings, matches, strict=True):
+        if candidate.message_id not in authors:
+            logger.error("Candidate refers to an unavailable source. Skipping it.")
             continue
-
-        above_threshold = (
-            similar_fact is not None
-            and similar_score >= settings.extraction_dedup_similarity_threshold
-        )
-
-        staged = await stage_pending_fact(
-            db,
-            guild_id=guild_id,
-            channel_id=source.channel_id,
-            message_id=source.message_id,
-            content=candidate.content,
-            embedding=embedding.astype(EMBEDDING_DTYPE, copy=False).tobytes(),
-            category=candidate.category,
-            similar_fact_id=similar_fact.id if above_threshold and similar_fact else None,
-            similar_fact_score=similar_score if above_threshold else None,
-            source_author_id=source.author_id,
-        )
-        if staged is None:
-            logger.info(
-                "Candidate from message %s/%s was already staged; not staging it twice "
-                "and not judging it again",
-                source.channel_id,
-                source.message_id,
+        hint = None
+        if similar is not None and score >= settings.extraction_dedup_similarity_threshold:
+            predecessors[similar.id] = similar
+            hint = similar.id
+        drafts.append(
+            Draft(
+                message_id=candidate.message_id,
+                content=candidate.content,
+                embedding=embedding.astype(EMBEDDING_DTYPE, copy=False).tobytes(),
+                category=candidate.category,
+                similar_fact_id=hint,
+                similar_fact_score=score if hint is not None else None,
             )
-            continue
-
-        staged_count += 1
-
-        if above_threshold and similar_fact is not None:
+        )
+    staged = await stage_batch(
+        db,
+        guild_id=guild_id,
+        channel_id=batch[0].channel_id,
+        authors=authors,
+        drafts=drafts,
+        require_queued=require_queued,
+    )
+    if staged is None:
+        return None
+    for item in staged:
+        if item.similar_fact_id is not None:
             await _judge_staged_candidate(
                 db,
-                candidate=staged,
-                predecessor=similar_fact,
+                candidate=item,
+                predecessor=predecessors[item.similar_fact_id],
                 settings=settings,
                 now=now,
                 daily_cap=(
@@ -911,7 +882,7 @@ async def stage_distilled_candidates(
                 ),
             )
 
-    return staged_count
+    return len(staged)
 
 
 async def _judge_staged_candidate(
@@ -980,6 +951,8 @@ async def _judge_staged_candidate(
             )
             return
 
+        if not await hint_current(db, candidate, predecessor):
+            return
         judgement = await judge_relationship(
             predecessor=predecessor.content, candidate=candidate.content, model=model
         )
@@ -1027,7 +1000,12 @@ async def _judge_staged_candidate(
 
 
 async def run_extraction_sweeper(
-    db: aiosqlite.Connection, model: TextEmbedding, *, settings: Settings, plan_gate: PlanGate
+    db: aiosqlite.Connection,
+    model: TextEmbedding,
+    *,
+    settings: Settings,
+    plan_gate: PlanGate,
+    load_source: SourceLoader | None = None,
 ) -> None:
     """Wake periodically and flush whatever batches are due. Runs for the process's life.
 
@@ -1071,21 +1049,13 @@ async def run_extraction_sweeper(
     while True:
         try:
             await flush_due_batches(
-                db, model, settings=settings, now=utc_now(), plan_gate=plan_gate
+                db,
+                model,
+                settings=settings,
+                now=utc_now(),
+                plan_gate=plan_gate,
+                load_source=load_source,
             )
         except Exception:
             logger.exception("Extraction sweep failed; continuing")
         await asyncio.sleep(interval)
-
-
-def _log_reference(message: discord.Message) -> str:
-    """Best-effort "channel/message" identifier for a log line, safe on a broken message.
-
-    Called only from a failure path, where raising would defeat the guarantee
-    that path exists to provide -- the same reasoning, and the same shape, as
-    aura.proactive.listener's own.
-    """
-    try:
-        return f"{message.channel.id}/{message.id}"
-    except Exception:
-        return "<unidentifiable message>"

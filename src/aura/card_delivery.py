@@ -21,7 +21,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from http import HTTPStatus
-from typing import Any, Final
+from typing import Any
 
 import discord
 
@@ -38,23 +38,6 @@ from aura.config import CardStyle
 logger = logging.getLogger(__name__)
 
 _BAD_REQUEST = 400
-
-# One minute per Discord step accommodates normal route waits while a stuck
-# route cannot monopolize an entire queue. This is a deadline, not a retry.
-SUMMARY_TIMEOUT_SECONDS: Final = 60.0
-
-
-async def wait_for_summary_step[T](operation: Awaitable[T]) -> T:
-    """Bound a lookup, a send or an interaction's wait for its turn.
-
-    Notes
-    -----
-    An expired lookup leaves capacity available. An expired send has already
-    consumed its reservation because the recipient may have received it.
-    External cancellation must still reach the owner of the task.
-    """
-    async with asyncio.timeout(SUMMARY_TIMEOUT_SECONDS):
-        return await operation
 
 
 def summary_refused(error: Exception) -> bool:

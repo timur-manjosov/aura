@@ -125,25 +125,21 @@ async def stripe_webhook(
         event = parse_verified_event(payload)
     except InvalidEventError as exc:
         logger.warning(
-            "Rejected a correctly signed Stripe webhook that is not a usable event: %s", exc
+            "Rejected a correctly signed Stripe webhook that is not a usable event: %s",
+            type(exc).__name__,
         )
         return error_response(ErrorCode.INVALID_EVENT, status_code=400)
 
     if event.livemode != context.settings.stripe_live_mode:
         logger.error(
-            "Rejected Stripe event %s: livemode=%s, but this service is configured for livemode=%s",
-            event.event_id,
+            "Rejected Stripe event. Livemode=%s, service livemode=%s",
             event.livemode,
             context.settings.stripe_live_mode,
         )
         return error_response(ErrorCode.LIVEMODE_MISMATCH, status_code=400)
 
     if event.subscription_id is None:
-        logger.info(
-            "Acknowledged Stripe event %s (%s): it concerns no subscription this service acts on",
-            event.event_id,
-            event.event_type,
-        )
+        logger.info("Acknowledged an unrelated Stripe event.")
         return JSONResponse({"status": "ignored"})
 
     try:
@@ -156,26 +152,23 @@ async def stripe_webhook(
             live_mode=context.settings.stripe_live_mode,
         )
     except LivemodeMismatchError as exc:
-        logger.error("Rejected Stripe event %s: %s", event.event_id, exc)
+        logger.error("Rejected Stripe event (%s)", type(exc).__name__)
         return error_response(ErrorCode.LIVEMODE_MISMATCH, status_code=400)
     except SyncConflictError as exc:
-        logger.warning("Deferred Stripe event %s to Stripe's retry: %s", event.event_id, exc)
+        logger.warning("Deferred Stripe event for retry (%s)", type(exc).__name__)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
     except StripeRejectedError as exc:
-        logger.error("Could not process Stripe event %s: %s", event.event_id, exc)
+        logger.error("Could not process Stripe event (%s)", type(exc).__name__)
         return error_response(ErrorCode.PAYMENT_PROVIDER_ERROR, status_code=503)
     except StripeAPIError as exc:
-        logger.warning("Deferred Stripe event %s to Stripe's retry: %s", event.event_id, exc)
+        logger.warning("Deferred Stripe event for retry (%s)", type(exc).__name__)
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
     except BotBillingError as exc:
-        logger.warning("Deferred Stripe event %s to Stripe's retry: %s", event.event_id, exc)
+        logger.warning("Deferred Stripe event for retry (%s)", type(exc).__name__)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
 
     logger.info(
-        "Processed Stripe event %s (%s) for subscription %s: %s",
-        event.event_id,
-        event.event_type,
-        event.subscription_id,
+        "Processed Stripe event (%s)",
         outcome.value,
     )
     return JSONResponse({"status": outcome.value})

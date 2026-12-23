@@ -14,18 +14,17 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
-from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write, ledger_count
 
-_CARE_COUNT: Final = "(SELECT COUNT(*) FROM care_calls WHERE guild_id=:guild AND call_day=:day)"
-_JUDGE_COUNT: Final = (
-    "(SELECT COUNT(*) FROM supersession_calls WHERE guild_id=:guild AND call_day=:day) + "
-    + _CARE_COUNT
-)
+_CARE_COUNT: Final = ledger_count(Ledger.CARE)
+_JUDGE_COUNT: Final = f"{ledger_count(Ledger.SUPERSESSION)} + {_CARE_COUNT}"
 _SHARED_LIMIT: Final = f" WHERE ({_JUDGE_COUNT}) < :cap"
 _CARE_INSERT: Final = (
     "INSERT INTO care_calls (guild_id, called_at, call_day) SELECT :guild, :called_at, :day"
     + _SHARED_LIMIT
     + f" AND {_CARE_COUNT} < :care_cap"
+    + " AND (:older IS NULL OR (SELECT COUNT(*) FROM facts WHERE guild_id=:guild"
+    " AND id IN (:older,:newer) AND status='active')=2)"
 )
 _EXTRACTION_INSERT: Final = (
     "INSERT INTO supersession_calls (guild_id, pending_fact_id, called_at, call_day) "
@@ -118,6 +117,7 @@ async def reserve_judgement(
     now: datetime,
     pending_fact_id: int | None = None,
     care_daily_cap: int | None = None,
+    pair: tuple[int, int] | None = None,
     budget: BudgetPolicy | None = None,
 ) -> SupersessionCallAttempt:
     """Claim a judge slot for either a candidate or the care sub-budget.
@@ -142,6 +142,8 @@ async def reserve_judgement(
         "cap": daily_cap,
         "pending": pending_fact_id,
         "care_cap": care_daily_cap,
+        "older": pair[0] if pair else None,
+        "newer": pair[1] if pair else None,
     }
     sql = _CARE_INSERT if care_daily_cap is not None else _EXTRACTION_INSERT
     async with budgeted_write(

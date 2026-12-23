@@ -393,9 +393,10 @@ def _p7a_startup_isolated() -> Iterator[None]:
     are in test_deletion_ledger.py and test_p7a_wiring.py.
     """
     with (
-        patch("aura.main.verify_data_obligations_schema", AsyncMock(return_value=[])),
+        patch("aura.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
         patch("aura.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
         patch("aura.main.reapply_ledger", AsyncMock()),
+        patch("aura.main.prepare_for_service", AsyncMock()),
         patch("aura.main.run_purge_sweeper", AsyncMock()),
     ):
         yield
@@ -434,9 +435,9 @@ class TestBackfillWiring:
         with (
             patch("aura.main.connect_database", AsyncMock(return_value=client.db)),
             patch("aura.main.load_subscription_records", AsyncMock(return_value=[])),
-            patch("aura.main.init_schema", AsyncMock()),
-            patch("aura.main.verify_signal_schema", AsyncMock()),
-            patch("aura.main.verify_pending_facts_schema", AsyncMock()),
+            patch("aura.db.bootstrap.init_schema", AsyncMock()),
+            patch("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
+            patch("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
             patch("aura.main.asyncio.to_thread", AsyncMock(return_value=client.embedding_model)),
             patch("aura.main.QuestionDetector.create", AsyncMock(return_value=question)),
             patch(
@@ -473,9 +474,9 @@ class TestBackfillWiring:
         with (
             patch("aura.main.connect_database", AsyncMock(return_value=client.db)),
             patch("aura.main.load_subscription_records", AsyncMock(return_value=[])),
-            patch("aura.main.init_schema", AsyncMock()),
-            patch("aura.main.verify_signal_schema", AsyncMock()),
-            patch("aura.main.verify_pending_facts_schema", AsyncMock()),
+            patch("aura.db.bootstrap.init_schema", AsyncMock()),
+            patch("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
+            patch("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
             patch("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
             patch("aura.main.QuestionDetector.create", AsyncMock()),
             patch("aura.main.create_fact_worthiness_detector", AsyncMock()),
@@ -495,9 +496,9 @@ def _setup_hook_patches(client: AuraClient, *, records: list[object] | None = No
     return (
         patch("aura.main.connect_database", AsyncMock(return_value=client.db)),
         patch("aura.main.load_subscription_records", AsyncMock(return_value=records or [])),
-        patch("aura.main.init_schema", AsyncMock()),
-        patch("aura.main.verify_signal_schema", AsyncMock()),
-        patch("aura.main.verify_pending_facts_schema", AsyncMock()),
+        patch("aura.db.bootstrap.init_schema", AsyncMock()),
+        patch("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
+        patch("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
         patch("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
         patch("aura.main.QuestionDetector.create", AsyncMock()),
         patch("aura.main.create_fact_worthiness_detector", AsyncMock()),
@@ -529,7 +530,7 @@ class TestBillingWiring:
             for index, active in enumerate(patches):
                 if index != 1:  # 1 is load_subscription_records, replaced below
                     stack.enter_context(active)
-            stack.enter_context(patch("aura.main.verify_subscriptions_schema", migrate))
+            stack.enter_context(patch("aura.db.bootstrap.verify_subscriptions_schema", migrate))
             stack.enter_context(patch("aura.main.load_subscription_records", load))
             await client.setup_hook()
 
@@ -636,6 +637,8 @@ class TestBillingWiring:
         # Stufe 6b: plan changes ask the bot's own permission check, which
         # reads the member through this client.
         assert kwargs.pop("discord") is client
+        assert client.readiness is not None
+        assert kwargs.pop("ready") == client.readiness.check
         assert kwargs == {"host": "0.0.0.0", "port": 9191}
         assert client.internal_api is server
 

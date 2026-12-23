@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from functools import wraps
+from typing import Any, Concatenate, Final
 
 import aiosqlite
 import discord
@@ -38,19 +42,19 @@ from aura.commands import (
     register_setup_command,
     register_supersede_command,
 )
+from aura.commands.setup import OPEN_GATE
 from aura.commands.welcome import WelcomedGuilds, WelcomeSetupView, post_welcome
 from aura.config import ConfigurationError, ModelComponent, Settings, load_settings
-from aura.db import init_schema
+from aura.db import fact_work
+from aura.db.bootstrap import migrate
 from aura.db.connection import utc_now
 from aura.db.deletion import guilds_with_data
 from aura.db.encryption import DatabaseOpenError, connect_database
 from aura.db.guild_departures import clear_departure, mark_departed, reconcile_departures
 from aura.db.guild_trials import load_trials
-from aura.db.pending_facts import verify_pending_facts_schema
-from aura.db.privacy_schema import verify_data_obligations_schema
-from aura.db.proactive_signals import OutdatedDiagnosticTableError, verify_signal_schema
-from aura.db.proactive_state import verify_escalation_schema
-from aura.db.subscriptions import load_subscription_records, verify_subscriptions_schema
+from aura.db.proactive_signals import OutdatedDiagnosticTableError
+from aura.db.source_guard import dispatch_source, watch_purges
+from aura.db.subscriptions import load_subscription_records
 from aura.digest import ClientDigestGateway, run_digest_scheduler
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, message_embeddings
 from aura.extraction import (
@@ -60,18 +64,21 @@ from aura.extraction import (
     withdraw_message,
     withdraw_messages,
 )
+from aura.extraction.sources import discord_loader
 from aura.i18n import DEFAULT_LOCALE, TranslationLoadError, Translator, get_translator
 from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
 from aura.logging_config import configure_logging
 from aura.onboarding import ClientOnboardingGateway, handle_member_join
+from aura.operations import Alarms, Incident, check_free_space
 from aura.plans.trials import start_trial_if_eligible
 from aura.privacy.author_lookup import run_author_lookup
 from aura.privacy.gateway import ClientGuildPresence, ClientMessageAuthorSource
 from aura.privacy.ledger import DeletionLedger
 from aura.privacy.requests import reapply_ledger
-from aura.privacy.sweeper import run_purge_sweeper
+from aura.privacy.sweeper import prepare_for_service, run_purge_sweeper
 from aura.proactive import GraceRegistry, ProactiveGateConfig, QuestionDetector, handle_message
 from aura.proactive.intake import IntakeCounter
+from aura.readiness import PROBE_INTERVAL, Readiness
 from aura.retrieval.hybrid import HybridRetrievalConfig
 from aura.retrieval.stopwords import StopwordLoadError, shipped_stopword_lists
 from aura.setup_api import SetupApi
@@ -95,12 +102,69 @@ class _CommandTranslator(app_commands.Translator):
         return None
 
 
+MAX_PENDING_MESSAGES: Final = 2048
+_MAX_RATE_WAIT: Final = 30.0
+
+
+def _tracked[**P](
+    method: Callable[Concatenate[AuraClient, P], Awaitable[None]],
+) -> Callable[Concatenate[AuraClient, P], Awaitable[None]]:
+    """Register active gateway handlers for an ordered shutdown.
+
+    Notes
+    -----
+    discord.py schedules each event independently. Retire a handler
+    immediately on return, even when called directly from another task.
+    """
+
+    @wraps(method)
+    async def dispatch(client: AuraClient, /, *args: P.args, **kwargs: P.kwargs) -> None:
+        task = asyncio.current_task()
+        if client.stopping or task is None:
+            return
+        if task in client.active:
+            await method(client, *args, **kwargs)
+            return
+        client.active.add(task)
+        try:
+            await method(client, *args, **kwargs)
+        finally:
+            client.active.discard(task)
+
+    return dispatch
+
+
+class _Commands(app_commands.CommandTree["AuraClient"]):
+    async def interaction_check(self, interaction: discord.Interaction[AuraClient], /) -> bool:
+        """Register Discord's command task until its final callback has run."""
+        task = asyncio.current_task()
+        if self.client.stopping or task is None:
+            return False
+        self.client.active.add(task)
+        task.add_done_callback(self.client.active.discard)
+        return True
+
+
 class AuraClient(discord.Client):
     """Minimal Discord client that exposes only slash (application) commands."""
 
     def __init__(self, *, intents: discord.Intents, settings: Settings) -> None:
-        super().__init__(intents=intents)
-        self.tree = app_commands.CommandTree(self)
+        # Discord event objects include full chat text. Do not retain the default history cache.
+        super().__init__(
+            intents=intents,
+            max_messages=None,
+            max_ratelimit_timeout=_MAX_RATE_WAIT,
+            member_cache_flags=discord.MemberCacheFlags.none(),
+            chunk_guilds_at_startup=False,
+        )
+        self.gateway_online = False
+        self.alarms = Alarms()
+        self.readiness: Readiness | None = None
+        self._presence_lock = asyncio.Lock()
+        self.tree = _Commands(self)
+        self.stopping = False
+        self.active: set[asyncio.Task[Any]] = set()
+        self._stop_task: asyncio.Task[None] | None = None
         self.settings = settings
         self.db: aiosqlite.Connection | None = None
         self.embedding_model: TextEmbedding | None = None
@@ -176,42 +240,25 @@ class AuraClient(discord.Client):
         self.db = await connect_database(
             self.settings.database_path, self.settings.database_key_hex
         )
-        await init_schema(self.db)
-        # CREATE TABLE IF NOT EXISTS cannot reshape a table that already
-        # exists, so a database carried over from Phase 2a-1 would keep its
-        # old diagnostic table and fail on every single write. Checked once,
-        # loudly, here rather than being discovered one logged exception per
-        # message later.
-        await verify_signal_schema(self.db)
-        # Stufe 6g's two additive escalation columns (silent cooldown, counted
-        # retries), migrated in place before the gate reads the ledger.
-        await verify_escalation_schema(self.db)
-        # The same class of problem for Phase 3a-3's two additive columns on
-        # pending_facts, and the same one-shot reconciliation -- except purely
-        # additive, so it migrates in place instead of asking an operator to
-        # decide anything.
-        await verify_pending_facts_schema(self.db)
-        # And for the two columns the Phase 4c audit fixes added to
-        # guild_subscriptions: additive, so migrated in place before the plan
-        # gate below reads a single row.
-        await verify_subscriptions_schema(self.db)
-        # P7a's additive columns (authors, the capture-notice mark) and the
-        # departures table's indexes, migrated in place.
-        added = await verify_data_obligations_schema(self.db)
+        self.deletion_ledger = await DeletionLedger.open(
+            self.settings.deletion_ledger_path,
+            self.settings.database_key_hex,
+            database=self.db,
+        )
+        added = await migrate(self.db)
         if added:
             logger.info("Database migrated: added %s", ", ".join(added))
         logger.info(
-            "Database ready at %s (%s)",
-            self.settings.database_path,
+            "Database opened (%s)",
             "encrypted at rest" if self.settings.database_key_hex else "not encrypted",
         )
 
         # P7a: the deletion ledger, re-applied before any event can read the
         # database, so a restored backup never serves a deleted row.
-        self.deletion_ledger = await DeletionLedger.open(
-            self.settings.deletion_ledger_path, self.settings.database_key_hex
-        )
-        await reapply_ledger(self.db, self.deletion_ledger)
+        for memory in (self.proactive_intake, self.welcomed_guilds, OPEN_GATE):
+            watch_purges(self.db, memory)
+        await reapply_ledger(self.db, self.deletion_ledger, bind_empty=True)
+        await prepare_for_service(self.db, settings=self.settings, now=utc_now())
         self.purge_sweeper = asyncio.create_task(
             run_purge_sweeper(
                 self.db, self.deletion_ledger, ClientGuildPresence(self), settings=self.settings
@@ -239,6 +286,13 @@ class AuraClient(discord.Client):
             len(self.settings.complimentary_guild_ids),
             self.settings.billing_renewal_grace_hours,
             self.settings.billing_payment_grace_days,
+        )
+        self.readiness = Readiness(
+            self.db,
+            self.deletion_ledger,
+            gateway=ClientGuildPresence(self).is_ready,
+            workers=self._workers_running,
+            alarms=self.alarms,
         )
         if self.settings.internal_api_secret is not None:
             self.internal_api = await start_internal_api(
@@ -269,6 +323,7 @@ class AuraClient(discord.Client):
                     digest_gate=plan_gate,
                 ),
                 discord=self,
+                ready=self.readiness.check,
             )
             logger.info(
                 "Internal billing API listening on %s:%d (web dashboard setup %s, "
@@ -385,7 +440,11 @@ class AuraClient(discord.Client):
         )
         self.extraction_sweeper = asyncio.create_task(
             run_extraction_sweeper(
-                self.db, self.embedding_model, settings=self.settings, plan_gate=plan_gate
+                self.db,
+                self.embedding_model,
+                settings=self.settings,
+                plan_gate=plan_gate,
+                load_source=discord_loader(self),
             )
         )
 
@@ -510,28 +569,49 @@ class AuraClient(discord.Client):
         await self.tree.set_translator(_CommandTranslator())
         await self.tree.sync()
 
+    def _workers_running(self) -> bool:
+        return all(
+            task is not None and not task.done()
+            for task in (
+                self.extraction_sweeper,
+                self.care_sweeper,
+                self.digest_scheduler,
+                self.backfill_worker,
+                self.purge_sweeper,
+            )
+        )
+
     async def close(self) -> None:
-        """Stop every background task, then close the database, then hand off to discord.py.
+        """Stop intake, join tasks and close stores exactly once.
 
-        Each task is stopped and awaited BEFORE the connection it uses is
-        closed. Closing first would let an in-flight sweep, digest or backfill
-        batch hit a closed connection and log an exception on the way out of an
-        otherwise clean shutdown -- noise that looks exactly like a real fault
-        when read in a container log after a restart.
-
-        Cancelling the backfill worker mid-batch loses nothing: its cursor is
-        only ever advanced after the work it covers is committed, so the next
-        process re-reads one page rather than skipping it (see
-        aura.db.backfill_runs).
-
-        The internal billing API stops first of all: it is the only thing that
-        writes subscription state, and no write may start against a connection
-        that is about to close.
+        Notes
+        -----
+        A failed task cannot short-circuit cleanup of unrelated resources.
+        Concurrent callers share the same shielded shutdown, including
+        discord.py's own close during a gateway failure.
         """
+        if self._stop_task is None:
+            self.stopping = True
+            self.gateway_online = False
+            if (owner := asyncio.current_task()) is not None:
+                self.active.discard(owner)
+            self._stop_task = asyncio.create_task(self._close_resources())
+        await asyncio.shield(self._stop_task)
+
+    async def _finish(self, operation: Awaitable[object]) -> None:
+        try:
+            await operation
+        except (Exception, asyncio.CancelledError):
+            self.alarms.failed(Incident.SHUTDOWN)
+
+    async def _close_resources(self) -> None:
         if self.internal_api is not None:
-            await self.internal_api.stop()
+            await self._finish(self.internal_api.stop())
             self.internal_api = None
-        for task_name in (
+        for event in self._dispatches.values():
+            event.set()
+        tasks: list[asyncio.Task[Any]] = []
+        for name in (
             "extraction_sweeper",
             "care_sweeper",
             "digest_scheduler",
@@ -539,26 +619,33 @@ class AuraClient(discord.Client):
             "purge_sweeper",
             "author_lookup",
         ):
-            task: asyncio.Task[None] | None = getattr(self, task_name)
-            if task is None:
-                continue
+            task = getattr(self, name)
+            if task is not None:
+                tasks.append(task)
+                setattr(self, name, None)
+        tasks.extend(self.active)
+        for task in tasks:
             task.cancel()
-            # Every task here either loops until it is cancelled or, like the
-            # author lookup, catches its own failures and returns; so
-            # suppressing CancelledError is awaiting it, not swallowing one.
-            with suppress(asyncio.CancelledError):
-                await task
-            setattr(self, task_name, None)
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        if any(isinstance(result, Exception) for result in results):
+            self.alarms.failed(Incident.SHUTDOWN)
+        self.active.clear()
+        register_waker(None)
+        if self.readiness is not None:
+            await self._finish(self.readiness.close())
+            self.readiness = None
+        if self.db is not None:
+            await self._finish(fact_work.stop(self.db))
+            await self._finish(self.proactive_intake.flush(self.db, now=utc_now()))
         if self.deletion_ledger is not None:
-            await self.deletion_ledger.close()
+            await self._finish(self.deletion_ledger.close())
             self.deletion_ledger = None
         if self.db is not None:
-            # The last minute of pre-gate counts; a failure drops them with a
-            # warning and never blocks the shutdown.
-            await self.proactive_intake.flush(self.db, now=utc_now())
-            await self.db.close()
+            await self._finish(self.db.close())
+            self.db = None
         await super().close()
 
+    @_tracked
     async def on_message(self, message: discord.Message) -> None:
         """Dispatch proactive relief and extraction independently.
 
@@ -613,9 +700,27 @@ class AuraClient(discord.Client):
         key = (message.channel.id, message.id)
         if key in self._dispatches:
             return
+        if len(self._dispatches) >= MAX_PENDING_MESSAGES:
+            self.alarms.failed(Incident.DISPATCH)
+            if not message.author.bot:
+                self.grace_registry.notice_human_message(
+                    channel_id=message.channel.id,
+                    author_id=message.author.id,
+                    message_id=message.id,
+                )
+            return
+        self.alarms.healthy(Incident.DISPATCH)
         self._dispatches[key] = withdrawn = asyncio.Event()
         try:
-            with message_embeddings(message):
+            with (
+                message_embeddings(message),
+                dispatch_source(
+                    self.db,
+                    message.guild.id if message.guild is not None else None,
+                    message.id,
+                    message.author.id,
+                ),
+            ):
                 async with asyncio.TaskGroup() as group:
                     group.create_task(
                         handle_extraction_message(
@@ -662,6 +767,7 @@ class AuraClient(discord.Client):
         if self.db is not None:
             await withdraw_message(self.db, channel_id=channel_id, message_id=message_id)
 
+    @_tracked
     async def on_raw_bulk_message_delete(self, payload: discord.RawBulkMessageDeleteEvent) -> None:
         """Invalidate the entire batch before waiting for one queue write."""
         for message_id in payload.message_ids:
@@ -671,6 +777,7 @@ class AuraClient(discord.Client):
                 self.db, channel_id=payload.channel_id, message_ids=list(payload.message_ids)
             )
 
+    @_tracked
     async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
         """Cover uncached text edits. Ignore embed-only refreshes and cached events."""
         if payload.cached_message is None and "content" in payload.data:
@@ -678,6 +785,7 @@ class AuraClient(discord.Client):
                 channel_id=payload.channel_id, message_id=payload.message_id
             )
 
+    @_tracked
     async def on_message_delete(self, message: discord.Message) -> None:
         """Withdraw a deleted message from both passive paths.
 
@@ -699,6 +807,7 @@ class AuraClient(discord.Client):
         """
         await self._notice_message_withdrawn(channel_id=message.channel.id, message_id=message.id)
 
+    @_tracked
     async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
         """Withdraw a deleted message discord.py's cache missed.
 
@@ -727,6 +836,7 @@ class AuraClient(discord.Client):
             channel_id=payload.channel_id, message_id=payload.message_id
         )
 
+    @_tracked
     async def on_message_edit(self, _before: discord.Message, after: discord.Message) -> None:
         """Treat an edit exactly like a deletion, for both passive paths.
 
@@ -754,6 +864,7 @@ class AuraClient(discord.Client):
         """
         await self._notice_message_withdrawn(channel_id=after.channel.id, message_id=after.id)
 
+    @_tracked
     async def on_member_join(self, member: discord.Member) -> None:
         """Hand a new member's arrival to Phase 3d's onboarding trigger.
 
@@ -789,6 +900,20 @@ class AuraClient(discord.Client):
             plan_gate=self.plan_gate,
         )
 
+    @_tracked
+    async def on_disconnect(self) -> None:
+        """Freeze absence decisions throughout a resumable interruption."""
+        self.gateway_online = False
+        if not self.is_closed():
+            self.alarms.failed(Incident.GATEWAY)
+
+    @_tracked
+    async def on_resumed(self) -> None:
+        """A successful resume also restores the guild cache without a READY event."""
+        self.gateway_online = True
+        self.alarms.healthy(Incident.GATEWAY)
+
+    @_tracked
     async def on_ready(self) -> None:
         """Log a clear, greppable line once the gateway is live, then reconcile departures.
 
@@ -801,22 +926,27 @@ class AuraClient(discord.Client):
         includes temporarily unavailable servers, so an outage never reads as
         a departure.
         """
+        self.gateway_online = True
+        self.alarms.healthy(Incident.GATEWAY)
         logger.info(
-            "Aura is ready: logged in as %s, serving %d guild(s)",
-            self.user,
+            "Aura is ready, serving %d guild(s)",
             len(self.guilds),
         )
         if self.db is None:
             return
         await self._start_trials({guild.id for guild in self.guilds})
         try:
-            marked, cleared = await reconcile_departures(
-                self.db,
-                guilds_with_data=await guilds_with_data(self.db),
-                present_guild_ids={guild.id for guild in self.guilds},
-                now=utc_now(),
-                grace_days=self.settings.guild_purge_grace_days,
-            )
+            async with self._presence_lock:
+                stored = await guilds_with_data(self.db)
+                if not self.gateway_online:
+                    return
+                marked, cleared = await reconcile_departures(
+                    self.db,
+                    guilds_with_data=stored,
+                    present_guild_ids={guild.id for guild in self.guilds},
+                    now=utc_now(),
+                    grace_days=self.settings.guild_purge_grace_days,
+                )
         except Exception:
             logger.exception("Could not reconcile the servers Aura has left")
             return
@@ -827,6 +957,7 @@ class AuraClient(discord.Client):
                 cleared,
             )
 
+    @_tracked
     async def on_guild_remove(self, guild: discord.Guild) -> None:
         """Mark a server Aura was removed from; its data is purged after the period (P7a).
 
@@ -842,12 +973,14 @@ class AuraClient(discord.Client):
         if self.db is None:
             return
         try:
-            if await mark_departed(
-                self.db,
-                guild_id=guild.id,
-                now=utc_now(),
-                grace_days=self.settings.guild_purge_grace_days,
-            ):
+            async with self._presence_lock:
+                marked = await mark_departed(
+                    self.db,
+                    guild_id=guild.id,
+                    now=utc_now(),
+                    grace_days=self.settings.guild_purge_grace_days,
+                )
+            if marked:
                 logger.info(
                     "Aura left server %s; its data is due for purging in %d day(s)",
                     guild.id,
@@ -856,6 +989,7 @@ class AuraClient(discord.Client):
         except Exception:
             logger.exception("Could not record that Aura left server %s", guild.id)
 
+    @_tracked
     async def on_guild_join(self, guild: discord.Guild) -> None:
         """Clear a pending purge on a return (P7a); otherwise post the one-time welcome.
 
@@ -877,9 +1011,11 @@ class AuraClient(discord.Client):
         """
         if self.db is None:
             return
-        await self._start_trials({guild.id})
         try:
-            if await clear_departure(self.db, guild_id=guild.id):
+            async with self._presence_lock:
+                returned = await clear_departure(self.db, guild_id=guild.id)
+            await self._start_trials({guild.id})
+            if returned:
                 logger.info("Aura is back in server %s; its data is kept", guild.id)
                 return
         except Exception:
@@ -1013,6 +1149,61 @@ def create_client(translator: Translator, settings: Settings) -> AuraClient:
     return client
 
 
+async def _watch(client: AuraClient) -> None:
+    """Check readiness independently of dashboard traffic."""
+    while True:
+        await asyncio.sleep(PROBE_INTERVAL)
+        if client.stopping:
+            return
+        if client.readiness is not None:
+            if not client.gateway_online:
+                client.alarms.failed(Incident.GATEWAY)
+            await client.readiness.maintain()
+            await client.readiness.check()
+            await check_free_space(
+                client.alarms, (client.settings.database_path, client.settings.deletion_ledger_path)
+            )
+
+
+async def serve(client: AuraClient) -> None:
+    """Run the gateway, handling SIGTERM through discord.py's normal client exit.
+
+    Notes
+    -----
+    Docker signals PID 1. Cancel only the gateway, once. Let the client
+    join DB writers, including shielded privacy operations, before returning.
+    """
+    loop = asyncio.get_running_loop()
+    async with client:
+        gateway = asyncio.create_task(
+            client.start(client.settings.discord_token.get_secret_value())
+        )
+        monitor = asyncio.create_task(_watch(client))
+        signalled = False
+
+        def stop() -> None:
+            nonlocal signalled
+            if not signalled:
+                signalled = True
+                gateway.cancel()
+
+        with suppress(NotImplementedError):
+            loop.add_signal_handler(signal.SIGTERM, stop)
+        try:
+            await gateway
+        except asyncio.CancelledError:
+            if not signalled:
+                raise
+        finally:
+            monitor.cancel()
+            await asyncio.gather(monitor, return_exceptions=True)
+            try:
+                await client.close()
+            finally:
+                with suppress(NotImplementedError):
+                    loop.remove_signal_handler(signal.SIGTERM)
+
+
 def main() -> None:
     """Load configuration and translations, then connect Aura to Discord.
 
@@ -1034,30 +1225,33 @@ def main() -> None:
 
     try:
         translator = get_translator()
-    except TranslationLoadError as exc:
-        logger.critical("Startup aborted: %s", exc)
+    except TranslationLoadError:
+        logger.critical("Startup aborted. Check the locale catalogs and en-US fallback.")
         sys.exit(1)
 
-    client = create_client(translator, settings)
-
     try:
-        client.run(settings.discord_token.get_secret_value(), log_handler=None)
+        client = create_client(translator, settings)
+        asyncio.run(serve(client))
     except discord.LoginFailure:
         logger.critical(
             "Discord rejected the bot token. Check DISCORD_TOKEN in .env — "
             "it may be invalid, revoked, or copied incorrectly."
         )
         sys.exit(1)
-    except DatabaseOpenError as exc:
-        # P7a: a key that does not open the file, an encrypted file without a
-        # key, or a missing file with a key. Nothing was created or changed.
-        logger.critical("Startup aborted: %s", exc)
+    except DatabaseOpenError:
+        logger.critical(
+            "OPERATOR ALARM [STORAGE] Startup refused. Check file permissions, encryption "
+            "configuration and the latest verified ledger pair before retrying."
+        )
         sys.exit(1)
-    except OutdatedDiagnosticTableError as exc:
-        # Raised out of setup_hook, so this is a startup problem with an
-        # operator-fixable cause -- reported like the other two rather than as
-        # a traceback from inside discord.py's connection code.
-        logger.critical("Startup aborted: %s", exc)
+    except OutdatedDiagnosticTableError:
+        logger.critical("Startup refused. Review the diagnostic schema migration in DEPLOYMENT.md.")
+        sys.exit(1)
+    except Exception as exc:
+        logger.critical(
+            "OPERATOR ALARM [PROCESS] Bot stopped (%s). Verify storage and Discord connectivity before restarting.",
+            type(exc).__name__,
+        )
         sys.exit(1)
 
 

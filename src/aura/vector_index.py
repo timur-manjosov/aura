@@ -18,7 +18,7 @@ import numpy as np
 from aura.db.connection import connection_lock
 from aura.db.models import Fact
 from aura.db.repository import get_active_facts
-from aura.db.vector_sources import active_variant_vectors, external_version, watch_vectors
+from aura.db.vector_sources import active_variant_vectors, idle_version_locked, watch_vectors
 from aura.fact_texts import FactTexts
 
 logger = logging.getLogger(__name__)
@@ -186,6 +186,7 @@ class _Cache:
         entry = self._entries.pop(guild_id, None)
         if entry is not None and entry.index is not None:
             self._size -= entry.index.estimated_bytes
+            entry.index.texts.expire(guild_id)
 
     def invalidate(self, guild_id: int) -> None:
         """Forget local changes immediately on SQLite's worker thread."""
@@ -197,7 +198,8 @@ class _Cache:
         with self._mutex:
             if external != self._external:
                 self._external = external
-                self._entries.clear()
+                for owner in list(self._entries):
+                    self._drop(owner)
                 self._building.clear()
                 self._size = 0
             entry = self._entries.get(guild_id)
@@ -219,7 +221,9 @@ class _Cache:
         with self._mutex:
             if self._building.get(guild_id) is not version:
                 return False
-            if index.estimated_bytes <= _MAX_BYTES:
+            if index.estimated_bytes > _MAX_BYTES:
+                index.texts.expire(guild_id)
+            else:
                 version.index = index
                 self._size += index.estimated_bytes
                 self._entries[guild_id] = version
@@ -254,11 +258,13 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
     async with lock:
         for _ in range(_BUILD_ATTEMPTS):
             async with connection_lock(conn):
-                if not conn.in_transaction and cache.installed is None:
-                    cache.installed = watch_vectors(conn, cache.invalidate)
-                if conn.in_transaction or not cache.installed:
+                stamp = await idle_version_locked(conn)
+                if stamp is None:
                     break
-                stamp = await external_version(conn)
+                if cache.installed is None:
+                    cache.installed = watch_vectors(conn, cache.invalidate)
+                if not cache.installed:
+                    break
                 version = cache.version(guild_id, dimension, stamp)
                 if version.index is not None:
                     return version.index
@@ -267,7 +273,7 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
                 async with cache.cold_slots:
                     index = await _build(conn, guild_id, dimension)
                 async with connection_lock(conn):
-                    if conn.in_transaction or stamp != await external_version(conn):
+                    if stamp != await idle_version_locked(conn):
                         continue
                     if cache.publish(guild_id, version, index):
                         return index
@@ -279,4 +285,6 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
             )
             return VectorIndex.build([], (), dimension)
         async with cache.cold_slots:
-            return await _build(conn, guild_id, dimension)
+            uncached = await _build(conn, guild_id, dimension)
+            uncached.texts.expire(guild_id)
+            return uncached

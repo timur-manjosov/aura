@@ -53,6 +53,7 @@ from aura.commands.care_review import (
 )
 from aura.commands.metadata import command_text
 from aura.commands.notices import edit_into_confirmation
+from aura.commands.review import ReviewView
 from aura.db.care import count_open_suggestions, open_suggestions, read_scan_state
 from aura.db.models import FactStatus
 from aura.db.pending_facts import (
@@ -66,6 +67,7 @@ from aura.db.pending_facts import (
     get_pending_facts,
 )
 from aura.db.repository import get_fact_by_id
+from aura.db.source_guard import watch_snapshot
 from aura.display_safety import safe_inline
 from aura.facts_service import confirm_fact
 from aura.i18n import t
@@ -241,7 +243,7 @@ async def _build_candidate_embed(
     return embed
 
 
-class PendingReviewView(discord.ui.View):
+class PendingReviewView(ReviewView):
     """Confirm/discard buttons for one staged candidate.
 
     interaction_check restricts both buttons to the moderator who ran the
@@ -271,7 +273,7 @@ class PendingReviewView(discord.ui.View):
         self._db = db
         self._model = model
         self._guild_id = guild_id
-        self._candidate = candidate
+        self._candidate_id = candidate.id
         self._locale = locale
         self._invoker_id = invoker_id
         # Set post-super().__init__(): only once _init_children() has run do
@@ -290,7 +292,7 @@ class PendingReviewView(discord.ui.View):
             )
             replace.callback = self._confirm_and_replace  # type: ignore[method-assign,assignment]
             self.add_item(replace)
-        self.message: discord.Message | None = None
+        watch_snapshot(db, self)
         # Checked and set synchronously with no `await` in between, so two
         # concurrently dispatched callbacks on this same view cannot both pass.
         self._resolved = False
@@ -357,7 +359,7 @@ class PendingReviewView(discord.ui.View):
                 self._db,
                 self._model,
                 guild_id=self._guild_id,
-                pending_id=self._candidate.id,
+                pending_id=self._candidate_id,
                 resolved_by_id=interaction.user.id,
             )
         except (PendingFactAlreadyResolvedError, PendingFactNotFoundError):
@@ -366,7 +368,7 @@ class PendingReviewView(discord.ui.View):
             # written by this call -- the guarded UPDATE saw to that -- so the
             # only thing left is to say so.
             await interaction.response.edit_message(
-                content=t("pending_race_error", self._locale, pending_id=self._candidate.id),
+                content=t("pending_race_error", self._locale, pending_id=self._candidate_id),
                 embed=None,
                 view=None,
             )
@@ -376,7 +378,7 @@ class PendingReviewView(discord.ui.View):
         next_view = await self._next_view()
         await edit_into_confirmation(
             interaction,
-            t("pending_confirmed", self._locale, pending_id=self._candidate.id, fact_id=fact.id),
+            t("pending_confirmed", self._locale, pending_id=self._candidate_id, fact_id=fact.id),
             view=next_view,
         )
         if next_view is not None:
@@ -409,12 +411,12 @@ class PendingReviewView(discord.ui.View):
             await discard_pending_fact(
                 self._db,
                 guild_id=self._guild_id,
-                pending_id=self._candidate.id,
+                pending_id=self._candidate_id,
                 resolved_by_id=interaction.user.id,
             )
         except (PendingFactAlreadyResolvedError, PendingFactNotFoundError):
             await interaction.response.edit_message(
-                content=t("pending_race_error", self._locale, pending_id=self._candidate.id),
+                content=t("pending_race_error", self._locale, pending_id=self._candidate_id),
                 embed=None,
                 view=None,
             )
@@ -424,7 +426,7 @@ class PendingReviewView(discord.ui.View):
         next_view = await self._next_view()
         await edit_into_confirmation(
             interaction,
-            t("pending_discarded", self._locale, pending_id=self._candidate.id),
+            t("pending_discarded", self._locale, pending_id=self._candidate_id),
             view=next_view,
         )
         if next_view is not None:
@@ -445,13 +447,13 @@ class PendingReviewView(discord.ui.View):
                 self._db,
                 self._model,
                 guild_id=self._guild_id,
-                pending_id=self._candidate.id,
+                pending_id=self._candidate_id,
                 resolved_by_id=interaction.user.id,
                 replace_fact_id=old_fact_id,
             )
         except (PendingFactAlreadyResolvedError, PendingFactNotFoundError):
             await interaction.response.edit_message(
-                content=t("pending_race_error", self._locale, pending_id=self._candidate.id),
+                content=t("pending_race_error", self._locale, pending_id=self._candidate_id),
                 embed=None,
                 view=None,
             )
@@ -460,7 +462,7 @@ class PendingReviewView(discord.ui.View):
         except ReplacementChangedError:
             await interaction.response.edit_message(
                 content=t(
-                    "pending_replacement_changed", self._locale, pending_id=self._candidate.id
+                    "pending_replacement_changed", self._locale, pending_id=self._candidate_id
                 ),
                 embed=None,
                 view=None,
@@ -473,7 +475,7 @@ class PendingReviewView(discord.ui.View):
             t(
                 "pending_confirmed_replaced",
                 self._locale,
-                pending_id=self._candidate.id,
+                pending_id=self._candidate_id,
                 fact_id=fact.id,
                 old_fact_id=old_fact_id,
             ),
@@ -656,7 +658,7 @@ async def _render_next(
         view.message = interaction.message
 
 
-class PendingNextView(discord.ui.View):
+class PendingNextView(ReviewView):
     """The "next suggestion" button left on a decided review (Stufe 6d).
 
     A second way to an existing function: pressing it shows exactly what
@@ -687,7 +689,7 @@ class PendingNextView(discord.ui.View):
         self._locale = locale
         self._invoker_id = invoker_id
         self._pressed = False
-        self.message: discord.Message | None = None
+        watch_snapshot(db, self)
         button: discord.ui.Button[PendingNextView] = discord.ui.Button(
             label=t("pending_next_button", locale, count=remaining),
             style=discord.ButtonStyle.primary,

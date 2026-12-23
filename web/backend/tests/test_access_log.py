@@ -108,20 +108,19 @@ class TestTheFilter:
             UVICORN_ACCESS_LOGGER, logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d', args, None
         )
 
-    def test_only_path_arguments_lose_their_query(self) -> None:
+    def test_non_static_routes_are_grouped(self) -> None:
         record = self.record("203.0.113.7:0", "GET", "/a/b?code=x&state=y", "1.1", 303)
         assert QueryStringRedactingFilter().filter(record) is True
-        assert record.getMessage() == '203.0.113.7:0 - "GET /a/b HTTP/1.1" 303'
+        assert record.getMessage() == '"GET /other HTTP/1.1" 303'
 
-    def test_a_record_without_a_query_or_without_arguments_is_untouched(self) -> None:
+    def test_other_paths_and_unsupported_formats(self) -> None:
         plain = self.record("203.0.113.7:0", "GET", "/a", "1.1", 200)
         QueryStringRedactingFilter().filter(plain)
-        assert plain.getMessage() == '203.0.113.7:0 - "GET /a HTTP/1.1" 200'
+        assert plain.getMessage() == '"GET /other HTTP/1.1" 200'
         bare = logging.LogRecord(
             UVICORN_ACCESS_LOGGER, logging.INFO, __file__, 1, "x?y", None, None
         )
-        assert QueryStringRedactingFilter().filter(bare) is True
-        assert bare.getMessage() == "x?y"
+        assert not QueryStringRedactingFilter().filter(bare)
 
     def test_installing_twice_attaches_one_filter(self) -> None:
         install_access_log_redaction()

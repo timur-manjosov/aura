@@ -891,6 +891,7 @@ class TestKnowledgeModelIsolation:
             "guild_id",
             "channel_id",
             "message_id",
+            "actor_tag",
             "stage1_score",
             "stage1_passed",
             "stage2_top_score",

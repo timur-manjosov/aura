@@ -6,6 +6,7 @@ import ipaddress
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Final
 
@@ -61,9 +62,18 @@ def run_checks(*, bot: tuple[str, ...], web: tuple[str, ...]) -> int:
         for folder, modules in (("tests", bot), ("web/backend/tests", web))
         for module in modules
     ]
-    return subprocess.run(
-        [sys.executable, __file__, *files], cwd=ROOT, env=env, check=False
-    ).returncode
+    with tempfile.TemporaryDirectory(prefix="aura-check-") as directory:
+        env["TMPDIR"] = directory
+        command = [
+            sys.executable,
+            __file__,
+            "-p",
+            "no:cacheprovider",
+            "--basetemp",
+            str(Path(directory) / "fixtures"),
+            *files,
+        ]
+        return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
 
 
 if __name__ == "__main__":

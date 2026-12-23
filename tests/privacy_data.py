@@ -176,14 +176,14 @@ async def add_guild_rows(
         ),
         (
             "INSERT INTO extraction_queue (channel_id, message_id, guild_id, channel_name, "
-            "content, message_created_at, enqueued_at, author_id) VALUES (?, ?, ?, 'general', "
-            "'raw text', ?, ?, ?)",
+            "content, message_created_at, enqueued_at, author_id) VALUES (?, ?, ?, '', "
+            "'', ?, ?, ?)",
             (channel, snowflake(when), guild_id, stamp, stamp, MEMBER),
         ),
         (
             "INSERT INTO extraction_queue (channel_id, message_id, guild_id, channel_name, "
-            "content, message_created_at, enqueued_at, author_id) VALUES (?, ?, ?, 'general', "
-            "'raw text', ?, ?, ?)",
+            "content, message_created_at, enqueued_at, author_id) VALUES (?, ?, ?, '', "
+            "'', ?, ?, ?)",
             (channel, snowflake(when), guild_id, stamp, stamp, OTHER),
         ),
         (

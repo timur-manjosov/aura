@@ -21,14 +21,16 @@ import asyncio
 import logging
 import sys
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
+from aura_web.access_log import configure_web_logging
 from aura_web.billing_sync import run_reconciler
 from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
@@ -38,6 +40,7 @@ from aura_web.client_address import ClientAddressMiddleware
 from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
 from aura_web.context import ServiceContext
 from aura_web.discord_api import DiscordClient
+from aura_web.errors import ErrorCode, error_response
 from aura_web.price_book import PriceBook
 from aura_web.rate_limit import (
     BucketPolicy,
@@ -95,7 +98,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             with `setdefault`, so a route that deliberately chose its own
             value keeps it.
         """
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            logger.error("Request failed (%s)", type(exc).__name__)
+            response = error_response(ErrorCode.INTERNAL_ERROR, status_code=500)
         response.headers.setdefault("Cache-Control", "no-store")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -131,6 +138,38 @@ async def check_stripe_key(stripe_client: StripeClient) -> None:
             "Stripe key self-check failed unexpectedly (%s); startup continues",
             type(exc).__name__,
         )
+
+
+_SESSION_SWEEP_SECONDS = 60
+
+
+async def _expire_sessions(context: ServiceContext, limiter: RateLimiter) -> None:
+    """Bound credentials, idle snapshots and request state on a quiet service.
+
+    Notes
+    -----
+    A failure is visible until the next complete pass. Keep the cleanup
+    loop alive and use its ordinary cadence even during an outage.
+    """
+    while True:
+        await asyncio.sleep(_SESSION_SWEEP_SECONDS)
+        await _expire_once(context, limiter)
+
+
+async def _expire_once(context: ServiceContext, limiter: RateLimiter) -> None:
+    """Check all independent stores even when one cleanup step fails."""
+    healthy = True
+    for cache in (context.sessions, context.oauth_states, context.user_guilds):
+        try:
+            cache.expire()
+        except Exception:
+            healthy = False
+    for group in (limiter, context.setup_limiter, context.knowledge_limiter, context.plan_limiter):
+        try:
+            await group.expire()
+        except Exception:
+            healthy = False
+    context.health.maintained(healthy)
 
 
 def create_app(
@@ -298,12 +337,19 @@ def create_app(
                 # start, before anyone can be sold the wrong thing. Stripe
                 # being unreachable does not; see PriceBook.
                 await price_book.verify_at_startup()
+            user_guilds = UserGuildCache(
+                discord,
+                ttl_seconds=settings.user_guilds_cache_ttl_seconds,
+                stale_tolerance_seconds=settings.user_guilds_stale_tolerance_seconds,
+                max_entries=settings.max_sessions,
+            )
             app.state.context = ServiceContext(
                 settings=settings,
                 discord=discord,
                 sessions=SessionStore(
                     ttl_seconds=settings.session_ttl_seconds,
                     max_sessions=settings.max_sessions,
+                    on_discard=user_guilds.forget,
                 ),
                 oauth_states=OAuthStateStore(
                     ttl_seconds=settings.oauth_state_ttl_seconds,
@@ -314,12 +360,7 @@ def create_app(
                     ttl_seconds=settings.bot_guilds_cache_ttl_seconds,
                     stale_tolerance_seconds=settings.bot_guilds_stale_tolerance_seconds,
                 ),
-                user_guilds=UserGuildCache(
-                    discord,
-                    ttl_seconds=settings.user_guilds_cache_ttl_seconds,
-                    stale_tolerance_seconds=settings.user_guilds_stale_tolerance_seconds,
-                    max_entries=settings.max_sessions,
-                ),
+                user_guilds=user_guilds,
                 stripe=stripe_client,
                 bot_billing=bot_billing,
                 bot_setup=bot_setup,
@@ -372,10 +413,8 @@ def create_app(
                 ),
             )
             logger.info(
-                "Aura web backend ready: redirect_uri=%s, cookie=%s (secure=%s, samesite=%s), "
+                "Aura web backend ready. Cookie secure=%s, samesite=%s, "
                 "session TTL %ds, bot-guild cache %.0fs, user-guild cache %.0fs",
-                settings.oauth_redirect_uri,
-                settings.session_cookie_name,
                 settings.session_cookie_secure,
                 settings.session_cookie_samesite,
                 settings.session_ttl_seconds,
@@ -390,7 +429,7 @@ def create_app(
                 "reconciliation every %.0fs",
                 "LIVE" if settings.stripe_live_mode else "test",
                 settings.price_catalog.describe(),
-                settings.stripe_portal_configuration_id or "account default",
+                "custom" if settings.stripe_portal_configuration_id else "account default",
                 settings.stripe_reconcile_interval_seconds,
             )
             logger.info(
@@ -413,6 +452,7 @@ def create_app(
                     bot=bot_billing,
                     live_mode=settings.stripe_live_mode,
                     interval_seconds=settings.stripe_reconcile_interval_seconds,
+                    observed=app.state.context.health.reconciled,
                 )
             )
             # A background task, not an awaited call: the probe is advisory,
@@ -424,14 +464,32 @@ def create_app(
                 else None
             )
             app.state.stripe_key_check = key_check
+            context: ServiceContext = app.state.context
+            expiry = asyncio.create_task(_expire_sessions(context, limiter))
+            context.health.supervise(reconciler, expiry)
             try:
                 yield
             finally:
-                background = [reconciler] if key_check is None else [reconciler, key_check]
+                context.health.stopping()
+                background = [reconciler, expiry]
+                if key_check is not None:
+                    background.append(key_check)
                 for task in background:
                     task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await task
+                await asyncio.gather(*background, return_exceptions=True)
+                try:
+                    await user_guilds.close()
+                finally:
+                    context.sessions.clear()
+                    context.oauth_states.clear()
+                    context.bot_guilds.invalidate()
+                    for group in (
+                        limiter,
+                        context.setup_limiter,
+                        context.knowledge_limiter,
+                        context.plan_limiter,
+                    ):
+                        group.clear()
 
     app = FastAPI(
         title="Aura Web Backend",
@@ -444,6 +502,12 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(_request: Request, _error: RequestValidationError) -> Response:
+        """FastAPI's default validation response includes the original input."""
+        return error_response(ErrorCode.INVALID_REQUEST, status_code=422)
+
     limiter = rate_limiter if rate_limiter is not None else rate_limiter_from_settings(settings)
     app.state.rate_limiter = limiter
     # add_middleware wraps what is already there, so the last one added runs
@@ -481,14 +545,11 @@ def build_app() -> FastAPI:
     rather than a pydantic traceback surfacing through the ASGI loader, the
     same contract aura.main gives the bot process.
     """
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
-    )
+    configure_web_logging()
     try:
         settings = load_web_settings()
-    except WebConfigurationError as exc:
-        logger.critical("Startup aborted: %s", exc)
+    except WebConfigurationError:
+        logger.critical("Startup aborted. Check web service settings before restart.")
         sys.exit(1)
 
     logging.getLogger().setLevel(settings.log_level.upper())

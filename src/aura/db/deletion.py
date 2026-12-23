@@ -12,10 +12,8 @@ Invariants every public function keeps:
   a single transaction; a failure rolls everything back, so no server or
   member is ever left half-deleted. A crash mid-way is the same as never
   having started, and the caller simply runs it again.
-- **Dry run = the same statements, rolled back.** `dry_run=True` executes the
-  identical code and returns the identical counts, then rolls back. A dry
-  run's numbers are therefore exactly what the real run will remove, by
-  construction rather than by a second, parallel counting query.
+- **Dry runs.** Member, fact and server reports execute the same statements
+  and roll back. Retention uses read-only counts with the same predicates.
 - **Bounded in time.** Every rule takes `before`: only data that existed then
   (or, for rows taken from a message, came from a message written by then) is
   touched. That is what lets the deletion ledger re-apply a rule at every
@@ -37,21 +35,31 @@ Invariants every public function keeps:
   page images leave the WAL file too; with `secure_delete` on, freed pages in
   the main file are zeroed.
 
-Imports only `aura.db.connection` and `aura.db.repository`'s errors.
+A single driver job performs the SQL for each rule. Only counts return to the loop.
 """
 
 from __future__ import annotations
 
+import sqlite3
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db import fact_work
+from aura.db.connection import (
+    connection_lock,
+    staged_transaction_locked,
+    utc_day,
+    utc_iso,
+    write_through,
+)
+from aura.db.digest_state import ADVANCING
+from aura.db.source_guard import SourcePolicy, actor_tag, source_policy
 
 # Discord's epoch (2015-01-01T00:00:00Z) in milliseconds: a snowflake's top 42
 # bits count milliseconds since then.
@@ -75,6 +83,7 @@ _GUILD_TABLES: Final[tuple[tuple[str, str, bool], ...]] = (
     ("extraction_calls", "called_at", False),
     ("supersession_calls", "called_at", False),
     ("variant_calls", "called_at", False),
+    ("detached_calls", "called_at", False),
     ("ask_calls", "created_at", False),
     ("proactive_posts", "posted_at", False),
     ("plan_notices", "updated_at", False),
@@ -235,52 +244,67 @@ def latest_snowflake_at(moment: datetime) -> int:
     """
     if moment.tzinfo is None:
         raise ValueError("latest_snowflake_at requires a timezone-aware datetime")
-    milliseconds = int(moment.timestamp() * 1000) - DISCORD_EPOCH_MS
+    milliseconds = int(moment.timestamp()) * 1000 + moment.microsecond // 1000 - DISCORD_EPOCH_MS
     if milliseconds < 0:
         return 0
     return (milliseconds << _SNOWFLAKE_LOW_BITS) | ((1 << _SNOWFLAKE_LOW_BITS) - 1)
 
 
-async def _fill_temp_ids(conn: aiosqlite.Connection, table: str, ids: Iterable[int]) -> None:
-    """(Re)fill a TEMP table of IDs; part of the caller's transaction."""
-    await conn.execute(f"CREATE TEMP TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY)")
-    await conn.execute(f"DELETE FROM {table}")
-    await conn.executemany(
-        f"INSERT OR IGNORE INTO {table} (id) VALUES (?)", [(item,) for item in ids]
-    )
+@dataclass(frozen=True, slots=True, repr=False)
+class _Selection:
+    """A trusted ID query and its bound parameters. Materialize only in memory."""
+
+    sql: str
+    parameters: tuple[object, ...] = ()
+
+    def fill(
+        self,
+        db: sqlite3.Connection,
+        table: Literal["doomed_facts", "doomed_candidates", "doomed_runs"],
+    ) -> bool:
+        """Stage a set in one statement regardless of its size.
+
+        Notes
+        -----
+        These connection-local tables are empty after a rollback and
+        dropped before commit. No ID list crosses the worker boundary.
+        """
+        db.execute(f"CREATE TEMP TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY)")
+        db.execute(f"DELETE FROM {table}")
+        selected = db.execute(f"INSERT OR IGNORE INTO {table}(id) {self.sql}", self.parameters)
+        return selected.rowcount > 0
 
 
-async def _ids(conn: aiosqlite.Connection, sql: str, parameters: tuple[object, ...]) -> list[int]:
-    async with conn.execute(sql, parameters) as cursor:
-        return [row[0] for row in await cursor.fetchall()]
-
-
-async def _run(
-    conn: aiosqlite.Connection,
+def _run(
+    conn: sqlite3.Connection,
     counts: Counter[str],
     key: str,
     sql: str,
     parameters: tuple[object, ...] = (),
 ) -> None:
-    cursor = await conn.execute(sql, parameters)
+    cursor = conn.execute(sql, parameters)
     if cursor.rowcount > 0:
         counts[key] += cursor.rowcount
 
 
-async def _delete_candidates(
-    conn: aiosqlite.Connection, candidate_ids: list[int], counts: Counter[str]
+def _delete_candidates(
+    conn: sqlite3.Connection, candidate_ids: _Selection, counts: Counter[str]
 ) -> None:
     """Delete extraction candidates and the spend rows that point at them."""
-    if not candidate_ids:
+    if not candidate_ids.fill(conn, "doomed_candidates"):
         return
-    await _fill_temp_ids(conn, "doomed_candidates", candidate_ids)
-    await _run(
+    conn.execute(
+        "INSERT INTO detached_calls(guild_id, purpose, called_at, call_day) "
+        "SELECT guild_id, 'supersession', called_at, call_day FROM supersession_calls "
+        "WHERE pending_fact_id IN (SELECT id FROM doomed_candidates)"
+    )
+    _run(
         conn,
         counts,
         "supersession_calls",
         "DELETE FROM supersession_calls WHERE pending_fact_id IN (SELECT id FROM doomed_candidates)",
     )
-    await _run(
+    _run(
         conn,
         counts,
         "pending_facts",
@@ -288,9 +312,37 @@ async def _delete_candidates(
     )
 
 
-async def _delete_facts(
-    conn: aiosqlite.Connection, fact_ids: list[int], counts: Counter[str]
-) -> None:
+def _replacements(
+    removed: Iterable[sqlite3.Row], incoming: Iterable[sqlite3.Row]
+) -> list[tuple[int | None, int]]:
+    """Find the first surviving successor for every affected edge.
+
+    Notes
+    -----
+    Memoize shared tails. During a walk the temporary None also terminates
+    cycles. Every deleted node is visited at most once, so time and space
+    are linear in the removed nodes plus the incoming edges.
+    """
+    next_id: dict[int, int | None] = {row[0]: row[1] for row in removed}
+    resolved: dict[int, int | None] = {}
+    updates: list[tuple[int | None, int]] = []
+    for predecessor, first in incoming:
+        target: int | None = first
+        path: list[int] = []
+        while target is not None and target in next_id:
+            if target in resolved:
+                target = resolved[target]
+                break
+            path.append(target)
+            resolved[target] = None
+            target = next_id[target]
+        for node in path:
+            resolved[node] = target
+        updates.append((target if target != predecessor else None, predecessor))
+    return updates
+
+
+def _delete_facts(conn: sqlite3.Connection, fact_ids: _Selection, counts: Counter[str]) -> None:
     """Delete facts and repair everything that pointed at them.
 
     Notes
@@ -305,36 +357,24 @@ async def _delete_facts(
     the same sentence and is deleted. Knowledge-care suggestions and pair
     verdicts naming a deleted fact are deleted with it.
     """
-    if not fact_ids:
+    if not fact_ids.fill(conn, "doomed_facts"):
         return
-    doomed = set(fact_ids)
-    await _fill_temp_ids(conn, "doomed_facts", doomed)
-    async with conn.execute(
-        "SELECT id, superseded_by_id FROM facts WHERE id IN (SELECT id FROM doomed_facts)"
-    ) as cursor:
-        successor_of: dict[int, int | None] = {row[0]: row[1] for row in await cursor.fetchall()}
-    async with conn.execute(
+    predecessors = conn.execute(
         """
         SELECT id, superseded_by_id FROM facts
         WHERE superseded_by_id IN (SELECT id FROM doomed_facts)
           AND id NOT IN (SELECT id FROM doomed_facts)
         """
-    ) as cursor:
-        predecessors = await cursor.fetchall()
-    for predecessor_id, successor_id in predecessors:
-        target: int | None = successor_id
-        seen: set[int] = set()
-        while target is not None and target in doomed and target not in seen:
-            seen.add(target)
-            target = successor_of.get(target)
-        if target is not None and target in doomed:
-            target = None
-        await conn.execute(
-            "UPDATE facts SET superseded_by_id = ? WHERE id = ?", (target, predecessor_id)
+    ).fetchall()
+    if predecessors:
+        removed = conn.execute(
+            "SELECT id, superseded_by_id FROM facts WHERE id IN (SELECT id FROM doomed_facts)"
         )
-        counts["facts.successor_repointed"] += 1
+        updates = _replacements(removed, predecessors)
+        conn.executemany("UPDATE facts SET superseded_by_id=? WHERE id=?", updates)
+        counts["facts.successor_repointed"] += len(updates)
 
-    await _run(
+    _run(
         conn,
         counts,
         "fact_links",
@@ -344,13 +384,18 @@ async def _delete_facts(
            OR fact_b_id IN (SELECT id FROM doomed_facts)
         """,
     )
-    await _run(
+    conn.execute(
+        "INSERT INTO detached_calls(guild_id, purpose, called_at, call_day) "
+        "SELECT guild_id, 'variant', called_at, call_day FROM variant_calls "
+        "WHERE fact_id IN (SELECT id FROM doomed_facts)"
+    )
+    _run(
         conn,
         counts,
         "variant_calls",
         "DELETE FROM variant_calls WHERE fact_id IN (SELECT id FROM doomed_facts)",
     )
-    await _run(
+    _run(
         conn,
         counts,
         "fact_variants",
@@ -359,7 +404,7 @@ async def _delete_facts(
     # Stufe 6h: a care suggestion or verdict about a deleted fact goes with it
     # (its reasoning may quote the fact; its question no longer exists).
     for care_table in ("care_suggestions", "care_pair_verdicts"):
-        await _run(
+        _run(
             conn,
             counts,
             care_table,
@@ -369,13 +414,12 @@ async def _delete_facts(
                OR newer_fact_id IN (SELECT id FROM doomed_facts)
             """,
         )
-    origin_candidates = await _ids(
-        conn,
+    origin_candidates = _Selection(
         "SELECT id FROM pending_facts WHERE confirmed_fact_id IN (SELECT id FROM doomed_facts)",
         (),
     )
-    await _delete_candidates(conn, origin_candidates, counts)
-    await _run(
+    _delete_candidates(conn, origin_candidates, counts)
+    _run(
         conn,
         counts,
         "pending_facts.hint_cleared",
@@ -386,17 +430,65 @@ async def _delete_facts(
         WHERE similar_fact_id IN (SELECT id FROM doomed_facts)
         """,
     )
-    await _run(conn, counts, "facts", "DELETE FROM facts WHERE id IN (SELECT id FROM doomed_facts)")
+    conn.execute(
+        "DELETE FROM care_scan_state WHERE guild_id IN (SELECT guild_id FROM facts WHERE id IN (SELECT id FROM doomed_facts))"
+    )
+    _run(conn, counts, "facts", "DELETE FROM facts WHERE id IN (SELECT id FROM doomed_facts)")
 
 
-async def _finish(conn: aiosqlite.Connection, *, dry_run: bool, changed: bool) -> None:
-    """Commit and clear the WAL when something changed, or roll back a dry run."""
-    if dry_run:
-        await conn.rollback()
-        return
-    await conn.commit()
-    if changed:
-        await conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+async def _apply(
+    conn: aiosqlite.Connection,
+    operation: Callable[[sqlite3.Connection, Counter[str]], None],
+    *,
+    dry_run: bool,
+    read_only: bool = False,
+) -> DeletionCounts:
+    """Run a complete rule on the driver and publish only a committed result.
+
+    Notes
+    -----
+    One worker request covers selection, chain repair and all affected tables.
+    Only the owning loop inspects or cancels background tasks. Keep the
+    operation lock through rollback or the final WAL checkpoint. A checkpoint
+    error after commit leaves the durable intent pending for replay.
+    """
+
+    def stage(db: sqlite3.Connection) -> DeletionCounts:
+        counts: Counter[str] = Counter()
+        operation(db, counts)
+        if not dry_run:
+            for table in ("doomed_candidates", "doomed_facts", "doomed_runs"):
+                db.execute(f"DROP TABLE IF EXISTS temp.{table}")
+        return DeletionCounts(rows=dict(counts))
+
+    async def publish() -> DeletionCounts:
+        async with staged_transaction_locked(
+            conn, stage, immediate=not read_only, dry_run=dry_run
+        ) as counts:
+            changed = not dry_run and bool(counts.total)
+            retired = await fact_work.detached_locked(conn) if changed else ()
+        for task in retired:
+            if not task.cancelling():
+                task.cancel()
+        if changed:
+            await checkpoint_erasure(conn)
+        return counts
+
+    async with connection_lock(conn):
+        return await write_through(publish())
+
+
+async def checkpoint_erasure(conn: aiosqlite.Connection) -> None:
+    """Require a successful WAL truncation before acknowledging erasure.
+
+    Notes
+    -----
+    A reader can pin old page images even after COMMIT. The durable intent
+    remains pending on failure. Replay retries this step even with zero rows.
+    """
+    [(busy, _, _)] = await conn.execute_fetchall("PRAGMA wal_checkpoint(TRUNCATE)")
+    if busy:
+        raise RuntimeError("Erasure checkpoint pending. Close long-lived readers and retry.")
 
 
 async def forget_member(
@@ -406,6 +498,7 @@ async def forget_member(
     guild_id: int | None,
     mode: MemberDeletionMode,
     before: datetime,
+    origins: str | None = None,
     dry_run: bool = False,
 ) -> DeletionCounts:
     """Remove what Aura holds about one Discord user, in one server or in all of them.
@@ -423,6 +516,9 @@ async def forget_member(
     before
         Only rows from before this moment (for message-derived rows: from a
         message written by then) are touched.
+    origins
+        Journaled pairs of server and message IDs for sources whose author
+        was absent in an older backup. Only unresolved rows in scope match.
     dry_run
         Count without changing anything.
 
@@ -452,72 +548,81 @@ async def forget_member(
     scope_params: tuple[object, ...] = () if guild_id is None else (guild_id,)
     newest_message = latest_snowflake_at(before)
     moment = utc_iso(before)
-    counts: Counter[str] = Counter()
+    policy = source_policy(conn)
 
-    async with connection_lock(conn):
-        try:
-            fact_ids = await _ids(
-                conn,
-                "SELECT id FROM facts WHERE source_author_id = ? AND message_id > 0 "
-                f"AND message_id <= ?{scope}",
-                (user_id, newest_message, *scope_params),
-            )
-            if mode is MemberDeletionMode.DELETE_FACTS:
-                await _delete_facts(conn, fact_ids, counts)
-            elif fact_ids:
-                await _fill_temp_ids(conn, "doomed_facts", fact_ids)
-                await _run(
-                    conn,
-                    counts,
-                    "facts.unlinked",
-                    """
-                    UPDATE facts SET channel_id = 0, message_id = 0, source_author_id = NULL
-                    WHERE id IN (SELECT id FROM doomed_facts)
-                    """,
+    def affected(table: str) -> _Selection:
+        sql = (
+            f"SELECT id FROM {table} WHERE source_author_id=? AND message_id BETWEEN 1 AND ?{scope}"
+        )
+        params: tuple[object, ...] = (user_id, newest_message, *scope_params)
+        if origins:
+            sql += f"""
+                UNION ALL SELECT id FROM {table} WHERE source_author_id IS NULL
+                AND message_id BETWEEN 1 AND ?{scope}
+                AND (guild_id,message_id) IN (
+                    SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?)
                 )
-            candidate_ids = await _ids(
-                conn,
-                "SELECT id FROM pending_facts WHERE source_author_id = ? AND message_id > 0 "
-                f"AND message_id <= ?{scope}",
-                (user_id, newest_message, *scope_params),
-            )
-            await _delete_candidates(conn, candidate_ids, counts)
-            await _run(
-                conn,
+            """
+            params = (*params, newest_message, *scope_params, origins)
+        return _Selection(sql, params)
+
+    def apply(db: sqlite3.Connection, counts: Counter[str]) -> None:
+        fact_ids = affected("facts")
+        if mode is MemberDeletionMode.DELETE_FACTS:
+            _delete_facts(db, fact_ids, counts)
+        elif fact_ids.fill(db, "doomed_facts"):
+            _run(
+                db,
                 counts,
-                "extraction_queue",
-                f"DELETE FROM extraction_queue WHERE author_id = ? AND message_id <= ?{scope}",
-                (user_id, newest_message, *scope_params),
+                "facts.unlinked",
+                """
+                UPDATE facts SET channel_id = 0, message_id = 0, source_author_id = NULL, author_looked_up = 0
+                WHERE id IN (SELECT id FROM doomed_facts)
+                """,
             )
-            await _run(
-                conn,
+        candidate_ids = affected("pending_facts")
+        _delete_candidates(db, candidate_ids, counts)
+        _run(
+            db,
+            counts,
+            "extraction_queue",
+            f"DELETE FROM extraction_queue WHERE author_id = ? AND message_id <= ?{scope}",
+            (user_id, newest_message, *scope_params),
+        )
+        _run(
+            db,
+            counts,
+            "ask_calls.anonymized",
+            f"UPDATE ask_calls SET user_id = {REMOVED_ID} "
+            f"WHERE user_id = ? AND created_at <= ?{scope}",
+            (user_id, moment, *scope_params),
+        )
+        _run(
+            db,
+            counts,
+            "onboarding_sends",
+            f"DELETE FROM onboarding_sends WHERE user_id = ? AND sent_at <= ?{scope}",
+            (user_id, moment, *scope_params),
+        )
+        _detach_diagnostics(
+            db,
+            counts,
+            policy=policy,
+            guild_id=guild_id,
+            user_id=user_id,
+            newest_message=newest_message,
+        )
+        for table, id_column, time_column in _MODERATOR_COLUMNS:
+            _run(
+                db,
                 counts,
-                "ask_calls.anonymized",
-                f"UPDATE ask_calls SET user_id = {REMOVED_ID} "
-                f"WHERE user_id = ? AND created_at <= ?{scope}",
+                f"{table}.{id_column}_removed",
+                f"UPDATE {table} SET {id_column} = {REMOVED_ID} "
+                f"WHERE {id_column} = ? AND {time_column} <= ?{scope}",
                 (user_id, moment, *scope_params),
             )
-            await _run(
-                conn,
-                counts,
-                "onboarding_sends",
-                f"DELETE FROM onboarding_sends WHERE user_id = ? AND sent_at <= ?{scope}",
-                (user_id, moment, *scope_params),
-            )
-            for table, id_column, time_column in _MODERATOR_COLUMNS:
-                await _run(
-                    conn,
-                    counts,
-                    f"{table}.{id_column}_removed",
-                    f"UPDATE {table} SET {id_column} = {REMOVED_ID} "
-                    f"WHERE {id_column} = ? AND {time_column} <= ?{scope}",
-                    (user_id, moment, *scope_params),
-                )
-            await _finish(conn, dry_run=dry_run, changed=bool(counts))
-        except BaseException:
-            await conn.rollback()
-            raise
-    return DeletionCounts(rows=dict(counts))
+
+    return await _apply(conn, apply, dry_run=dry_run)
 
 
 async def purge_guild(
@@ -554,65 +659,54 @@ async def purge_guild(
     """
     newest_message = latest_snowflake_at(before)
     moment = utc_iso(before)
-    counts: Counter[str] = Counter()
 
-    async with connection_lock(conn):
-        try:
-            fact_ids = await _ids(
-                conn,
-                "SELECT id FROM facts WHERE guild_id = ? "
-                "AND (created_at <= ? OR (message_id > 0 AND message_id <= ?))",
-                (guild_id, moment, newest_message),
-            )
-            await _delete_facts(conn, fact_ids, counts)
-            candidate_ids = await _ids(
-                conn,
-                "SELECT id FROM pending_facts WHERE guild_id = ? "
-                "AND (created_at <= ? OR (message_id > 0 AND message_id <= ?))",
-                (guild_id, moment, newest_message),
-            )
-            await _delete_candidates(conn, candidate_ids, counts)
-            run_ids = await _ids(
-                conn,
-                "SELECT id FROM backfill_runs WHERE guild_id = ? AND started_at <= ?",
-                (guild_id, moment),
-            )
-            await _fill_temp_ids(conn, "doomed_runs", run_ids)
-            await _run(
-                conn,
-                counts,
-                "backfill_calls",
-                """
-                DELETE FROM backfill_calls
-                WHERE run_id IN (SELECT id FROM doomed_runs)
-                   OR (guild_id = ? AND called_at <= ?)
-                """,
-                (guild_id, moment),
-            )
-            await _run(
-                conn,
-                counts,
-                "backfill_runs",
-                "DELETE FROM backfill_runs WHERE id IN (SELECT id FROM doomed_runs)",
-            )
-            for table, time_column, has_message in _GUILD_TABLES:
-                if has_message:
-                    condition = (
-                        f"guild_id = ? AND ({time_column} <= ? "
-                        "OR (message_id > 0 AND message_id <= ?))"
-                    )
-                    parameters: tuple[object, ...] = (guild_id, moment, newest_message)
-                else:
-                    condition = f"guild_id = ? AND {time_column} <= ?"
-                    parameters = (guild_id, moment)
-                await _run(
-                    conn, counts, table, f"DELETE FROM {table} WHERE {condition}", parameters
+    def apply(db: sqlite3.Connection, counts: Counter[str]) -> None:
+        fact_ids = _Selection(
+            "SELECT id FROM facts WHERE guild_id = ? "
+            "AND (created_at <= ? OR (message_id > 0 AND message_id <= ?))",
+            (guild_id, moment, newest_message),
+        )
+        _delete_facts(db, fact_ids, counts)
+        candidate_ids = _Selection(
+            "SELECT id FROM pending_facts WHERE guild_id = ? "
+            "AND (created_at <= ? OR (message_id > 0 AND message_id <= ?))",
+            (guild_id, moment, newest_message),
+        )
+        _delete_candidates(db, candidate_ids, counts)
+        run_ids = _Selection(
+            "SELECT id FROM backfill_runs WHERE guild_id = ? AND started_at <= ?",
+            (guild_id, moment),
+        )
+        run_ids.fill(db, "doomed_runs")
+        _run(
+            db,
+            counts,
+            "backfill_calls",
+            """
+            DELETE FROM backfill_calls
+            WHERE run_id IN (SELECT id FROM doomed_runs)
+               OR (guild_id = ? AND called_at <= ?)
+            """,
+            (guild_id, moment),
+        )
+        _run(
+            db,
+            counts,
+            "backfill_runs",
+            "DELETE FROM backfill_runs WHERE id IN (SELECT id FROM doomed_runs)",
+        )
+        for table, time_column, has_message in _GUILD_TABLES:
+            if has_message:
+                condition = (
+                    f"guild_id = ? AND ({time_column} <= ? OR (message_id > 0 AND message_id <= ?))"
                 )
-            await _finish(conn, dry_run=dry_run, changed=bool(counts))
-        except BaseException:
-            await conn.rollback()
-            raise
-    return DeletionCounts(rows=dict(counts))
+                parameters: tuple[object, ...] = (guild_id, moment, newest_message)
+            else:
+                condition = f"guild_id = ? AND {time_column} <= ?"
+                parameters = (guild_id, moment)
+            _run(db, counts, table, f"DELETE FROM {table} WHERE {condition}", parameters)
+
+    return await _apply(conn, apply, dry_run=dry_run)
 
 
 async def forget_fact(
@@ -621,6 +715,8 @@ async def forget_fact(
     guild_id: int,
     fact_id: int,
     created_at: str | None = None,
+    source_message_id: int | None = None,
+    candidate_id: int | None = None,
     dry_run: bool = False,
 ) -> DeletionCounts:
     """Delete one fact for good, repairing its chain and links.
@@ -638,6 +734,9 @@ async def forget_fact(
         When given, the fact must also carry exactly this timestamp -- how the
         ledger re-applies the deletion without ever hitting a different fact
         that later reused the ID in a restored backup.
+    source_message_id, candidate_id
+        When replaying an older snapshot, also remove the original pending
+        decision and withdraw the source from any unfinished batch.
     dry_run
         Count without changing anything.
 
@@ -646,20 +745,44 @@ async def forget_fact(
     DeletionCounts
         Empty when no such fact exists (already deleted, wrong server).
     """
-    counts: Counter[str] = Counter()
     sql = "SELECT id FROM facts WHERE id = ? AND guild_id = ?"
     parameters: tuple[object, ...] = (fact_id, guild_id)
     if created_at is not None:
         sql += " AND created_at = ?"
         parameters = (*parameters, created_at)
-    async with connection_lock(conn):
-        try:
-            await _delete_facts(conn, await _ids(conn, sql, parameters), counts)
-            await _finish(conn, dry_run=dry_run, changed=bool(counts))
-        except BaseException:
-            await conn.rollback()
-            raise
-    return DeletionCounts(rows=dict(counts))
+
+    def apply(db: sqlite3.Connection, counts: Counter[str]) -> None:
+        _delete_facts(db, _Selection(sql, parameters), counts)
+        if source_message_id:
+            _run(
+                db,
+                counts,
+                "extraction_queue",
+                "DELETE FROM extraction_queue WHERE guild_id=? AND message_id=?",
+                (guild_id, source_message_id),
+            )
+            if candidate_id:
+                original = _Selection(
+                    "SELECT id FROM pending_facts WHERE guild_id=? AND id=? AND message_id=? "
+                    "AND confirmed_fact_id IS NULL",
+                    (guild_id, candidate_id, source_message_id),
+                )
+                _delete_candidates(db, original, counts)
+
+    return await _apply(conn, apply, dry_run=dry_run)
+
+
+# Operational counters only. Always longer than a monthly billing window.
+OPERATION_HISTORY_DAYS: Final = 90
+_CALL_HISTORY: Final = (
+    "ask_calls",
+    "backfill_calls",
+    "variant_calls",
+    "supersession_calls",
+    "extraction_calls",
+    "detached_calls",
+    "care_calls",
+)
 
 
 async def apply_retention(
@@ -696,76 +819,87 @@ async def apply_retention(
     signals_before = utc_iso(now - timedelta(days=policy.proactive_signal_days))
     ask_before = utc_iso(now - timedelta(days=policy.ask_member_id_days))
     onboarding_before = utc_iso(now - timedelta(days=policy.onboarding_send_days))
-    counts: Counter[str] = Counter()
-    async with connection_lock(conn):
-        try:
-            await _run(
-                conn,
-                counts,
-                "checkout_leases",
-                "DELETE FROM checkout_leases WHERE expires_at <= ?",
-                (int(now.timestamp()),),
+    history_before = utc_iso(now - timedelta(days=OPERATION_HISTORY_DAYS))
+    current_month = utc_day(now)[:7] + "-01"
+
+    def apply(db: sqlite3.Connection, counts: Counter[str]) -> None:
+        def expire(
+            table: str,
+            condition: str,
+            parameters: tuple[object, ...],
+            *,
+            replacement: str | None = None,
+        ) -> None:
+            key = table if replacement is None else table + ".anonymized"
+            if dry_run:
+                (count,) = db.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE {condition}", parameters
+                ).fetchone()
+                if count:
+                    counts[key] += count
+                return
+            operation = (
+                f"DELETE FROM {table}"
+                if replacement is None
+                else f"UPDATE {table} SET {replacement}"
             )
-            await _run(
-                conn,
-                counts,
-                "proactive_signals",
-                "DELETE FROM proactive_signals WHERE created_at < ?",
-                (signals_before,),
+            _run(db, counts, key, f"{operation} WHERE {condition}", parameters)
+
+        expire("checkout_leases", "expires_at<=?", (int(now.timestamp()),))
+        expire("proactive_signals", "created_at<?", (signals_before,))
+        # A short diagnostics window must not refund monthly costs.
+        expire(
+            "proactive_escalations",
+            "escalated_at<? AND escalation_day<?",
+            (signals_before, current_month),
+        )
+        expire(
+            "proactive_escalations",
+            "escalated_at<? AND escalation_day>=? AND (actor_tag IS NOT NULL OR message_id>0 OR channel_id!=0)",
+            (signals_before, current_month),
+            replacement="message_id=-id,actor_tag=NULL,channel_id=0",
+        )
+        expire("proactive_intake", "day<?", (signals_before[:10],))
+        expire(
+            "ask_calls",
+            f"created_at<? AND user_id!={REMOVED_ID} AND call_day>=?",
+            (ask_before, history_before[:10]),
+            replacement=f"user_id={REMOVED_ID}",
+        )
+        expire("onboarding_sends", "sent_at<?", (onboarding_before,))
+        expire("onboarding_daily", "day<?", (utc_day(now),))
+        if policy.held_queue_days is not None:
+            expire(
+                "extraction_queue",
+                "enqueued_at<?",
+                (utc_iso(now - timedelta(days=policy.held_queue_days)),),
             )
-            await _run(
-                conn,
-                counts,
-                "proactive_escalations",
-                "DELETE FROM proactive_escalations WHERE escalated_at < ?",
-                (signals_before,),
-            )
-            # 6c: the pre-gate counts follow the trail they explain. A day key
-            # is compared with the cutoff's day: a day wholly before it goes.
-            await _run(
-                conn,
-                counts,
-                "proactive_intake",
-                "DELETE FROM proactive_intake WHERE day < ?",
-                (signals_before[:10],),
-            )
-            await _run(
-                conn,
-                counts,
-                "ask_calls.anonymized",
-                f"UPDATE ask_calls SET user_id = {REMOVED_ID} "
-                f"WHERE created_at < ? AND user_id != {REMOVED_ID}",
-                (ask_before,),
-            )
-            await _run(
-                conn,
-                counts,
-                "onboarding_sends",
-                "DELETE FROM onboarding_sends WHERE sent_at < ?",
-                (onboarding_before,),
-            )
-            await _run(
-                conn,
-                counts,
-                "onboarding_daily",
-                "DELETE FROM onboarding_daily WHERE day < ?",
-                (utc_day(now),),
-            )
-            if policy.held_queue_days is not None:
-                # Stufe 6a: the held queue keeps raw message text past one
-                # batch window; nothing in it lives longer than its days.
-                await _run(
-                    conn,
-                    counts,
-                    "extraction_queue",
-                    "DELETE FROM extraction_queue WHERE enqueued_at < ?",
-                    (utc_iso(now - timedelta(days=policy.held_queue_days)),),
-                )
-            await _finish(conn, dry_run=dry_run, changed=bool(counts))
-        except BaseException:
-            await conn.rollback()
-            raise
-    return DeletionCounts(rows=dict(counts))
+
+        # Hard accounting and replay state never enter this list.
+        day = history_before[:10]
+        for table in _CALL_HISTORY:
+            expire(table, "call_day<?", (day,))
+        expire("proactive_posts", "post_day<?", (day,))
+        expire(
+            "backfill_runs",
+            "state IN ('completed','cancelled','failed') AND updated_at<? "
+            "AND NOT EXISTS (SELECT 1 FROM backfill_calls WHERE run_id=backfill_runs.id AND call_day>=?)",
+            (history_before, day),
+        )
+        # Retain both the latest outcome and the most recent window
+        # boundary, including an uncertain handoff after a restart.
+        expire(
+            "digest_runs",
+            f"""ran_at<? AND id IS NOT (
+                SELECT id FROM digest_runs d WHERE d.guild_id=digest_runs.guild_id ORDER BY id DESC LIMIT 1
+            ) AND id IS NOT (
+                SELECT id FROM digest_runs d WHERE d.guild_id=digest_runs.guild_id AND {ADVANCING}
+                ORDER BY covered_until DESC, id DESC LIMIT 1
+            )""",
+            (history_before,),
+        )
+
+    return await _apply(conn, apply, dry_run=dry_run, read_only=dry_run)
 
 
 async def guilds_with_data(conn: aiosqlite.Connection) -> set[int]:
@@ -784,3 +918,156 @@ async def guilds_with_data(conn: aiosqlite.Connection) -> set[int]:
     union = " UNION ".join(f"SELECT guild_id FROM {table}" for table in DATA_TABLES_WITH_GUILD)
     async with connection_lock(conn), conn.execute(union) as cursor:
         return {row[0] for row in await cursor.fetchall()}
+
+
+async def withdraw_capture(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    user_id: int,
+    before: datetime,
+) -> DeletionCounts:
+    """Withdraw queued sources when the member changes automatic processing.
+
+    Notes
+    -----
+    Confirmed knowledge is a separate choice. This operation never silently
+    destroys server facts, moderator decisions or purchased allowances.
+    """
+
+    def apply(db: sqlite3.Connection, counts: Counter[str]) -> None:
+        _run(
+            db,
+            counts,
+            "extraction_queue",
+            "DELETE FROM extraction_queue WHERE guild_id=? AND author_id=? AND message_id<=?",
+            (guild_id, user_id, latest_snowflake_at(before)),
+        )
+
+    return await _apply(conn, apply, dry_run=False)
+
+
+def _detach_diagnostics(
+    conn: sqlite3.Connection,
+    counts: Counter[str],
+    *,
+    policy: SourcePolicy | None,
+    guild_id: int | None,
+    user_id: int,
+    newest_message: int,
+) -> None:
+    """Remove identifiable decisions without giving back paid escalation slots.
+
+    Notes
+    -----
+    A member lookup uses independent scoped tags and never persists a list
+    of memberships. Legacy rows lack an author. Retain their aggregate data
+    and remove links in the requested scope when attribution is impossible.
+    """
+    if policy is None:
+        return
+    if guild_id is None:
+        guilds = [
+            row[0]
+            for row in conn.execute(
+                "SELECT guild_id FROM proactive_signals UNION SELECT guild_id FROM proactive_escalations",
+            )
+        ]
+    else:
+        guilds = [guild_id]
+    if not guilds:
+        return
+    conn.execute(
+        "CREATE TEMP TABLE IF NOT EXISTS departing_actors (guild INTEGER PRIMARY KEY, tag BLOB NOT NULL)"
+    )
+    conn.executemany(
+        "INSERT INTO departing_actors VALUES (?,?)",
+        ((guild, policy.actor_tag(guild, user_id)) for guild in guilds),
+    )
+    predicate = (
+        " WHERE message_id BETWEEN 1 AND ? AND guild_id IN (SELECT guild FROM departing_actors) "
+        "AND (actor_tag IS NULL OR actor_tag=(SELECT tag FROM departing_actors WHERE guild=guild_id))"
+    )
+    _run(
+        conn,
+        counts,
+        "proactive_signals",
+        "DELETE FROM proactive_signals" + predicate + " AND actor_tag IS NOT NULL",
+        (newest_message,),
+    )
+    for table in ("proactive_signals", "proactive_escalations"):
+        _run(
+            conn,
+            counts,
+            table + ".anonymized",
+            f"UPDATE {table} SET message_id=-id,actor_tag=NULL" + predicate,
+            (newest_message,),
+        )
+    conn.execute("DELETE FROM departing_actors")
+
+
+async def resolved_origins(
+    conn: aiosqlite.Connection, *, guild_id: int | None, user_id: int, before: datetime
+) -> str | None:
+    """Collect just the references that could predate an author's lookup.
+
+    Notes
+    -----
+    Run under the main write lock before appending the request. The SQLite
+    worker aggregates distinct references in one pass over the author's
+    indexed rows. Ordinary, attributed-at-creation data needs no extension.
+    """
+    [(origins,)] = await conn.execute_fetchall(
+        """
+        SELECT NULLIF(json_group_array(json_array(guild_id,message_id)), '[]')
+        FROM (
+            SELECT guild_id,message_id FROM facts
+            WHERE source_author_id=:author AND author_looked_up=1
+            UNION
+            SELECT guild_id,message_id FROM pending_facts
+            WHERE source_author_id=:author AND author_looked_up=1
+            ORDER BY guild_id,message_id
+        )
+        WHERE (:guild IS NULL OR guild_id=:guild) AND message_id BETWEEN 1 AND :cutoff
+        """,
+        {"guild": guild_id, "author": user_id, "cutoff": latest_snowflake_at(before)},
+    )
+    return origins
+
+
+async def member_counts(
+    conn: aiosqlite.Connection, *, guild_id: int, user_id: int
+) -> dict[str, int]:
+    """Count the caller's attributable records without selecting message bodies.
+
+    Notes
+    -----
+    A single SQL statement supplies a consistent snapshot. Use the same
+    moderator columns as erasure. Display billing separately as a retained
+    category. The recovery ledger counts its own entries.
+    """
+    categories = {
+        "facts": (("facts", "source_author_id"),),
+        "candidates": (("pending_facts", "source_author_id"),),
+        "waiting": (("extraction_queue", "author_id"),),
+        "asks": (("ask_calls", "user_id"),),
+        "welcomes": (("onboarding_sends", "user_id"),),
+        "diagnostics": (("proactive_signals", "actor_tag"), ("proactive_escalations", "actor_tag")),
+        "actions": tuple((table, column) for table, column, _ in _MODERATOR_COLUMNS),
+        "billing": (("guild_subscriptions", "purchaser_user_id"),),
+    }
+    groups = []
+    for references in categories.values():
+        parts = []
+        for table, column in references:
+            key = "tag" if column == "actor_tag" else "user"
+            parts.append(
+                f"(SELECT count(*) FROM {table} WHERE guild_id=:guild AND {column}=:{key})"
+            )
+        groups.append("+".join(parts))
+    async with connection_lock(conn):
+        [row] = await conn.execute_fetchall(
+            "SELECT " + ",".join(groups),
+            {"guild": guild_id, "user": user_id, "tag": actor_tag(conn, guild_id, user_id)},
+        )
+    return dict(zip(categories, row, strict=True))

@@ -167,7 +167,7 @@ lifetime would keep a replaced image stale.
 | Both in-memory stores are bounded | `WebSettings.max_*` | `/api/auth/login` is unauthenticated; an unbounded store is a memory lever |
 | Post-login destination is config-only | `WebSettings.post_login_redirect_url` | A caller-chosen redirect target is the textbook open redirect in an OAuth callback |
 | Logout is POST-only | `routes/auth.py::logout` | A GET logout is CSRF-able from any page with an `<img>` tag |
-| `X-Forwarded-For` believed only from the frontend's pinned address, rightmost entry | `client_address.py` | A client-chosen address would choose its own rate-limit identity and its own log entry |
+| `X-Forwarded-For` believed only from the frontend's pinned address, rightmost entry | `client_address.py` | A client-chosen address would choose its own rate-limit identity |
 | Per-client limits before any body is read | `rate_limit.py` | Unauthenticated routes are memory and upstream-call levers; a flood must cost almost nothing |
 | `Cache-Control: no-store` on every response | `app.SecurityHeadersMiddleware` | `/api/guilds` is a per-session answer behind a cookie; a shared cache would hand it to the next person |
 | Redirects are not followed | `app.create_app` | Following one would forward a bearer token to wherever it pointed |
@@ -197,10 +197,19 @@ Deployed, the chain is
 and the backend is reachable only from the frontend container (plus, as any
 container is, from processes on the host itself).
 
+### Service health
+
+`GET /api/health` is local liveness. `GET /api/health?ready=1` checks the
+authenticated bot readiness endpoint and last reconciliation outcome.
+It returns only aggregate availability, with HTTP 503 on failure. It
+does not call Stripe or Discord. See [monitoring](../DEPLOYMENT.md#monitoring-and-response)
+for deadlines and failure handling. Session rotation, logout and idle
+cleanup retire associated guild snapshots.
+
 ### Which address a request came from
 
-Every limit and every log line needs the real client address, and the backend
-only ever sees the frontend as its connection peer. What each hop does was
+Per-client rate limits need a reliable address. The backend sees the frontend
+as its connection peer. What each hop does was
 measured against the deployed versions, not assumed:
 
 - **Caddy**, with no `trusted_proxies` configured, discards any
@@ -216,9 +225,8 @@ set by the compose file), takes the rightmost entry that is not itself a
 trusted proxy, and falls back to the peer for anything malformed. It never
 reads `Forwarded` or `X-Real-IP`. uvicorn's own proxy-header handling is
 switched off, so this is the only rule. The resolved address replaces the
-connection's client address before anything else runs, so uvicorn's access
-log, the service's own log lines and the rate limiter all name the same
-client. A request from anywhere but the frontend (a process on the host,
+connection's client address for rate limiting. Service and access logs omit
+client addresses, raw paths and query strings. A request from anywhere but the frontend (a process on the host,
 reaching the container's address directly) is attributed to its own address,
 whatever header it carries.
 
@@ -235,12 +243,11 @@ a byte of the body, in a pure ASGI middleware.
 | `global` | everything else | 60, then 60 | a page view is three requests |
 
 A refused request gets `429`, `Retry-After` (whole seconds until one token is
-back) and `{"error": "rate_limited"}`, with the usual security headers. The log
-gets at most one WARNING per client and bucket per minute (client, bucket,
-method and path -- never a query string), carrying the number of refusals no
-line has reported since the previous one, and one INFO line once that client
-has gone a full minute without a refusal, carrying the rest. A sustained flood
-therefore writes one line a minute, however its requests are timed. IPv6 clients are keyed by their /64; clients behind one shared
+back) and `{"error": "rate_limited"}` with the usual security headers.
+The limiter summarizes refusals by bucket and reports recovery. Service
+logging also suppresses repeated warnings at the same site for five minutes.
+No address, credential or request target is needed in those summaries.
+IPv6 clients are keyed by their /64; clients behind one shared
 address (a carrier-grade NAT) share its limits, which the defaults leave room
 for at Aura's scale. Memory is bounded per bucket
 (`AURA_WEB_RATE_LIMIT_MAX_TRACKED_CLIENTS`, least recently seen forgotten

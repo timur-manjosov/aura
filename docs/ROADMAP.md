@@ -1,6 +1,6 @@
 # Aura roadmap
 
-## Merged baseline at `f8d0416`
+## Merged baseline at `4354515`
 
 These milestones describe merged code. Live flags, deployments, vendor
 settings and launch approval require separate operator verification.
@@ -30,7 +30,7 @@ See [status](STATUS.md) for limits and [rollout](ROLLOUT.md) for operator
 checks. Local tests establish behavior on synthetic data. Live settings,
 provider behavior and approval to deploy remain operator decisions.
 
-## Run 2 · Implemented and checked on synthetic data
+## Run 2 · Merged in #36
 
 | Stage | What changed | Repeat the check |
 | --- | --- | --- |
@@ -51,17 +51,28 @@ Native review of changed strings remains open in all nine languages.
 Cross-language recall and model behavior need continued monitoring.
 A passing sample cannot prove zero future errors.
 
-## Run 3 · Next quality reviews
+## Run 3 · Implemented and checked on synthetic data
 
-Follow the [quality standard](QUALITY_STANDARD.md) for every row. The former
-6f cleanup belongs to the relevant stages. Each exit check includes limits,
-failure visibility, localization, erasure and regression tests where applicable.
-
-| Order | Focus | Exit check |
+| Stage | What changed | Repeat the check |
 | --- | --- | --- |
-| 6o | End-to-end privacy | Exercise privacy information, retention, forgetting, departure, guild purge and restoration with deletion replay. Record outstanding legal decisions for stage 7. |
-| 6m | Operations and observability | Prove alerts, resource bounds, backups and restoration, migrations, upgrades, restarts, rate limits and gateway recovery. Reconcile deployment guidance with operator-approved settings. |
-| 6p | Integrated rehearsal | Run twenty synthetic servers through all flows under load, outages and restarts. Verify isolation, correct deliveries, plan budgets and recovery. Resolve release findings privately where required. |
+| 6o · Privacy | Private member controls, short-lived source text, withdrawal and cache invalidation, departure checks and ordered erasure replay | `python scripts/privacy_acceptance.py` |
+| 6m · Operations | Encrypted paired backup, verified recovery, empty bootstrap, migration, shutdown, readiness and bounded alerts | `python scripts/ops_acceptance.py` |
+
+An approved retention policy, custody of the newest deletion ledger, actual
+off-host backup and alert delivery remain operator responsibilities.
+Read [deployment](../DEPLOYMENT.md#privacy-and-recovery-6o-6m) before an
+upgrade. The [status page](STATUS.md) distinguishes local evidence from
+external checks and legal obligations.
+
+## Run 4 · Next quality review
+
+**6p · Integrated rehearsal only.** Follow the [quality standard](QUALITY_STANDARD.md).
+Exercise twenty synthetic servers through all four triggers, billing and
+administration under sustained load, partial failures and restarts. Measure
+tenant isolation, useful deliveries, cost, recovery, resource growth and
+language quality. Include revocation during load, a verified restore with
+newer erasures and recovery of ordinary delivery state. Document remaining
+release criteria and handle private findings through the existing process.
 
 ## Return to the main roadmap
 

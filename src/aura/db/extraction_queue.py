@@ -1,38 +1,23 @@
-"""The durable batch collector: candidate messages waiting for their channel's
-distillation window to close.
+"""Durable batch references with a short, memory-only text window.
 
-**Durable by construction, not by a recovery step.** The phase brief holds this
-to the same bar as the proactive spend ledger: a batch that was still filling
-when the container restarted must not be lost. That rules out the obvious
-implementation -- a dict of channel_id to a list, with an asyncio timer per
-channel -- because every part of it dies with the process. So there is no
-in-memory batch state anywhere in this pipeline. A message is enqueued by
-writing one row; a batch is "due" if the oldest row in its channel is older
-than the window; a restart simply reads the table and continues, because the
-table was the only state there ever was.
-
-That also removes a whole class of race the timer design would have had. There
-are no timers to cancel, no channel whose timer fired while its list was being
-appended to, and no window where a message is in a list but not yet in the
-database. `due_channels` and `claim_batch` are ordinary queries over rows that
-are either committed or not.
-
-**Why this table holds raw message text** -- the one place in Aura that does --
-is argued above the table definition in schema.sql. In short: it is a buffer
-with a lifetime of one batch window, not a record, and the alternative is
-re-fetching every message from Discord at flush time.
+Edits and erasures withdraw the durable row and its corresponding RAM entry.
+A cold read returns empty text. The sweeper must resolve such references
+against Discord before spending or sending a batch to any model.
 """
 
 from __future__ import annotations
 
 import asyncio
 import sqlite3
+import time
 from datetime import datetime, timedelta
 
 import aiosqlite
 from pydantic import BaseModel
 
+from aura.db.capacity import append_source
 from aura.db.connection import connection_lock, utc_iso, write_transaction
+from aura.db.volatile import keep_source_locked
 
 # Upper bound on the batch window, mirroring MAX_COOLDOWN_SECONDS in
 # aura.db.proactive_state and existing for the same reason: the cutoff is
@@ -43,8 +28,8 @@ from aura.db.connection import connection_lock, utc_iso, write_transaction
 MAX_BATCH_WINDOW_SECONDS = 24 * 60 * 60.0
 
 _QUEUED_COLUMNS = (
-    "channel_id, message_id, guild_id, channel_name, content, message_created_at, enqueued_at, "
-    "author_id"
+    "q.channel_id,q.message_id,q.guild_id,COALESCE(v.channel_name,''),COALESCE(v.content,''),"
+    "q.message_created_at,q.enqueued_at,q.author_id"
 )
 
 
@@ -56,9 +41,9 @@ class QueuedMessage(BaseModel):
     channel_id, message_id, guild_id
         Where the message came from.
     channel_name
-        The channel's name AT ENQUEUE TIME.
+        Name at capture or at revalidation. Empty after eviction.
     content
-        The message text as it was when queued.
+        Transient text. Empty when a fresh source check is required.
     message_created_at
         When Discord says the message was written.
     enqueued_at
@@ -70,12 +55,9 @@ class QueuedMessage(BaseModel):
 
     Notes
     -----
-    channel_name and message_created_at are carried rather than re-derived at
-    flush time because they are what the distillation model is actually shown
-    as context (the phase brief's "channel context" decision), and both can
-    have changed -- or become unfetchable -- by the time the batch closes. The
-    context a fact was distilled under should be the context its message
-    arrived in.
+    Only the original coordinates and timestamps survive restart. A cold read
+    requires a matching, unedited message. The current channel name is used
+    as context in that case.
     """
 
     channel_id: int
@@ -113,6 +95,7 @@ async def enqueue_message(
     now: datetime,
     author_id: int | None = None,
     withdrawn: asyncio.Event | None = None,
+    window_seconds: float = MAX_BATCH_WINDOW_SECONDS,
 ) -> bool:
     """Add one message to its channel's pending batch.
 
@@ -124,7 +107,7 @@ async def enqueue_message(
         Where the message came from. `(channel_id, message_id)` is the
         idempotency key.
     channel_name
-        The channel's name now, stored rather than re-derived at flush time.
+        Held only in memory until the batch closes.
     content
         The message text.
     message_created_at
@@ -135,6 +118,8 @@ async def enqueue_message(
         The message's author (P7a).
     withdrawn
         Set synchronously on edit or deletion while intake is in flight.
+    window_seconds
+        Volatile lifetime before the sweep margin.
 
     Returns
     -------
@@ -158,11 +143,11 @@ async def enqueue_message(
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
 
-    async with write_transaction(conn):
-        # A later withdrawal takes this same lock to remove the row.
-        if withdrawn is not None and withdrawn.is_set():
-            return False
-        cursor = await conn.execute(
+    if not 0 <= window_seconds <= MAX_BATCH_WINDOW_SECONDS:
+        raise ValueError("Invalid live batch window")
+
+    def insert(db: sqlite3.Connection) -> bool:
+        cursor = db.execute(
             """
             INSERT INTO extraction_queue
                 (channel_id, message_id, guild_id, channel_name, content,
@@ -174,14 +159,33 @@ async def enqueue_message(
                 channel_id,
                 message_id,
                 guild_id,
-                channel_name,
-                content,
+                "",
+                "",
                 utc_iso(message_created_at),
                 utc_iso(now),
                 author_id,
             ),
         )
-    return cursor.rowcount == 1
+        if cursor.rowcount == 1:
+            keep_source_locked(
+                db,
+                channel_id=channel_id,
+                message_id=message_id,
+                name=channel_name,
+                content=content,
+                window=window_seconds,
+            )
+        return cursor.rowcount == 1
+
+    return await append_source(
+        conn,
+        guild_id=guild_id,
+        message_id=message_id,
+        author_id=author_id,
+        capture=True,
+        insert=insert,
+        withdrawn=withdrawn,
+    )
 
 
 async def remove_queued_message(
@@ -276,7 +280,7 @@ async def due_channels(
             SELECT channel_id FROM extraction_queue
             GROUP BY channel_id
             HAVING MIN(enqueued_at) <= ?
-            ORDER BY MIN(enqueued_at) ASC
+            ORDER BY MIN(enqueued_at) ASC, channel_id ASC
             """,
             (cutoff,),
         ) as cursor:
@@ -326,12 +330,14 @@ async def read_batch(
     async with connection_lock(conn):
         async with conn.execute(
             f"""
-            SELECT {_QUEUED_COLUMNS} FROM extraction_queue
-            WHERE channel_id = ?
-            ORDER BY enqueued_at ASC, message_id ASC
+            SELECT {_QUEUED_COLUMNS} FROM extraction_queue q
+            LEFT JOIN volatile_sources v ON (q.channel_id,q.message_id)=(v.channel_id,v.message_id)
+                AND v.expires>?
+            WHERE q.channel_id=?
+            ORDER BY q.enqueued_at ASC, q.message_id ASC
             LIMIT ?
             """,
-            (channel_id, limit),
+            (time.monotonic(), channel_id, limit),
         ) as cursor:
             rows = await cursor.fetchall()
     return [_row_to_queued_message(row) for row in rows]
@@ -520,11 +526,9 @@ async def trim_held_queue(
 
     Notes
     -----
-    Stufe 6a's held queue keeps candidate messages over the day's fair use for
-    later days instead of dropping them, which makes the queue hold raw message
-    text for longer than one batch window. This is what keeps that bounded:
-    nothing older than the plan's days, and never more than its days of fair
-    use. One transaction, oldest first by queue time then message ID, the same
+    Plan limits apply to references independently of the shorter lifetime of
+    message text in memory. Trim oldest first by queue time then message ID,
+    in a single transaction using the same
     order a batch is read in, so what is dropped is what would have waited
     longest. The rows are a buffer, not knowledge-model data; a member's
     deletion request and purge_guild remove them as before (aura.db.deletion).

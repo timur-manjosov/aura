@@ -278,7 +278,8 @@ class TestWhatIsPushedAndWhatIsLogged:
         assert outcome is SyncOutcome.APPLIED
         assert bot_billing_state.snapshots[subscription.id]["on_pro_price"] is False
         (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
-        assert subscription.id in warning.getMessage()
+        assert "price catalog" in warning.getMessage()
+        assert subscription.id not in warning.getMessage()
 
     async def test_a_subscription_on_the_pro_price_is_pushed_as_one(
         self, clients, stripe_state, bot_billing_state, caplog: pytest.LogCaptureFixture
@@ -307,7 +308,8 @@ class TestWhatIsPushedAndWhatIsLogged:
 
         assert outcome is SyncOutcome.NOT_AURA
         (error,) = [r for r in caplog.records if r.levelno == logging.ERROR]
-        assert subscription.id in error.getMessage()
+        assert "metadata" in error.getMessage()
+        assert subscription.id not in error.getMessage()
         # No behaviour change beyond the log: nothing new is pushed.
         assert bot_billing_state.versions[subscription.id] == 1
 
@@ -322,3 +324,53 @@ class TestWhatIsPushedAndWhatIsLogged:
         assert outcome is SyncOutcome.NOT_AURA
         assert [r.levelno for r in caplog.records] == [logging.INFO]
         assert bot_billing_state.applied_snapshots == []
+
+
+async def test_partial_pass_affects_health_until_a_complete_pass(
+    clients: Clients,
+    stripe_state: FakeStripeState,
+    bot_billing_state: FakeBotBillingState,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from aura_web.health import WebHealth
+
+    bad = stripe_state.add_subscription(
+        guild_id="2000", purchaser_user_id="5000", now=NOW, status="from_the_future"
+    )
+    good = stripe_state.add_subscription(guild_id="1000", purchaser_user_id="5000", now=NOW)
+    health = WebHealth()
+    recovered = asyncio.Event()
+    passes: list[bool] = []
+
+    def observed(success: bool) -> None:
+        health.reconciled(success)
+        passes.append(success)
+        if len(passes) == 1:
+            bad.status = "active"
+        else:
+            recovered.set()
+
+    with caplog.at_level(logging.INFO, logger="aura_web.health"):
+        task = asyncio.create_task(
+            run_reconciler(
+                stripe=clients.stripe,
+                bot=clients.bot,
+                live_mode=False,
+                interval_seconds=0,
+                first_delay_seconds=0,
+                observed=observed,
+            )
+        )
+        try:
+            await asyncio.wait_for(recovered.wait(), timeout=5)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert passes[:2] == [False, True]
+        assert [r.message.split(".")[0] for r in caplog.records if r.name == "aura_web.health"] == [
+            "OPERATOR ALARM",
+            "OPERATOR recovered",
+        ]
+        assert {good.id, bad.id} == set(bot_billing_state.snapshots)
+        assert all(i not in caplog.text for i in [good.id, bad.id])

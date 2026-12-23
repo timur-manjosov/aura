@@ -28,8 +28,12 @@ duplicate active fact.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from itertools import batched
+from typing import Final
 
 import aiosqlite
 from pydantic import BaseModel
@@ -42,6 +46,7 @@ from aura.db.repository import (
     insert_fact_within_transaction,
     retire_fact_within_transaction,
 )
+from aura.db.source_guard import queued_locked, withheld_sources
 
 _PENDING_COLUMNS = (
     "id, guild_id, channel_id, message_id, content, embedding, category, status, "
@@ -304,7 +309,7 @@ async def stage_pending_fact(
     conn
         Open database connection.
     guild_id, channel_id, message_id
-        The origin reference. `(channel_id, message_id)` is the idempotency key.
+        The source message. Its reference and distilled content form the idempotency key.
     content
         The distilled sentence.
     embedding
@@ -323,66 +328,148 @@ async def stage_pending_fact(
     Returns
     -------
     PendingFact or None
-        The staged row, or None if this message already has a candidate staged
-        from it.
+        The staged row, or None for a duplicate or withdrawn source.
+
+    Raises
+    ------
+    IntegrityError
+        The database rejects a missing explicit predecessor on a new row.
 
     Notes
     -----
-    Idempotent by (channel_id, message_id, content), absorbed by name through
-    the UNIQUE constraint rather than by a blanket INSERT OR IGNORE -- the same
-    distinction record_signal documents: OR IGNORE would also swallow a CHECK
-    or NOT NULL violation, turning a corrupt candidate into no candidate with
-    no error and no log line.
-
-    Returning None rather than raising for a duplicate is what makes a
-    re-distilled batch safe (see aura.extraction.pipeline): a crash between
-    claiming a spend slot and clearing the queue re-runs the same messages,
-    which produce the same sentences, which must land as the same candidates
-    rather than as a second set for a moderator to reject one by one.
+    Only a repeated (channel_id, message_id, content) is a harmless conflict.
+    An interrupted batch can revisit the same messages. Keep the driver's
+    foreign key, CHECK and NOT NULL errors visible to callers.
     """
-    created_at = utc_now_iso()
-    async with write_transaction(conn):
-        cursor = await conn.execute(
-            """
-            INSERT INTO pending_facts
-                (guild_id, channel_id, message_id, content, embedding, category, status,
-                 similar_fact_id, similar_fact_score, created_at, source_author_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (channel_id, message_id, content) DO NOTHING
-            """,
-            (
-                guild_id,
-                channel_id,
-                message_id,
-                content,
-                embedding,
-                category,
-                PendingFactStatus.PENDING,
-                similar_fact_id,
-                similar_fact_score,
-                created_at,
-                source_author_id,
-            ),
-        )
-        if cursor.rowcount != 1:
-            return None
-        pending_id = cursor.lastrowid
-        assert pending_id is not None  # guaranteed by sqlite after a successful INSERT
-
-    return PendingFact(
-        id=pending_id,
+    staged = await stage_batch(
+        conn,
         guild_id=guild_id,
         channel_id=channel_id,
-        message_id=message_id,
-        content=content,
-        embedding=embedding,
-        category=category,
-        status=PendingFactStatus.PENDING,
-        similar_fact_id=similar_fact_id,
-        similar_fact_score=similar_fact_score,
-        confirmed_fact_id=None,
-        created_at=datetime.fromisoformat(created_at),
+        authors={message_id: source_author_id},
+        drafts=[
+            Draft(message_id, content, embedding, category, similar_fact_id, similar_fact_score)
+        ],
+        require_queued=False,
+        require_existing_hints=True,
     )
+    return staged[0] if staged else None
+
+
+# Eight fields per candidate, plus fixed parameters, below SQLite's
+# historical 999-variable ceiling even for large backfill pages.
+_DRAFT_CHUNK: Final = 100
+
+
+@dataclass(frozen=True, slots=True)
+class Draft:
+    """One proposal. The batch supplies the full set of contributing authors."""
+
+    message_id: int
+    content: str = field(repr=False)
+    embedding: bytes = field(repr=False)
+    category: FactCategory
+    similar_fact_id: int | None
+    similar_fact_score: float | None
+
+
+async def stage_batch(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    channel_id: int,
+    authors: Mapping[int, int | None],
+    drafts: Sequence[Draft],
+    require_queued: bool,
+    require_existing_hints: bool = False,
+) -> list[PendingFact] | None:
+    """Commit a complete batch against its original context, or return None.
+
+    Notes
+    -----
+    A live batch can lose a contributing message during embedding, even
+    one that was not selected as the primary source. Check all references
+    and the journal under the destination write lock. History imports have
+    no queue rows. A computed match can disappear while the batch is
+    in flight. Drop its hint and score together. An explicit reference
+    must pass the foreign key check. Only active local facts can be linked.
+    Use bounded inserts, one transaction and no provider I/O under lock.
+    Only newly inserted rows qualify for subsequent judgement.
+    """
+    if any(item.message_id not in authors for item in drafts):
+        raise ValueError("Missing candidate source")
+    if not drafts:
+        return []
+    created_at = utc_now_iso()
+    staged: list[PendingFact] = []
+    async with write_transaction(conn, immediate=True):
+        if await withheld_sources(conn, guild_id, list(authors.items())):
+            return None
+        if require_queued and not await queued_locked(conn, guild_id, channel_id, authors):
+            return None
+        for chunk in batched(drafts, _DRAFT_CHUNK):
+            values = ",".join("(?,?,?,?,?,?,?,?)" for _ in chunk)
+            params: list[object] = []
+            for i, item in enumerate(chunk):
+                params.extend(
+                    (
+                        i,
+                        item.message_id,
+                        item.content,
+                        item.embedding,
+                        item.category,
+                        item.similar_fact_id,
+                        item.similar_fact_score,
+                        authors[item.message_id],
+                    )
+                )
+            rows = await conn.execute_fetchall(
+                f"""
+                WITH proposals(seq,msg,body,vector,kind,hint,score,author) AS (VALUES {values}),
+                resolved AS (
+                    SELECT p.*, CASE
+                        WHEN f.guild_id=? AND f.status='active' THEN f.id
+                        WHEN ? AND f.id IS NULL THEN p.hint
+                    END AS predecessor
+                    FROM proposals p LEFT JOIN facts f ON f.id=p.hint
+                )
+                INSERT INTO pending_facts
+                    (guild_id,channel_id,message_id,content,embedding,category,status,
+                     similar_fact_id,similar_fact_score,created_at,source_author_id)
+                SELECT ?,?,p.msg,p.body,p.vector,p.kind,'pending',
+                       p.predecessor,CASE WHEN p.predecessor IS NOT NULL THEN p.score END,?,p.author
+                FROM resolved p WHERE TRUE ORDER BY p.seq
+                ON CONFLICT(channel_id,message_id,content) DO NOTHING
+                RETURNING {_PENDING_COLUMNS}
+                """,
+                (*params, guild_id, require_existing_hints, guild_id, channel_id, created_at),
+            )
+            # RETURNING does not guarantee order. Row IDs follow the source order.
+            staged.extend(_row_to_pending_fact(row) for row in sorted(rows, key=lambda r: r[0]))
+    return staged
+
+
+async def hint_current(
+    conn: aiosqlite.Connection, candidate: PendingFact, predecessor: Fact
+) -> bool:
+    """Check both ends of a pending hint immediately before external handoff."""
+    async with connection_lock(conn):
+        return bool(
+            await conn.execute_fetchall(
+                """
+            SELECT 1 FROM pending_facts p JOIN facts f
+              ON f.id=p.similar_fact_id AND f.guild_id=p.guild_id
+            WHERE p.guild_id=? AND p.id=? AND p.status='pending' AND p.content=?
+              AND f.id=? AND f.content=? AND f.status='active'
+            """,
+                (
+                    candidate.guild_id,
+                    candidate.id,
+                    candidate.content,
+                    predecessor.id,
+                    predecessor.content,
+                ),
+            )
+        )
 
 
 async def record_relationship_judgement(
@@ -780,7 +867,7 @@ async def confirm_pending_fact(
         )
         # The guarded write above also serializes us with other connections.
         async with conn.execute(
-            f"SELECT {_PENDING_COLUMNS}, source_author_id FROM pending_facts "
+            f"SELECT {_PENDING_COLUMNS}, author_looked_up, source_author_id FROM pending_facts "
             "WHERE id = ? AND guild_id = ?",
             (pending_id, guild_id),
         ) as cursor:
@@ -808,6 +895,7 @@ async def confirm_pending_fact(
             embedding=candidate.embedding,
             created_at=now,
             source_author_id=row[-1],
+            author_looked_up=bool(row[-2]),
         )
         if replace_fact_id is not None and not await retire_fact_within_transaction(
             conn,

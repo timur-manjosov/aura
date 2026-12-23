@@ -135,6 +135,7 @@ function DataSections({ data, locale, translate }: { data: DataOverview; locale:
         </p>
         <p className={styles.muted}>{translate("data_leaving_billing")}</p>
         <h3>{translate("data_retention_heading")}</h3>
+        {!retention.departure_purge_active && <p>{translate("data_retention_report")}</p>}
         <ul className={styles.plainList}>
           <li>{translate("data_retention_signals", { days: formatCount(retention.proactive_signal_days, locale) })}</li>
           <li>{translate("data_retention_ask", { days: formatCount(retention.ask_member_id_days, locale) })}</li>

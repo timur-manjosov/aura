@@ -27,6 +27,8 @@ services:
       aura-billing:
         aliases:
           - aura-bot
+    # Give the internal listener, gateway tasks and database workers time to drain.
+    stop_grace_period: 60s
     restart: unless-stopped
 
 networks:

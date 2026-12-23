@@ -11,9 +11,8 @@ the decision lives here once:
 * `GuildLocks` serialises the writes of one server, with a bounded wait and a
   bounded table.
 
-Moved here unchanged from aura.setup_api (Stufe 5), which re-exports the lock
-and wraps the check in its own error codes, so its behaviour and its tests are
-exactly what they were.
+aura.setup_api re-exports the lock and wraps the check in its own error
+codes. The final caller releases both the lock and its guild identity.
 
 Log lines carry the exception type only, never a server, channel or member ID
 (P7a).
@@ -25,7 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import Counter, OrderedDict
+from collections import Counter
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from enum import StrEnum
@@ -214,7 +213,7 @@ class GuildLocks:
             raise ValueError("wait_seconds must be positive")
         self._capacity = capacity
         self._wait = wait_seconds
-        self._locks: OrderedDict[int, asyncio.Lock] = OrderedDict()
+        self._locks: dict[int, asyncio.Lock] = {}
         self._users: Counter[int] = Counter()
 
     def __len__(self) -> int:
@@ -224,14 +223,9 @@ class GuildLocks:
     def _lock_for(self, guild_id: int) -> asyncio.Lock:
         lock = self._locks.get(guild_id)
         if lock is not None:
-            self._locks.move_to_end(guild_id)
             return lock
         if len(self._locks) >= self._capacity:
-            idle = next((gid for gid in self._locks if self._users[gid] == 0), None)
-            if idle is None:
-                raise GuildBusyError
-            del self._locks[idle]
-            del self._users[idle]
+            raise GuildBusyError
         lock = asyncio.Lock()
         self._locks[guild_id] = lock
         return lock
@@ -272,3 +266,4 @@ class GuildLocks:
             self._users[guild_id] -= 1
             if self._users[guild_id] <= 0:
                 del self._users[guild_id]
+                del self._locks[guild_id]

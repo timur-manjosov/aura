@@ -14,7 +14,7 @@ import discord
 
 from aura.billing import PlanGate
 from aura.billing.plan_gate import gate_permits
-from aura.card_delivery import PreparedMessage, summary_refused, wait_for_summary_step
+from aura.card_delivery import PreparedMessage, summary_refused
 from aura.cards import build_digest_card, digest_source_channels
 from aura.config import CardStyle, MessageLook, Settings
 from aura.db.connection import connection_lock, utc_iso, utc_now
@@ -28,11 +28,13 @@ from aura.db.digest_state import (
     try_claim_digest_run,
 )
 from aura.db.guild_locale import effective_locale
+from aura.db.source_guard import observe
 from aura.digest.builder import DigestContent, prepare_digest
 from aura.digest.formatter import build_digest_embed, digest_locale
 from aura.digest.gateway import ClientDigestGateway, DigestGateway
 from aura.digest.intervals import describe_interval
 from aura.discord_context import can_post_summary, fact_channel_names
+from aura.discord_transport import discord_step
 from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
@@ -161,7 +163,7 @@ async def _post_guild_digest(
     channel = None
     prepared = None
     if not content.is_empty:
-        channel = await wait_for_summary_step(gateway.resolve_channel(config.channel_id))
+        channel = await discord_step(gateway.resolve_channel(config.channel_id))
         if channel is None or channel.id != config.channel_id:
             logger.warning("Digest channel unavailable for guild %s", config.guild_id)
             return False
@@ -205,7 +207,7 @@ async def _post_guild_digest(
             return await current_locked()
 
     try:
-        posted = permitted() and await wait_for_summary_step(
+        posted = permitted() and await discord_step(
             prepared.send(channel, can_fallback=can_fallback)
         )
     except Exception as exc:
@@ -345,11 +347,13 @@ async def preview_digest(
     message = await _render(
         content, config, guild, look=settings.digest_look, card_style=settings.answer_card_style
     )
-    async with connection_lock(db):
-        if not await snapshot.current_locked(db, config):
+    # Another writer can finish while the final boundary read yields.
+    with observe(db, guild.id) as selection:
+        async with connection_lock(db):
+            if not await snapshot.current_locked(db, config):
+                return DigestPreview("changed")
+        if last != await last_covered_until(db, guild_id=guild.id) or selection.expired:
             return DigestPreview("changed")
-    if last != await last_covered_until(db, guild_id=guild.id):
-        return DigestPreview("changed")
     if not gate_permits(plan_gate, guild.id, Capability.DIGEST):
         return DigestPreview("plan")
     return DigestPreview("ready", message)

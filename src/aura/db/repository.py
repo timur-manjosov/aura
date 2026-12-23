@@ -31,12 +31,21 @@ from pathlib import Path
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_iso, utc_now_iso, write_transaction
+from aura.db import capacity
+from aura.db.connection import (
+    connection_lock,
+    idle_rows_locked,
+    utc_iso,
+    utc_now_iso,
+    write_transaction,
+)
 from aura.db.digest_state import ADVANCING, install_digest_handoffs
 from aura.db.models import Fact, FactStatus
 from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
+from aura.db.source_guard import SourceWithdrawn, source_allowed
 from aura.db.vector_sources import install_vector_triggers
+from aura.db.volatile import install_window
 
 logger = logging.getLogger(__name__)
 
@@ -72,8 +81,8 @@ _FACT_COLUMNS = (
 
 _INSERT_FACT_SQL = """
 INSERT INTO facts
-    (guild_id, channel_id, message_id, content, embedding, status, created_at, source_author_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    (guild_id, channel_id, message_id, content, embedding, status, created_at, source_author_id, author_looked_up)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -213,12 +222,15 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     # in free pages, so a deletion request also removes the text from the file.
     # Debian's SQLite build already defaults to this; set explicitly so the
     # promise does not depend on how a given SQLite was compiled.
+    await conn.execute("PRAGMA temp_store = MEMORY")
     await conn.execute("PRAGMA secure_delete = ON")
     # Consume the result before DDL. SQLCipher can otherwise hold an old schema snapshot.
     await conn.execute_fetchall("PRAGMA journal_mode = WAL")
     schema_sql = await asyncio.to_thread(_SCHEMA_PATH.read_text, encoding="utf-8")
     await conn.executescript(schema_sql)
     await conn.commit()
+    await install_window(conn)
+    await capacity.install(conn)
     await install_vector_triggers(conn)
     await install_post_reservations(conn)
     await install_digest_handoffs(conn)
@@ -262,6 +274,7 @@ async def insert_fact_within_transaction(
     embedding: bytes,
     created_at: str,
     source_author_id: int | None = None,
+    author_looked_up: bool = False,
 ) -> Fact:
     """Insert one active fact into an already-open transaction.
 
@@ -282,6 +295,8 @@ async def insert_fact_within_transaction(
         The Discord user who wrote the source message, when known (P7a).
         Stored so a deletion request can find the fact; never part of the
         returned `Fact`.
+    author_looked_up
+        Carry legacy provenance across candidate confirmation for replay.
 
     Returns
     -------
@@ -317,6 +332,7 @@ async def insert_fact_within_transaction(
             FactStatus.ACTIVE,
             created_at,
             source_author_id,
+            int(author_looked_up),
         ),
     )
     fact_id = cursor.lastrowid
@@ -376,6 +392,8 @@ async def create_fact(
     computation itself belongs there, one call site, not here.
     """
     async with write_transaction(conn, immediate=True):
+        if message_id and not await source_allowed(conn, guild_id, message_id, source_author_id):
+            raise SourceWithdrawn("The source is unavailable")
         fact = await insert_fact_within_transaction(
             conn,
             guild_id=guild_id,
@@ -1140,9 +1158,8 @@ async def facts_still_current(
     placeholders = ",".join("?" for _ in sources)
     # The moderator switch and the sources must agree in the same read.
     async with connection_lock(conn):
-        if conn.in_transaction:
-            return False
-        rows = await conn.execute_fetchall(
+        rows = await idle_rows_locked(
+            conn,
             "SELECT id, content, channel_id, message_id, created_at FROM facts "
             f"WHERE guild_id = ? AND status = 'active' AND id IN ({placeholders}) "
             "AND (? IS NULL OR EXISTS (SELECT 1 FROM proactive_channel_config "

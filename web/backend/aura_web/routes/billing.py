@@ -209,7 +209,8 @@ async def _resolve_caller(
         # Fails closed for the same reason /api/guilds does: without Discord's
         # answer there is no way to know which guilds this user may act for.
         logger.warning(
-            "Could not resolve the caller's guilds from Discord (%s); refusing the request", exc
+            "Could not resolve the caller's guilds from Discord (%s); refusing the request",
+            type(exc).__name__,
         )
         return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
     return _Caller(session, token, select_manageable_guilds(user_guilds, bot_guild_ids))
@@ -332,7 +333,7 @@ async def billing_guilds(
             guild_ids, actor_user_id=caller.session.user.id
         )
     except BotBillingError as exc:
-        logger.warning("Could not read plans from the bot: %s", exc)
+        logger.warning("Could not read plans from the bot: %s", type(exc).__name__)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
     return JSONResponse(
         [
@@ -407,7 +408,9 @@ async def create_checkout(
         # Fails closed: without the bot's answer there is no way to know whether
         # this guild is already paying, and a second subscription is a real
         # charge to a real card.
-        logger.warning("Refused a checkout for guild %s: plans unavailable (%s)", guild_id, exc)
+        logger.warning(
+            "Refused a checkout for guild %s: plans unavailable (%s)", guild_id, type(exc).__name__
+        )
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
     if not plan.decided_by_subscription:
         # The dashboard does not offer this (can_subscribe), so only a
@@ -472,10 +475,10 @@ async def create_checkout(
             ),
         )
     except StripeRejectedError as exc:
-        logger.error("Stripe refused a checkout for guild %s: %s", guild_id, exc)
+        logger.error("Stripe refused a checkout %s", exc.diagnostic)
         return error_response(ErrorCode.PAYMENT_PROVIDER_ERROR, status_code=502)
     except StripeAPIError as exc:
-        logger.warning("Could not create a checkout for guild %s: %s", guild_id, exc)
+        logger.warning("Could not create a checkout for guild %s: %s", guild_id, type(exc).__name__)
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
 
     logger.info("Checkout ready for guild %s (%s, %s)", guild_id, wanted.plan, wanted.interval)
@@ -522,7 +525,9 @@ async def open_billing_portal(
         plan = visible[guild_id]
     except BotBillingError as exc:
         logger.warning(
-            "Refused a billing portal session for guild %s: plans unavailable (%s)", guild_id, exc
+            "Refused a billing portal session for guild %s: plans unavailable (%s)",
+            guild_id,
+            type(exc).__name__,
         )
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
 
@@ -542,9 +547,15 @@ async def open_billing_portal(
     try:
         url = await context.stripe.create_portal_session(customer_id=owned[0].customer_id)
     except StripeRejectedError as exc:
-        logger.error("Stripe refused a billing portal session for guild %s: %s", guild_id, exc)
+        logger.error(
+            "Stripe refused a billing portal session for guild %s: %s", guild_id, type(exc).__name__
+        )
         return error_response(ErrorCode.PAYMENT_PROVIDER_ERROR, status_code=502)
     except StripeAPIError as exc:
-        logger.warning("Could not create a billing portal session for guild %s: %s", guild_id, exc)
+        logger.warning(
+            "Could not create a billing portal session for guild %s: %s",
+            guild_id,
+            type(exc).__name__,
+        )
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
     return JSONResponse({"url": url})

@@ -30,7 +30,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from aura_web.discord_api import DiscordAPIError, DiscordClient
+from aura_web.discord_api import DiscordAPIError, DiscordClient, DiscordUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +66,7 @@ class BotGuildCache:
         # future never refreshes again.
         self._monotonic = monotonic
         self._lock = asyncio.Lock()
+        self._generation = 0
         self._guild_ids: frozenset[str] | None = None
         self._fetched_at: float | None = None
 
@@ -101,17 +102,21 @@ class BotGuildCache:
                 assert self._guild_ids is not None
                 return self._guild_ids
 
+            generation = self._generation
             try:
                 guild_ids = await self._client.fetch_bot_guild_ids()
             except DiscordAPIError as exc:
                 return self._fall_back_to_stale(exc)
 
+            if self._generation != generation:
+                raise DiscordUnavailableError("Guild snapshot invalidated")
             self._guild_ids = guild_ids
             self._fetched_at = self._monotonic()
             return guild_ids
 
     def invalidate(self) -> None:
         """Drop the cached entry, forcing the next get() to refetch."""
+        self._generation += 1
         self._guild_ids = None
         self._fetched_at = None
 
@@ -133,7 +138,7 @@ class BotGuildCache:
         logger.warning(
             "Could not refresh Aura's guild membership from Discord (%s); "
             "serving a cached list %.0fs old",
-            exc,
+            type(exc).__name__,
             age,
         )
         return self._guild_ids

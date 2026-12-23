@@ -11,7 +11,7 @@ from typing import Final
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_iso, write_transaction
+from aura.db.connection import connection_lock, settle_delivery, utc_iso, write_transaction
 
 
 class DigestRunOutcome(StrEnum):
@@ -40,6 +40,7 @@ WHERE NOT EXISTS (
     SELECT 1 FROM digest_runs WHERE guild_id = ? AND {ADVANCING}
     AND covered_until > ?
 )
+RETURNING id
 """
 
 
@@ -147,12 +148,11 @@ def due_cutoff(now: datetime, interval_seconds: int) -> str:
 async def last_covered_until(conn: aiosqlite.Connection, *, guild_id: int) -> str | None:
     """Read the latest consumed boundary, including uncertain handoffs."""
     async with connection_lock(conn):
-        async with conn.execute(
+        rows = await conn.execute_fetchall(
             f"SELECT MAX(covered_until) FROM digest_runs WHERE guild_id = ? AND {ADVANCING}",
             (guild_id,),
-        ) as cursor:
-            row = await cursor.fetchone()
-    return row[0] if row is not None else None
+        )
+    return next((row[0] for row in rows), None)
 
 
 async def try_claim_digest_run(
@@ -176,7 +176,9 @@ async def try_claim_digest_run(
     -----
     A stale sweep may finish an entire interval late. Both the actual start
     and the due cutoff bound the preceding end. Validate the rendered inputs
-    under the same writer lock. No network I/O belongs inside this transaction.
+    under the same writer lock. RETURNING yields one ID or no rows in
+    one worker request, including cursor consumption. Keep network I/O
+    outside this transaction.
     """
     if now.tzinfo is None:
         raise ValueError("now must be a timezone-aware datetime")
@@ -188,7 +190,7 @@ async def try_claim_digest_run(
     async with write_transaction(conn, immediate=True):
         if validate_locked is not None and not await validate_locked():
             return None
-        async with conn.execute(
+        rows = await conn.execute_fetchall(
             _CLAIM_RUN_SQL,
             (
                 guild_id,
@@ -204,20 +206,17 @@ async def try_claim_digest_run(
                 guild_id,
                 covered_from,
             ),
-        ) as cursor:
-            if cursor.rowcount != 1:
-                return None
-            assert cursor.lastrowid is not None
-            return cursor.lastrowid
+        )
+        return next((int(row[0]) for row in rows), None)
 
 
 async def confirm_digest_run(conn: aiosqlite.Connection, *, run_id: int) -> None:
     """Record a positive acknowledgement exactly once."""
-    async with write_transaction(conn):
-        await conn.execute(
-            "UPDATE digest_runs SET delivery_pending = 0 WHERE id = ? AND delivery_pending = 1",
-            (run_id,),
-        )
+    await settle_delivery(
+        conn,
+        "UPDATE digest_runs SET delivery_pending = 0 WHERE id = ? AND delivery_pending = 1",
+        (run_id,),
+    )
 
 
 async def mark_digest_run_failed(conn: aiosqlite.Connection, *, run_id: int) -> None:
@@ -228,12 +227,12 @@ async def mark_digest_run_failed(conn: aiosqlite.Connection, *, run_id: int) -> 
     A disconnected client cannot tell whether Discord accepted the message.
     Only a definite refusal or a local stop before sending permits this write.
     """
-    async with write_transaction(conn):
-        await conn.execute(
-            "UPDATE digest_runs SET outcome = ?, delivery_pending = 0 "
-            "WHERE id = ? AND delivery_pending = 1",
-            (DigestRunOutcome.POST_FAILED, run_id),
-        )
+    await settle_delivery(
+        conn,
+        "UPDATE digest_runs SET outcome = ?, delivery_pending = 0 "
+        "WHERE id = ? AND delivery_pending = 1",
+        (DigestRunOutcome.POST_FAILED, run_id),
+    )
 
 
 async def get_digest_runs(

@@ -220,6 +220,7 @@ async def evaluate_message(
     content: str,
     config: ProactiveGateConfig,
     now: datetime,
+    author_id: int | None = None,
 ) -> DecisionTrail:
     """Decide whether a message is eligible to proceed to paid synthesis, and why.
 
@@ -298,6 +299,7 @@ async def evaluate_message(
             now=now,
             silent_cooldown_seconds=config.silent_cooldown_seconds,
             budget=config,
+            author_id=author_id,
         )
     except BudgetExhausted:
         return DecisionTrail(

@@ -8,61 +8,22 @@ settings -- and whose bot-side member lookups and writes -- are being spent.
 So the apply route asks this limiter after it has authenticated the caller and
 validated the server ID, and before it asks Discord or the bot anything.
 
-Both buckets are taken together or not at all: a request refused by the server's
-bucket does not cost the user a token, and the other way round.
+The caller charges a user attempt before checking the server allowance.
+Each individual decision runs without yielding to another request.
 
 Memory is bounded per bucket by `max_tracked_keys`, least recently seen first,
 the same safe direction as aura_web.rate_limit: a forgotten key starts again
 from a full bucket.
 
-Imports aura_web.rate_limit (for BucketPolicy) and nothing that reaches the
-network.
+Shares the web service's bounded token bucket implementation.
 """
 
 from __future__ import annotations
 
-import math
 import time
-from collections import OrderedDict
 from collections.abc import Callable
-from dataclasses import dataclass
 
-from aura_web.rate_limit import BucketPolicy
-
-
-@dataclass
-class _Allowance:
-    tokens: float
-    updated_at: float
-
-
-class _Buckets:
-    def __init__(self, policy: BucketPolicy, *, max_tracked_keys: int) -> None:
-        self._policy = policy
-        self._max = max_tracked_keys
-        self._allowances: OrderedDict[str, _Allowance] = OrderedDict()
-
-    def __len__(self) -> int:
-        return len(self._allowances)
-
-    def refilled(self, key: str, now: float) -> _Allowance:
-        allowance = self._allowances.get(key)
-        if allowance is None:
-            allowance = _Allowance(tokens=float(self._policy.burst), updated_at=now)
-            self._allowances[key] = allowance
-            while len(self._allowances) > self._max:
-                self._allowances.popitem(last=False)
-            return allowance
-        elapsed = max(0.0, now - allowance.updated_at)
-        allowance.tokens = min(
-            float(self._policy.burst), allowance.tokens + elapsed * self._policy.refill_per_second
-        )
-        allowance.updated_at = max(allowance.updated_at, now)
-        self._allowances.move_to_end(key)
-        return allowance
-
-    def retry_after(self, allowance: _Allowance) -> int:
-        return max(1, math.ceil((1.0 - allowance.tokens) / self._policy.refill_per_second))
+from aura_web.rate_limit import BucketPolicy, TokenBuckets
 
 
 class SetupLimiter:
@@ -106,10 +67,21 @@ class SetupLimiter:
         for policy in (user_policy, guild_policy, read_policy):
             if policy.burst < 1 or not policy.per_minute > 0:
                 raise ValueError("a setup limit policy must be positive")
-        self._users = _Buckets(user_policy, max_tracked_keys=max_tracked_keys)
-        self._guilds = _Buckets(guild_policy, max_tracked_keys=max_tracked_keys)
-        self._reads = _Buckets(read_policy, max_tracked_keys=max_tracked_keys)
+        self._users = TokenBuckets(user_policy, max_tracked_keys=max_tracked_keys)
+        self._guilds = TokenBuckets(guild_policy, max_tracked_keys=max_tracked_keys)
+        self._reads = TokenBuckets(read_policy, max_tracked_keys=max_tracked_keys)
         self._clock = clock
+
+    async def expire(self) -> None:
+        """Sweep full, inactive buckets independently of new traffic."""
+        now = self._clock()
+        for group in (self._users, self._guilds, self._reads):
+            await group.expire(now)
+
+    def clear(self) -> None:
+        """Drop all allowance state at shutdown."""
+        for group in (self._users, self._guilds, self._reads):
+            group.clear()
 
     def tracked(self) -> tuple[int, int, int]:
         """Return how many keys each bucket remembers.
@@ -175,7 +147,7 @@ class SetupLimiter:
         """
         return self._take(self._guilds, guild_id)
 
-    def _take(self, buckets: _Buckets, key: str) -> int | None:
+    def _take(self, buckets: TokenBuckets, key: str) -> int | None:
         allowance = buckets.refilled(key, self._clock())
         if allowance.tokens < 1.0:
             return buckets.retry_after(allowance)

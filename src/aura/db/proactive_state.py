@@ -87,6 +87,7 @@ from pydantic import BaseModel
 # existing importers keep working and keep landing next to that reasoning.
 from aura.db.connection import connection_lock, utc_day, utc_iso
 from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
+from aura.db.source_guard import actor_tag, source_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -106,8 +107,8 @@ logger = logging.getLogger(__name__)
 # failing to record a spend, which is the one thing this table exists to do.
 _ACQUIRE_SLOT_SQL = """
 INSERT INTO proactive_escalations
-    (guild_id, channel_id, message_id, escalated_at, escalation_day)
-SELECT ?, ?, ?, ?, ?
+    (guild_id, channel_id, message_id, escalated_at, escalation_day, actor_tag)
+SELECT ?, ?, ?, ?, ?, ?
 WHERE NOT EXISTS (
         SELECT 1 FROM proactive_escalations
         WHERE channel_id = ? AND escalated_at > ?
@@ -220,6 +221,11 @@ class EscalationAttempt(BaseModel):
         return self.outcome is EscalationOutcome.GRANTED
 
 
+DAY_COUNT_SQL: Final = (
+    "SELECT COUNT(*) FROM proactive_escalations WHERE guild_id = ? AND escalation_day = ?"
+)
+
+
 async def count_escalations_on(conn: aiosqlite.Connection, *, guild_id: int, day: str) -> int:
     """Return how many escalations a guild has already spent on a UTC day.
 
@@ -240,15 +246,11 @@ async def count_escalations_on(conn: aiosqlite.Connection, *, guild_id: int, day
 
     Notes
     -----
-    Read-only; used by the debug command to show live cap usage.
+    The debug page uses this same count inside its read snapshot.
     """
     async with connection_lock(conn):
-        async with conn.execute(
-            "SELECT COUNT(*) FROM proactive_escalations WHERE guild_id = ? AND escalation_day = ?",
-            (guild_id, day),
-        ) as cursor:
-            row = await cursor.fetchone()
-    return int(row[0]) if row else 0
+        [(count,)] = await conn.execute_fetchall(DAY_COUNT_SQL, (guild_id, day))
+    return int(count)
 
 
 async def is_still_freshest_escalation(
@@ -319,6 +321,7 @@ async def try_acquire_escalation_slot(
     now: datetime,
     silent_cooldown_seconds: float | None = None,
     budget: BudgetPolicy | None = None,
+    author_id: int | None = None,
 ) -> EscalationAttempt:
     """Atomically take one slot from the channel cooldown and the guild's daily cap.
 
@@ -419,6 +422,9 @@ async def try_acquire_escalation_slot(
             conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
         )
         blocked = _classify_block(state, cutoffs=cutoffs, daily_cap=daily_cap)
+        if blocked is None and not await source_allowed(conn, guild_id, message_id, author_id):
+            # A withdrawn source is final, like an already processed delivery.
+            blocked = EscalationOutcome.ALREADY_ESCALATED
         if blocked is not None:
             return _refusal(blocked, state, now=now, cooldowns=durations, daily_cap=daily_cap)
         cursor = await conn.execute(
@@ -429,6 +435,7 @@ async def try_acquire_escalation_slot(
                 message_id,
                 escalated_at,
                 day,
+                actor_tag(conn, guild_id, author_id),
                 channel_id,
                 cooldown_cutoff,
                 silent_cutoff,
@@ -450,10 +457,7 @@ async def try_acquire_escalation_slot(
         # database file, which is exactly why the guards live inside the
         # INSERT and not in the Python above it.
         logger.warning(
-            "Escalation slot for message %s/%s was taken between check and write; "
-            "another process is writing to this database",
-            channel_id,
-            message_id,
+            "Escalation reservation changed during admission. Check the single-writer rule."
         )
         recheck = await _read_state(
             conn, guild_id=guild_id, channel_id=channel_id, message_id=message_id, day=day
@@ -792,6 +796,7 @@ async def extra_answer_calls(
 
 
 _ESCALATION_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
+    ("actor_tag", "BLOB"),
     ("stood_down_at", "TEXT"),
     ("extra_answer_calls", "INTEGER NOT NULL DEFAULT 0 CHECK (extra_answer_calls >= 0)"),
 )

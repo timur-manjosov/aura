@@ -17,10 +17,11 @@ import discord
 
 from aura.billing import PlanGate
 from aura.billing.plan_gate import gate_permits
-from aura.card_delivery import PreparedMessage, summary_refused, wait_for_summary_step
+from aura.card_delivery import PreparedMessage, summary_refused
 from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
 from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now
+from aura.db.deletion import latest_snowflake_at
 from aura.db.guild_locale import effective_locale
 from aura.db.onboarding_config import (
     OnboardingConfig,
@@ -33,15 +34,21 @@ from aura.db.onboarding_state import (
     finish_welcome,
     reserve_welcome,
 )
+from aura.db.source_guard import Observation, observe, source_allowed
 from aura.db.vector_sources import selection_version_locked
 from aura.discord_context import can_post_summary, fact_channel_names
+from aura.discord_transport import discord_step
 from aura.onboarding.builder import OnboardingContent, build_onboarding_content
 from aura.onboarding.formatter import build_onboarding_embed, onboarding_locale
 from aura.onboarding.gateway import OnboardingGateway
+from aura.operations import Incident, alarms_for
 from aura.plans.limits import Capability
 
 logger = logging.getLogger(__name__)
 _MAX_SELECTIONS: Final = 2
+_MAX_GUILD_JOINS: Final = 256
+_MAX_JOINS: Final = 2048
+_ACTIVE_JOINS: Final[dict[aiosqlite.Connection, int]] = {}
 
 
 class WelcomeResult(StrEnum):
@@ -69,6 +76,11 @@ class _Wave:
     revision: tuple[object, int] | None = None
     capped_on: date | None = None
 
+    def forget_selection(self) -> None:
+        """Release retained text even while a channel lookup is in flight."""
+        self.content = None
+        self.revision = None
+
 
 _WAVES: Final[dict[tuple[aiosqlite.Connection, int, int, int], _Wave]] = {}
 
@@ -76,7 +88,7 @@ _WAVES: Final[dict[tuple[aiosqlite.Connection, int, int, int], _Wave]] = {}
 @asynccontextmanager
 async def _arrival(
     db: aiosqlite.Connection, guild_id: int, settings: Settings, *, private: bool
-) -> AsyncIterator[tuple[_Wave, int]]:
+) -> AsyncIterator[tuple[_Wave, int] | None]:
     """Serialize sends to one destination without holding a database lock.
 
     Notes
@@ -86,6 +98,13 @@ async def _arrival(
     The single bot loop registers and releases waiters without an await.
     """
     key = (db, guild_id, settings.onboarding_fact_limit, settings.onboarding_daily_cap)
+    active = _ACTIVE_JOINS.get(db, 0)
+    current = _WAVES.get(key)
+    if active >= _MAX_JOINS or (current is not None and current.waiting >= _MAX_GUILD_JOINS):
+        alarms_for(db).failed(Incident.WELCOME)
+        yield None
+        return
+    _ACTIVE_JOINS[db] = active + 1
     wave = _WAVES.setdefault(key, _Wave())
     wave.waiting += 1
     wave.arrivals += 1
@@ -93,7 +112,7 @@ async def _arrival(
     try:
         if private:
             # Leave time to acknowledge the slash command even during a wave.
-            await wait_for_summary_step(wave.turn.acquire())
+            await discord_step(wave.turn.acquire())
         else:
             await wave.turn.acquire()
         try:
@@ -104,6 +123,10 @@ async def _arrival(
         wave.waiting -= 1
         if not wave.waiting:
             del _WAVES[key]
+        _ACTIVE_JOINS[db] -= 1
+        if not _ACTIVE_JOINS[db]:
+            del _ACTIVE_JOINS[db]
+            alarms_for(db).healthy(Incident.WELCOME)
 
 
 async def _prepare(
@@ -162,7 +185,7 @@ async def _send(
 
     result = WelcomeResult.UNAVAILABLE
     try:
-        if permitted() and await wait_for_summary_step(
+        if permitted() and await discord_step(
             prepared.send(destination, can_fallback=can_fallback)
         ):
             result = WelcomeResult.SENT
@@ -188,6 +211,7 @@ async def _dispatch(
     plan_gate: PlanGate,
     wave: _Wave,
     ticket: int,
+    selection: Observation,
     copy_locale: str | None,
 ) -> WelcomeResult | None:
     """Check current channel and evidence as part of reserving a delivery.
@@ -201,7 +225,6 @@ async def _dispatch(
     private = copy_locale is not None
     if private and member.joined_at is None:
         return WelcomeResult.UNAVAILABLE
-    joined_at = utc_iso(member.joined_at or utc_now())
 
     def allowed() -> bool:
         return gate_permits(plan_gate, guild.id, Capability.ONBOARDING)
@@ -214,6 +237,12 @@ async def _dispatch(
     config = await get_onboarding_config(db, guild_id=guild.id)
     if config is None or not config.onboarding_enabled:
         return WelcomeResult.UNAVAILABLE
+    joined = member.joined_at or now
+    if not private and not await source_allowed(
+        db, guild.id, latest_snowflake_at(joined), member.id
+    ):
+        return WelcomeResult.UNAVAILABLE
+    joined_at = utc_iso(joined)
     if ticket <= wave.failed_through and config == wave.failed_route:
         return WelcomeResult.UNAVAILABLE
     async with connection_lock(db):
@@ -236,6 +265,8 @@ async def _dispatch(
         )
         # Publish only a complete selection. A cancellation or read error
         # must never give old rows a new day or revision.
+        if selection.expired:
+            return None
         wave.day, wave.revision, wave.content = now.date(), revision, content
     else:
         content = wave.content
@@ -244,7 +275,7 @@ async def _dispatch(
         return WelcomeResult.UNAVAILABLE
     reason = "unresolved"
     try:
-        channel = await wait_for_summary_step(gateway.resolve_channel(config.channel_id))
+        channel = await discord_step(gateway.resolve_channel(config.channel_id))
     except Exception as exc:
         channel = None
         reason = type(exc).__name__
@@ -263,7 +294,8 @@ async def _dispatch(
 
     def permitted() -> bool:
         return (
-            allowed()
+            not selection.expired
+            and allowed()
             and (private or can_post_summary(channel))
             and _can_read(channel, member, private=private)
         )
@@ -335,21 +367,23 @@ async def _welcome(
         return WelcomeResult.UNAVAILABLE
     guild_id = member.guild.id
     try:
-        async with _arrival(db, guild_id, settings, private=copy_locale is not None) as (
-            wave,
-            ticket,
-        ):
+        async with _arrival(db, guild_id, settings, private=copy_locale is not None) as admitted:
+            if admitted is None:
+                return WelcomeResult.UNAVAILABLE
+            wave, ticket = admitted
             for _ in range(_MAX_SELECTIONS):
-                result = await _dispatch(
-                    member,
-                    db=db,
-                    gateway=gateway,
-                    settings=settings,
-                    plan_gate=plan_gate,
-                    copy_locale=copy_locale,
-                    wave=wave,
-                    ticket=ticket,
-                )
+                with observe(db, guild_id, on_change=wave.forget_selection) as selection:
+                    result = await _dispatch(
+                        member,
+                        db=db,
+                        gateway=gateway,
+                        settings=settings,
+                        plan_gate=plan_gate,
+                        copy_locale=copy_locale,
+                        wave=wave,
+                        ticket=ticket,
+                        selection=selection,
+                    )
                 if result is not None:
                     return result
             logger.warning("Welcome inputs changed twice for guild %s", guild_id)

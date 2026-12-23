@@ -910,7 +910,7 @@ class TestWhatIsLogged:
         warnings = [r for r in records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert "global" in warnings[0].getMessage()
-        assert CLIENT in warnings[0].getMessage()
+        assert CLIENT not in warnings[0].getMessage()
         assert "0 refusal(s) since the last line" in warnings[0].getMessage()
         service.clock.advance(1)
         assert (await client.get("/api/health")).status_code == 200
@@ -993,7 +993,7 @@ class TestLogInjection:
         ]
         assert "\n" not in warning
         assert "\r" not in warning
-        assert "/api/auth/x%0A2026" in warning
+        assert "/api/auth/" not in warning
 
 
 class TestMemoryThroughTheService:

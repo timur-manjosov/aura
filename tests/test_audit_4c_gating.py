@@ -698,4 +698,6 @@ def test_every_background_task_the_client_starts_is_given_the_plan_gate() -> Non
         # deleted never depends on a server's plan, so a downgrade or a
         # cancellation can never delete anything (R4).
         "run_purge_sweeper": False,
+        # Readiness and disk monitoring cover all workloads, including Free.
+        "_watch": False,
     }

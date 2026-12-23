@@ -16,13 +16,15 @@ Imports `aura.db.connection` and `aura.i18n`.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Protocol
 
 import aiosqlite
 import discord
 
-from aura.db.connection import connection_lock, utc_now_iso
+from aura.db.connection import utc_now_iso, write_through, write_transaction
+from aura.discord_transport import discord_step
 from aura.i18n import t
 
 logger = logging.getLogger(__name__)
@@ -38,26 +40,26 @@ class NoticeChannel(Protocol):
         ...
 
 
-async def _claim(conn: aiosqlite.Connection, channel_id: int) -> bool:
-    async with connection_lock(conn):
+async def _claim(conn: aiosqlite.Connection, channel_id: int, stamp: str) -> bool:
+    async with write_transaction(conn):
         cursor = await conn.execute(
             """
             UPDATE extraction_channel_config SET privacy_notice_posted_at = ?
             WHERE channel_id = ? AND extraction_enabled = 1 AND privacy_notice_posted_at IS NULL
             """,
-            (utc_now_iso(), channel_id),
+            (stamp, channel_id),
         )
-        await conn.commit()
     return cursor.rowcount == 1
 
 
-async def _release(conn: aiosqlite.Connection, channel_id: int) -> None:
-    async with connection_lock(conn):
+async def _release(conn: aiosqlite.Connection, channel_id: int, stamp: str) -> None:
+    """Return only our claim. A new configuration may have replaced it."""
+    async with write_transaction(conn):
         await conn.execute(
-            "UPDATE extraction_channel_config SET privacy_notice_posted_at = NULL WHERE channel_id = ?",
-            (channel_id,),
+            "UPDATE extraction_channel_config SET privacy_notice_posted_at = NULL "
+            "WHERE channel_id = ? AND privacy_notice_posted_at = ?",
+            (channel_id, stamp),
         )
-        await conn.commit()
 
 
 async def post_capture_notice_once(
@@ -85,19 +87,20 @@ async def post_capture_notice_once(
     already saved, and a missing notice must not turn that into an error. The
     failure is logged (no content) and the mark released for the next attempt.
     """
-    if not await _claim(conn, channel.id):
-        return False
+    stamp = utc_now_iso()
     try:
-        await channel.send(
-            t("privacy_capture_notice", locale), allowed_mentions=discord.AllowedMentions.none()
+        if not await _claim(conn, channel.id, stamp):
+            return False
+        await discord_step(
+            channel.send(
+                t("privacy_capture_notice", locale), allowed_mentions=discord.AllowedMentions.none()
+            )
         )
-    except Exception:
-        logger.warning(
-            "Could not post the capture notice in channel %s; it is tried again the next time "
-            "capture is switched on there",
-            channel.id,
-            exc_info=True,
-        )
-        await _release(conn, channel.id)
+    except asyncio.CancelledError:
+        await write_through(_release(conn, channel.id, stamp))
+        raise
+    except Exception as exc:
+        logger.warning("Capture notice pending until the next activation (%s)", type(exc).__name__)
+        await _release(conn, channel.id, stamp)
         return False
     return True

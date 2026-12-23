@@ -123,9 +123,11 @@ from aura.db.connection import utc_day, utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.extraction_queue import QueuedMessage, queued_message_ids
 from aura.db.pending_facts import staged_message_ids
+from aura.db.source_guard import watch_purges, withheld_sources
 from aura.discord_context import channel_display_name
 from aura.extraction.distiller import DistillationUnavailable, distill_facts
 from aura.extraction.pipeline import should_extract, stage_distilled_candidates
+from aura.extraction.sources import withheld
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
 from aura.extraction.verify_retry import VERIFICATION_RETRIES, backfill_key
 from aura.plans.calendar import month_window
@@ -234,12 +236,11 @@ async def advance_due_backfills(
                 plan_gate=plan_gate,
             ):
                 advanced += 1
-        except Exception:
-            logger.exception(
-                "Backfill run %s (channel %s) failed this tick; its cursor is unchanged "
-                "and the next tick retries from the same place",
+        except Exception as exc:
+            logger.error(
+                "Backfill run %s deferred until next tick (%s). Cursor unchanged.",
                 run.id,
-                run.channel_id,
+                type(exc).__name__,
             )
     return advanced
 
@@ -330,7 +331,7 @@ async def _advance_one(
             "Ending backfill run %s: %s. The cursor is kept as a record; a moderator "
             "can start a new run once the channel is readable again.",
             run.id,
-            exc,
+            type(exc).__name__,
         )
         await _fail(db, run=run, now=now)
         return False
@@ -610,6 +611,10 @@ async def _select_candidates(
     if not eligible:
         return []
 
+    guild = eligible[0].guild
+    assert guild is not None
+    blocked = await withheld_sources(db, guild.id, [(m.id, m.author.id) for m in eligible])
+    eligible = [m for m in eligible if m.id not in blocked and m.guild and m.guild.id == guild.id]
     message_ids = [message.id for message in eligible]
     already_queued = await queued_message_ids(db, channel_id=channel_id, message_ids=message_ids)
     already_staged = await staged_message_ids(db, channel_id=channel_id, message_ids=message_ids)
@@ -743,6 +748,8 @@ async def _distill_and_stage(
         )
         return 0, 1
 
+    if await withheld(db, ordered):
+        return None
     distilled = await distill_facts(
         ordered,
         channel_name=channel_display_name(channel, channel.id),
@@ -753,8 +760,9 @@ async def _distill_and_stage(
     # count of calls includes them once the batch is finished or given up.
     calls_spent = 1 + VERIFICATION_RETRIES.failures(retry_key)
     if isinstance(distilled, DistillationUnavailable):
-        # P5c: the distillation call did not complete (a provider outage, a
-        # refused key) -- held exactly like a failed verification below.
+        if await withheld(db, ordered):
+            return None
+        watch_purges(db, VERIFICATION_RETRIES)
         return _hold_or_give_up(
             run=run,
             batch_size=len(ordered),
@@ -768,6 +776,8 @@ async def _distill_and_stage(
         # when EXTRACTION_VERIFY_MODEL is set. A failed verification says
         # nothing about the messages, so the batch is held and tried again
         # (aura.extraction.verify_retry) instead of moved past.
+        if await withheld(db, ordered):
+            return None
         verified = await verify_if_configured(
             ordered,
             distilled,
@@ -775,6 +785,9 @@ async def _distill_and_stage(
             settings=settings,
         )
         if isinstance(verified, VerificationUnavailable):
+            if await withheld(db, ordered):
+                return None
+            watch_purges(db, VERIFICATION_RETRIES)
             return _hold_or_give_up(
                 run=run,
                 batch_size=len(ordered),
@@ -814,6 +827,8 @@ async def _distill_and_stage(
         now=now,
         supersession_daily_cap=supersession_cap,
     )
+    if staged is None:
+        return None
     return staged, calls_spent
 
 
@@ -855,6 +870,7 @@ def _hold_or_give_up(
         now,
         max_attempts=settings.extraction_verify_max_attempts,
         base_delay_seconds=settings.extraction_verify_retry_delay_seconds,
+        guild_id=run.guild_id,
     )
     if failures is not None:
         logger.warning(

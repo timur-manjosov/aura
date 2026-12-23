@@ -254,7 +254,7 @@ class TestTheChainThroughTheApplication:
         response = await via_frontend.get("/api/health", headers={"X-Forwarded-For": CLIENT})
         assert response.status_code == 200
 
-    async def test_the_resolved_client_is_what_the_log_names(
+    async def test_rate_log_is_address_free(
         self, via_frontend: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level(logging.WARNING, logger="aura_web.rate_limit")
@@ -263,7 +263,7 @@ class TestTheChainThroughTheApplication:
             r.getMessage() for r in caplog.records if "Rate limit reached" in r.getMessage()
         ]
         assert len(refusals) == 1
-        assert CLIENT in refusals[0]
+        assert CLIENT not in refusals[0]
         assert FORGED not in refusals[0]
         assert FRONTEND not in refusals[0]
 
@@ -334,10 +334,10 @@ class TestTheRealServer:
         assert statuses == [200, 200, 200, 429, 429, 429]
         access = [r.getMessage() for r in caplog.records if r.name == "uvicorn.access"]
         assert access, "uvicorn's access log must stay on"
-        assert all(line.startswith("127.0.0.1:") for line in access)
+        assert not any("127.0.0.1:" in line for line in access)
         assert not any("192.0.2." in line for line in access)
 
-    async def test_the_access_log_names_the_client_the_rule_resolved(
+    async def test_the_access_log_omits_the_resolved_client(
         self,
         web_settings: WebSettings,
         discord_state: FakeDiscordState,
@@ -356,4 +356,4 @@ class TestTheRealServer:
         assert response.status_code == 200
         access = [r.getMessage() for r in caplog.records if r.name == "uvicorn.access"]
         assert len(access) == 1
-        assert access[0].startswith(f"{CLIENT}:0 ")
+        assert CLIENT not in access[0] and FORGED not in access[0]

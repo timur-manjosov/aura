@@ -86,6 +86,11 @@ def create_fake_bot_billing(state: FakeBotBillingState) -> FastAPI:
             return JSONResponse({"error": "internal_error"}, status_code=state.fail_status)
         return None
 
+    @app.post("/internal/v1/ready")
+    async def ready(request: Request) -> JSONResponse:
+        state.request_log.append("ready")
+        return refuse(request) or JSONResponse({"status": "ok"})
+
     @app.post("/internal/v1/subscriptions/sync-state")
     async def sync_state(request: Request) -> JSONResponse:
         state.request_log.append("sync-state")

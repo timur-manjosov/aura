@@ -15,6 +15,7 @@ from decimal import Decimal
 from enum import StrEnum
 from math import isfinite
 from typing import Final, Protocol
+from weakref import WeakKeyDictionary
 
 import aiosqlite
 from pydantic import BaseModel
@@ -158,6 +159,25 @@ def ledger_table(ledger: Ledger) -> tuple[str, str]:
     return _LEDGER_TABLES[ledger]
 
 
+def ledger_count(ledger: Ledger, *, guild: bool = True, month: bool = False) -> str:
+    """Return one scalar count over fixed, indexed ledger ranges.
+
+    Notes
+    -----
+    A removed target cannot refund a call. Sum the two counts rather
+    than streaming a union of every row through the interpreter. Only
+    fixed internal SQL fragments are interpolated.
+    """
+    table, day = ledger_table(ledger)
+    scope = "guild_id=:guild AND " if guild else ""
+    period = "BETWEEN :first AND :last" if month else "=:day"
+    condition = f"{scope}{day} {period}"
+    count = f"(SELECT {ledger_calls_expression(ledger)} FROM {table} WHERE {condition})"
+    if ledger in (Ledger.SUPERSESSION, Ledger.VARIANT):
+        return f"({count} + (SELECT COUNT(*) FROM detached_calls WHERE {condition} AND purpose='{ledger.value}'))"
+    return count
+
+
 class LedgerSpend(BaseModel):
     """One ledger's cross-guild call count and rough estimated spend for one UTC day.
 
@@ -290,8 +310,7 @@ class BudgetExhausted(Exception):
 
 _PRICES: Final = {ledger: Decimal(str(rate)) for ledger, rate in _COST_PER_CALL_USD.items()}
 _COUNTS_SQL: Final = "SELECT " + ", ".join(
-    f"(SELECT {ledger_calls_expression(ledger)} FROM {table} WHERE {column} = :day)"
-    for ledger, (table, column) in _LEDGER_TABLES.items()
+    ledger_count(ledger, guild=False) for ledger in _LEDGER_TABLES
 )
 
 
@@ -335,6 +354,12 @@ async def budgeted_write(
         yield
 
 
+# Two dates per open writer at most. Only reporting is conditional, never enforcement.
+_LAST_WARNING: Final[WeakKeyDictionary[aiosqlite.Connection, dict[CrossGuildBudgetMode, str]]] = (
+    WeakKeyDictionary()
+)
+
+
 async def require_capacity_locked(
     conn: aiosqlite.Connection, *, day: str, ledger: Ledger, budget: BudgetPolicy
 ) -> None:
@@ -352,16 +377,20 @@ async def require_capacity_locked(
     counts, spent = await _snapshot(conn, day)
     projected = spent + _PRICES[ledger]
     if projected > Decimal(str(limit)):
-        logger.warning(
-            "Cross-guild operator budget exceeded for UTC day %s with next %s "
-            "(mode=%s, projected=$%s, limit=$%s). Per ledger: %s",
-            day,
-            ledger,
-            mode,
-            projected,
-            limit,
-            ", ".join(f"{key}={value}" for key, value in counts.items()),
-        )
+        notified = _LAST_WARNING.setdefault(conn, {})
+        if notified.get(mode, "") < day:
+            notified[mode] = day
+            logger.warning(
+                "Cross-guild operator budget exceeded for UTC day %s with next %s "
+                "(mode=%s, projected=$%s, limit=$%s). Per ledger: %s. "
+                "Review counters before the next UTC reset.",
+                day,
+                ledger,
+                mode,
+                projected,
+                limit,
+                ", ".join(f"{key}={value}" for key, value in counts.items()),
+            )
         if mode is CrossGuildBudgetMode.HARD:
             raise BudgetExhausted
 

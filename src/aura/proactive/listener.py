@@ -56,6 +56,7 @@ from aura.db.proactive_state import (
     is_still_freshest_escalation,
     mark_escalation_stood_down,
 )
+from aura.db.source_guard import observe, source_allowed
 from aura.embeddings import message_embeddings
 from aura.plans.answers import (
     PostReservation,
@@ -153,22 +154,6 @@ def should_classify(message: discord.Message) -> bool:
     return _human_post(message) and _has_visible_content(message.content)
 
 
-def _log_reference(message: discord.Message) -> str:
-    """Best-effort "channel/message" identifier for a log line, safe on a broken message.
-
-    Called only from the failure path below, where raising would defeat the
-    very guarantee that path exists to provide. On the installed discord.py
-    every attribute it reads is a plain slot that cannot raise -- but a
-    "never raises" contract that depends on a third-party library's internal
-    storage choice is not one this project gets to claim, so it is made true
-    here instead of assumed.
-    """
-    try:
-        return f"{message.channel.id}/{message.id}"
-    except Exception:
-        return "<unidentifiable message>"
-
-
 async def handle_message(
     message: discord.Message,
     *,
@@ -251,6 +236,14 @@ async def handle_message(
         # Classifying, checking eligibility and persisting outcomes all await.
         # Keep the registration across every one of these boundaries.
         with (
+            observe(
+                db,
+                message.guild.id,
+                user_id=message.author.id,
+                on_change=lambda: grace_registry.notice_message_gone(
+                    channel_id=message.channel.id, message_id=message.id
+                ),
+            ) as activity,
             message_embeddings(message),
             grace_registry.observe(
                 channel_id=message.channel.id,
@@ -268,7 +261,11 @@ async def handle_message(
             finally:
                 if intake is not None:
                     await intake.flush_if_due(db, now=now)
-            if config_channel_id is None:
+            if (
+                config_channel_id is None
+                or activity.expired
+                or not await source_allowed(db, message.guild.id, message.id, message.author.id)
+            ):
                 return
 
             decision = await evaluate_message(
@@ -282,6 +279,7 @@ async def handle_message(
                 channel_id=config_channel_id,
                 message_id=message.id,
                 content=question_text(message.content, settings),
+                author_id=message.author.id,
                 config=config,
                 # One clock read for the whole decision, taken here rather than
                 # inside the gate so the cooldown cutoff and the daily-cap day key
@@ -295,15 +293,18 @@ async def handle_message(
             # while it runs, the ELIGIBLE trail is already on the row and cannot be
             # overwritten by a DUPLICATE_DELIVERY artefact (see
             # update_synthesis_outcome).
+            if activity.expired:
+                return
             await record_signal(
                 db,
                 guild_id=message.guild.id,
                 channel_id=message.channel.id,
                 message_id=message.id,
                 decision=decision,
+                author_id=message.author.id,
             )
 
-            if decision.would_escalate:
+            if decision.would_escalate and not activity.expired:
                 # Behind the ELIGIBLE verdict only, and behind a slot that has
                 # already been spent: wait out the grace period, then hand off to
                 # the responder if nothing stood it down, then record what it
@@ -356,11 +357,9 @@ async def handle_message(
                     if slot is not None and slot.reserved_at is not None:
                         # Sending can finish after a UTC month boundary.
                         await report_usage(db, plan_gate, message.guild, now=slot.reserved_at)
-                    logger.info(
-                        "Aura posted a proactive answer to message %s", _log_reference(message)
-                    )
+                    logger.info("Proactive answer delivered")
     except Exception:
-        logger.exception("Proactive pipeline failed for message %s", _log_reference(message))
+        logger.exception("Proactive pipeline failed")
 
 
 _ALLOWANCE_REASONS: dict[ProactiveAllowance, IntakeReason] = {
