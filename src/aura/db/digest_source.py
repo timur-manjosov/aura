@@ -15,6 +15,21 @@ from aura.db.care import OPEN_SUGGESTION_COUNT
 from aura.db.connection import connection_lock
 from aura.db.digest_config import DIGEST_SETTINGS_SQL, DigestConfig, digest_config_from_row
 
+# Cap both work axes of the equality check while holding the writer lock.
+# At most 16 fixed-width records and 32 KiB of Unicode storage per side.
+_INLINE_ROWS: Final = 16
+_INLINE_UNITS: Final = 8 * 1024
+
+
+def _small(rows: Sequence[sqlite3.Row]) -> bool:
+    """Bound comparison work, including long or malformed source fields."""
+    return (
+        len(rows) <= _INLINE_ROWS
+        and sum(len(value) for row in rows for value in row if isinstance(value, (str, bytes)))
+        <= _INLINE_UNITS
+    )
+
+
 # Cover both sides of each change. An active successor may predate the
 # window. A successor created after it or already retired is never current.
 # When requested, a single header holds the eight settings fields and
@@ -69,14 +84,20 @@ class DigestSnapshot:
         -----
         A count or a list of IDs misses edited text, redacted sources and
         category changes. The second indexed read is proportional to changes
-        in the window, independent of the number of chain hops.
+        in the window, independent of the number of chain hops. Compare
+        small snapshots directly to avoid scheduling a worker under lock.
+        Large windows and long individual fields stay off the event loop.
         """
         if self.guild_id != config.guild_id:
             return False
         current, settings = await _snapshot_locked(
             conn, self.guild_id, self.since, self.until, self.care_open is not None, validate=True
         )
-        return settings == config and await asyncio.to_thread(operator.eq, self, current)
+        if settings != config or len(current.rows) != len(self.rows):
+            return False
+        if _small(self.rows) and _small(current.rows):
+            return self == current
+        return await asyncio.to_thread(operator.eq, self, current)
 
 
 async def _snapshot_locked(
