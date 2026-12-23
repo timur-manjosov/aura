@@ -139,6 +139,25 @@ async def resolve_active_session(
     if not session.tokens.is_expired(now=utc_now()):
         return token, session
 
+    previous = session.tokens
+    async with session.refresh_lock:
+        if context.sessions.get(token) is not session:
+            return None
+        if session.tokens is not previous:
+            return token, session
+        return await _refresh(context, token, session)
+
+
+async def _refresh(
+    context: ServiceContext, token: str, session: Session
+) -> tuple[str, Session] | None:
+    """Rotate a single login while unrelated sessions proceed independently.
+
+    Notes
+    -----
+    A refresh grant can be single-use. The store can retire its session
+    during the HTTP call, in which case the new grant must also be retired.
+    """
     if session.tokens.refresh_token is None:
         logger.info("Session's access token expired with no refresh token; ending it")
         context.sessions.delete(token)
@@ -159,7 +178,9 @@ async def resolve_active_session(
         )
         raise
 
-    context.sessions.replace_tokens(token, refreshed)
+    if not context.sessions.replace_tokens(token, refreshed):
+        await context.discord.revoke_token(refreshed.access_token)
+        return None
     return token, session
 
 

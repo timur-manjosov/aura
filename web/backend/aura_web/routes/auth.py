@@ -241,6 +241,7 @@ async def callback(request: Request, context: ServiceContext = Depends(get_conte
         _clear_cookie(response, name=settings.oauth_state_cookie_name, context=context)
         return response
 
+    context.sessions.delete(read_session_cookie(request, settings))
     session_token = context.sessions.create(user, tokens)
     logger.info("Session opened")
 
@@ -294,7 +295,6 @@ async def logout(request: Request, context: ServiceContext = Depends(get_context
         # Deletion first, revocation second: the session is gone regardless of
         # whether Discord answers (revoke_token never raises), so the user's
         # logout cannot fail on somebody else's availability.
-        context.user_guilds.forget(session.tokens.access_token)
         await context.discord.revoke_token(session.tokens.access_token)
         logger.info("Session closed")
 

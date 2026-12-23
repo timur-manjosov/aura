@@ -24,6 +24,7 @@ lose a write to an interleaving one, and no lock is needed to say so.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -133,6 +134,7 @@ class Session:
     tokens: DiscordTokens
     created_at: datetime
     expires_at: datetime
+    refresh_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
 
 
 class SessionStore:
@@ -143,6 +145,7 @@ class SessionStore:
         *,
         ttl_seconds: int,
         max_sessions: int,
+        on_discard: Callable[[str], None] | None = None,
         clock: Callable[[], datetime] = utc_now,
     ) -> None:
         if ttl_seconds <= 0:
@@ -151,6 +154,7 @@ class SessionStore:
             raise ValueError("max_sessions must be positive")
         self._ttl = timedelta(seconds=ttl_seconds)
         self._max_sessions = max_sessions
+        self._on_discard = on_discard
         self._clock = clock
         # Insertion-ordered so eviction can drop the oldest record without
         # scanning for a minimum timestamp.
@@ -218,7 +222,7 @@ class SessionStore:
         if session is None:
             return None
         if self._clock() >= session.expires_at:
-            del self._sessions[key]
+            self._drop(key)
             return None
         return session
 
@@ -247,6 +251,8 @@ class SessionStore:
         session = self.get(token)
         if session is None:
             return False
+        if session.tokens.access_token != tokens.access_token:
+            self._discard(session)
         session.tokens = tokens
         return True
 
@@ -266,7 +272,21 @@ class SessionStore:
         """
         if not token:
             return None
-        return self._sessions.pop(_digest(token), None)
+        return self._drop(_digest(token))
+
+    def expire(self) -> None:
+        """Release idle sessions and their guild snapshots on a quiet service."""
+        self._purge_expired(self._clock())
+
+    def _drop(self, key: str) -> Session | None:
+        session = self._sessions.pop(key, None)
+        if session is not None:
+            self._discard(session)
+        return session
+
+    def _discard(self, session: Session) -> None:
+        if self._on_discard is not None:
+            self._on_discard(session.tokens.access_token)
 
     def __len__(self) -> int:
         return len(self._sessions)
@@ -274,7 +294,7 @@ class SessionStore:
     def _purge_expired(self, now: datetime) -> None:
         expired = [key for key, session in self._sessions.items() if now >= session.expires_at]
         for key in expired:
-            del self._sessions[key]
+            self._drop(key)
 
     def _evict_to_fit(self, target_size: int) -> None:
         """Drop oldest-first until the store is no larger than target_size.
@@ -287,7 +307,7 @@ class SessionStore:
         """
         evicted = 0
         while len(self._sessions) > max(target_size, 0):
-            self._sessions.popitem(last=False)
+            self._drop(next(iter(self._sessions)))
             evicted += 1
         if evicted:
             logger.warning(
@@ -368,6 +388,10 @@ class OAuthStateStore:
         if expires_at is None:
             return False
         return self._clock() < expires_at
+
+    def expire(self) -> None:
+        """Remove unused OAuth handshakes even when nobody signs in."""
+        self._purge_expired(self._clock())
 
     def __len__(self) -> int:
         return len(self._states)

@@ -21,7 +21,7 @@ import asyncio
 import logging
 import sys
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
@@ -138,6 +138,18 @@ async def check_stripe_key(stripe_client: StripeClient) -> None:
             "Stripe key self-check failed unexpectedly (%s); startup continues",
             type(exc).__name__,
         )
+
+
+_SESSION_SWEEP_SECONDS = 60
+
+
+async def _expire_sessions(context: ServiceContext) -> None:
+    """Bound credential and snapshot lifetime even on an idle process."""
+    while True:
+        await asyncio.sleep(_SESSION_SWEEP_SECONDS)
+        context.sessions.expire()
+        context.oauth_states.expire()
+        context.user_guilds.expire()
 
 
 def create_app(
@@ -305,12 +317,19 @@ def create_app(
                 # start, before anyone can be sold the wrong thing. Stripe
                 # being unreachable does not; see PriceBook.
                 await price_book.verify_at_startup()
+            user_guilds = UserGuildCache(
+                discord,
+                ttl_seconds=settings.user_guilds_cache_ttl_seconds,
+                stale_tolerance_seconds=settings.user_guilds_stale_tolerance_seconds,
+                max_entries=settings.max_sessions,
+            )
             app.state.context = ServiceContext(
                 settings=settings,
                 discord=discord,
                 sessions=SessionStore(
                     ttl_seconds=settings.session_ttl_seconds,
                     max_sessions=settings.max_sessions,
+                    on_discard=user_guilds.forget,
                 ),
                 oauth_states=OAuthStateStore(
                     ttl_seconds=settings.oauth_state_ttl_seconds,
@@ -321,12 +340,7 @@ def create_app(
                     ttl_seconds=settings.bot_guilds_cache_ttl_seconds,
                     stale_tolerance_seconds=settings.bot_guilds_stale_tolerance_seconds,
                 ),
-                user_guilds=UserGuildCache(
-                    discord,
-                    ttl_seconds=settings.user_guilds_cache_ttl_seconds,
-                    stale_tolerance_seconds=settings.user_guilds_stale_tolerance_seconds,
-                    max_entries=settings.max_sessions,
-                ),
+                user_guilds=user_guilds,
                 stripe=stripe_client,
                 bot_billing=bot_billing,
                 bot_setup=bot_setup,
@@ -429,14 +443,17 @@ def create_app(
                 else None
             )
             app.state.stripe_key_check = key_check
+            expiry = asyncio.create_task(_expire_sessions(app.state.context))
             try:
                 yield
             finally:
-                background = [reconciler] if key_check is None else [reconciler, key_check]
+                background = [reconciler, expiry]
+                if key_check is not None:
+                    background.append(key_check)
                 for task in background:
                     task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await task
+                await asyncio.gather(*background, return_exceptions=True)
+                await user_guilds.close()
 
     app = FastAPI(
         title="Aura Web Backend",

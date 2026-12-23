@@ -158,10 +158,20 @@ class UserGuildCache:
         # A completed task may still await its done callback. Joining it
         # would give a new request the very entry it must refresh.
         if task is None or task.done():
+            if task is None and len(self._in_flight) >= self._max_entries:
+                raise DiscordUnavailableError("Guild refresh capacity reached")
             task = asyncio.ensure_future(self._refresh(key, access_token))
             self._in_flight[key] = task
             task.add_done_callback(lambda done: self._finish(key, done))
-        guilds = await asyncio.shield(task)
+        try:
+            guilds = await asyncio.shield(task)
+        except asyncio.CancelledError:
+            waiter = asyncio.current_task()
+            if waiter is None or waiter.cancelling() or not task.cancelled():
+                raise
+            raise DiscordUnavailableError("Guild refresh retired") from None
+        if key not in self._entries:
+            raise DiscordUnavailableError("Guild list no longer current")
         if max_age_seconds is not None:
             # A refresh that failed may have answered from the stale entry;
             # for this caller only a list fetched within max_age counts.
@@ -185,16 +195,43 @@ class UserGuildCache:
         access_token
             The access token the list was cached under.
         """
-        self._entries.pop(_cache_key(access_token), None)
+        key = _cache_key(access_token)
+        self._entries.pop(key, None)
+        task = self._in_flight.pop(key, None)
+        if task is not None:
+            task.cancel()
+
+    def expire(self) -> None:
+        """Bound inactive snapshots by the maximum usable age."""
+        for key in [
+            k for k, e in self._entries.items() if self._age(e) > self._ttl + self._stale_tolerance
+        ]:
+            self._entries.pop(key)
+
+    async def close(self) -> None:
+        """Join outstanding reads before closing the shared HTTP client."""
+        tasks = list(self._in_flight.values())
+        self._in_flight.clear()
+        self._entries.clear()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _check_current(self, key: str) -> None:
+        if self._in_flight.get(key) is not asyncio.current_task():
+            raise DiscordUnavailableError("Guild refresh retired")
 
     async def _refresh(self, key: str, access_token: str) -> tuple[PartialGuild, ...]:
         try:
             guilds = tuple(await self._client.fetch_user_guilds(access_token))
         except DiscordAuthError:
+            self._check_current(key)
             self._entries.pop(key, None)
             raise
         except DiscordAPIError as exc:
+            self._check_current(key)
             return self._fall_back_to_stale(key, exc)
+        self._check_current(key)
         self._entries[key] = _Entry(guilds, self._monotonic())
         self._entries.move_to_end(key)
         while len(self._entries) > self._max_entries:

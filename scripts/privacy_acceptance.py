@@ -33,6 +33,7 @@ if __name__ == "__main__":
             ),
             web=(
                 "privacy_output",
+                "session_lifecycle",
                 "access_log",
                 "knowledge_routes",
                 "frontend_knowledge",
