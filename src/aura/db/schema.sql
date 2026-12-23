@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS facts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_facts_guild_status ON facts(guild_id, status);
+-- Mixed-status keyset pages also need guild followed directly by rowid.
+CREATE INDEX IF NOT EXISTS idx_facts_guild ON facts(guild_id);
 CREATE INDEX IF NOT EXISTS idx_facts_active_created
     ON facts(guild_id, created_at, id) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_facts_retired_time
@@ -1193,7 +1195,9 @@ CREATE INDEX IF NOT EXISTS idx_due_departures ON guild_departures(purge_after);
 -- undirected relationships, including the side not leading a compound key.
 CREATE INDEX IF NOT EXISTS idx_successor ON facts(superseded_by_id)
     WHERE superseded_by_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS idx_links_b ON fact_links(fact_b_id);
+-- Also cover the reverse endpoint in ID order for bounded neighbour reads.
+-- Older installations may still have the single-column index.
+CREATE INDEX IF NOT EXISTS idx_links_reverse ON fact_links(fact_b_id, fact_a_id);
 CREATE INDEX IF NOT EXISTS idx_pending_confirmed ON pending_facts(confirmed_fact_id)
     WHERE confirmed_fact_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_pending_similar ON pending_facts(similar_fact_id)

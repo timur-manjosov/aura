@@ -26,7 +26,6 @@ import asyncio
 import logging
 import sqlite3
 from collections.abc import Iterable
-from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -46,7 +45,7 @@ from aura.db.models import Fact, FactStatus
 from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
 from aura.db.source_guard import SourceWithdrawn, source_allowed
-from aura.db.summary_facts import DISPLAY_FACT_SQL, DISPLAY_FIELDS, summary_fact
+from aura.db.summary_facts import DISPLAY_FIELDS, PAGE_SQL, FactPageItem, summary_fact
 from aura.db.vector_sources import install_vector_triggers
 from aura.db.volatile import install_window
 
@@ -1569,15 +1568,6 @@ def escape_like(text: str) -> str:
     return f"%{escaped}%"
 
 
-@dataclass(frozen=True, slots=True)
-class FactPageItem:
-    """A display-only fact, category and bounded incoming links from one snapshot."""
-
-    fact: Fact
-    category: str | None
-    predecessor_ids: list[int]
-
-
 async def get_fact_page(
     conn: aiosqlite.Connection,
     *,
@@ -1628,38 +1618,28 @@ async def get_fact_page(
     """
     if limit < 1 or predecessor_limit < 1:
         raise ValueError("Both page limits must be positive")
-    clauses = ["f.guild_id = ?"]
-    parameters: list[object] = [predecessor_limit, guild_id]
+    clauses = ["f.guild_id = :guild"]
+    parameters: dict[str, object] = {
+        "guild": guild_id,
+        "limit": limit,
+        "predecessors": predecessor_limit,
+    }
     if status is not None:
-        clauses.append("f.status = ?")
-        parameters.append(status)
+        clauses.append("f.status = :status")
+        parameters["status"] = status
     if before_id is not None:
-        clauses.append("f.id < ?")
-        parameters.append(before_id)
+        clauses.append("f.id < :cursor")
+        parameters["cursor"] = before_id
     if contains:
-        clauses.append(f"f.content LIKE ? ESCAPE '{_LIKE_ESCAPE}'")
-        parameters.append(escape_like(contains))
-    parameters.append(limit)
+        clauses.append(f"f.content LIKE :term ESCAPE '{_LIKE_ESCAPE}'")
+        parameters["term"] = escape_like(contains)
     async with connection_lock(conn):
         rows = await conn.execute_fetchall(
-            f"""
-            {DISPLAY_FACT_SQL},
-            (SELECT group_concat(id) FROM (
-                SELECT prior.id FROM facts AS prior
-                WHERE prior.guild_id=f.guild_id AND prior.superseded_by_id=f.id
-                ORDER BY prior.id LIMIT ?
-            ))
-            FROM facts AS f WHERE {" AND ".join(clauses)}
-            ORDER BY f.id DESC LIMIT ?
-            """,
+            f"{PAGE_SQL} FROM facts AS f WHERE {' AND '.join(clauses)} "
+            "ORDER BY f.id DESC LIMIT :limit",
             parameters,
         )
-    return [
-        FactPageItem(
-            summary_fact(row), row[9], [int(i) for i in row[10].split(",")] if row[10] else []
-        )
-        for row in rows
-    ]
+    return [FactPageItem.from_row(row) for row in rows]
 
 
 async def get_predecessor_ids(

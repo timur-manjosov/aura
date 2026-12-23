@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Final
 
 import aiosqlite
@@ -67,3 +68,118 @@ def summary_fact(row: sqlite3.Row) -> Fact:
         created_at=row[7],
         superseded_at=row[8],
     )
+
+
+PAGE_SQL: Final = (
+    DISPLAY_FACT_SQL
+    + """,
+    (SELECT group_concat(id) FROM (
+        SELECT prior.id FROM facts AS prior
+        WHERE prior.guild_id=f.guild_id AND prior.superseded_by_id=f.id
+        ORDER BY prior.id LIMIT :predecessors
+    ))
+"""
+)
+
+
+@dataclass(frozen=True, slots=True)
+class FactPageItem:
+    """A display-only fact, category and bounded incoming links from one snapshot."""
+
+    fact: Fact
+    category: str | None
+    predecessor_ids: list[int]
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> FactPageItem:
+        """Decode only the selected fields. Never expose a vector in a view."""
+        return cls(
+            summary_fact(row), row[9], [int(i) for i in row[10].split(",")] if row[10] else []
+        )
+
+
+# A successor is unique. UNION stops a cycle. The reverse traversal excludes
+# this path, so every remaining node can come from exactly one parent.
+# Bound each parent's fan-out *before* expanding the breadth-first queue.
+_DETAIL: Final = f"""
+WITH RECURSIVE
+focus(id) AS (
+    SELECT id FROM facts WHERE id=:root AND guild_id=:guild
+), newer(id) AS (
+    SELECT id FROM focus
+    UNION
+    SELECT next.id
+    FROM newer
+    CROSS JOIN facts current ON current.id=newer.id
+    CROSS JOIN facts next ON next.id=current.superseded_by_id
+    WHERE next.guild_id=:guild
+    LIMIT :width
+), older(id, depth) AS (
+    SELECT id, 0 FROM focus
+    UNION ALL
+    SELECT child.id, older.depth + 1
+    FROM older
+    CROSS JOIN facts child ON child.id IN (
+        SELECT id FROM facts WHERE guild_id=:guild AND superseded_by_id=older.id
+        ORDER BY id LIMIT :breadth
+    )
+    WHERE child.id NOT IN newer
+    ORDER BY 2, 1 LIMIT :width
+), linked(id) AS (
+    SELECT edge.fact_a_id FROM fact_links edge
+    CROSS JOIN facts peer ON peer.id=edge.fact_a_id
+    WHERE edge.fact_b_id=(SELECT id FROM focus) AND peer.guild_id=:guild
+    UNION ALL
+    SELECT edge.fact_b_id FROM fact_links edge
+    CROSS JOIN facts peer ON peer.id=edge.fact_b_id
+    WHERE edge.fact_a_id=(SELECT id FROM focus) AND peer.guild_id=:guild
+    ORDER BY 1 LIMIT :links
+), visible(id, neighbour) AS (
+    SELECT id, 0 FROM newer
+    UNION SELECT id, 0 FROM older
+    UNION ALL SELECT id, 1 FROM linked
+)
+{PAGE_SQL}, visible.neighbour
+FROM visible CROSS JOIN facts AS f ON f.id=visible.id
+WHERE f.guild_id=:guild
+ORDER BY f.id
+"""
+
+
+async def fact_history(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    fact_id: int,
+    breadth: int,
+    links: int,
+    predecessors: int,
+) -> tuple[list[FactPageItem], list[FactPageItem]]:
+    """Read the focus, its history and its direct links in one statement.
+
+    Notes
+    -----
+    A moderator can retire or erase a fact between awaited reads. Use
+    a single SQLite snapshot. For a history bound H, link bound L and
+    predecessor bound P, visit at most O(H² + L + (H + L)P) indexed
+    neighbours. Only O(H + L) display rows reach the event loop.
+    """
+    if min(breadth, links, predecessors) < 1:
+        raise ValueError("Display bounds must be positive")
+    async with connection_lock(conn):
+        rows = await conn.execute_fetchall(
+            _DETAIL,
+            {
+                "guild": guild_id,
+                "root": fact_id,
+                "breadth": breadth,
+                "width": breadth + 1,
+                "links": links,
+                "predecessors": predecessors,
+            },
+        )
+    history: list[FactPageItem] = []
+    linked: list[FactPageItem] = []
+    for row in rows:
+        (linked if row[-1] else history).append(FactPageItem.from_row(row))
+    return history, linked

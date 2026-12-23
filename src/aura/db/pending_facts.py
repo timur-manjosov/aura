@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from itertools import batched
-from typing import Final
+from typing import Any, Final
 
 import aiosqlite
 from pydantic import BaseModel
@@ -47,6 +47,7 @@ from aura.db.repository import (
     retire_fact_within_transaction,
 )
 from aura.db.source_guard import queued_locked, withheld_sources
+from aura.db.summary_facts import PAGE_SQL, FactPageItem
 
 _PENDING_COLUMNS = (
     "id, guild_id, channel_id, message_id, content, embedding, category, status, "
@@ -210,7 +211,7 @@ class PendingFactAlreadyResolvedError(RepositoryError):
     """
 
 
-def _row_to_pending_fact(row: sqlite3.Row) -> PendingFact:
+def _row_to_pending_fact(row: sqlite3.Row | tuple[Any, ...]) -> PendingFact:
     return PendingFact(
         id=row[0],
         guild_id=row[1],
@@ -536,6 +537,64 @@ async def record_relationship_judgement(
             (relationship, reasoning, pending_id, guild_id, PendingFactStatus.PENDING),
         )
     return cursor.rowcount == 1
+
+
+# Reuse the canonical decoder without loading candidate or neighbour vectors.
+_REVIEW_FIELDS: Final = _PENDING_COLUMNS.replace("embedding", "X''")
+_REVIEW_WIDTH: Final = len(_REVIEW_FIELDS.split(","))
+_REVIEW_PAGE: Final = f"""
+{PAGE_SQL}, totals.waiting, candidate.*
+FROM (
+    SELECT COUNT(*) AS waiting FROM pending_facts
+    WHERE guild_id=:guild AND status='pending'
+) totals
+LEFT JOIN (
+    SELECT {_REVIEW_FIELDS} FROM pending_facts
+    WHERE guild_id=:guild AND status='pending' AND id>:cursor
+    ORDER BY id LIMIT :limit
+) candidate ON TRUE
+LEFT JOIN facts f ON f.id=candidate.similar_fact_id AND f.guild_id=:guild
+ORDER BY candidate.id
+"""
+
+
+async def review_page(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    after_id: int | None,
+    limit: int,
+    predecessor_limit: int,
+) -> tuple[int, list[tuple[PendingFact, FactPageItem | None]]]:
+    """Read the review queue, neighbour summaries and total in a single snapshot.
+
+    Notes
+    -----
+    Count the whole queue once, even when the cursor is beyond its last
+    item. Only the requested page reaches Python. These display rows have
+    empty vectors. Confirmation always re-reads the live candidate by ID.
+    """
+    if limit < 1 or predecessor_limit < 1:
+        raise ValueError("Both display bounds must be positive")
+    async with connection_lock(conn):
+        rows = await conn.execute_fetchall(
+            _REVIEW_PAGE,
+            {
+                "guild": guild_id,
+                "limit": limit,
+                "cursor": after_id or 0,
+                "predecessors": predecessor_limit,
+            },
+        )
+    items: list[tuple[PendingFact, FactPageItem | None]] = []
+    waiting = 0
+    for row in rows:
+        waiting = int(row[-_REVIEW_WIDTH - 1])
+        if row[-_REVIEW_WIDTH] is not None:
+            candidate = _row_to_pending_fact(row[-_REVIEW_WIDTH:])
+            neighbour = FactPageItem.from_row(row) if row[0] is not None else None
+            items.append((candidate, neighbour))
+    return waiting, items
 
 
 async def get_pending_facts(
