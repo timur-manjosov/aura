@@ -90,6 +90,7 @@ from aura.internal_access import (
     managed_servers,
 )
 from aura.internal_json import SNOWFLAKE_PATTERN, parse_strict_json_object, snowflake_to_int
+from aura.internal_lifetime import ListenerState
 from aura.plans.setup_rules import SetupPlan, plan_for_setup
 from aura.privacy.notices import post_capture_notice_once
 from aura.setup_discord import CHANNEL_BATCH, channel_facts, read_channel_facts
@@ -609,12 +610,7 @@ class SetupApi:
 # --- the routes --------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _SetupRoutes:
-    api: SetupApi | None
-
-
-_SETUP_ROUTES = web.AppKey("setup_routes", _SetupRoutes)
+_SETUP_ROUTES = web.AppKey[ListenerState[SetupApi]]("setup_routes")
 
 
 async def _read_body(request: web.Request) -> dict[str, Any] | SetupApiErrorCode:
@@ -629,7 +625,7 @@ async def _read_body(request: web.Request) -> dict[str, Any] | SetupApiErrorCode
 
 
 def _enabled_api(request: web.Request) -> SetupApi | None:
-    api = request.app[_SETUP_ROUTES].api
+    api = request.app[_SETUP_ROUTES].value
     return api if api is not None and api.enabled else None
 
 
@@ -831,7 +827,7 @@ def register_setup_routes(app: web.Application, api: SetupApi | None) -> None:
     -------
     None
     """
-    app[_SETUP_ROUTES] = _SetupRoutes(api)
+    app[_SETUP_ROUTES] = ListenerState(app, api)
     app.router.add_post(SETUP_OVERVIEW_PATH, _handle_overview)
     app.router.add_post(SETUP_STATE_PATH, _handle_state)
     app.router.add_post(SETUP_APPLY_PATH, _handle_apply)

@@ -120,6 +120,7 @@ from aura.internal_json import (
     parse_strict_json_object,
     snowflake_to_int,
 )
+from aura.internal_lifetime import ListenerState
 from aura.setup_store import load_current_setup
 
 logger = logging.getLogger(__name__)
@@ -799,12 +800,7 @@ class KnowledgeApi:
 # --- the routes --------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _KnowledgeRoutes:
-    api: KnowledgeApi | None
-
-
-_KNOWLEDGE_ROUTES = web.AppKey("knowledge_routes", _KnowledgeRoutes)
+_KNOWLEDGE_ROUTES = web.AppKey[ListenerState[KnowledgeApi]]("knowledge_routes")
 
 
 async def _read_body(request: web.Request) -> dict[str, Any] | KnowledgeApiErrorCode:
@@ -819,7 +815,7 @@ async def _read_body(request: web.Request) -> dict[str, Any] | KnowledgeApiError
 
 
 def _api(request: web.Request, *, write: bool) -> KnowledgeApi | KnowledgeApiErrorCode:
-    api = request.app[_KNOWLEDGE_ROUTES].api
+    api = request.app[_KNOWLEDGE_ROUTES].value
     if api is None or not api.knowledge_enabled:
         return KnowledgeApiErrorCode.KNOWLEDGE_DISABLED
     if write and not api.review_enabled:
@@ -992,7 +988,7 @@ def register_knowledge_routes(app: web.Application, api: KnowledgeApi | None) ->
     -------
     None
     """
-    app[_KNOWLEDGE_ROUTES] = _KnowledgeRoutes(api)
+    app[_KNOWLEDGE_ROUTES] = ListenerState(app, api)
     app.router.add_post(KNOWLEDGE_FACTS_PATH, _handle_facts)
     app.router.add_post(KNOWLEDGE_FACT_PATH, _handle_fact)
     app.router.add_post(KNOWLEDGE_DATA_PATH, _handle_data)
