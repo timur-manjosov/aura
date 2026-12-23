@@ -282,7 +282,7 @@ class TestUsageLine:
         response.choices[0].finish_reason = "x" * 500
         with caplog.at_level(logging.INFO, logger="aura.llm_usage"):
             log_llm_usage(response, purpose="synthesis", model=MODEL)
-        assert caplog.records[-1].getMessage().endswith("finish_reason=" + "x" * 32)
+        assert caplog.records[-1].getMessage().endswith("finish_reason=other")
 
     def test_no_choices_is_neither_cut_off_nor_an_error(
         self, caplog: pytest.LogCaptureFixture

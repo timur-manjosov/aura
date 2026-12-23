@@ -63,3 +63,32 @@ def test_settings_diagnose_the_field_alone(
     with pytest.raises(ConfigurationError, match=name) as error:
         load_settings()
     assert _MARK not in str(error.value)
+
+
+def test_usage_fields_have_closed_diagnostic_domains(caplog: pytest.LogCaptureFixture) -> None:
+    from types import SimpleNamespace
+
+    from aura.llm_usage import log_llm_usage
+    from tests.privacy_data import MEMBER
+
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason=_MARK)],
+        usage=SimpleNamespace(prompt_tokens=MEMBER, completion_tokens=-1),
+    )
+    with caplog.at_level(logging.INFO, logger="aura.llm_usage"):
+        log_llm_usage(response, purpose="synthesis", model="test/small")
+    assert caplog.records[-1].getMessage().endswith("usage=missing finish_reason=other")
+
+
+def test_failure_diagnostics_need_no_source_file_lookup() -> None:
+    from aura.llm_failures import CallFailureKind, describe_call_failure
+    from tests.privacy_data import MEMBER
+
+    try:
+        raise OSError(_MARK)
+    except OSError as exc:
+        exc.status_code = MEMBER
+        with patch("traceback.extract_tb", side_effect=AssertionError):
+            event = describe_call_failure(exc, CallFailureKind.TRANSPORT)
+    assert "test_privacy_logs.py:" in event
+    assert _MARK not in event and str(MEMBER) not in event

@@ -52,7 +52,6 @@ from __future__ import annotations
 
 import logging
 import re
-import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -132,7 +131,7 @@ def _status_code(exc: BaseException) -> int | None:
         getattr(getattr(exc, "response", None), "status_code", None),
     ):
         # bool is an int subclass; a True here would be nobody's status code.
-        if isinstance(candidate, int) and not isinstance(candidate, bool):
+        if type(candidate) is int and 100 <= candidate <= 599:
             return candidate
     return None
 
@@ -217,10 +216,13 @@ def describe_call_failure(exc: BaseException, kind: CallFailureKind) -> str:
     """
     status = _status_code(exc)
     where = "unknown location"
-    frames = traceback.extract_tb(exc.__traceback__) if exc.__traceback__ else []
-    if frames:
-        innermost = frames[-1]
-        where = f"{innermost.filename.rsplit('/', 1)[-1]}:{innermost.lineno}"
+    # Read frame coordinates directly, without loading source lines on the event loop.
+    frame = exc.__traceback__
+    if frame is not None:
+        while frame.tb_next is not None:
+            frame = frame.tb_next
+        name = frame.tb_frame.f_code.co_filename.rsplit("/", 1)[-1]
+        where = f"{name}:{frame.tb_lineno}"
     status_part = f", HTTP {status}" if status is not None else ""
     return f"{kind.value}: {type(exc).__name__}{status_part} at {where}"
 
