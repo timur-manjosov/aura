@@ -687,9 +687,17 @@ async def _answer_in_v2(
             style=style,
         )
         return
-    if disputed := clock.conflicting_sources(answer.used_fact_ids):
-        # Quote the two active records as a dispute. Never show the model's
-        # choice of date, even if only one of the dates is still ahead.
+    disputed = clock.conflicting_sources(answer.used_fact_ids)
+    if disputed and not (
+        any(
+            relation.kind is RelationKind.SAME_DETAIL_CONFLICT
+            and set(relation.fact_ids) == {fact.id for fact in disputed}
+            for relation in answer.relations
+        )
+        and clock.shows_disputed_hours(disputed, [answer.lead, *(p.text for p in answer.points)])
+    ):
+        # A recognized, fully cited conflict still goes through verification.
+        # If the model selects just one side, show the original sources.
         await _send_card(
             interaction,
             build_fact_list_card(

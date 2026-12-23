@@ -295,3 +295,91 @@ async def test_an_instruction_gets_a_localized_request_to_rephrase(
     assert t("ask_rephrase", locale) in embed.description
     assert message_text not in str(embed.to_dict())
     assert t("ask_date_gap", locale) not in embed.description
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+async def test_one_sided_model_choice_cannot_decide_the_weekly_start(
+    conn: aiosqlite.Connection,
+    proactive: bool,
+) -> None:
+    """One correct citation alone cannot settle two otherwise identical schedules."""
+    _, message = await _proactive_setup(conn)
+    await conn.execute("UPDATE facts SET content='The show starts every Friday at 16:00.'")
+    await conn.commit()
+    chosen = await _add(
+        conn, _MatchingModel(), "The show starts every Friday at 17:00.", message_id=2
+    )
+    message.content = "When does the show start on Friday?"
+    message.created_at = FRIDAY
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    with (
+        patch(
+            path + ".synthesize_contract_answer",
+            return_value=_contract_for(chosen, lead="At 17:00."),
+        ),
+        patch(path + ".verify_answer_v2", return_value=GroundingOutcome.GROUNDED),
+    ):
+        if proactive:
+            result = await _respond(conn, message, settings)
+            assert result.outcome.value == "conflict"
+            assert not result.posted
+            message.channel.send.assert_not_awaited()
+        else:
+            interaction = _interaction(conn, _MatchingModel(), settings)
+            interaction.created_at = FRIDAY
+            await _ask(interaction, message.content)
+            body = _sent(interaction)["embed"].description
+            assert "16:00" in body and "17:00" in body
+            assert body.count("discord.com/channels/") == 2
+
+
+@pytest.mark.parametrize("other_relation", [False, True])
+async def test_a_relation_label_alone_cannot_resolve_a_clock_dispute(
+    conn: aiosqlite.Connection, other_relation: bool
+) -> None:
+    """The relation must describe the cited peers and show both readings."""
+    from aura.answer_contract import validate_contract
+
+    model = _MatchingModel()
+    reports = [
+        await _add(conn, model, text, n)
+        for n, text in enumerate(
+            (
+                "The show starts at 16:00.",
+                "The show starts at 17:00.",
+                "The show is by the river.",
+            ),
+            start=1,
+        )
+    ]
+    reply = validate_contract(
+        {
+            "request_reading": "Show start",
+            "fact_notes": [],
+            "relations": [
+                {"facts": [2, 3] if other_relation else [1, 2], "kind": "same_detail_conflict"}
+            ],
+            "not_covered_topics": [],
+            "tone": "neutral",
+            "lead": "It starts at 17:00, not 16:00." if other_relation else "It starts at 17:00.",
+            "points": [],
+            "used_fact_numbers": [1, 2, 3],
+            "answers_question": False,
+        },
+        reports,
+    )
+    interaction = _interaction(conn, model, _settings(answer_format="v2"))
+    interaction.created_at = FRIDAY
+    with (
+        patch("aura.commands.ask.synthesize_contract_answer", return_value=reply),
+        patch(
+            "aura.commands.ask.verify_answer_v2", return_value=GroundingOutcome.GROUNDED
+        ) as check,
+    ):
+        await _ask(interaction, "What time does the show start?")
+    card = _sent(interaction)["embed"].description
+    assert "16:00" in card and "17:00" in card
+    assert card.count("discord.com/channels/") == 2
+    assert reply.lead not in card
+    check.assert_not_awaited()

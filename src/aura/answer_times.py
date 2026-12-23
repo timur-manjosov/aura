@@ -7,6 +7,8 @@ from datetime import time
 from enum import IntEnum
 from typing import Final
 
+from aura.text_normalization import comparable
+
 
 class DayPeriod(IntEnum):
     """Extent of explicit availability within a day, independent of recurrence."""
@@ -102,22 +104,48 @@ def numeric_hours(text: str) -> frozenset[time]:
     Equivalent 12-hour and 24-hour notation can agree without guessing a
     time zone. Leave prose descriptions for the independent answer check.
     """
-    readings: set[time] = set()
-    for match in _CLOCK.finditer(text):
-        hour = int(match["hour"])
-        minute = int(match["colon"] or match["h"] or match["cjk"] or 0)
-        if match["half"]:
-            minute = _HALF_HOUR
-        period = match["prefix"] or match["suffix"]
-        if period:
-            if not 1 <= hour <= _HALF_DAY:
-                raise ValueError("invalid 12-hour clock")
-            if re.sub(r"[.\s]", "", period) in _PM:
-                hour = hour % _HALF_DAY + _HALF_DAY
-            else:
-                hour %= _HALF_DAY
-        readings.add(time(hour, minute))
-    return frozenset(readings)
+    return frozenset(_reading(match) for match in _CLOCK.finditer(text))
+
+
+def _reading(match: re.Match[str]) -> time:
+    """Resolve one unambiguous reading without inferring a time zone."""
+    hour = int(match["hour"])
+    minute = int(match["colon"] or match["h"] or match["cjk"] or 0)
+    if match["half"]:
+        minute = _HALF_HOUR
+    period = match["prefix"] or match["suffix"]
+    if period:
+        if not 1 <= hour <= _HALF_DAY:
+            raise ValueError("invalid 12-hour clock")
+        if re.sub(r"[.\s]", "", period) in _PM:
+            hour = hour % _HALF_DAY + _HALF_DAY
+        else:
+            hour %= _HALF_DAY
+    return time(hour, minute)
+
+
+def single_clock(text: str) -> tuple[tuple[str, str], time] | None:
+    """Separate one clock from the assertion on either side of it.
+
+    Notes
+    -----
+    Compare only literal peers. Preserve accents, conditions, day, place,
+    other numbers and question marks. Turkish locative suffixes inflect
+    with the hour. Ranges and multi-slot schedules need interpretation.
+    """
+    folded = normalize_hours(" ".join(comparable(text).split()).replace("’", "'"))
+    matches = _CLOCK.finditer(folded)
+    match = next(matches, None)
+    if not match or next(matches, None):
+        return None
+    left = folded[: match.start()].rstrip()
+    right = re.sub(r"^'[dt][ae]\b", "", folded[match.end() :]).lstrip().rstrip(".。")
+    if not any(char.isalpha() for char in left + right):
+        return None
+    try:
+        return (left, right), _reading(match)
+    except ValueError:
+        return None
 
 
 def schedule_parts(text: str, *, first_weekday: int | None) -> list[str]:

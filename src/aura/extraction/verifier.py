@@ -54,7 +54,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
+from datetime import UTC, date, time
 from enum import Enum
 from typing import Final, Literal
 
@@ -62,6 +63,7 @@ import litellm
 from litellm.types.utils import ModelResponse
 from pydantic import BaseModel, ConfigDict
 
+from aura.answer_times import single_clock
 from aura.care.dates import added_calendar_date
 from aura.config import ModelComponent, Settings
 from aura.db.extraction_queue import QueuedMessage
@@ -196,8 +198,10 @@ are literal schedule or deadline labels, even in a sign-up instruction. Repeatin
 specific date or a frequency without evidence is unstated_detail;
    "uses_other_message": the candidate takes content from a different message \
 than the one it names;
-   "corrected_later": a later message in the batch corrects the value the \
-candidate keeps;
+   "corrected_later": a later message explicitly corrects the value the \
+candidate keeps. Mere order or disagreement is not a correction. Verify \
+each independent assertion against its own source. Keep both supported \
+versions for moderator review even when the start times differ;
    "not_self_contained": the candidate cannot be understood months later on its \
 own (who or what it is about is missing).
 5. verdict: "keep" only when source_kind is "assertion" and issues is empty; \
@@ -323,6 +327,45 @@ def _kept_indices(raw: _RawVerification, candidate_count: int) -> tuple[list[int
     return sorted(kept), reasons
 
 
+def _incomplete_schedules(batch: list[QueuedMessage], kept: list[DistilledFact]) -> set[int]:
+    """Withhold a one-sided or misquoted schedule from automatic staging.
+
+    Notes
+    -----
+    Two otherwise equal announcements in one channel can disagree without
+    either correcting the other. Compare distinct readings, not proposal
+    counts. Never synthesize a missing proposal. Work and space are linear
+    in the bounded prompt and candidates, on the source-check worker.
+    """
+    if len(batch) < 2 or not kept:
+        return set()
+    type Key = tuple[int, int, date, tuple[str, str]]
+    reported: dict[Key, set[time]] = defaultdict(set)
+    sources: dict[int, tuple[Key, time]] = {}
+    for message in batch:
+        if slot := single_clock(message.content[:_MAX_MESSAGE_CHARS]):
+            wording, reading = slot
+            day = message.message_created_at.astimezone(UTC).date()
+            key = message.guild_id, message.channel_id, day, wording
+            sources[message.message_id] = (key, reading)
+            reported[key].add(reading)
+
+    represented: dict[Key, set[time]] = defaultdict(set)
+    incomplete: set[Key] = set()
+    for item in kept:
+        source = sources.get(item.message_id)
+        if source is None or len(reported[source[0]]) < 2:
+            continue
+        key, reading = source
+        candidate = single_clock(item.content)
+        if candidate is None or candidate[1] != reading:
+            incomplete.add(key)
+        else:
+            represented[key].add(reading)
+    incomplete.update(key for key, times in represented.items() if times != reported[key])
+    return {mid for mid, (key, _) in sources.items() if key in incomplete}
+
+
 def _check_sources(
     batch: list[QueuedMessage],
     proposals: list[DistilledFact],
@@ -349,6 +392,10 @@ def _check_sources(
             reasons["unstated_detail"] += 1
         else:
             kept.append(item)
+    if incomplete := _incomplete_schedules(batch, kept):
+        retained = [item for item in kept if item.message_id not in incomplete]
+        reasons["incomplete_schedule"] += len(kept) - len(retained)
+        return retained
     return proposals if len(kept) == len(proposals) else kept
 
 

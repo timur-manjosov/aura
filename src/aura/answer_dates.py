@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, Literal
 
-from aura.answer_times import DayPeriod, day_period, numeric_hours, schedule_parts
+from aura.answer_times import DayPeriod, day_period, numeric_hours, schedule_parts, single_clock
 from aura.care import dates
 from aura.db.models import Fact, FactStatus
 from aura.display_safety import strip_invisible
@@ -896,6 +896,7 @@ class AnswerTime:
         sources: dict[int, _Scope] = {}
         hours: dict[int, tuple[_Scope, ...]] = {}
         listings: dict[str, list[tuple[date, date, Fact]]] = {}
+        timings: dict[tuple[tuple[str, str], _Scope], list[Fact]] = {}
         for fact in facts:
             if fact.status is not FactStatus.ACTIVE or len(fact.content) > MAX_PROMPT_FACT_CHARS:
                 continue
@@ -915,6 +916,11 @@ class AnswerTime:
                 )
             if scope.matches(target, stamp.date(), contact=contact):
                 sources[fact.id] = scope
+                if len(scope.hours) == 1 and (slot := single_clock(fact.content)):
+                    # Preserve the resolved day. "Tomorrow" from two different
+                    # dates cannot create a disagreement about one occurrence.
+                    key = slot[0], replace(scope, hours=frozenset())
+                    timings.setdefault(key, []).append(fact)
                 hours[fact.id] = _slots(fact.content, scope, written.date())
                 if (
                     time_only
@@ -933,6 +939,11 @@ class AnswerTime:
             if len({day for _, day, _ in group if day >= latest}) > 1:
                 alternatives = tuple(item for _, day, item in group if day >= latest)
                 conflicts.update((item.id, alternatives) for item in alternatives)
+        for reports in timings.values():
+            if len({sources[item.id].hours for item in reports}) > 1:
+                alternatives = tuple(reports)
+                for item in reports:
+                    conflicts.setdefault(item.id, alternatives)
         return cls(stamp, target, sources, conflicts, hours, frozenset(untimed))
 
     def missing_requested_detail(
@@ -972,6 +983,27 @@ class AnswerTime:
             if alternatives := self._conflicts.get(fact_id):
                 return list(alternatives)
         return []
+
+    def shows_disputed_hours(self, disputed: Sequence[Fact], statements: Sequence[str]) -> bool:
+        """Permit verification of an explicit account of all the start times.
+
+        Notes
+        -----
+        A relation label alone can accompany a one-sided lead. Require the
+        actual readings too. Keep quoting the sources directly for next-date
+        conflicts, unreadable clocks and inconsistent model wording.
+        """
+        expected: set[time] = set()
+        for fact in disputed:
+            scope = self.sources.get(fact.id)
+            if not scope or scope.next_event or len(scope.hours) != 1:
+                return False
+            expected.update(scope.hours)
+        try:
+            stated = {hour for text in statements for hour in numeric_hours(_phrase(text))}
+        except ValueError:
+            return False
+        return len(expected) > 1 and stated == expected
 
     def select(self, facts: Sequence[Fact]) -> list[Fact]:
         """Retain retrieval order and the original source objects."""
