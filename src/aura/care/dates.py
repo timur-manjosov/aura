@@ -319,8 +319,10 @@ _SLASH_DATE: Final = re.compile(
 )
 # A year is optional. Consume each whitespace run once so an absent
 # year never tries all partitions of the same padding around the comma.
+_ORDINALS: Final = ("er", "st", "nd", "rd", "th", "º", "o")
 _DAY_MONTH: Final = re.compile(
-    r"(?<!\d)(?<!\d[:h])(?P<d>\d{1,2})(?:\.|er|st|nd|rd|th|º|o)?\s*(?:de\s+|of\s+)?"
+    r"(?<!\d)(?<!\d[:h])(?P<d>\d{1,2})"
+    rf"(?:\.|{'|'.join(_ORDINALS)})?\s*(?:de\s+|of\s+)?"
     rf"(?P<month>{MONTH_ALTERNATION})\b\.?(?:\s*+(?:de\s++)?,?\s*+(?P<y>\d{{4}})(?!\d))?"
 )
 _MONTH_DAY: Final = re.compile(
@@ -820,6 +822,8 @@ def last_event_date(text: str, *, written_at: datetime) -> date | None:
     return max(reading.event_dates)
 
 
+_LETTERS: Final = re.compile("[a-z]+")
+_MONTH_WORDS: Final = frozenset(ordinal + month for ordinal in ("", *_ORDINALS) for month in MONTHS)
 _DIGIT: Final = re.compile(r"\d")
 _NUMERIC_SHAPE: Final = re.compile(r"\d[-./]\d|\d\s*[月월]")
 
@@ -830,13 +834,19 @@ def _could_name_date(text: str) -> bool:
     Notes
     -----
     Every supported absolute date includes a digit. Numeric forms use
-    a separator or month suffix. The other two forms use the parser's
-    own anchored patterns, avoiding a month dictionary scan at every
-    character and preserving compact dates such as 1erjanvier.
+    a separator or month suffix. A named month must occur as a folded
+    letter run, possibly joined to an ordinal (1erjanvier). Rule out
+    non-members in one pass before trying the two anchored grammars.
     """
     return bool(
         _DIGIT.search(text)
-        and (_NUMERIC_SHAPE.search(text) or _DAY_MONTH.search(text) or _MONTH_DAY.search(text))
+        and (
+            _NUMERIC_SHAPE.search(text)
+            or (
+                not _MONTH_WORDS.isdisjoint(_LETTERS.findall(text))
+                and (_DAY_MONTH.search(text) or _MONTH_DAY.search(text))
+            )
+        )
     )
 
 
@@ -881,6 +891,19 @@ def added_calendar_date(source: str, candidate: str, *, written_at: datetime) ->
     return not reading.dates and (reading.recurring or bool(_DEADLINE.search(original)))
 
 
+# Welcome cards only need to know whether a day is relative. These are
+# the very same grammars as _relative_dates, without resolving each hit.
+_RELATIVE_MARKERS: Final = (
+    *(pattern for pattern, _ in _RELATIVE_DAYS),
+    _NEXT_WEEKDAY,
+    _THIS_WEEKDAY,
+    _JA_THIS_WEEKDAY,
+    _KO_THIS_WEEKDAY,
+)
+# Each alternative in _NAMED_WEEK names the week explicitly.
+_WEEK: Final = re.compile(r"week|woche|semana|semaine|hafta|tydzien|tygodni|週|주")
+
+
 def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool:
     """Check that the original wording is still safe to repeat verbatim.
 
@@ -898,13 +921,19 @@ def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool
     )
     anchor = written_at.date()
     if anchor != today:
-        if _relative_dates(folded.replace("manana", "mañana"), folded, anchor):
+        if any(pattern.search(folded) for pattern in _RELATIVE_MARKERS):
+            return False
+        # These two words can mean morning. Only those need disambiguation.
+        if ("manana" in folded or "morgen" in folded) and _relative_dates(
+            folded.replace("manana", "mañana"), folded, anchor
+        ):
             return False
         # A following week remains in the future until Monday. A weekday
         # this week may already have passed within the source week.
-        for marker in _NAMED_WEEK.finditer(" ".join(folded.split())):
-            if marker["following"] is None or monday(anchor) != monday(today):
-                return False
+        if _WEEK.search(folded):
+            for marker in _NAMED_WEEK.finditer(" ".join(folded.split())):
+                if marker["following"] is None or monday(anchor) != monday(today):
+                    return False
     if not _could_name_date(folded):
         return True
     numeric = sorted(_numeric_dates(folded, anchor))

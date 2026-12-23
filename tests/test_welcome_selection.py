@@ -71,3 +71,60 @@ def test_a_month_or_an_ordinary_count_alone_needs_no_literal_date_walk() -> None
         for text in _CURRENT:
             assert dates.current_for_welcome(text, written_at=_ISSUED, today=_NOW.date())
         assert not parse.call_count
+
+
+def test_undated_archive_does_not_resolve_days_or_scan_month_dictionaries() -> None:
+    """An ordinary room number provides neither a relative day nor a month name."""
+    with (
+        patch.object(dates, "_relative_dates", wraps=dates._relative_dates) as resolve,
+        patch.object(dates, "_MONTH_DAY", wraps=dates._MONTH_DAY) as first,
+        patch.object(dates, "_DAY_MONTH", wraps=dates._DAY_MONTH) as last,
+    ):
+        for text in ("Office 17 has 4 desks.", "Salón 42", "部屋３", "모임은 ５층"):
+            assert dates.current_for_welcome(text, written_at=_ISSUED, today=_NOW.date())
+        assert resolve.call_count == first.search.call_count == last.search.call_count == 0
+
+
+def test_every_month_spelling_still_reaches_the_calendar_parser() -> None:
+    """The quick check must admit compact and spaced names in either order."""
+    for name in dates.MONTHS:
+        for form in (
+            f"{name} 2",
+            f"2 de {name}",
+            f"2.{name}",
+            *(f"2{ordinal}{name}" for ordinal in ("", "er", "nd", "th", "st", "rd", "º", "o")),
+        ):
+            folded = dates.fold_calendar_text(form)
+            assert dates._numeric_dates(folded, _ISSUED.date()), form
+            assert dates._could_name_date(folded), form
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "This Wednesday",
+        "next week",
+        "am kommenden Freitag",
+        "nächste Woche",
+        "este jueves",
+        "la semana que viene",
+        "nesta sexta",
+        "semana passada",
+        "ce vendredi",
+        "la semaine prochaine",
+        "bu salı",
+        "gelecek haftaki",
+        "w przyszły piątek",
+        "zeszłego tygodnia",
+        "今週の金曜日",
+        "来週",
+        "이번 주 일요일",
+        "다음 주부터",
+        "Morgen",
+        "mañana",
+        "오늘",
+        "明日",
+    ],
+)
+def test_welcome_rejects_relative_words_from_another_week(text: str) -> None:
+    assert not dates.current_for_welcome(text, written_at=_ISSUED, today=_NOW.date())
