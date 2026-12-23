@@ -7,10 +7,11 @@ import logging
 import sys
 import threading
 from collections import OrderedDict
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Iterable, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from typing import Final
-from weakref import WeakKeyDictionary, WeakValueDictionary
+from weakref import WeakKeyDictionary
 
 import aiosqlite
 import numpy as np
@@ -168,21 +169,54 @@ class _Version:
     index: VectorIndex | None = None
 
 
+@dataclass(slots=True)
+class _Readers:
+    """One FIFO of overlapping readers. Never a long-lived cache entry."""
+
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    participants: int = 0
+    publications: int = 0
+    pending: _Version | None = None
+
+
 class _Cache:
     """One LRU per open database. A guild's concurrent cold readers share a build."""
 
     def __init__(self) -> None:
-        self.builders: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+        self.builders: dict[int, _Readers] = {}
         self.cold_slots = asyncio.Semaphore(_CONCURRENT_BUILDS)
         self.installed: bool | None = None
         self._mutex = threading.Lock()
         self._external: int | None = None
         self._entries: OrderedDict[int, _Version] = OrderedDict()
-        self._building: dict[int, _Version] = {}
         self._size = 0
 
+    @asynccontextmanager
+    async def builder(self, guild_id: int) -> AsyncIterator[int]:
+        """Only requests already queued at publication may borrow an oversize result.
+
+        Notes
+        -----
+        Record arrival before the first wait. Even cancellation while queued
+        releases a participant. The last departure removes the whole group.
+        """
+        with self._mutex:
+            group = self.builders.setdefault(guild_id, _Readers())
+            group.participants += 1
+            arrived = group.publications
+        try:
+            async with group.lock:
+                yield arrived
+        finally:
+            with self._mutex:
+                group.participants -= 1
+                if not group.participants:
+                    del self.builders[guild_id]
+
     def _drop(self, guild_id: int) -> None:
-        self._building.pop(guild_id, None)
+        group = self.builders.get(guild_id)
+        if group is not None:
+            group.pending = None
         entry = self._entries.pop(guild_id, None)
         if entry is not None and entry.index is not None:
             self._size -= entry.index.estimated_bytes
@@ -193,38 +227,46 @@ class _Cache:
         with self._mutex:
             self._drop(guild_id)
 
-    def version(self, guild_id: int, dimension: int, external: int) -> _Version:
+    def version(self, guild_id: int, dimension: int, external: int, arrived: int) -> _Version:
         """Other connections lack local notifications, so their commits clear all hits."""
         with self._mutex:
             if external != self._external:
                 self._external = external
                 for owner in list(self._entries):
                     self._drop(owner)
-                self._building.clear()
+                for group in self.builders.values():
+                    group.pending = None
                 self._size = 0
+            group = self.builders[guild_id]
+            handoff = group.pending
+            if (
+                arrived < group.publications
+                and handoff is not None
+                and handoff.dimension == dimension
+                and handoff.index is not None
+            ):
+                return handoff
             entry = self._entries.get(guild_id)
             if entry is None or entry.dimension != dimension:
                 self._drop(guild_id)
                 # LRU eviction must never masquerade as a write to an in-flight build.
-                self._building[guild_id] = entry = _Version(dimension)
+                group.pending = entry = _Version(dimension)
             else:
                 self._entries.move_to_end(guild_id)
             return entry
 
-    def finish_build(self, guild_id: int) -> None:
-        """Release the generation token even after cancellation, under the builder lock."""
-        with self._mutex:
-            self._building.pop(guild_id, None)
-
     def publish(self, guild_id: int, version: _Version, index: VectorIndex) -> bool:
-        """Discard obsolete builds. Oversize entries may serve this request only."""
+        """Publish only a current build. An oversized handoff never enters either LRU."""
         with self._mutex:
-            if self._building.get(guild_id) is not version:
+            group = self.builders[guild_id]
+            if group.pending is not version:
                 return False
+            version.index = index
             if index.estimated_bytes > _MAX_BYTES:
                 index.texts.expire(guild_id)
+                group.publications += 1
             else:
-                version.index = index
+                group.pending = None
                 self._size += index.estimated_bytes
                 self._entries[guild_id] = version
                 while len(self._entries) > _MAX_GUILDS or self._size > _MAX_BYTES:
@@ -254,8 +296,7 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
     cache = _CACHES.get(conn)
     if cache is None:
         _CACHES[conn] = cache = _Cache()
-    lock = cache.builders.setdefault(guild_id, asyncio.Lock())
-    async with lock:
+    async with cache.builder(guild_id) as arrived:
         for _ in range(_BUILD_ATTEMPTS):
             async with connection_lock(conn):
                 stamp = await idle_version_locked(conn)
@@ -265,20 +306,17 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
                     cache.installed = watch_vectors(conn, cache.invalidate)
                 if not cache.installed:
                     break
-                version = cache.version(guild_id, dimension, stamp)
+                version = cache.version(guild_id, dimension, stamp, arrived)
                 if version.index is not None:
                     return version.index
 
-            try:
-                async with cache.cold_slots:
-                    index = await _build(conn, guild_id, dimension)
-                async with connection_lock(conn):
-                    if stamp != await idle_version_locked(conn):
-                        continue
-                    if cache.publish(guild_id, version, index):
-                        return index
-            finally:
-                cache.finish_build(guild_id)
+            async with cache.cold_slots:
+                index = await _build(conn, guild_id, dimension)
+            async with connection_lock(conn):
+                if stamp != await idle_version_locked(conn):
+                    continue
+                if cache.publish(guild_id, version, index):
+                    return index
         else:
             logger.warning(
                 "Knowledge changed throughout vector indexing, withholding stale results"
