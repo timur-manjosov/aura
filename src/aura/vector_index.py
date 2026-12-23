@@ -19,7 +19,7 @@ import numpy as np
 
 from aura.db.connection import connection_lock
 from aura.db.models import Fact
-from aura.db.repository import get_active_facts
+from aura.db.repository import IndexSource, active_index_page
 from aura.db.vector_sources import active_variant_vectors, idle_version_locked, watch_vectors
 from aura.fact_texts import FactTexts
 
@@ -31,6 +31,11 @@ _BUILD_ATTEMPTS: Final = 3
 _CONCURRENT_BUILDS: Final = 2
 # One turn reads up to 3 MiB of standard canonical vectors.
 _PAGE: Final = 2048
+
+
+def _copy(source: Fact | IndexSource) -> Fact:
+    """Materialize one independent result from a stored row or an in-memory model."""
+    return source.to_fact() if isinstance(source, IndexSource) else source.model_copy()
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
@@ -46,14 +51,14 @@ class SimilarityScores:
     texts: FactTexts
     ids: np.ndarray
     values: np.ndarray
-    _facts: tuple[Fact, ...]
+    _facts: tuple[Fact | IndexSource, ...]
 
     def __len__(self) -> int:
         return len(self.texts.pairs)
 
     def copy_at(self, position: int) -> Fact:
         """Return a caller-owned fact without copying the rest of the guild."""
-        return self._facts[position].model_copy()
+        return _copy(self._facts[position])
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +72,7 @@ class VectorIndex:
     Keep the float64 operations in their original order for threshold ties.
     """
 
-    facts: tuple[Fact, ...]
+    _facts: tuple[Fact | IndexSource, ...]
     ids: np.ndarray
     starts: np.ndarray
     usable: np.ndarray
@@ -76,10 +81,15 @@ class VectorIndex:
     estimated_bytes: int
     texts: FactTexts
 
+    @property
+    def facts(self) -> tuple[Fact, ...]:
+        """Materialize a full copy for inspection. Searches copy only the winners."""
+        return tuple(_copy(source) for source in self._facts)
+
     @classmethod
     def build(
         cls,
-        facts: Sequence[Fact],
+        facts: Sequence[Fact | IndexSource],
         variants: Iterable[tuple[int, bytes]],
         dimension: int,
     ) -> VectorIndex:
@@ -126,7 +136,7 @@ class VectorIndex:
 
     def scores(self, embedding: np.ndarray) -> np.ndarray:
         """Maximize finite cosine scores per fact. NaN means no usable representation."""
-        if not self.facts:
+        if not self._facts:
             return np.empty(0, dtype=np.float64)
         query = np.asarray(embedding, dtype=np.float64).ravel()
         scores = np.full(len(self.usable), np.nan, dtype=np.float64)
@@ -142,7 +152,7 @@ class VectorIndex:
         """Reuse the index order until the consumer ranks the combined signals."""
         values = self.scores(embedding)
         values.flags.writeable = False
-        return SimilarityScores(self.texts, self.ids, values, self.facts)
+        return SimilarityScores(self.texts, self.ids, values, self._facts)
 
     def best(self, embedding: np.ndarray) -> tuple[Fact | None, float]:
         """Select one finite extraction hint in linear time, ties by fact ID."""
@@ -155,13 +165,13 @@ class VectorIndex:
         high = float(np.max(scores[finite]))
         tied = np.flatnonzero(scores == high)
         winner = tied[np.argmin(self.ids[tied])]
-        return self.facts[winner].model_copy(), high
+        return _copy(self._facts[winner]), high
 
     def rank(self, embedding: np.ndarray, top_k: int) -> list[tuple[Fact, float]]:
         """Sort finite scores first and break all ties by fact ID."""
         scores = self.scores(embedding)
         order = np.lexsort((self.ids, -scores))[: max(top_k, 0)]
-        return [(self.facts[i].model_copy(), float(scores[i])) for i in order]
+        return [(_copy(self._facts[i]), float(scores[i])) for i in order]
 
 
 @dataclass(slots=True)
@@ -302,15 +312,15 @@ async def _build(
     reads for unversioned callers, including open transactions.
     """
     if version is None:
-        facts = await get_active_facts(conn, guild_id)
+        facts = await active_index_page(conn, guild_id)
         variants = await active_variant_vectors(conn, guild_id)
         return await asyncio.to_thread(VectorIndex.build, facts, variants, dimension)
 
     before_id: int | None = None
-    pages: list[list[Fact]] = []
+    pages: list[list[IndexSource]] = []
     alternatives: list[Iterable[tuple[int, bytes]]] = []
     while True:
-        page = await get_active_facts(conn, guild_id, newest=_PAGE, before_id=before_id)
+        page = await active_index_page(conn, guild_id, newest=_PAGE, before_id=before_id)
         if not page:
             break
         pages.append(page)

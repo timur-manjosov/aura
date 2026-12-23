@@ -25,10 +25,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import aiosqlite
 
@@ -71,10 +71,34 @@ _LINK_QUERY_CHUNK_SIZE = _ID_QUERY_CHUNK_SIZE // 2
 # zero hops. The bound also terminates cycles in a damaged chain.
 _MAX_SUPERSESSION_HOPS = 100
 
-_FACT_COLUMNS = (
-    "id, guild_id, channel_id, message_id, content, embedding, status, "
-    "superseded_by_id, created_at, superseded_at"
-)
+
+class IndexSource(NamedTuple):
+    """One immutable database record, with its original timestamp representation.
+
+    Notes
+    -----
+    An index needs three columns to rank all candidates. Keep the remaining
+    scalar values from that same read for the few selected results, without
+    building mutable models or issuing a second query after ranking.
+    """
+
+    id: int
+    guild_id: int
+    channel_id: int
+    message_id: int
+    content: str
+    embedding: bytes
+    status: str
+    superseded_by_id: int | None
+    created_at: str
+    superseded_at: str | None
+
+    def to_fact(self) -> Fact:
+        """Validate one search result just as an ordinary repository read would."""
+        return _row_to_fact(self)
+
+
+_FACT_COLUMNS = ", ".join(IndexSource._fields)
 
 # CROSS JOIN pins SQLite's loop order. Start with one guild, follow the
 # leading link index, then check the other endpoint by ID. With two free
@@ -1087,6 +1111,28 @@ async def get_active_facts(
     Care ranks a bounded window. Stop the guild/status index walk before
     transferring vectors. Semantic retrieval still sees the entire set.
     """
+    return await _active_rows(conn, guild_id, newest, before_id, _row_to_fact)
+
+
+async def active_index_page(
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    *,
+    newest: int | None = None,
+    before_id: int | None = None,
+) -> list[IndexSource]:
+    """Read the semantic index in the same order as get_active_facts."""
+    return await _active_rows(conn, guild_id, newest, before_id, IndexSource._make)
+
+
+async def _active_rows[T](
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    newest: int | None,
+    before_id: int | None,
+    convert: Callable[[sqlite3.Row], T],
+) -> list[T]:
+    """Fetch one ID window and decode it off the event loop and writer."""
     sql = f"SELECT {_FACT_COLUMNS} FROM facts WHERE guild_id = ? AND status = ?"
     params: tuple[object, ...] = (guild_id, FactStatus.ACTIVE)
     if before_id is not None:
@@ -1100,8 +1146,8 @@ async def get_active_facts(
     async with connection_lock(conn):
         rows = await conn.execute_fetchall(sql, params)
 
-    def decode() -> list[Fact]:
-        facts = [_row_to_fact(row) for row in rows]
+    def decode() -> list[T]:
+        facts = [convert(row) for row in rows]
         if newest is not None:
             facts.reverse()
         return facts

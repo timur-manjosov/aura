@@ -116,3 +116,31 @@ async def test_withdrawal_between_pages_discards_partial_results(
             # One in-flight page may finish. The local trigger then
             # prevents work on the rest of the abandoned revision.
             assert sum(transfers) <= 2 * _WINDOW + len(index.matrix)
+
+
+async def test_cold_search_decodes_only_the_results_that_leave_the_index(
+    store: LocalStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rank and select from one revision. A returned fact always belongs to its reader."""
+    from aura.db import repository
+
+    monkeypatch.setattr(vector_index, "_PAGE", _WINDOW)
+    async with store.open() as db:
+        ids = await _seed(db, _WINDOW * 2 + 1)
+        stored = await repository.get_active_facts(db, _GUILD)
+        query = np.array([1, 0, 0, 0])
+        with patch.object(repository, "_row_to_fact", wraps=repository._row_to_fact) as hydrate:
+            index = await active_index(db, _GUILD, _WIDTH)
+            candidates = index.compare_all(query)
+            assert list(candidates.ids) == ids
+            assert not hydrate.call_count
+            winner, score = index.best(query)
+            assert score == 1 and winner == stored[0]
+            assert winner is not None
+            winner.content = "Temporary display label"
+            selected = candidates.copy_at(0)
+            assert selected == stored[0]
+            assert index.rank(query, 2) == [(fact, 1) for fact in stored[:2]]
+            assert hydrate.call_count == 4
+        assert index.facts == tuple(stored)
+        assert await active_index(db, _GUILD, _WIDTH) is index
