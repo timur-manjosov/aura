@@ -57,6 +57,8 @@ async def test_real_signal_at_known_boundary(store: LocalStore, how: str) -> Non
         await child.stdin.drain()
         child.stdin.close()
         async with asyncio.timeout(90):
+            line = await child.stdout.readline()
+            assert line.strip() == b"COLLECTIBLE"
             while (line := await child.stdout.readline()) and line.strip() != b"ARMED":
                 pass
             assert line.strip() == b"ARMED"

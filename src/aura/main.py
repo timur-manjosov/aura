@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 import signal
 import sys
@@ -1204,6 +1205,23 @@ async def serve(client: AuraClient) -> None:
                     loop.remove_signal_handler(signal.SIGTERM)
 
 
+def run_standalone() -> None:
+    """Keep the CLI process's permanent imports out of cyclic GC scans.
+
+    Notes
+    -----
+    A full collection repeatedly traverses the large, long-lived import
+    graph under the GIL, stalling the gateway even on a worker thread.
+    Collect once, then freeze before loading settings or creating clients,
+    caches or member data. Future cycles still collect at normal thresholds.
+    The permanent generation belongs to this process until it exits.
+    Embedders calling main() keep their own collection policy.
+    """
+    gc.collect()
+    gc.freeze()
+    main()
+
+
 def main() -> None:
     """Load configuration and translations, then connect Aura to Discord.
 
@@ -1256,4 +1274,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    run_standalone()
