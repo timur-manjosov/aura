@@ -1067,8 +1067,10 @@ async def get_fact_texts(
     return [(int(row[0]), str(row[1]), FactStatus(row[2])) for row in rows]
 
 
-async def get_active_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fact]:
-    """Return every currently-active fact for a guild.
+async def get_active_facts(
+    conn: aiosqlite.Connection, guild_id: int, *, newest: int | None = None
+) -> list[Fact]:
+    """Return all active facts or the guild's most recent IDs.
 
     Parameters
     ----------
@@ -1076,20 +1078,31 @@ async def get_active_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fa
         Open database connection.
     guild_id
         Guild to read.
+    newest
+        Optional positive bound. Return this window in ascending ID order.
 
-    Returns
-    -------
-    list[Fact]
-        Every ACTIVE fact of that guild.
+    Notes
+    -----
+    Care ranks a bounded window. Stop the guild/status index walk before
+    transferring vectors. Semantic retrieval still sees the entire set.
     """
+    sql = f"SELECT {_FACT_COLUMNS} FROM facts WHERE guild_id = ? AND status = ?"
+    params: tuple[object, ...] = (guild_id, FactStatus.ACTIVE)
+    if newest is not None:
+        if newest < 1:
+            raise ValueError("The active fact window must be positive")
+        sql += " ORDER BY id DESC LIMIT ?"
+        params += (newest,)
     async with connection_lock(conn):
-        async with conn.execute(
-            f"SELECT {_FACT_COLUMNS} FROM facts WHERE guild_id = ? AND status = ?",
-            (guild_id, FactStatus.ACTIVE),
-        ) as cursor:
-            rows = await cursor.fetchall()
-    # A cold build may validate thousands of rows before the first score.
-    return await asyncio.to_thread(lambda: [_row_to_fact(row) for row in rows])
+        rows = await conn.execute_fetchall(sql, params)
+
+    def decode() -> list[Fact]:
+        facts = [_row_to_fact(row) for row in rows]
+        if newest is not None:
+            facts.reverse()
+        return facts
+
+    return await asyncio.to_thread(decode)
 
 
 async def get_facts_created_between(

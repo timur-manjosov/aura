@@ -21,7 +21,9 @@ Invariants
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+from collections.abc import Iterable
 from datetime import datetime
 from enum import StrEnum
 from typing import Final
@@ -228,12 +230,19 @@ def facts_digest(facts: list[tuple[int, str]]) -> str:
         32 hex characters; equal exactly when the same facts with the same
         texts are active.
     """
+    return _ordered_digest(sorted(facts))[1]
+
+
+def _ordered_digest(facts: Iterable[tuple[int, str]]) -> tuple[int, str]:
+    """Preserve the persisted framing for inputs already in ID order."""
     hasher = hashlib.sha256()
-    for fact_id, content in sorted(facts):
+    count = 0
+    for fact_id, content in facts:
+        count += 1
         hasher.update(f"{fact_id}\x00".encode())
         hasher.update(content.encode("utf-8"))
         hasher.update(b"\x00\x01")
-    return hasher.hexdigest()[:_DIGEST_LENGTH]
+    return count, hasher.hexdigest()[:_DIGEST_LENGTH]
 
 
 async def known_suggestion_keys(
@@ -988,29 +997,20 @@ async def guilds_with_active_facts(conn: aiosqlite.Connection) -> list[int]:
     return [int(row[0]) for row in rows]
 
 
-async def active_fact_texts(conn: aiosqlite.Connection, *, guild_id: int) -> list[tuple[int, str]]:
-    """Return (ID, text) of every active fact of a server, by ID.
+async def active_fingerprint(conn: aiosqlite.Connection, *, guild_id: int) -> tuple[int, str]:
+    """Count and hash the full active set independently of the ranking window.
 
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        The server.
-
-    Returns
-    -------
-    list[tuple[int, str]]
-        Without embeddings: what the sweeper hashes to see whether a server's
-        knowledge changed since its last scan.
+    Notes
+    -----
+    Use the index order rather than sorting again in Python. Never fetch
+    vectors here. Hash after releasing the connection, outside the gateway.
     """
     async with connection_lock(conn):
-        async with conn.execute(
+        rows = await conn.execute_fetchall(
             "SELECT id, content FROM facts WHERE guild_id = ? AND status = ? ORDER BY id",
             (guild_id, FactStatus.ACTIVE),
-        ) as cursor:
-            rows = await cursor.fetchall()
-    return [(int(row[0]), str(row[1])) for row in rows]
+        )
+    return await asyncio.to_thread(_ordered_digest, ((r[0], r[1]) for r in rows))
 
 
 async def candidate_verdict_seeds(

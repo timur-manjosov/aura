@@ -37,6 +37,7 @@ from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Final, Protocol
+from weakref import WeakKeyDictionary
 
 import aiosqlite
 import numpy as np
@@ -52,11 +53,10 @@ from aura.db.care import (
     ScanState,
     SuggestionKind,
     SuggestionSource,
-    active_fact_texts,
+    active_fingerprint,
     candidate_verdict_seeds,
     count_open_suggestions,
     count_suggestions_made_on,
-    facts_digest,
     guilds_with_active_facts,
     known_suggestion_keys,
     mark_obsolete_suggestions,
@@ -309,6 +309,20 @@ def _judging_order(candidates: Iterable[FactPair], newest_seen: int) -> list[Fac
     )
 
 
+# Only opaque selection tokens and timestamps from the preceding pass.
+# Snapshot data, content fingerprints and guild IDs stay out of this hint.
+_MAX_SWEEP_HINTS: Final = 4096
+type _Version = tuple[object, int] | None
+_CHECKED: Final[WeakKeyDictionary[aiosqlite.Connection, dict[tuple[object, int], str]]] = (
+    WeakKeyDictionary()
+)
+
+
+async def _version(db: aiosqlite.Connection, guild_id: int) -> _Version:
+    async with connection_lock(db):
+        return await selection_version_locked(db, guild_id)
+
+
 async def scan_guild(
     db: aiosqlite.Connection,
     *,
@@ -348,27 +362,53 @@ async def scan_guild(
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
+    return await _scan(
+        db,
+        guild_id=guild_id,
+        settings=settings,
+        plan_gate=plan_gate,
+        now=now,
+        judge=judge,
+        previous=await read_scan_state(db, guild_id=guild_id),
+        version=await _version(db, guild_id),
+        fingerprint=await active_fingerprint(db, guild_id=guild_id),
+    )
+
+
+async def _scan(
+    db: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    settings: Settings,
+    plan_gate: PlanGate | None,
+    now: datetime,
+    judge: Judge,
+    previous: ScanState | None,
+    version: _Version,
+    fingerprint: tuple[int, str],
+) -> ScanReport:
+    """Rank the newest IDs and publish only against the generation fingerprinted.
+
+    Notes
+    -----
+    Even changes to older facts invalidate the complete fingerprint. Only
+    hydration and pair ranking are limited to the configured window.
+    """
     report = ScanReport(guild_id=guild_id)
     today = utc_day(now)
     await mark_obsolete_suggestions(db, guild_id=guild_id)
-
-    async with connection_lock(db):
-        version = await selection_version_locked(db, guild_id)
-    all_facts = sorted(await get_active_facts(db, guild_id), key=lambda fact: fact.id)
-    if not all_facts:
+    count, digest_of_facts = fingerprint
+    facts = await get_active_facts(db, guild_id, newest=settings.care_max_facts)
+    if not facts:
         return report
-    if len(all_facts) > settings.care_max_facts:
+    if count > settings.care_max_facts:
         logger.info(
-            "Care scan of guild %s looks at its newest %d of %d active facts",
-            guild_id,
+            "Care scan looks at the newest %d of %d active facts",
             settings.care_max_facts,
-            len(all_facts),
+            count,
         )
-    facts = all_facts[-settings.care_max_facts :]
     report.facts_scanned = len(facts)
     by_id = {fact.id: fact for fact in facts}
-    digest_of_facts = facts_digest([(fact.id, fact.content) for fact in all_facts])
-    previous = await read_scan_state(db, guild_id=guild_id)
     newest_seen = previous.max_fact_id if previous is not None else 0
 
     milestone_ids = await get_milestone_fact_ids(db, guild_id=guild_id)
@@ -491,7 +531,7 @@ async def scan_guild(
             facts_digest=digest_of_facts,
             scanned_day=today,
             scanned_at=utc_iso(now),
-            max_fact_id=max((fact.id for fact in all_facts), default=0),
+            max_fact_id=facts[-1].id,
             outcome=report.outcome,
             failure_kind=report.failure_kind,
             pairs_waiting=report.pairs_waiting,
@@ -684,25 +724,45 @@ async def sweep_once(
     if not settings.care_scan_enabled:
         return []
     reports: list[ScanReport] = []
+    previous = _CHECKED.get(db, {})
+    checked: dict[tuple[object, int], str] = {}
     for guild_id in await guilds_with_active_facts(db):
         try:
-            texts = await active_fact_texts(db, guild_id=guild_id)
-            digest = await asyncio.to_thread(facts_digest, texts)
+            version = await _version(db, guild_id)
             state = await read_scan_state(db, guild_id=guild_id)
-            if not needs_scan(state, digest, now):
-                continue
-            reports.append(
-                await scan_guild(
-                    db,
-                    guild_id=guild_id,
-                    settings=settings,
-                    plan_gate=plan_gate,
-                    now=now,
-                    judge=judge,
-                )
-            )
+            # Even a hit must honor midnight and the retry clock. A later
+            # mutation or another connection's commit changes the token.
+            if (
+                version is not None
+                and state is not None
+                and previous.get(version) == state.scanned_at
+                and not needs_scan(state, state.facts_digest, now)
+            ):
+                scanned_at = state.scanned_at
+            else:
+                fingerprint = await active_fingerprint(db, guild_id=guild_id)
+                if state is None or needs_scan(state, fingerprint[1], now):
+                    reports.append(
+                        await _scan(
+                            db,
+                            guild_id=guild_id,
+                            settings=settings,
+                            plan_gate=plan_gate,
+                            now=now,
+                            judge=judge,
+                            previous=state,
+                            version=version,
+                            fingerprint=fingerprint,
+                        )
+                    )
+                    scanned_at = utc_iso(now)
+                else:
+                    scanned_at = state.scanned_at
+            if version is not None and len(checked) < _MAX_SWEEP_HINTS:
+                checked[version] = scanned_at
         except Exception:
-            logger.exception("Care scan of guild %s failed; the next sweep tries again", guild_id)
+            logger.exception("Care scan failed. The next sweep tries again.")
+    _CHECKED[db] = checked
     return reports
 
 
