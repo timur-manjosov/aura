@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import re
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
@@ -978,26 +978,38 @@ class TestKnowledgeModelIsReadOnly:
         async with conn.execute("SELECT id, content, status FROM facts ORDER BY id") as cursor:
             assert await cursor.fetchall() == before
 
-    async def test_the_only_sql_write_is_to_the_escalation_ledger(
+    async def test_the_only_persistent_write_is_to_the_escalation_ledger(
         self, conn: aiosqlite.Connection
     ) -> None:
-        model = await _seed_scored_facts(conn, [0.9, 0.1])
-        statements: list[str] = []
+        """Observe actual write targets, including those of compiled triggers.
 
-        await conn.set_trace_callback(statements.append)
+        Notes
+        -----
+        SQL strings mention tables they only read. SQLite's authorizer
+        distinguishes those reads and TEMP bookkeeping from durable writes.
+        """
+        model = await _seed_scored_facts(conn, [0.9, 0.1])
+        writes: set[tuple[int, str | None]] = set()
+
+        def observe(
+            action: int,
+            table: str | None,
+            column: str | None,
+            database: str | None,
+            source: str | None,
+        ) -> int:
+            if database == "main" and action in {
+                sqlite3.SQLITE_INSERT,
+                sqlite3.SQLITE_UPDATE,
+                sqlite3.SQLITE_DELETE,
+            }:
+                writes.add((action, table))
+            return sqlite3.SQLITE_OK
+
+        await conn.set_authorizer(observe)
         try:
             await _evaluate(conn, model, _stub_detector(0.5))
         finally:
-            await conn.set_trace_callback(None)  # pyright: ignore[reportArgumentType]
-
-        assert statements, "no SQL was captured; the trace callback is not working"
-        # Word boundaries, not a substring search: the fact columns include
-        # "created_at" and "superseded_at", so matching "CREATE" loosely would
-        # classify every ordinary SELECT as a write.
-        mutating = re.compile(
-            r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE)\b", re.IGNORECASE
-        )
-        writes = [statement for statement in statements if mutating.search(statement)]
-        assert writes, "the eligible path must have written its escalation"
-        for statement in writes:
-            assert "proactive_escalations" in statement, statement
+            await conn.set_authorizer(None)
+        assert writes == {(sqlite3.SQLITE_INSERT, "proactive_escalations")}
+        assert await count_escalations_on(conn, guild_id=GUILD_A, day="2026-07-24") == 1

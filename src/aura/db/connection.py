@@ -130,7 +130,7 @@ def connection_lock(conn: aiosqlite.Connection) -> OperationLock:
     return lock
 
 
-def _worker_locked[T](
+def on_worker_locked[T](
     conn: aiosqlite.Connection, operation: Callable[[sqlite3.Connection], T]
 ) -> Coroutine[object, object, T]:
     """Schedule an operation on the connection's own thread under its lock.
@@ -170,7 +170,7 @@ async def idle_rows_locked(
     def read(db: sqlite3.Connection) -> list[tuple[Any, ...]]:
         return [] if db.in_transaction else db.execute(sql, parameters).fetchall()
 
-    return await _worker_locked(conn, read)
+    return await on_worker_locked(conn, read)
 
 
 @asynccontextmanager
@@ -229,7 +229,7 @@ async def staged_transaction_locked[T](
 
     try:
         # Join a queued BEGIN before deciding whose work we may roll back.
-        result = await write_through(_worker_locked(conn, begin))
+        result = await write_through(on_worker_locked(conn, begin))
         yield result
         if not dry_run:
             await conn.commit()
@@ -295,7 +295,7 @@ def _commit_locked[T](
             db.rollback()
             raise
 
-    return _worker_locked(conn, perform)
+    return on_worker_locked(conn, perform)
 
 
 async def write_through[T](operation: Coroutine[object, object, T]) -> T:

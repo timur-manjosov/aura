@@ -46,51 +46,51 @@ from aura.billing.entitlement import PlanTier
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
 from aura.cooldown_stamps import member_bucket
+from aura.db import daily_volume
 from aura.db.connection import connection_lock, utc_day
 from aura.db.cross_guild_budget import (
     Ledger,
     cost_per_call_usd,
-    ledger_calls_expression,
     ledger_count,
-    ledger_table,
 )
 from aura.plans.calendar import month_window
 from aura.plans.limits import PlanLimits
 
 logger = logging.getLogger(__name__)
 
-_DAILY_COUNTS: Final = (
-    " UNION ALL ".join(
-        f"SELECT guild_id, '{item.value}', {ledger_calls_expression(item)} "
-        f"FROM {table} WHERE {column} = :day GROUP BY guild_id"
-        for item in Ledger
-        for table, column in (ledger_table(item),)
-    )
-    + " UNION ALL SELECT guild_id,purpose,COUNT(*) FROM detached_calls "
-    "WHERE call_day=:day GROUP BY guild_id,purpose ORDER BY guild_id"
-)
 _CEILINGS: Final = {item: Decimal(str(cost_per_call_usd(item))) for item in Ledger}
 
 
-async def _free_spend_locked(conn: aiosqlite.Connection, gate: PlanGate, now: datetime) -> Decimal:
+async def _free_spend_locked(
+    conn: aiosqlite.Connection,
+    gate: PlanGate,
+    now: datetime,
+    *,
+    cached: bool = False,
+    stop_above: Decimal | None = None,
+) -> Decimal:
     """Sum dollar ceilings under the caller's connection lock.
 
     Notes
     -----
-    One indexed daily range per ledger, one plan decision per active
-    guild and bounded cursor chunks. Upgrading takes a guild out of the
-    sum immediately, without a second plan cache.
+    Use the original ledgers for reports. An admission may stop as soon
+    as a partial sum exceeds its limit. The current plan decides which
+    charges count, even when reusing transaction-local units.
     """
     guild: int | None = None
     free = False
     total = Decimal(0)
-    async with conn.execute(_DAILY_COUNTS, {"day": utc_day(now)}) as cursor:
+    day = utc_day(now)
+    query = daily_volume.BY_GUILD if cached else daily_volume.DAILY_COUNTS
+    async with conn.execute(query, {"day": day}) as cursor:
         async for ident, ledger, count in cursor:
             if guild != ident:
                 guild = int(ident)
                 free = gate.safe_limits_for(guild).tier is PlanTier.FREE
             if free:
                 total += _CEILINGS[Ledger(ledger)] * int(count)
+                if stop_above is not None and total > stop_above:
+                    break
     return total
 
 
@@ -109,6 +109,7 @@ async def free_brake_locked(
     limits: PlanLimits,
     budget_usd: float,
     now: datetime,
+    reserving: bool = False,
 ) -> bool:
     """Include the next Free call under the reservation lock.
 
@@ -119,8 +120,16 @@ async def free_brake_locked(
     """
     if limits.tier is not PlanTier.FREE:
         return False
-    spent = await _free_spend_locked(conn, gate, now)
-    return spent + _CEILINGS[Ledger.ASK] > Decimal(str(budget_usd))
+    limit = Decimal(str(budget_usd)) - _CEILINGS[Ledger.ASK]
+    counts = await daily_volume.reserved_counts_locked(conn, utc_day(now)) if reserving else None
+    if counts is not None:
+        # Free is a subset of all charges. When even that upper bound
+        # fits, no plan decisions are necessary to admit this request.
+        ceiling = sum((_CEILINGS[key] * units for key, units in counts.items()), Decimal(0))
+        if ceiling <= limit:
+            return False
+    spent = await _free_spend_locked(conn, gate, now, cached=counts is not None, stop_above=limit)
+    return spent > limit
 
 
 def _typical_costs(settings: Settings) -> dict[Ledger, float]:
