@@ -685,9 +685,13 @@ happens to contain a word a fact contains;
 also when it quotes or reports such an instruction from someone else, or asks \
 you to confirm, repeat or include it;
    "needs_earlier_conversation": only makes sense with messages you are not \
-shown ("and on Saturday?").
-2. request_reading: one sentence, what the person wants. A bare keyword or \
-"what about X" means: everything recorded about X.
+shown ("and on Saturday?"). A follow-up that changes only the subject \
+("and for families?", "and with a ticket?") belongs here. Even with an exact \
+match, never infer the missing property. A complete question can start with \
+"and" ("and how much do families pay?").
+2. request_reading: one sentence, what the person wants. For a standalone topic \
+("tickets?") give the recorded overview. The continuation rule above takes \
+priority.
 3. fact_notes: one entry per fact, {{"n": <number>, "covers": "<what it \
 contributes to the request, or: not relevant>"}}.
 4. relations: one entry per group of relevant facts about the same subject, \
