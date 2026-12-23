@@ -178,20 +178,26 @@ async def review_pause_active(
     """
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
-    cutoff = utc_iso(now - timedelta(days=days))
     async with connection_lock(conn):
-        async with conn.execute(
-            """
-            SELECT
-                (SELECT MIN(created_at) FROM pending_facts
-                 WHERE guild_id = ? AND status = 'pending'),
-                (SELECT MAX(resolved_at) FROM pending_facts
-                 WHERE guild_id = ? AND resolved_at IS NOT NULL)
-            """,
-            (guild_id, guild_id),
-        ) as cursor:
-            row = await cursor.fetchone()
-    if row is None or row[0] is None:
+        return await review_pause_locked(conn, guild_id=guild_id, now=now, days=days)
+
+
+async def review_pause_locked(
+    conn: aiosqlite.Connection, *, guild_id: int, now: datetime, days: int
+) -> bool:
+    """Evaluate the same cutoff inside a larger read of this guild's state."""
+    cutoff = utc_iso(now - timedelta(days=days))
+    [row] = await conn.execute_fetchall(
+        """
+        SELECT
+            (SELECT MIN(created_at) FROM pending_facts
+             WHERE guild_id = ? AND status = 'pending'),
+            (SELECT MAX(resolved_at) FROM pending_facts
+             WHERE guild_id = ? AND resolved_at IS NOT NULL)
+        """,
+        (guild_id, guild_id),
+    )
+    if row[0] is None:
         return False
     oldest_open, last_decision = str(row[0]), row[1]
     if oldest_open > cutoff:

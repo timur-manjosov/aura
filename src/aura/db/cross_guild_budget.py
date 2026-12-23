@@ -408,6 +408,15 @@ async def blocked_ledgers(
     if budget.cross_guild_budget_mode is not CrossGuildBudgetMode.HARD:
         return frozenset()
     async with connection_lock(conn):
-        _, spent = await _snapshot(conn, day)
+        return await blocked_ledgers_locked(conn, day=day, budget=budget)
+
+
+async def blocked_ledgers_locked(
+    conn: aiosqlite.Connection, *, day: str, budget: BudgetPolicy
+) -> frozenset[Ledger]:
+    """Read the projected refusals under the caller's operation lock."""
+    if budget.cross_guild_budget_mode is not CrossGuildBudgetMode.HARD:
+        return frozenset()
+    _, spent = await _snapshot(conn, day)
     limit = Decimal(str(budget.cross_guild_daily_budget_usd))
     return frozenset(ledger for ledger, price in _PRICES.items() if spent + price > limit)

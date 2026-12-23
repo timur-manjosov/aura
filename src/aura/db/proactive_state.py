@@ -249,7 +249,12 @@ async def count_escalations_on(conn: aiosqlite.Connection, *, guild_id: int, day
     The debug page uses this same count inside its read snapshot.
     """
     async with connection_lock(conn):
-        [(count,)] = await conn.execute_fetchall(DAY_COUNT_SQL, (guild_id, day))
+        return await count_escalations_locked(conn, guild_id=guild_id, day=day)
+
+
+async def count_escalations_locked(conn: aiosqlite.Connection, *, guild_id: int, day: str) -> int:
+    """Count admissions for the daily cap, excluding extra calls charged to cost only."""
+    [(count,)] = await conn.execute_fetchall(DAY_COUNT_SQL, (guild_id, day))
     return int(count)
 
 

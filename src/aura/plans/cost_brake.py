@@ -180,8 +180,22 @@ async def month_above_line(
 ) -> bool:
     """Read the exact monthly brake for the plan display without logging."""
     async with connection_lock(conn):
-        cost = await _month_cost_locked(conn, guild_id=guild_id, settings=settings, now=now)
-        return cost > month_threshold_eur(settings, limits)
+        return await month_above_line_locked(
+            conn, guild_id=guild_id, limits=limits, settings=settings, now=now
+        )
+
+
+async def month_above_line_locked(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    limits: PlanLimits,
+    settings: Settings,
+    now: datetime,
+) -> bool:
+    """Compare exact costs without rejoining the queue between related counters."""
+    cost = await _month_cost_locked(conn, guild_id=guild_id, settings=settings, now=now)
+    return cost > month_threshold_eur(settings, limits)
 
 
 _MAX_ALARM_WINDOWS: Final = 10_000

@@ -136,7 +136,7 @@ async def reserve_welcome(
             )
             if any(duplicates):
                 return WelcomeReservation(OnboardingSendOutcome.ALREADY_SENT)
-        used = await _used_locked(conn, guild_id, day)
+        used = await count_welcome_locked(conn, guild_id, day)
         if used >= daily_cap:
             return WelcomeReservation(OnboardingSendOutcome.DAILY_CAP_REACHED)
         if validate_locked is not None and not await validate_locked():
@@ -200,7 +200,7 @@ async def try_claim_onboarding_send(
     return reservation.outcome
 
 
-async def _used_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> int:
+async def count_welcome_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> int:
     """Count all dispatch attempts, even if the outcome is uncertain."""
     [row] = await conn.execute_fetchall(_USED, {"guild": guild_id, "day": day})
     return int(row[0])
@@ -209,4 +209,4 @@ async def _used_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> i
 async def count_onboarding_sends_on(conn: aiosqlite.Connection, *, guild_id: int, day: str) -> int:
     """Read the combined guild usage for one UTC day."""
     async with connection_lock(conn):
-        return await _used_locked(conn, guild_id, day)
+        return await count_welcome_locked(conn, guild_id, day)
