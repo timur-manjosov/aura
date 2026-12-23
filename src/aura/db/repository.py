@@ -28,6 +28,7 @@ import sqlite3
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
@@ -66,14 +67,8 @@ _ID_QUERY_CHUNK_SIZE = 500
 # written as a second literal, so the two cannot drift apart.
 _LINK_QUERY_CHUNK_SIZE = _ID_QUERY_CHUNK_SIZE // 2
 
-# How far resolve_active_successors will follow a supersession chain before
-# giving up on it. Not a limit any real chain can reach: a fact corrected once
-# a week for two years is a chain of ~100, and every real chain observed is 1-2
-# links long. It exists because the walk is driven by data in a table a human
-# with database access can hand-edit, and an unbounded walk over hand-editable
-# data is an unbounded number of queries. A chain that exceeds this resolves to
-# nothing (the link is dropped, loudly) rather than to a guess -- fail closed,
-# the same direction every other refusal in this project takes.
+# Count edges from each origin independently. An active origin needs
+# zero hops. The bound also terminates cycles in a damaged chain.
 _MAX_SUPERSESSION_HOPS = 100
 
 _FACT_COLUMNS = (
@@ -186,7 +181,7 @@ class SuccessorNotActiveError(RepositoryError):
     """
 
 
-def _row_to_fact(row: sqlite3.Row) -> Fact:
+def _row_to_fact(row: sqlite3.Row | tuple[Any, ...]) -> Fact:
     (
         id_,
         guild_id,
@@ -1481,64 +1476,61 @@ async def resolve_active_successors(
     costs an answer some context; resolving it to a fact that is not current
     would cost the answer its correctness.
 
-    Batched breadth-first rather than one walk per ID: several links commonly
-    point into the same chain (or at the same fact), so the chains are walked
-    together, one query per hop for the whole set, and each fact is fetched at
-    most once.
+    Walk up to H edges per origin, in one SQLite snapshot per batch.
+    Depth belongs to the origin, even when two requested IDs share a
+    suffix. Group before fetching text and vectors. At most O(NH) index
+    probes and O(N) returned rows for N requested IDs. A malformed
+    cycle cannot expand beyond the same per-origin bound.
     """
     unique_ids = list(dict.fromkeys(fact_ids))
-    if not unique_ids:
-        return {}
-
-    known: dict[int, Fact] = {}
-    frontier = unique_ids
-    for _ in range(_MAX_SUPERSESSION_HOPS):
-        # Already-known IDs are dropped rather than re-fetched: each fact has
-        # exactly one successor, so a fact reached twice was already expanded
-        # the first time. This is also what makes a cycle terminate here
-        # instead of looping until the hop limit.
-        missing = [fact_id for fact_id in frontier if fact_id not in known]
-        if not missing:
-            break
-        fetched = await get_facts_by_ids(conn, guild_id=guild_id, fact_ids=missing)
-        known.update(fetched)
-        frontier = [
-            fact.superseded_by_id
-            for fact in fetched.values()
-            if fact.status is FactStatus.SUPERSEDED and fact.superseded_by_id is not None
-        ]
-        if not frontier:
-            break
-    else:
+    resolved: dict[int, Fact] = {}
+    exhausted = False
+    for start in range(0, len(unique_ids), _ID_QUERY_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _ID_QUERY_CHUNK_SIZE]
+        marks = ",".join("?" for _ in chunk)
+        async with connection_lock(conn):
+            rows = await conn.execute_fetchall(
+                f"""
+                SELECT {_FACT_COLUMNS}, reached.origins
+                FROM (
+                    WITH RECURSIVE paths(origin, node, state, successor, hops) AS (
+                        SELECT id, id, status, superseded_by_id, 0
+                        FROM facts WHERE guild_id=? AND id IN ({marks})
+                        UNION ALL
+                        SELECT p.origin, f.id, f.status, f.superseded_by_id, p.hops+1
+                        FROM paths p CROSS JOIN facts f ON f.id=p.successor
+                        WHERE p.state='superseded' AND p.hops < ? AND f.guild_id=?
+                    )
+                    SELECT node, group_concat(origin) AS origins
+                    FROM paths
+                    WHERE state='active' OR (hops=? AND successor IS NOT NULL)
+                    GROUP BY node
+                ) reached
+                CROSS JOIN facts ON facts.id=reached.node
+                WHERE facts.guild_id=?
+                """,
+                (
+                    guild_id,
+                    *chunk,
+                    _MAX_SUPERSESSION_HOPS,
+                    guild_id,
+                    _MAX_SUPERSESSION_HOPS,
+                    guild_id,
+                ),
+            )
+        for row in rows:
+            if row[6] != FactStatus.ACTIVE:
+                exhausted = True
+                continue
+            head = _row_to_fact(row[:-1])
+            for origin in row[-1].split(","):
+                resolved[int(origin)] = head
+    if exhausted:
         logger.warning(
-            "Supersession chains in guild %s exceed %d hops; the links pointing into "
-            "them resolve to nothing rather than to an intermediate state",
-            guild_id,
+            "Omitting supersession paths that exceed %d hops or contain cycles",
             _MAX_SUPERSESSION_HOPS,
         )
-
-    resolved: dict[int, Fact] = {}
-    for origin_id in unique_ids:
-        visited: set[int] = set()
-        current = known.get(origin_id)
-        while current is not None and current.status is not FactStatus.ACTIVE:
-            if current.id in visited:
-                logger.warning(
-                    "Supersession chain from fact %s in guild %s cycles at fact %s; "
-                    "resolving it to nothing",
-                    origin_id,
-                    guild_id,
-                    current.id,
-                )
-                current = None
-                break
-            visited.add(current.id)
-            successor_id = current.superseded_by_id
-            current = known.get(successor_id) if successor_id is not None else None
-        if current is not None:
-            resolved[origin_id] = current
-
-    return resolved
+    return {i: resolved[i] for i in unique_ids if i in resolved}
 
 
 # The character that escapes LIKE's two wildcards (and itself) in a search
