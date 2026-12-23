@@ -1044,3 +1044,22 @@ class TestWhyNothingWasPosted:
         assert "{reason}" in keys["debug_signals_reason"]
         assert "{reason}" in keys["debug_signals_reason_retried"]
         assert "{reason}" in keys["debug_signals_first_failure"]
+
+
+@pytest.mark.parametrize("size", [0, 1, _MAX_SIGNAL_LIMIT])
+async def test_diagnostics_and_live_cap_share_one_read(
+    conn: aiosqlite.Connection, size: int
+) -> None:
+    """No separate wait can split a decision trail from the header above it."""
+    await _seed(conn, size, guild_id=GUILD_A, decision=ELIGIBLE_TRAIL)
+    interaction = _make_interaction(db=conn, guild_id=GUILD_A)
+    queries: list[str] = []
+    await conn.set_trace_callback(queries.append)
+    try:
+        await _invoke(interaction, _MAX_SIGNAL_LIMIT)
+    finally:
+        await conn.set_trace_callback(None)
+    assert len(queries) == 1
+    assert "proactive_signals" in queries[0]
+    assert "proactive_escalations" in queries[0]
+    interaction.response.send_message.assert_awaited_once()

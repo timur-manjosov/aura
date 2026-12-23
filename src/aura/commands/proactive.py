@@ -25,16 +25,15 @@ import discord
 from discord import app_commands
 
 from aura.commands.metadata import command_text
-from aura.db.connection import utc_now
+from aura.db.connection import utc_day, utc_now
 from aura.db.proactive_signals import (
     CALL_FAILURE_LABELS,
     GateVerdict,
     GracePeriodOutcome,
     ProactiveSignal,
     SynthesisOutcome,
-    get_recent_signals,
+    get_signal_page,
 )
-from aura.db.proactive_state import count_escalations_on, utc_day
 from aura.i18n import t
 
 if TYPE_CHECKING:
@@ -330,7 +329,10 @@ async def debug_signals_command(
     # by the API rather than truncated.
     requested = max(1, min(int(limit), _MAX_SIGNAL_LIMIT))
 
-    signals = await get_recent_signals(db, guild_id=interaction.guild_id, limit=requested)
+    today = utc_day(utc_now())
+    signals, spent_today = await get_signal_page(
+        db, guild_id=interaction.guild_id, limit=requested, day=today
+    )
 
     if not signals:
         await interaction.response.send_message(
@@ -342,8 +344,6 @@ async def debug_signals_command(
     # the state at evaluation time, which is what makes them useful for
     # tuning, but a moderator asking "are we capped out right now?" needs the
     # answer as of right now.
-    today = utc_day(utc_now())
-    spent_today = await count_escalations_on(db, guild_id=interaction.guild_id, day=today)
     gate_config = interaction.client.gate_config
 
     embed = discord.Embed(

@@ -221,6 +221,11 @@ class EscalationAttempt(BaseModel):
         return self.outcome is EscalationOutcome.GRANTED
 
 
+DAY_COUNT_SQL: Final = (
+    "SELECT COUNT(*) FROM proactive_escalations WHERE guild_id = ? AND escalation_day = ?"
+)
+
+
 async def count_escalations_on(conn: aiosqlite.Connection, *, guild_id: int, day: str) -> int:
     """Return how many escalations a guild has already spent on a UTC day.
 
@@ -241,15 +246,11 @@ async def count_escalations_on(conn: aiosqlite.Connection, *, guild_id: int, day
 
     Notes
     -----
-    Read-only; used by the debug command to show live cap usage.
+    The debug page uses this same count inside its read snapshot.
     """
     async with connection_lock(conn):
-        async with conn.execute(
-            "SELECT COUNT(*) FROM proactive_escalations WHERE guild_id = ? AND escalation_day = ?",
-            (guild_id, day),
-        ) as cursor:
-            row = await cursor.fetchone()
-    return int(row[0]) if row else 0
+        [(count,)] = await conn.execute_fetchall(DAY_COUNT_SQL, (guild_id, day))
+    return int(count)
 
 
 async def is_still_freshest_escalation(
