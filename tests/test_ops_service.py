@@ -60,8 +60,10 @@ async def test_real_startup_orders_replay_workers_and_gateway_readiness(store: L
         assert db is not None and ledger is not None
         assert client.readiness is not None and not await client.readiness.check()
         assert await ledger.count() == 0
-        for author in (MEMBER, OTHER):
-            await add_fact(db, guild_id=GUILD_A, author=author, when=BEFORE)
+        # Workers are live. The fixture uses direct SQL, so we own its lock.
+        async with connection_lock(db):
+            for author in (MEMBER, OTHER):
+                await add_fact(db, guild_id=GUILD_A, author=author, when=BEFORE)
         await asyncio.to_thread(
             backup_pair, main_path, ledger_path, store.directory / "image", store.key
         )
@@ -132,3 +134,65 @@ async def test_real_startup_orders_replay_workers_and_gateway_readiness(store: L
             await incomplete.setup_hook()
         publish.assert_not_awaited()
         assert incomplete.readiness is None and not (restored / LEDGER).exists()
+
+
+@pytest.mark.parametrize("operation", ["write", "probe", "vector", "delivery"])
+async def test_transaction_state_stays_on_the_driver_thread(
+    store: LocalStore, operation: str
+) -> None:
+    """The loop must not wait on a native mutex held by a worker callback."""
+    import aiosqlite
+
+    from aura.db.availability import write_probe
+    from aura.db.connection import write_transaction
+    from aura.db.repository import facts_still_current, get_active_facts
+    from aura.vector_index import active_index
+
+    def reject(_: aiosqlite.Connection) -> None:
+        raise AssertionError("Driver state was read directly from the loop")
+
+    async with store.open() as db:
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        facts = await get_active_facts(db, GUILD_A)
+        with (
+            patch.object(aiosqlite.Connection, "in_transaction", property(reject)),
+            patch.object(aiosqlite.Connection, "isolation_level", property(reject)),
+        ):
+            if operation == "write":
+                for immediate in (False, True):
+                    async with write_transaction(db, immediate=immediate):
+                        await db.execute("UPDATE facts SET content=content")
+            elif operation == "probe":
+                async with write_probe(db):
+                    assert await db.execute_fetchall("SELECT 1") == [(1,)]
+            elif operation == "vector":
+                index = await active_index(db, GUILD_A, 384)
+                assert index.facts
+                assert await active_index(db, GUILD_A, 384) is index
+            else:
+                assert await facts_still_current(db, guild_id=GUILD_A, facts=facts)
+
+
+async def test_idle_only_operations_preserve_a_pending_transaction(store: LocalStore) -> None:
+    """A probe, dispatch or second writer must leave the caller's work alone."""
+    from aura.db.availability import write_probe
+    from aura.db.connection import write_transaction
+    from aura.db.repository import facts_still_current, get_active_facts
+
+    async with store.open() as db:
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        facts = await get_active_facts(db, GUILD_A)
+        await db.execute("BEGIN")
+        try:
+            for immediate in (False, True):
+                with pytest.raises(RuntimeError, match="idle connection"):
+                    async with write_transaction(db, immediate=immediate):
+                        pytest.fail("A foreign transaction must stay private")
+            with pytest.raises(DatabaseOpenError):
+                async with write_probe(db):
+                    pytest.fail("A foreign transaction must stay private")
+            assert not await facts_still_current(db, guild_id=GUILD_A, facts=facts)
+            assert db.in_transaction
+        finally:
+            await db.rollback()
+        assert await facts_still_current(db, guild_id=GUILD_A, facts=facts)

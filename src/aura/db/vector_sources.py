@@ -9,7 +9,9 @@ from weakref import WeakKeyDictionary, WeakValueDictionary
 
 import aiosqlite
 
-from aura.db.connection import connection_lock
+from aura.db.connection import connection_lock, idle_rows_locked
+
+_VERSION_QUERY: Final = "PRAGMA main.data_version"
 
 
 class _Generation:
@@ -92,10 +94,10 @@ async def install_vector_triggers(conn: aiosqlite.Connection) -> None:
     _LISTENERS[conn] = listener
 
 
-async def external_version(conn: aiosqlite.Connection) -> int:
-    """Read the other-writer generation while the caller owns the connection lock."""
-    [row] = await conn.execute_fetchall("PRAGMA main.data_version")
-    return int(row[0])
+async def idle_version_locked(conn: aiosqlite.Connection) -> int | None:
+    """Only idle connections can publish a reusable vector generation."""
+    rows = await idle_rows_locked(conn, _VERSION_QUERY)
+    return int(rows[0][0]) if rows else None
 
 
 async def selection_version_locked(
@@ -112,7 +114,10 @@ async def selection_version_locked(
     listener = _LISTENERS.get(conn)
     if listener is None:
         return None
-    return listener.selection(guild_id), await external_version(conn)
+    # Care also compares a selection inside its own write transaction.
+    generation = listener.selection(guild_id)
+    [row] = await conn.execute_fetchall(_VERSION_QUERY)
+    return generation, int(row[0])
 
 
 async def active_variant_vectors(

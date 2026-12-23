@@ -18,7 +18,7 @@ import numpy as np
 from aura.db.connection import connection_lock
 from aura.db.models import Fact
 from aura.db.repository import get_active_facts
-from aura.db.vector_sources import active_variant_vectors, external_version, watch_vectors
+from aura.db.vector_sources import active_variant_vectors, idle_version_locked, watch_vectors
 from aura.fact_texts import FactTexts
 
 logger = logging.getLogger(__name__)
@@ -258,11 +258,13 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
     async with lock:
         for _ in range(_BUILD_ATTEMPTS):
             async with connection_lock(conn):
-                if not conn.in_transaction and cache.installed is None:
-                    cache.installed = watch_vectors(conn, cache.invalidate)
-                if conn.in_transaction or not cache.installed:
+                stamp = await idle_version_locked(conn)
+                if stamp is None:
                     break
-                stamp = await external_version(conn)
+                if cache.installed is None:
+                    cache.installed = watch_vectors(conn, cache.invalidate)
+                if not cache.installed:
+                    break
                 version = cache.version(guild_id, dimension, stamp)
                 if version.index is not None:
                     return version.index
@@ -271,7 +273,7 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
                 async with cache.cold_slots:
                     index = await _build(conn, guild_id, dimension)
                 async with connection_lock(conn):
-                    if conn.in_transaction or stamp != await external_version(conn):
+                    if stamp != await idle_version_locked(conn):
                         continue
                     if cache.publish(guild_id, version, index):
                         return index

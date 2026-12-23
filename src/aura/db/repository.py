@@ -32,7 +32,13 @@ from pathlib import Path
 import aiosqlite
 
 from aura.db import capacity
-from aura.db.connection import connection_lock, utc_iso, utc_now_iso, write_transaction
+from aura.db.connection import (
+    connection_lock,
+    idle_rows_locked,
+    utc_iso,
+    utc_now_iso,
+    write_transaction,
+)
 from aura.db.digest_state import ADVANCING, install_digest_handoffs
 from aura.db.models import Fact, FactStatus
 from aura.db.onboarding_state import install_welcome_handoffs
@@ -1152,9 +1158,8 @@ async def facts_still_current(
     placeholders = ",".join("?" for _ in sources)
     # The moderator switch and the sources must agree in the same read.
     async with connection_lock(conn):
-        if conn.in_transaction:
-            return False
-        rows = await conn.execute_fetchall(
+        rows = await idle_rows_locked(
+            conn,
             "SELECT id, content, channel_id, message_id, created_at FROM facts "
             f"WHERE guild_id = ? AND status = 'active' AND id IN ({placeholders}) "
             "AND (? IS NULL OR EXISTS (SELECT 1 FROM proactive_channel_config "

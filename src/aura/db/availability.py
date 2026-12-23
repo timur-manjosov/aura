@@ -9,7 +9,7 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import connection_lock
+from aura.db.connection import connection_lock, idle_rows_locked
 from aura.db.encryption import DatabaseOpenError
 
 _LOCK_SECONDS: Final = 0.25
@@ -38,8 +38,8 @@ async def write_probe(conn: aiosqlite.Connection) -> AsyncIterator[None]:
     short busy timeout on the shared connection.
     """
     async with briefly(connection_lock(conn)):
-        [(read_only,)] = await conn.execute_fetchall("PRAGMA query_only")
-        if conn.in_transaction or read_only:
+        mode = await idle_rows_locked(conn, "PRAGMA query_only")
+        if not mode or mode[0][0]:
             raise DatabaseOpenError("No idle writable connection.")
         [(timeout,)] = await conn.execute_fetchall("PRAGMA busy_timeout")
         try:

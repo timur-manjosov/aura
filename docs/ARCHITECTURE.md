@@ -141,8 +141,11 @@ decision only for the exact connection, server, message, author and
 journal revision. Withdrawal and dispatch exit clear it. A changed
 revision requires a fresh read. Capture and signal admission share a
 writer lock with deletion. A single worker request checks capacity and
-commits each append. Recheck the worker adapter in `db.connection` on
-aiosqlite upgrades using `tests/test_capture_window.py`.
+commits each append. Even transaction status checks run on the driver
+thread. A cancelled transaction joins its queued start before releasing
+the lock. Recheck the worker adapter in `db.connection` on aiosqlite
+upgrades using `tests/test_capture_window.py`, `tests/test_ops_service.py`
+and `tests/test_privacy_interruptions.py`.
 
 ## Data flow of the four triggers
 

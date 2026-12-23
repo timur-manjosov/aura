@@ -240,3 +240,42 @@ async def test_live_selection_expires_at_acceptance_before_followup_io(store: Lo
             finally:
                 resume.set()
                 await job
+
+
+async def test_cancellation_during_begin_joins_the_driver_before_unlock(store: LocalStore) -> None:
+    """A cancelled BEGIN may still acquire the database writer after cancellation."""
+    import threading
+
+    loop = asyncio.get_running_loop()
+    entering = asyncio.Event()
+    release = threading.Event()
+    rolled_back = threading.Event()
+
+    def hold(statement: str) -> None:
+        if statement == "BEGIN IMMEDIATE":
+            loop.call_soon_threadsafe(entering.set)
+            release.wait(timeout=20)
+        elif statement == "ROLLBACK":
+            rolled_back.set()
+
+    async with store.open() as db:
+
+        async def open_writer() -> None:
+            async with write_transaction(db, immediate=True):
+                pytest.fail("The cancelled writer must not run")
+
+        await db.set_trace_callback(hold)
+        job = asyncio.create_task(open_writer())
+        try:
+            await asyncio.wait_for(entering.wait(), timeout=10)
+            for _ in range(2):
+                await _deliver_cancel(job)
+                assert connection_lock(db).locked() and not job.done()
+        finally:
+            release.set()
+            await asyncio.gather(job, return_exceptions=True)
+            await db.set_trace_callback(None)
+        assert job.cancelled() and rolled_back.is_set()
+        assert not db.in_transaction and not connection_lock(db).locked()
+        async with write_transaction(db, immediate=True):
+            await db.execute("SELECT 1")
