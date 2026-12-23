@@ -792,6 +792,10 @@ its fact. Never invent a default, an exception or an exclusive period.
 When the lead fully answers a specific question, return points: []. Include
 all required conditions, but skip unsolicited steps, schedules and unrelated
 details even if they concern the same event.
+Resolve the subject from the message alone. Facts are not chat history.
+If the request needs an unnamed activity or earlier conversation, never
+guess the subject from matches, even a single match. Use answers_question
+false and no citations. Keep answering short requests with a clear topic.
 A partial answer must resolve at least one requested detail. Where to look
 does not answer what is listed there. An event time does not answer how or
 whether to register. If only related details are available, use

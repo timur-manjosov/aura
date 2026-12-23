@@ -38,6 +38,7 @@ from aura.answer_contract import (
 )
 from aura.config import Settings
 from aura.db.models import Fact, FactStatus
+from aura.i18n import SUPPORTED_LOCALES
 
 FACT = Fact(
     id=41,
@@ -230,3 +231,21 @@ class TestTheProactivePrompt:
             )
 
         assert answer is None
+
+
+@pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
+def test_retrieved_facts_are_never_the_missing_conversation(locale: str) -> None:
+    """The same rule applies to a single match and to competing activities."""
+    other = FACT.model_copy(update={"id": 42, "content": "The chess club meets on Wednesday."})
+    for facts in ([FACT], [FACT, other]):
+        direct = build_contract_messages(facts, "When does it start?", locale)
+        chat = build_proactive_contract_messages(
+            facts, "When does it start?", locale, posted_at=POSTED
+        )
+        for system, user in (direct, chat):
+            assert "Resolve the subject from the message alone." in system["content"]
+            assert "Facts are not chat history." in system["content"]
+            assert "even a single match" in system["content"]
+            assert "short requests with a clear topic" in system["content"]
+            assert "When does it start?" in user["content"]
+            assert FACT.content not in system["content"]
