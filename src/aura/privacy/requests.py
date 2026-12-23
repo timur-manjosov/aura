@@ -108,15 +108,14 @@ async def execute_departure(
                 )
                 if not current or not still_absent():
                     return None
-                await ledger.record(
-                    LedgerEntry(
-                        kind=DeletionKind.GUILD,
-                        reason=DeletionReason.LEFT_SERVER,
-                        requested_at=now,
-                        guild_id=departure.guild_id,
-                    )
+                intent = LedgerEntry(
+                    kind=DeletionKind.GUILD,
+                    reason=DeletionReason.LEFT_SERVER,
+                    guild_id=departure.guild_id,
+                    requested_at=now,
                 )
-            return await _catch_up(db, ledger)
+                await ledger.record(intent)
+            return await _catch_up(db, ledger, accepted=intent)
 
     return await write_through(claim())
 
@@ -213,7 +212,7 @@ async def _execute(
                         return DeletionCounts()
                     intent = replace(entry, source_message_id=row[0] or None, candidate_id=row[1])
                 await ledger.record(intent)
-            return await _catch_up(db, ledger)
+            return await _catch_up(db, ledger, accepted=intent)
 
     return await write_through(submit())
 
@@ -243,8 +242,9 @@ async def resolve_source_author(
             if active is not None and author_id:
                 previous = await active.prior_action(guild, message_id, author_id)
                 if previous is not None:
-                    await active.record(previous)
-                    await _catch_up(db, active)
+                    async with connection_lock(db):
+                        await active.record(previous)
+                    await _catch_up(db, active, accepted=previous)
                     continue
             async with write_transaction(db, immediate=True):
                 for table in ("facts", "pending_facts"):
@@ -308,14 +308,24 @@ async def _save_checkpoint(db: aiosqlite.Connection, head: Head) -> None:
         )
 
 
+def _retire(db: aiosqlite.Connection, entry: LedgerEntry) -> None:
+    """Expire in-flight selections synchronously, including on repeated recovery."""
+    erasure = entry.kind in {DeletionKind.MEMBER, DeletionKind.GUILD}
+    revoke(db, entry.guild_id, entry.user_id, erasure=erasure)
+
+
 async def _catch_up(
     db: aiosqlite.Connection,
     ledger: DeletionLedger,
     *,
     bind_empty: bool = False,
+    accepted: LedgerEntry | None = None,
 ) -> DeletionCounts:
     """Only reopen the store after every outstanding effect has settled."""
     with connection_lock(db).replay():
+        # No await between accepting a live intent and retiring old selections.
+        if accepted is not None:
+            _retire(db, accepted)
         return await _apply_suffix(db, ledger, bind_empty=bind_empty)
 
 
@@ -335,11 +345,9 @@ async def _apply_suffix(
     total = DeletionCounts()
     async for entry in ledger.since(current.sequence if current else 0):
         assert entry.entry_id is not None
-        erasure = entry.kind in {DeletionKind.MEMBER, DeletionKind.GUILD}
-        revoke(db, entry.guild_id, entry.user_id, erasure=erasure)
+        _retire(db, entry)
         counts = await reapply_entry(db, entry)
-        # Also retire readers that arrived between the durable intent and the commit.
-        revoke(db, entry.guild_id, entry.user_id, erasure=erasure)
+        _retire(db, entry)
         if not counts.total:
             async with connection_lock(db):
                 await checkpoint_erasure(db)

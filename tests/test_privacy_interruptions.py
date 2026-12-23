@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import patch
 
+import aiosqlite
 import pytest
 
 from aura.db.connection import connection_lock, write_through, write_transaction
+from aura.db.deletion import DeletionCounts
 from aura.db.repository import get_active_facts
+from aura.privacy.ledger import LedgerEntry
 from aura.privacy.requests import reapply_ledger
 from aura.readiness import Readiness
 from aura.vector_index import active_index
@@ -160,3 +163,80 @@ async def test_local_monitor_recovers_without_gateway_service(store: LocalStore)
         assert not await client.readiness.check()
         client.readiness = None
         await client.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_storage_observers_wait_through_publication(store: LocalStore, fails: bool) -> None:
+    """Readers see either final state or explicit unavailability across all replay steps."""
+    from aura.privacy.requests import reapply_entry
+
+    async with store.open() as db, store.ledger() as ledger:
+        await reapply_ledger(db, ledger, bind_empty=True)
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        applying, resume = asyncio.Event(), asyncio.Event()
+        waiting, admitted = asyncio.Event(), asyncio.Event()
+
+        async def hold(conn: aiosqlite.Connection, entry: LedgerEntry) -> DeletionCounts:
+            applying.set()
+            await resume.wait()
+            if fails:
+                raise OSError("interrupted")
+            return await reapply_entry(conn, entry)
+
+        async def read() -> int:
+            waiting.set()
+            async with connection_lock(db):
+                admitted.set()
+                [(count,)] = await db.execute_fetchall("SELECT COUNT(*) FROM facts")
+                return int(count)
+
+        with patch("aura.privacy.requests.reapply_entry", side_effect=hold):
+            job = asyncio.create_task(remove_member(db, ledger))
+            await asyncio.wait_for(applying.wait(), timeout=5)
+            reader = asyncio.create_task(read())
+            try:
+                await asyncio.wait_for(waiting.wait(), timeout=5)
+                early = admitted.is_set()
+            finally:
+                resume.set()
+                outcomes = await asyncio.wait_for(
+                    asyncio.gather(job, reader, return_exceptions=True), timeout=10
+                )
+        assert not early
+        if fails:
+            assert isinstance(outcomes[0], OSError)
+            assert isinstance(outcomes[1], RuntimeError) and not admitted.is_set()
+            await reapply_ledger(db, ledger)
+        else:
+            assert outcomes == [None, 0]
+        assert not await get_active_facts(db, GUILD_A)
+
+
+async def test_live_selection_expires_at_acceptance_before_followup_io(store: LocalStore) -> None:
+    from aura.db.source_guard import observe
+    from aura.privacy.history import Head
+
+    async with store.open() as db, store.ledger() as ledger:
+        await reapply_ledger(db, ledger, bind_empty=True)
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        accepted, resume = asyncio.Event(), asyncio.Event()
+        verify = ledger.verify_head
+
+        async def hold(checkpoint: Head | None = None) -> Head:
+            head = await verify(checkpoint)
+            if head.sequence:
+                accepted.set()
+                await resume.wait()
+            return head
+
+        with (
+            observe(db, GUILD_A) as selection,
+            patch.object(ledger, "verify_head", side_effect=hold),
+        ):
+            job = asyncio.create_task(remove_member(db, ledger))
+            try:
+                await asyncio.wait_for(accepted.wait(), timeout=5)
+                assert selection.expired
+            finally:
+                resume.set()
+                await job

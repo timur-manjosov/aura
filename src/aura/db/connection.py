@@ -49,8 +49,9 @@ class OperationLock(asyncio.Lock):
 
     Notes
     -----
-    Check admission *after* taking the lock to cover existing waiters.
-    Only the task replaying the durable history may use a suspended store.
+    A replay spans several transactions. Park other users between those
+    transactions without holding the lock needed by the replay task.
+    Recheck admission after each acquisition, including existing waiters.
     Normal operation adds no extra wait or database round trip.
     """
 
@@ -58,9 +59,14 @@ class OperationLock(asyncio.Lock):
         super().__init__()
         self.pending_replay = False
         self._owner: asyncio.Task[object] | None = None
+        self._settled = asyncio.Event()
 
     async def acquire(self) -> Literal[True]:
         await super().acquire()
+        while self._owner is not None and asyncio.current_task() is not self._owner:
+            self.release()
+            await self._settled.wait()
+            await super().acquire()
         if self.pending_replay and asyncio.current_task() is not self._owner:
             self.release()
             raise RuntimeError("Storage unavailable until deletion replay succeeds.")
@@ -72,6 +78,7 @@ class OperationLock(asyncio.Lock):
         if self._owner is not None:
             raise RuntimeError("Deletion replay is already in progress.")
         self._owner = asyncio.current_task()
+        self._settled.clear()
         try:
             yield
         except BaseException:
@@ -81,6 +88,7 @@ class OperationLock(asyncio.Lock):
             self.pending_replay = False
         finally:
             self._owner = None
+            self._settled.set()
 
 
 _connection_locks: WeakKeyDictionary[aiosqlite.Connection, OperationLock] = WeakKeyDictionary()
