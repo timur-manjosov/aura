@@ -8,6 +8,9 @@
   with privacy information enabled. Deletion is a separate switch. A pause
   keeps existing knowledge. Resuming admits only new automatic input.
   Direct requests and deliberate moderator actions remain separate.
+  The private summary separates retained payer records and applicable
+  recovery entries from ordinary records. It gives counts, without reading
+  message bodies or exposing billing identifiers.
 - Live capture uses bounded memory and durable source references. Cold reads
   require access to the unchanged message. The bot checks withdrawal before
   admission and staging, retires derived indexes, cancels affected work and

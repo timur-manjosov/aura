@@ -411,7 +411,7 @@
   "data_leaving_heading": "Aura sunucudan ayrılınca",
   "data_leaving_purge_on": "Aura kaldırıldığını algıladığında sunucu bilgileri ve ayarları {days} gün sonra silinmek üzere planlanır. Aura daha önce dönerse silme iptal edilir.",
   "data_leaving_purge_off": "Aura kaldırılırsa bu sunucuya ait verileri şimdilik kalır; otomatik silme açık değil.",
-  "data_leaving_billing": "Faturalama, deneme ve içe aktarma limitleri kalır. Kimlikler, kararlar ve tarihler ayrı kurtarma kaydında saklanır. Yedeklerin süresi ayrıdır.",
+  "data_leaving_billing": "Fatura kayıtları (varsa ödeyenin kimliği dahil), deneme ve içe aktarma limitleri kalır. Kimlikler, kararlar ve tarihler ayrı geri yükleme kaydında saklanır. Yedeklerin süresi ayrıdır.",
   "data_retention_report": "Bu süreler yalnızca inceleme içindir. Otomatik temizleme kapalı.",
   "data_retention_heading": "Diğer kayıtlar ne kadar kalır",
   "data_retention_signals": "Aura'nın kendiliğinden yanıt vermeyi düşündüğü anlar: {days} gün.",

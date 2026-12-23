@@ -1051,7 +1051,8 @@ async def member_counts(
     Notes
     -----
     A single SQL statement supplies a consistent snapshot. Use the same
-    moderator columns as erasure. Receipts and anonymous usage are separate.
+    moderator columns as erasure. Display billing separately as a retained
+    category. The recovery ledger counts its own entries.
     """
     categories = {
         "facts": (("facts", "source_author_id"),),
@@ -1061,6 +1062,7 @@ async def member_counts(
         "welcomes": (("onboarding_sends", "user_id"),),
         "diagnostics": (("proactive_signals", "actor_tag"), ("proactive_escalations", "actor_tag")),
         "actions": tuple((table, column) for table, column, _ in _MODERATOR_COLUMNS),
+        "billing": (("guild_subscriptions", "purchaser_user_id"),),
     }
     groups = []
     for references in categories.values():

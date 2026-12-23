@@ -411,7 +411,7 @@
   "data_leaving_heading": "Aura がサーバーから外れたとき",
   "data_leaving_purge_on": "Aura が退出を検知した日から {days} 日後にサーバーの知識と設定が削除対象になります。それより前に戻ると削除は取り消されます。",
   "data_leaving_purge_off": "Aura が削除されても、このサーバーのデータは当面残ります。自動削除は有効になっていません。",
-  "data_leaving_billing": "請求、試用と取り込みの制限は残ります。復元台帳には ID、選択、日時が別途保存されます。バックアップの保持期間は別です。",
+  "data_leaving_billing": "請求記録（登録済みの支払者 ID を含む）、試用と取り込みの制限は残ります。復元用の記録には ID、選択、日時が別途保存されます。バックアップの保持期間は別です。",
   "data_retention_report": "以下は確認用の期間です。自動削除は無効です。",
   "data_retention_heading": "その他の記録の保存期間",
   "data_retention_signals": "Aura が自発的な回答を検討した記録: {days} 日",

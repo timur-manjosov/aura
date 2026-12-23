@@ -248,6 +248,21 @@ class DeletionLedger:
         """Return the number of verified operations."""
         return self._head.sequence
 
+    async def member_entries(self, guild_id: int, user_id: int) -> int:
+        """Count personal recovery entries applicable to this guild.
+
+        Notes
+        -----
+        A global erasure applies everywhere. Entries limited to a different
+        guild stay outside the summary. Only a count leaves the journal.
+        """
+        async with connection_lock(self._conn):
+            [(total,)] = await self._conn.execute_fetchall(
+                "SELECT COUNT(*) FROM deletions WHERE user_id=? AND (guild_id=? OR guild_id IS NULL)",
+                (user_id, guild_id),
+            )
+        return int(total)
+
     def actor_tag(self, guild_id: int, user_id: int) -> bytes:
         """Scope a diagnostic pseudonym. The lineage is a salt, not a secret."""
         return hmac.digest(

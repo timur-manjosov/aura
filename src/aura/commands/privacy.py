@@ -350,13 +350,22 @@ class PrivacyView(discord.ui.View):
                 )
             async with ledger.operations:
                 stopped = await ledger.paused(self._guild_id, interaction.user.id)
+                receipts = await ledger.member_entries(self._guild_id, interaction.user.id)
                 records = await member_counts(
                     db, guild_id=self._guild_id, user_id=interaction.user.id
                 )
-            message = (
-                t("privacy_counts", self._locale, **records)
-                + "\n"
-                + t("privacy_paused" if stopped else "privacy_resumed", self._locale)
+            separate = t(
+                "privacy_separate_counts",
+                self._locale,
+                billing=records.pop("billing"),
+                receipts=receipts,
+            )
+            message = "\n".join(
+                (
+                    t("privacy_counts", self._locale, **records),
+                    separate,
+                    t("privacy_paused" if stopped else "privacy_resumed", self._locale),
+                )
             )
         except Exception as exc:
             logger.error("Privacy summary unavailable (%s)", type(exc).__name__)

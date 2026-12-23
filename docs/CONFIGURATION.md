@@ -334,7 +334,8 @@ Keep the latest matching ledger when restoring an older main snapshot.
   Age out operational call history, post counters, terminal import runs and
   older digest runs after 90 days. Preserve the latest digest state and
   covered window. Age expiry runs on a sweep, so it can lag the cutoff.
-- Billing snapshots and processed events, trial and starter-import history,
+- Billing snapshots (including recorded payer IDs), processed events,
+  trial and starter-import history,
   the current knowledge base and the independent deletion ledger are durable.
   Keep these under operator review. Report mode alone cannot bound disk use.
 - Runtime guards are independent of plan quotas. The bot admits up to 2,048

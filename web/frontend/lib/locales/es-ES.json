@@ -411,7 +411,7 @@
   "data_leaving_heading": "Cuando Aura sale del servidor",
   "data_leaving_purge_on": "Cuando Aura detecta su expulsión, la información y los ajustes del servidor se programan para borrarse tras {days} días. Si vuelve antes, se cancela el borrado.",
   "data_leaving_purge_off": "Si se quita Aura, sus datos de este servidor se conservan por ahora; el borrado automático no está activado.",
-  "data_leaving_billing": "Se conservan la facturación y los límites de prueba e importación. Un registro separado guarda identificadores, decisiones y fechas para restauraciones. Las copias tienen su propio plazo.",
+  "data_leaving_billing": "Se conservan los datos de facturación, incluido el ID de quien paga si consta, y los límites de prueba e importación. Un registro separado guarda identificadores, decisiones y fechas para restauraciones. Las copias tienen su propio plazo.",
   "data_retention_report": "Estos plazos solo se revisan. La limpieza automática está desactivada.",
   "data_retention_heading": "Cuánto tiempo se guardan otros registros",
   "data_retention_signals": "Registros de cuándo Aura pensó en responder por iniciativa propia: {days} días.",

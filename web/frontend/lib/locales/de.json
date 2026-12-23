@@ -411,7 +411,7 @@
   "data_leaving_heading": "Wenn Aura den Server verlässt",
   "data_leaving_purge_on": "Sobald Aura den Austritt erkennt, ist die Löschung von Serverwissen und Einstellungen nach {days} Tagen fällig. Eine frühere Rückkehr hebt die Löschung auf.",
   "data_leaving_purge_off": "Wird Aura entfernt, bleiben seine Daten zu diesem Server vorerst erhalten; das automatische Löschen ist nicht eingeschaltet.",
-  "data_leaving_billing": "Abrechnung, Test- und Importlimits bleiben. Ein separates Wiederherstellungsprotokoll enthält IDs, Entscheidungen und Zeitpunkte. Backups haben eigene Aufbewahrungsfristen.",
+  "data_leaving_billing": "Abrechnungsdaten samt hinterlegter ID der zahlenden Person sowie Test- und Importlimits bleiben erhalten. Ein separates Wiederherstellungsprotokoll enthält IDs, Entscheidungen und Zeitpunkte. Für Backups gelten eigene Aufbewahrungsfristen.",
   "data_retention_report": "Diese Fristen dienen nur der Prüfung. Die automatische Bereinigung ist aus.",
   "data_retention_heading": "Wie lange andere Einträge bleiben",
   "data_retention_signals": "Einträge darüber, wann Aura erwogen hat, von sich aus zu antworten: {days} Tage.",

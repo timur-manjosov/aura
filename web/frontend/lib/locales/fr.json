@@ -411,7 +411,7 @@
   "data_leaving_heading": "Quand Aura quitte le serveur",
   "data_leaving_purge_on": "Dès qu’Aura détecte son retrait, la suppression des connaissances et réglages du serveur est prévue après {days} jours. Son retour avant ce délai annule la suppression.",
   "data_leaving_purge_off": "Si Aura est retiré, ses données pour ce serveur sont conservées pour l'instant ; la suppression automatique n'est pas activée.",
-  "data_leaving_billing": "La facturation et les limites d’essai et d’import restent. Un journal de restauration distinct conserve identifiants, décisions et dates. Les sauvegardes ont leur propre durée de conservation.",
+  "data_leaving_billing": "Les données de facturation, dont l’identifiant du payeur s’il est enregistré, et les limites d’essai et d’importation sont conservées. Un journal de restauration distinct conserve les identifiants, les décisions et les dates. Les sauvegardes ont leur propre durée de conservation.",
   "data_retention_report": "Ces délais servent à la vérification uniquement. Le nettoyage automatique est désactivé.",
   "data_retention_heading": "Durée de conservation des autres entrées",
   "data_retention_signals": "Quand Aura a envisagé de répondre de lui-même : {days} jours.",

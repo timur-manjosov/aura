@@ -411,7 +411,7 @@
   "data_leaving_heading": "Gdy Aura opuszcza serwer",
   "data_leaving_purge_on": "Gdy Aura wykryje usunięcie z serwera, zaplanuje usunięcie wiedzy i ustawień za {days} dni. Wcześniejszy powrót anuluje usuwanie.",
   "data_leaving_purge_off": "Po usunięciu Aury jej dane tego serwera na razie zostają; automatyczne usuwanie nie jest włączone.",
-  "data_leaving_billing": "Pozostają rozliczenia i limity prób i importu. Osobny rejestr przywracania zawiera identyfikatory, decyzje i daty. Kopie mają własny okres przechowywania.",
+  "data_leaving_billing": "Pozostają dane rozliczeniowe, w tym zapisane ID płatnika, oraz limity okresu próbnego i importu. Osobny rejestr przywracania zawiera identyfikatory, decyzje i daty. Kopie mają własny okres przechowywania.",
   "data_retention_report": "Te okresy służą tylko do przeglądu. Automatyczne czyszczenie jest wyłączone.",
   "data_retention_heading": "Jak długo zostają inne wpisy",
   "data_retention_signals": "Kiedy Aura rozważała odpowiedź z własnej inicjatywy: {days} dni.",

@@ -411,7 +411,7 @@
   "data_leaving_heading": "When Aura leaves the server",
   "data_leaving_purge_on": "Once Aura detects removal, server knowledge and settings become due for deletion after {days} days. Inviting Aura back before then cancels deletion.",
   "data_leaving_purge_off": "If Aura is removed, its data for this server is kept for now; automatic deletion is not switched on.",
-  "data_leaving_billing": "Billing, trial and import limits remain. A separate recovery log keeps IDs, decisions and dates. Backups have their own retention period.",
+  "data_leaving_billing": "Billing records, including any payer ID, and the trial and import limits remain. A separate recovery log keeps IDs, decisions and dates. Backups have their own retention period.",
   "data_retention_report": "These periods are for review only. Automatic cleanup is off.",
   "data_retention_heading": "How long other records stay",
   "data_retention_signals": "Records of when Aura considered answering on its own: {days} days.",

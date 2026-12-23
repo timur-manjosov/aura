@@ -411,7 +411,7 @@
   "data_leaving_heading": "Aura가 서버를 떠나면",
   "data_leaving_purge_on": "Aura가 서버에서 제거된 사실을 감지하고 {days}일이 지나면 서버 지식과 설정이 삭제 대상이 됩니다. 그 전에 다시 초대하면 삭제가 취소됩니다.",
   "data_leaving_purge_off": "Aura를 내보내도 이 서버의 데이터는 당분간 남아요. 자동 삭제는 꺼져 있어요.",
-  "data_leaving_billing": "결제, 체험 및 가져오기 한도는 남아요. ID, 결정 및 날짜는 별도의 복원 기록에 보관해요. 백업의 보관 기간은 별도예요.",
+  "data_leaving_billing": "결제 기록(등록된 결제자 ID 포함), 체험 및 가져오기 한도는 남아요. ID, 결정 및 날짜는 별도의 복원 기록에 보관해요. 백업의 보관 기간은 별도예요.",
   "data_retention_report": "이 기간은 검토용이에요. 자동 정리가 꺼져 있어요.",
   "data_retention_heading": "다른 기록의 보관 기간",
   "data_retention_signals": "Aura가 먼저 답할지 검토한 기록: {days}일",

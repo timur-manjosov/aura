@@ -34,6 +34,13 @@ async def test_member_summary_and_choices(store: LocalStore, locale: str) -> Non
         await reapply_ledger(db, ledger)
         for guild, actor in ((GUILD_A, MEMBER), (GUILD_A, OTHER), (GUILD_B, MEMBER)):
             await add_fact(db, guild_id=guild, author=actor, when=BEFORE, content="private-marker")
+        from tests.privacy_data import add_billing_rows
+
+        for guild in (GUILD_A, GUILD_B):
+            await add_billing_rows(db, guild_id=guild)
+        await set_automatic_pause(
+            db, ledger, guild_id=GUILD_B, user_id=OTHER, paused=True, now=BEFORE
+        )
         call = _interaction(db, ledger)
         call.locale = locale
         await privacy.privacy_command.callback(call)
@@ -49,6 +56,8 @@ async def test_member_summary_and_choices(store: LocalStore, locale: str) -> Non
 
         summary = await click("privacy_access_button")
         assert "private-marker" not in summary and str(MEMBER) not in summary
+        assert t("privacy_separate_counts", locale, billing=1, receipts=0) in summary
+        assert "cus_test" not in summary and "sub_" not in summary
         assert (
             t(
                 "privacy_counts",
@@ -65,7 +74,7 @@ async def test_member_summary_and_choices(store: LocalStore, locale: str) -> Non
         )
         with patch.object(privacy, "utc_now", return_value=REQUEST):
             await asyncio.gather(click("privacy_pause_button"), click("privacy_pause_button"))
-            assert await ledger.count() == 1
+            assert await ledger.count() == 2
             assert t("privacy_paused", locale) in await click("privacy_access_button")
         assert not await source_allowed(db, GUILD_A, snowflake(REQUEST + timedelta(days=1)), MEMBER)
         assert await source_allowed(db, GUILD_B, snowflake(BEFORE), MEMBER)
@@ -75,7 +84,24 @@ async def test_member_summary_and_choices(store: LocalStore, locale: str) -> Non
         assert await source_allowed(db, GUILD_A, snowflake(REQUEST + timedelta(days=1)), MEMBER)
         assert not await source_allowed(db, GUILD_A, snowflake(REQUEST), MEMBER)
         assert t("privacy_resumed", locale) in await click("privacy_access_button")
-        assert await ledger.count() == 2
+        assert await ledger.count() == 3
+        await remove_member(db, ledger)
+        remaining = await click("privacy_access_button")
+        assert t("privacy_separate_counts", locale, billing=1, receipts=3) in remaining
+        assert (
+            t(
+                "privacy_counts",
+                locale,
+                facts=0,
+                candidates=0,
+                waiting=0,
+                asks=0,
+                welcomes=0,
+                diagnostics=0,
+                actions=0,
+            )
+            in remaining
+        )
 
 
 async def test_export_is_withdrawn_before_handoff(store: LocalStore) -> None:
