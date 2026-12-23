@@ -81,6 +81,21 @@ _FACT_COLUMNS = (
     "superseded_by_id, created_at, superseded_at"
 )
 
+# CROSS JOIN pins SQLite's loop order. Start with one guild, follow the
+# leading link index, then check the other endpoint by ID. With two free
+# guild scans the ORDER BY can otherwise induce N² probes for a sparse graph.
+_GUILD_EDGES = """
+FROM facts AS first
+CROSS JOIN fact_links AS link ON link.fact_a_id = first.id
+CROSS JOIN facts AS second ON second.id = link.fact_b_id
+WHERE first.guild_id = ? AND second.guild_id = ?
+"""
+_GUILD_LINKS_SQL = (
+    "SELECT link.fact_a_id, link.fact_b_id "
+    + _GUILD_EDGES
+    + " ORDER BY link.fact_a_id, link.fact_b_id"
+)
+
 _INSERT_FACT_SQL = """
 INSERT INTO facts
     (guild_id, channel_id, message_id, content, embedding, status, created_at, source_author_id, author_looked_up)
@@ -955,14 +970,7 @@ async def get_guild_links(conn: aiosqlite.Connection, guild_id: int) -> list[tup
     async with (
         connection_lock(conn),
         conn.execute(
-            """
-            SELECT link.fact_a_id, link.fact_b_id
-            FROM fact_links AS link
-            JOIN facts AS first ON first.id = link.fact_a_id
-            JOIN facts AS second ON second.id = link.fact_b_id
-            WHERE first.guild_id = ? AND second.guild_id = ?
-            ORDER BY link.fact_a_id, link.fact_b_id
-            """,
+            _GUILD_LINKS_SQL,
             (guild_id, guild_id),
         ) as cursor,
     ):
@@ -1336,7 +1344,7 @@ async def get_linked_fact_ids(
     other's answer.
     """
     unique_ids = list(dict.fromkeys(fact_ids))
-    neighbours: dict[int, set[int]] = {}
+    neighbours: dict[int, list[int]] = {}
 
     for start in range(0, len(unique_ids), _LINK_QUERY_CHUNK_SIZE):
         chunk = unique_ids[start : start + _LINK_QUERY_CHUNK_SIZE]
@@ -1344,31 +1352,29 @@ async def get_linked_fact_ids(
         async with connection_lock(conn):
             async with conn.execute(
                 f"""
-                SELECT link.fact_a_id, link.fact_b_id
-                FROM fact_links link
-                JOIN facts fact_a ON fact_a.id = link.fact_a_id
-                JOIN facts fact_b ON fact_b.id = link.fact_b_id
-                WHERE fact_a.guild_id = ? AND fact_b.guild_id = ?
-                  AND (
-                    link.fact_a_id IN ({placeholders})
-                    OR link.fact_b_id IN ({placeholders})
-                  )
+                SELECT edge.origin, edge.neighbour
+                FROM (
+                    SELECT fact_a_id AS origin, fact_b_id AS neighbour
+                    FROM fact_links WHERE fact_a_id IN ({placeholders})
+                    UNION ALL
+                    SELECT fact_b_id, fact_a_id
+                    FROM fact_links WHERE fact_b_id IN ({placeholders})
+                ) AS edge
+                CROSS JOIN facts a ON a.id = edge.origin
+                CROSS JOIN facts b ON b.id = edge.neighbour
+                WHERE a.guild_id = ? AND b.guild_id = ?
+                ORDER BY edge.origin, edge.neighbour
                 """,
-                (guild_id, guild_id, *chunk, *chunk),
+                (*chunk, *chunk, guild_id, guild_id),
             ) as cursor:
                 rows = await cursor.fetchall()
 
-        requested = set(chunk)
-        for fact_a_id, fact_b_id in rows:
-            # Both directions are checked rather than one: a single row can
-            # match this chunk through either end, or through both at once
-            # when two requested facts are linked to each other.
-            if fact_a_id in requested:
-                neighbours.setdefault(fact_a_id, set()).add(fact_b_id)
-            if fact_b_id in requested:
-                neighbours.setdefault(fact_b_id, set()).add(fact_a_id)
+        # Each origin belongs to exactly one chunk. The two index probes
+        # are disjoint for that origin because fact_a_id < fact_b_id.
+        for origin, neighbour in rows:
+            neighbours.setdefault(origin, []).append(neighbour)
 
-    return {fact_id: sorted(neighbour_ids) for fact_id, neighbour_ids in neighbours.items()}
+    return neighbours
 
 
 async def resolve_active_successors(
@@ -1687,13 +1693,7 @@ async def count_guild_links(conn: aiosqlite.Connection, guild_id: int) -> int:
     async with (
         connection_lock(conn),
         conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM fact_links AS link
-            JOIN facts AS first ON first.id = link.fact_a_id
-            JOIN facts AS second ON second.id = link.fact_b_id
-            WHERE first.guild_id = ? AND second.guild_id = ?
-            """,
+            "SELECT COUNT(*) " + _GUILD_EDGES,
             (guild_id, guild_id),
         ) as cursor,
     ):
