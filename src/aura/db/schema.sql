@@ -439,6 +439,11 @@ CREATE TABLE IF NOT EXISTS pending_facts (
 
 CREATE INDEX IF NOT EXISTS idx_pending_facts_guild_status
     ON pending_facts(guild_id, status, id);
+-- Capture checks for an outstanding review and a recent decision at intake.
+CREATE INDEX IF NOT EXISTS idx_pending_review_open
+    ON pending_facts(guild_id, created_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_pending_review_action
+    ON pending_facts(guild_id, resolved_at) WHERE resolved_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_pending_confirmed_category
     ON pending_facts(guild_id, confirmed_fact_id, id DESC, category) WHERE status = 'confirmed';
 

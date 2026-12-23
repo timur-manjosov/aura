@@ -10,13 +10,16 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.capacity import append_source
-from aura.db.connection import connection_lock, utc_iso, write_transaction
+from aura.db.capacity import append_source, volume_locked
+from aura.db.capture_policy import CaptureAdmission, CapturePolicy
+from aura.db.connection import connection_lock, utc_iso, write_on_worker_locked, write_transaction
 from aura.db.volatile import keep_source_locked
 
 # Upper bound on the batch window, mirroring MAX_COOLDOWN_SECONDS in
@@ -96,6 +99,7 @@ async def enqueue_message(
     author_id: int | None = None,
     withdrawn: asyncio.Event | None = None,
     window_seconds: float = MAX_BATCH_WINDOW_SECONDS,
+    admission: CaptureAdmission | None = None,
 ) -> bool:
     """Add one message to its channel's pending batch.
 
@@ -120,6 +124,8 @@ async def enqueue_message(
         Set synchronously on edit or deletion while intake is in flight.
     window_seconds
         Volatile lifetime before the sweep margin.
+    admission
+        Live capture preflight. Low-level queue maintenance may omit it.
 
     Returns
     -------
@@ -146,7 +152,17 @@ async def enqueue_message(
     if not 0 <= window_seconds <= MAX_BATCH_WINDOW_SECONDS:
         raise ValueError("Invalid live batch window")
 
-    def insert(db: sqlite3.Connection) -> bool:
+    def prepare() -> Callable[[sqlite3.Connection], bool] | None:
+        if admission is None:
+            return partial(insert, policy=None)
+        policy = admission.policy()
+        return partial(insert, policy=policy) if policy is not None else None
+
+    def insert(db: sqlite3.Connection, *, policy: CapturePolicy | None) -> bool:
+        if admission is not None:
+            assert policy is not None
+            if not policy.current(db, guild_id, channel_id, admission.revision):
+                return False
         cursor = db.execute(
             """
             INSERT INTO extraction_queue
@@ -175,6 +191,8 @@ async def enqueue_message(
                 content=content,
                 window=window_seconds,
             )
+        if policy is not None and policy.retention is not None:
+            _trim(db, guild_id, *policy.retention)
         return cursor.rowcount == 1
 
     return await append_source(
@@ -183,7 +201,7 @@ async def enqueue_message(
         message_id=message_id,
         author_id=author_id,
         capture=True,
-        insert=insert,
+        prepare=prepare,
         withdrawn=withdrawn,
     )
 
@@ -538,25 +556,37 @@ async def trim_held_queue(
     if oldest_allowed.tzinfo is None:
         raise ValueError(f"oldest_allowed must be timezone-aware, got {oldest_allowed!r}")
     async with connection_lock(conn):
-        try:
-            expired = await conn.execute(
-                "DELETE FROM extraction_queue WHERE guild_id = ? AND enqueued_at < ?",
-                (guild_id, utc_iso(oldest_allowed)),
-            )
-            surplus = await conn.execute(
-                """
-                DELETE FROM extraction_queue
-                WHERE guild_id = ? AND rowid IN (
-                    SELECT rowid FROM extraction_queue WHERE guild_id = ?
-                    ORDER BY enqueued_at DESC, message_id DESC
-                    LIMIT -1 OFFSET ?
-                )
-                """,
-                (guild_id, guild_id, max_messages),
-            )
-            removed = max(expired.rowcount, 0) + max(surplus.rowcount, 0)
-            await conn.commit()
-        except BaseException:
-            await conn.rollback()
-            raise
-    return removed
+        return await write_on_worker_locked(
+            conn, lambda db: _trim(db, guild_id, max_messages, oldest_allowed)
+        )
+
+
+def _trim(
+    db: sqlite3.Connection, guild_id: int, max_messages: int, oldest_allowed: datetime
+) -> int:
+    """Expire and bound both tables before the same commit.
+
+    Notes
+    -----
+    Deletion triggers update both the live window and the transaction's
+    count. Use the excess as a LIMIT so an ordinary append below capacity
+    never sorts or walks the existing queue.
+    """
+    expired = db.execute(
+        "DELETE FROM extraction_queue WHERE guild_id=? AND enqueued_at<?",
+        (guild_id, utc_iso(oldest_allowed)),
+    ).rowcount
+    excess = volume_locked(db, guild_id, capture=True) - max_messages
+    if excess <= 0:
+        return expired
+    surplus = db.execute(
+        """
+        DELETE FROM extraction_queue
+        WHERE rowid IN (
+            SELECT rowid FROM extraction_queue WHERE guild_id=?
+            ORDER BY enqueued_at, message_id, rowid LIMIT ?
+        )
+        """,
+        (guild_id, excess),
+    ).rowcount
+    return expired + surplus
