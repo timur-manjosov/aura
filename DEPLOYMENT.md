@@ -974,7 +974,10 @@ access to the shared store. The local monitor retries on its next sample,
 even with the gateway offline. Health requests do not trigger recovery.
 Resolve storage contention and verify the current pair if the failure
 persists. Most repeated warnings coalesce for five
-minutes per process. Daily budgets, duplicate payments and monthly brakes
+minutes per process. The production frontend groups server warnings and
+errors by severity and the upstream, storage or runtime category. Check web
+readiness and the corresponding service log for the next diagnostic step.
+Daily budgets, duplicate payments and monthly brakes
 have separate windows. Brief probe failures can be transient writer contention.
 Docker restart policy does not restart a merely unhealthy process.
 Neither the monitors nor the local drills contact the operator directly.
