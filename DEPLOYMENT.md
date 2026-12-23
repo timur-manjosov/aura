@@ -796,14 +796,18 @@ aura_maintenance verify "/vault/ledger-$stamp.db"
    plaintext, use Gate 3a first. A pre-ledger installation needs a separate
    operator review. Never manufacture an empty history for a previously
    initialized server. A single main file is insufficient for recovery.
-3. Start the new bot before the web. It upgrades the old journal in a
-   transaction, installs the schema and indexes, clears legacy queued bodies,
-   replays pending requests and records a matching checkpoint. The first
-   upgrade binds the operator-supplied history. Verify its provenance first.
+3. Verify the provenance of the ledger before the first start. The initial
+   checkpoint binds the supplied history. Run
+   `docker compose up -d --force-recreate --no-deps aura` with the reviewed
+   image. The bot upgrades the old journal in a transaction, installs the
+   schema and indexes, clears legacy queued bodies, replays pending requests
+   and records a matching checkpoint. Confirm a clean gateway start.
    Early incompatible diagnostic layouts require manual review. Preserve
    the source and use the supported migration path, never drop the table.
-4. Verify the live pair, take a new paired backup below and check readiness.
-   Rebuild both web containers. A backend restart invalidates sessions.
+4. Verify the live pair and take a new paired backup as described below.
+   Rebuild both web containers and check liveness and readiness with the
+   [redeployment commands](#redeploying-after-a-code-change).
+   A backend restart invalidates sessions.
    Do not run a pre-6o image against the upgraded files. If writes or privacy
    actions occurred after upgrade, keep the current ledger and recover forward.
    A pre-upgrade rollback is only safe with the matching image and cold set,
@@ -910,9 +914,15 @@ and check again. Start web after the bot.
 
 For an existing plaintext service, stop all writers and work directly from
 the two original files on protected storage. Inject the escrowed key into
-the one-off container. Write to a new private directory with
-`aura_maintenance encrypt data/aura.db /vault/encrypted/aura.db` and
-`aura_maintenance encrypt data/deletion-ledger.db /vault/encrypted/deletion-ledger.db`.
+the one-off container. Prepare a new private directory. Stop if it already
+exists. The two destination files must be new.
+
+```bash
+mkdir -m 700 "$vault/encrypted-$stamp" &&
+  aura_maintenance encrypt data/aura.db "/vault/encrypted-$stamp/aura.db" &&
+  aura_maintenance encrypt data/deletion-ledger.db "/vault/encrypted-$stamp/deletion-ledger.db"
+```
+
 For each, compare source and destination schema hashes and counts and
 require `cipher=ok`. Verify the pair after migration. Cut over the whole
 directory while stopped. Protect or retire the original plaintext storage

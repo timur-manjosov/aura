@@ -34,14 +34,19 @@ the checks.
    They use synthetic accounts, local databases and service doubles.
    `python scripts/benchmark_operations.py` times both drivers, including
    the maximum delay of a 1 ms event-loop timer per sample. Compare runs
-   on an idle host with the same dependencies and workload.
+   on an idle host with the same dependencies and workload. Separate the
+   idle sweep from processing 20 expired departures. Compare 100 distinct
+   log sites with 100 reports of a single incident. These are local timings.
+   The integrated load rehearsal is still ahead.
 2. **Preserve both files.** Follow [the runbook](../DEPLOYMENT.md#privacy-and-recovery-6o-6m).
    The first #36 upgrade needs a stopped, matching cold set. Later backups
    use `backup-pair`. Keep a separately verified newest ledger and trusted
    head. Rehearse restore into a new directory before cutover.
 3. **Upgrade the bot first.** Review the journal conversion, added columns,
-   diagnostic indexes, detached counters and applied checkpoint. Confirm
-   the legacy capture bodies were retired. A fresh installation uses
+   diagnostic indexes, detached counters and applied checkpoint. Check
+   both `author_looked_up` flags, diagnostic `actor_tag` columns and the
+   ledger's late attribution references. Confirm the legacy capture bodies
+   were retired. A fresh encrypted installation uses
    `bootstrap` only. Avoid old images and mixed key generations.
 4. **Rebuild both web services.** Check the local liveness route and
    `/api/health?ready=1`. Reauthenticate after backend restart. Test private

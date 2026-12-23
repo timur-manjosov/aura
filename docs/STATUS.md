@@ -30,7 +30,8 @@
   A later author lookup and member request replay in either order, even
   against a snapshot predating attribution. No replay can infer references
   missing from both the snapshot and pre-upgrade history. Unknown authors
-  and personal information in other people's facts require review. Logical erasure is not physical media sanitization.
+  and personal information in other people's facts require review.
+  Logical erasure cannot guarantee physical media sanitization.
 - Both services reduce logged data to operational events. The dashboard
   explains retention and separate switches. Bot and web catalogue checks
   cover all nine locales. Updated privacy notices, controls, counts and data
@@ -43,12 +44,17 @@
   against a trusted head. The bot and recovery tool use the same schema
   sequence. Check [the first upgrade](../DEPLOYMENT.md#first-upgrade-from-36)
   before replacing an older image.
+- A local upgrade drill created synthetic stores with the code at `4354515`.
+  It covered a completed request, an interrupted request, legacy queued
+  text, two restarts and a later erasure replayed over an older snapshot
+  on both SQLite and SQLCipher. The maintenance CLI also verified encrypted
+  bootstrap, conversion, key rotation and staged recovery with disposable keys.
 - Bot readiness checks the gateway, long-running workers, write capacity
   and journal checkpoint. Web liveness stays local. Readiness also reflects
   web worker liveness, local cleanup and the last Stripe reconciliation pass.
-  Repeated errors coalesce. Low disk
-  space and capacity limits raise operator events. SIGTERM stops intake
-  and joins tracked work before closing storage.
+  Repeated errors coalesce. Low disk space and capacity limits raise
+  operator events. SIGTERM stops intake and joins tracked work before
+  closing storage.
 - Exercise both tracks with `python scripts/privacy_acceptance.py` and
   `python scripts/ops_acceptance.py`. Fixtures are synthetic. Database,
   process signals and caches are real. Remote services are doubles.
