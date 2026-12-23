@@ -243,6 +243,10 @@ class BotBillingClient:
         self._base_url = base_url.rstrip("/")
         self._secret = secret
 
+    async def ready(self) -> bool:
+        """Require the exact success envelope on the authenticated internal route."""
+        return await self._post("/ready", {}, accepted_statuses=(200,)) == {"status": "ok"}
+
     async def get_sync_state(self, *, subscription_id: str, event_id: str | None) -> SyncState:
         """Ask whether an event was applied and which version of the subscription is stored.
 

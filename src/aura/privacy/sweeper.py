@@ -33,8 +33,14 @@ from typing import Protocol
 import aiosqlite
 
 from aura.config import DataPurgeMode, Settings
-from aura.db.connection import utc_now
-from aura.db.deletion import DeletionCounts, RetentionPolicy, apply_retention, purge_guild
+from aura.db.connection import connection_lock, utc_now
+from aura.db.deletion import (
+    DeletionCounts,
+    RetentionPolicy,
+    apply_retention,
+    checkpoint_erasure,
+    purge_guild,
+)
 from aura.db.guild_departures import clear_departure, due_departures
 from aura.privacy.ledger import DeletionLedger
 from aura.privacy.requests import execute_departure, reapply_ledger
@@ -106,6 +112,25 @@ def retention_policy(settings: Settings) -> RetentionPolicy:
         onboarding_send_days=settings.onboarding_send_retention_days,
         held_queue_days=(settings.plan_held_queue_days if settings.plan_tiers_enabled else None),
     )
+
+
+async def prepare_for_service(
+    db: aiosqlite.Connection, *, settings: Settings, now: datetime
+) -> None:
+    """Finish local cleanup before any restored row becomes visible.
+
+    Notes
+    -----
+    Apply age limits only in delete mode. Always checkpoint: an interrupted
+    scrub may already have removed the rows while old WAL frames survived.
+    Determining guild membership still requires a connected gateway.
+    """
+    if settings.data_purge_mode is DataPurgeMode.DELETE:
+        counts = await apply_retention(db, now=now, policy=retention_policy(settings))
+        if counts.total:
+            logger.info("Startup retention removed or detached %d records.", counts.total)
+    async with connection_lock(db):
+        await checkpoint_erasure(db)
 
 
 async def run_purge_cycle(

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
+from aura.discord_transport import NETWORK_ERRORS, discord_step
 from aura.privacy.author_lookup import AuthorUnknown, LookupAnswer, LookupFailed, LookupRateLimited
 
 if TYPE_CHECKING:
@@ -76,14 +77,18 @@ class ClientMessageAuthorSource:
             later).
         """
         try:
-            channel = self._client.get_channel(channel_id) or await self._client.fetch_channel(
-                channel_id
+            channel = self._client.get_channel(channel_id) or await discord_step(
+                self._client.fetch_channel(channel_id)
             )
             if not isinstance(channel, discord.abc.Messageable):
                 return AuthorUnknown.UNKNOWN
-            message = await channel.fetch_message(message_id)
+            message = await discord_step(channel.fetch_message(message_id))
         except (discord.NotFound, discord.Forbidden):
             return AuthorUnknown.UNKNOWN
+        except discord.RateLimited:
+            return LookupRateLimited.RATE_LIMITED
+        except NETWORK_ERRORS:
+            return LookupFailed.FAILED
         except discord.HTTPException as exc:
             if exc.status == 429:
                 return LookupRateLimited.RATE_LIMITED

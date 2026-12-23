@@ -448,7 +448,7 @@ async def test_digest_deadline_preserves_the_handoff_boundary(pair: DBPair, stag
 
     async with asyncio.timeout(5):
         with (
-            patch("aura.card_delivery.SUMMARY_TIMEOUT_SECONDS", 0.0),
+            patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
             patch.object(target, operation, stalled),
         ):
             assert await _tick(db, gw) == 0

@@ -58,6 +58,8 @@ flowchart LR
 | Answering | `aura.synthesis`, `aura.grounding` (legacy); `aura.answer_contract`, `aura.answer_check`, `aura.answer_card` (v2) | The model call that writes an answer and the second model that checks it. |
 | Rendering | `aura.rendering`, `aura.theme`, `aura.cards`, `aura.card_delivery`, `aura.display_safety`, `aura.glyphs` | Every fact line, embed and card. Since Stufe 6d every member-written text in a new look passes `aura.display_safety` exactly once (no markup, mention or clickable address survives), and every symbol Aura draws is on `aura.glyphs`' list of characters no client turns into a colour emoji. |
 | i18n | `aura.i18n`, `src/aura/i18n/locales/*.json` | `t(key, locale, **kwargs)` with `en-US` as fallback; nine locales. |
+| Service lifecycle | `aura.main.serve`, `aura.readiness`, `aura.operations` | Readiness, recurring worker and disk checks, deduplicated incidents and shutdown. |
+| Recovery | `aura.db.maintenance`, `aura.db.recovery`, `aura.db.bootstrap` | Private online snapshots, integrity checks, initialization and offline restore with replay. |
 | Billing (bot side) | `aura.billing` | Entitlement rules, the plan gate and the internal API. |
 | Data obligations | `aura.privacy`, `aura.db.deletion`, `aura.db.encryption` | Deletion rules, the ledger, the purge job, export, encryption at rest. |
 | Web backend | `web/backend/aura_web` | Discord OAuth2, the dashboard API, Stripe checkout/portal/webhook and reconciliation. Opens no database. |
@@ -220,7 +222,9 @@ use the following interfaces.
    `/guilds/plan-usage`, `/guilds/billing/authorize` and `/guilds/billing/checkout`.
    The web service reads provider state. The bot checks the internal credential,
    authorizes user actions, serializes checkout and publishes committed plan
-   versions. It holds no Stripe credentials.
+   versions. It holds no Stripe credentials. The same credential protects
+   `POST /internal/v1/ready`. The web health route uses this probe and its
+   local reconciliation outcome only when the caller requests readiness.
 3. **Internal setup** (`INTERNAL_SETUP_API_ENABLED`). The same API serves
    `/guilds/setup/overview`, `/state` and `/apply` under the setup prefix.
    Overview uses one bounded batch of up to twelve guilds. Detail and apply

@@ -12,10 +12,12 @@ no context beyond what's written here.
   inside it and not sharing any files with it
 - Container: `aura-aura-1`, built from this repo's `Dockerfile`, brought up
   via this repo's `docker-compose.yml`
-- Data: `~/projects/aura/data/aura.db` (SQLite), bind-mounted into the
-  container at `/app/data` — survives container restarts and rebuilds
-- No ports are published. Aura has no HTTP server; it only makes outbound
-  connections (Discord gateway, OpenRouter via litellm).
+- `./data` is mounted at `/app/data` for the bot (UID 1000). Keep
+  `aura.db` and the independent `deletion-ledger.db` together during normal
+  operation. Recovery requires the newest ledger.
+- No bot ports are published. Setting `INTERNAL_API_SECRET` enables the
+  authenticated bot API on the private billing network. Discord and the
+  configured model provider use outbound connections.
 - Both Aura and Epiphyte run under Docker Compose's `restart: unless-stopped`
   policy, independently. Neither shares a network, volume, or process with
   the other.
@@ -71,17 +73,16 @@ the portfolio site).
    ```
    Both should return nothing.
 
-7. **Bring the container up:**
-   ```
-   ssh netcup-vps "cd ~/projects/aura && docker compose up -d --build"
-   ```
+7. Build the image and follow [New encrypted installation](#new-encrypted-installation)
+   before connecting a new bot. Confirm both files exist, then start with
+   `docker compose up -d --no-deps aura` on the host.
 
 8. **Verify:**
    ```
    ssh netcup-vps "docker ps --filter name=aura"
    ssh netcup-vps "docker logs aura-aura-1 --tail 40"
    ```
-   Look for `Aura is ready: logged in as ...` with no errors/tracebacks
+   Look for `Aura is ready, serving … guild(s)` with no errors/tracebacks
    above it. Then, in Discord: right-click a message → **Apps** → **"Add as
    Aura Fact"**, submit a test fact, and run `/aura-ask` to confirm it's
    retrieved and cited correctly from the live VPS instance.
@@ -92,14 +93,31 @@ the portfolio site).
 
 ## Redeploying after a code change
 
-```
-ssh netcup-vps "cd ~/projects/aura && git pull && docker compose up -d --build"
+For the **first** upgrade from #36, follow
+[the migration procedure](#first-upgrade-from-36). For later redeployments
+verify the current revision, retain the previous image and follow
+[online backup and ledger custody](#online-backup-and-ledger-custody).
+Keep secrets in the operator vault, separate from database backups. Check
+the intents below and review schema compatibility before rebuilding.
+
+```bash
+git pull --ff-only
+docker compose up -d --no-deps --build aura
+docker compose logs --tail 60 aura
 ```
 
-The `data/` volume is untouched by this — the database persists across
-rebuilds. No `.env` changes are needed unless the change itself requires a
-new variable (in which case, repeat the `scp` step above with the updated
-file).
+Wait for successful startup and verify the live pair. When the web project
+also changes, run the following after the bot is ready.
+
+```bash
+docker compose -f web/docker-compose.yml up -d --build
+curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3000/api/health
+curl --fail --silent --show-error --max-time 5 'http://127.0.0.1:3000/api/health?ready=1'
+```
+
+Use the configured frontend port if different. Check the [monitoring
+guide](#monitoring-and-response). One healthy liveness response cannot
+confirm a deployment.
 
 **Pre-deploy intent check.** Before deploying any change that adds a new
 gateway intent, confirm the matching setting is already enabled under Bot >
@@ -147,6 +165,11 @@ It has its own five `.env` values, all documented in full in
   is still staged and still reviewed with the plain similarity hint. `0`
   turns the judgement off entirely and leaves the rest of extraction working.
 
+The durable queue holds references. Raw bodies stay in a bounded memory
+window. After restart Aura must be able to read message history again.
+Withdrawn or edited inputs are excluded. Investigate missing channel
+permissions and high-water alarms before increasing capture volume.
+
 None of these are new required values — a `.env` that predates Phase 3a
 still starts cleanly, with extraction simply never enqueuing anything until
 a moderator opts a channel in with `/aura-config`. A database that predates
@@ -172,7 +195,7 @@ different on purpose:** the embed turns red, the relationship field carries a
 because the two facts disagree on the same detail and nothing in either says
 which is current. That is the case to open both source messages before
 deciding. The other three judgements are ordinary information: a replacement
-suggests running `/aura-supersede` afterwards, a complement says no
+offers confirmation with replacement when the referenced fact is still current, a complement says no
 supersession is needed, and an unrelated verdict means the similarity was a
 false positive. **Aura never acts on any of them by itself.**
 
@@ -403,13 +426,9 @@ line with the model and the provider's token counts, never any content:
     docker logs aura-aura-1 2>&1 | grep "LLM usage:"
     # LLM usage: purpose=synthesis model=… prompt_tokens=1156 completion_tokens=98 finish_reason=stop
 
-and every paid or capped question one line with the guild's first four
-digits and today's count (`grep "/aura-ask in guild"`). Today's paid answers
-per guild, from a backup copy (never the live file):
-
-    sqlite3 -readonly <backup copy> \
-      "SELECT substr(guild_id, 1, 4) || '…', COUNT(*) FROM ask_calls
-       WHERE call_day = strftime('%Y-%m-%d', 'now') GROUP BY guild_id;"
+Use `/aura-plan` for the current server and `/aura-operator-budget` for
+aggregate spend. Keep encrypted copies encrypted. The host SQLite CLI cannot
+inspect SQLCipher files.
 
 ## How `/aura-ask` finds facts (hybrid retrieval)
 
@@ -630,7 +649,7 @@ confirmation), whatever the `*_LOOK` settings say.
 **Switching one function** (each is its own step, with its own backup):
 
 1. Backup as in "Redeploying after a code change" (online backup API, integrity
-   check, `.env` copy mode 600, a rollback tag of the running image).
+   check, separate secret escrow and a retained image).
 2. Append only that function's lines to `~/projects/aura/.env` (key names only
    in any note).
 3. `docker compose up -d --force-recreate --no-deps aura`; check `Aura is
@@ -714,231 +733,272 @@ after a code change" and recreate the bot; to undo only the supersession model
 switch, remove its five lines from `.env` and recreate. No database change is
 involved.
 
-## Data obligations (P7a) -- ship dark
+## Privacy and recovery (6o, 6m)
 
-P7a builds what Discord's Developer Terms and the privacy groundwork require
-before a public listing: encryption at rest, deletion on request, clean-up
-after Aura leaves a server, rows kept no longer than needed, an export of the
-knowledge base, a privacy summary for members and an "AI-generated" label. The
-private report is `reports/p7a-data-obligations-<date>.md`.
+Run these steps from the repository root on the operator's host. Use the
+reviewed image and an exclusive maintenance window for upgrades, key changes
+and restores. Use online backup commands and inspection for a live writer.
+The bot is the only service with the database mount. The web services need
+neither this mount nor the encryption key.
 
-**Active on deploy (no switch):**
+### Before touching storage
 
-- Three nullable columns and one table are added at start-up, in place:
-  `facts.source_author_id`, `pending_facts.source_author_id`,
-  `extraction_queue.author_id`, `extraction_channel_config.privacy_notice_posted_at`
-  and `guild_departures`. From now on the author of a fact's source message is
-  stored, so a member's deletion request can find it. Rollback: the previous
-  image ignores the new columns (no data is changed by them).
-- `on_guild_remove` marks a server Aura left; `on_guild_join` clears the mark;
-  every `on_ready` reconciles servers left while the bot was offline. A mark
-  deletes nothing.
-- The purge job runs every `DATA_PURGE_CHECK_INTERVAL_SECONDS` in `report`
-  mode: it logs what it WOULD delete (`Purge job (report only): ...`,
-  `Purge job retention (report only, nothing deleted): ...`) and deletes
-  nothing. It also re-applies the deletion ledger, which is empty until someone
-  deletes something.
-- `secure_delete` is set on every connection; the WAL is truncated after every
-  deletion.
-- Logs: no member IDs in the onboarding and backfill lines, no content in any
-  model-failure line, and `discord`, `LiteLLM` and `aiosqlite` never log below
-  INFO (their DEBUG output carries message text and prompts). The bot
-  container's log is bounded to 5 × 10 MB.
-- `data/deletion-ledger.db` is created (empty) next to the database.
+- Keep the data and recovery directories on the same local filesystem, private
+  to the bot UID (1000), mode 0700. Use regular files, mode 0600. Keep recovery
+  material outside the checkout, web roots and Docker build context.
+- Escrow the 64-hex-character `DATABASE_ENCRYPTION_KEY` in the operator's secret
+  manager. Supply it to the container through the protected service environment.
+  Never put it in a command argument, terminal transcript, backup or ticket.
+  `DB_ENCRYPTION_KEY` is a configuration error. Missing, invalid or mismatched
+  encrypted files stop startup. The software default without a key is plaintext.
+- Check free space for both live files, their WALs, a full copy and a staged
+  restore. Use an operator account matching the container UID. Set up this
+  shell helper in each maintenance shell. Adjust paths if the service uses
+  nondefault locations.
 
-**The switches (all off by default):**
-
-| Key | Default | Meaning |
-|---|---|---|
-| `DATABASE_ENCRYPTION_KEY` | unset | 64 hex characters; the database and the ledger are SQLCipher files. A migration, not a toggle (below). |
-| `DATA_PURGE_MODE` | `report` | `delete`: purge servers left more than `GUILD_PURGE_GRACE_DAYS` (30) days ago and apply the retention rules. |
-| `PROACTIVE_SIGNAL_RETENTION_DAYS` / `ASK_MEMBER_ID_RETENTION_DAYS` / `ONBOARDING_SEND_RETENTION_DAYS` | 90 / 2 / 30 | diagnostic rows with message IDs deleted; the member ID on `/aura-ask` counters replaced by 0 (counts per server stay); welcome records deleted |
-| `PRIVACY_INFO_ENABLED` | `false` | `/aura-privacy`, "Privacy: /aura-privacy" under every answer, a line in the welcome message, and a one-time notice in a channel when a moderator switches capture on there. Needs `PRIVACY_POLICY_URL` (https) and `PRIVACY_CONTACT`. |
-| `DATA_DELETION_ENABLED` | `false` | the delete button in `/aura-privacy`, `/aura-forget`, `/aura-delete-server-data`, `/aura-operator-privacy`, and the one-time author lookup. Needs `PRIVACY_INFO_ENABLED`. |
-| `DATA_EXPORT_ENABLED` | `false` | `/aura-export` (one per server per `EXPORT_COOLDOWN_SECONDS`, 600) |
-| `AI_LABEL_ENABLED` | `false` | "🤖 AI-generated" in front of every `/aura-ask` and unprompted answer |
-
-New commands appear only when their switch is on (the command list every
-server sees is unchanged with the defaults).
-
-**Backups from now on (both modes).** Keep backup folders at most 30 days:
-at every deploy, after the new backup is verified, delete the `aura-*` folders
-in `~/backups` older than 30 days (`find ~/backups -maxdepth 1 -name 'aura-*'
--mtime +30` lists them; delete after looking). A deletion therefore leaves the
-live database at once and every backup within 30 days. **Never restore
-`data/deletion-ledger.db` together with a database backup**: restore
-`data/aura.db` only, then start the bot -- the ledger re-applies every
-recorded deletion at start-up, bounded to data from before each deletion.
-
-### Gate 3a: encryption at rest
-
-1. Generate the key on the deploying machine:
-   `python -c "import secrets; print(secrets.token_hex(32))"`. Put it in the
-   password manager FIRST (entry "Aura database key"), then into the local
-   `.env` as `DATABASE_ENCRYPTION_KEY=`.
-2. Backup as in "Redeploying after a code change", plus a rollback tag.
-3. Two dry runs on copies, the bot still running (key passed in the
-   environment of a one-off container, never on the command line):
-   ```
-   cd ~/projects/aura && docker compose exec aura python -m aura.db.maintenance backup data/aura.db data/dry1-plain.db
-   docker compose run --rm --no-deps --entrypoint python -e DATABASE_ENCRYPTION_KEY aura -m aura.db.maintenance encrypt data/dry1-plain.db data/dry1-enc.db
-   ```
-   (export `DATABASE_ENCRYPTION_KEY` in the shell first, from the password
-   manager). Repeat as `dry2-*`. Both must print `integrity=ok cipher=ok` and
-   the SAME schema hash and row counts as the plaintext copy. Delete the dry
-   files afterwards.
-4. Stop the bot (`docker compose stop aura`), then fold the WAL into each
-   file -- the bot's stop does NOT do this (measured at the first switch,
-   2026-10-10: `aura.db-wal` was 4 MB after a stop). The files are still
-   plaintext here, so:
-   ```
-   docker compose run --rm --no-deps -T --entrypoint python aura -c "import sqlite3; [print(f, sqlite3.connect(f).execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()) for f in ('data/aura.db', 'data/deletion-ledger.db')]"
-   ```
-   The first number of each line must be `0`; `ls -la data/` then shows both
-   `-wal` files at size 0.
-5. Encrypt both files, keeping the plaintext ones until step 8:
-   ```
-   docker compose run --rm --no-deps --entrypoint python -e DATABASE_ENCRYPTION_KEY aura -m aura.db.maintenance encrypt data/aura.db data/aura.encrypted.db
-   docker compose run --rm --no-deps --entrypoint python -e DATABASE_ENCRYPTION_KEY aura -m aura.db.maintenance encrypt data/deletion-ledger.db data/deletion-ledger.encrypted.db
-   mv data/aura.db data/aura.plain.db && mv data/aura.encrypted.db data/aura.db
-   mv data/deletion-ledger.db data/deletion-ledger.plain.db && mv data/deletion-ledger.encrypted.db data/deletion-ledger.db
-   ```
-   (`encrypt` refuses to write over an existing file, and checks that the
-   copy has the source's schema and row counts before it reports success.)
-6. Add `DATABASE_ENCRYPTION_KEY` to the server's `.env` (mode 600), start:
-   `docker compose up -d --no-deps aura`. Check `Database ready at
-   data/aura.db (encrypted at rest)` and no CRITICAL.
-7. Encrypted backup, read back: `docker compose exec aura python -m
-   aura.db.maintenance backup data/aura.db data/check-backup.db` must print
-   `integrity=ok cipher=ok` and the expected counts; move it into the backup
-   folder.
-8. After Timur's "go": delete the plaintext files (`data/aura.plain.db`,
-   `data/deletion-ledger.plain.db`) and the older plaintext backup folders and
-   archives in `~/backups`.
-
-**Rollback (before step 8):** stop the bot, `mv data/aura.plain.db
-data/aura.db` (and the ledger), remove `DATABASE_ENCRYPTION_KEY` from `.env`,
-start. After step 8: `python -m aura.db.maintenance decrypt` writes a
-plaintext copy with the key.
-
-**From then on, backups go through the container** (the host's `sqlite3`
-cannot read the file -- it reports `file is not a database`). Verified on the
-live server on 2026-10-10; every step prints integrity, schema fingerprint and
-row counts only:
+```bash
+umask 077
+vault="$HOME/aura-recovery"
+install -d -m 700 "$vault"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+aura_maintenance() {
+    docker compose run --rm --no-deps -T -v "$vault:/vault" \
+      --entrypoint python aura -m aura.db.maintenance "$@"
+}
 ```
-cd ~/projects/aura && TS=$(date -u +%Y%m%d-%H%M%S) && B=~/backups/aura-$TS-<why> && (umask 077; mkdir "$B")
-docker compose exec -T aura python -m aura.db.maintenance backup data/aura.db data/backup-$TS.db
-mv data/backup-$TS.db "$B/aura.db"
-docker compose run --rm --no-deps -T -v "$B":/check --entrypoint python aura -m aura.db.maintenance verify /check/aura.db
-```
-The first command must print `backup: integrity=ok cipher=ok`, the last
-`verify: integrity=ok cipher=ok` with the same schema and rows: the backup is
-encrypted with the same key and readable again from its folder. A backup made
-by an image older than the fix of 2026-10-10 is still in WAL mode and is read
-back only from a writable folder (as above, no `:ro`); newer backups are single
-files that read back from anywhere. Reads for reports use the same tool
-(counts only) or a decrypted copy that is deleted right after.
 
-**Fold the WAL before every whole-file operation.** The bot's stop leaves the
-write-ahead log beside the database. Before anything handles the files as files
-while the bot is stopped -- encrypt, decrypt, rekey, copying or restoring
-`data/aura.db`, moving `data/` -- fold it in, with the key from `.env`:
-```
+Check every exit code. Stop on any refusal. A failed command emits a category
+on stderr and exits nonzero. A hard kill may leave a private `.aura-stage-*`
+directory. Quarantine it until all jobs are stopped and a complete copy is
+verified. Never promote it. Never separate live database files from their
+`-wal`, `-shm` or `-journal` files.
+
+### First upgrade from #36
+
+1. Stop web writes and stop the bot cleanly. Record the current revision,
+   image and the secret manager versions. Build the new bot without starting
+   it. Keep a complete cold rollback point under restricted access. The single-file
+   backup command requires encryption and works before journal migration.
+   If still on plaintext, skip these backup commands and follow Gate 3a
+   while stopped. Preserve the originals under restricted access.
+
+```bash
+docker compose -f web/docker-compose.yml stop
 docker compose stop aura
-docker compose run --rm --no-deps -T --entrypoint python aura -c "import os; from aura.db.encryption import open_sync; [print(f, open_sync(f, os.environ['DATABASE_ENCRYPTION_KEY']).execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()) for f in ('data/aura.db', 'data/deletion-ledger.db')]"
+docker compose build aura
+aura_maintenance backup data/aura.db "/vault/main-$stamp.db"
+aura_maintenance backup data/deletion-ledger.db "/vault/ledger-$stamp.db"
+aura_maintenance verify "/vault/main-$stamp.db"
+aura_maintenance verify "/vault/ledger-$stamp.db"
 ```
-(for a plaintext deployment, the plain `sqlite3` line of Gate 3a step 4). The
-first number must be `0`; never move or copy `aura.db` without its `-wal` when
-it is not empty. Online backups (`maintenance backup`) need no stop and no
-checkpoint: SQLite's backup API reads a consistent state including the WAL.
 
-**Rotating the key:** stop the bot; with `DATABASE_ENCRYPTION_KEY` (old) and
-`DATABASE_ENCRYPTION_NEW_KEY` (new) in the one-off container's environment run
-`maintenance rekey data/aura.db` and `maintenance rekey
-data/deletion-ledger.db`; put the new key in `.env` and the password manager;
-start. Old backups keep the old key -- keep it until they have aged out.
+2. Require `integrity=ok cipher=ok` for both. If the deployment is still
+   plaintext, use Gate 3a first. A pre-ledger installation needs a separate
+   operator review. Never manufacture an empty history for a previously
+   initialized server. A single main file is insufficient for recovery.
+3. Start the new bot before the web. It upgrades the old journal in a
+   transaction, installs the schema and indexes, clears legacy queued bodies,
+   replays pending requests and records a matching checkpoint. The first
+   upgrade binds the operator-supplied history. Verify its provenance first.
+   Early incompatible diagnostic layouts require manual review. Preserve
+   the source and use the supported migration path, never drop the table.
+4. Verify the live pair, take a new paired backup below and check readiness.
+   Rebuild both web containers. A backend restart invalidates sessions.
+   Do not run a pre-6o image against the upgraded files. If writes or privacy
+   actions occurred after upgrade, keep the current ledger and recover forward.
+   A pre-upgrade rollback is only safe with the matching image and cold set,
+   before accepting any new events. Keep the service stopped if uncertain.
 
-**Key loss.** With a wrong or missing key the bot refuses to start (`Startup
-aborted: data/aura.db: the configured key does not open this file ...`) and
-changes nothing; it never creates a new, empty database in place of the
-encrypted one. Then: (1) look for the key in the password manager and in the
-local `.env`; (2) if found, put it back and start; (3) if it is lost for good,
-the database AND every backup made since the migration are unreadable --
-there is no recovery. Stop the bot, move the unreadable files aside (do not
-delete them, in case the key turns up), remove `DATABASE_ENCRYPTION_KEY` (or
-generate a new one and run the steps above on an empty database), start the
-bot with an empty knowledge base and tell the servers. Tested:
-`tests/test_database_encryption.py::TestKeyLoss`.
+### Online backup and ledger custody
 
-### Gate 3b: the purge job
+```bash
+aura_maintenance verify-pair data/aura.db data/deletion-ledger.db
+aura_maintenance backup-pair data/aura.db data/deletion-ledger.db "/vault/backup-$stamp"
+aura_maintenance verify-pair "/vault/backup-$stamp/aura.db" "/vault/backup-$stamp/deletion-ledger.db"
+aura_maintenance verify-ledger data/deletion-ledger.db
+```
 
-Read the `Purge job (report only)` lines for at least one cycle: they name the
-servers that would be purged and the rows per table, and the retention counts.
-Then set `DATA_PURGE_MODE=delete` and recreate the bot. Each purge writes a
-`Deletion N (server, left_server): ...` line and a ledger entry. Rollback:
-`DATA_PURGE_MODE=report` (what was deleted stays deleted -- restore from the
-pre-switch backup only if a purge was wrong, and then expect the ledger to
-re-apply it at start; remove the wrong entry from `data/deletion-ledger.db`
-first, with the bot stopped).
+The online backup pins one SQLite read snapshot of the main file, then
+copies the journal. Both use the same key. Publication is a directory rename
+after integrity, reference, encrypted-page and journal-prefix checks and
+file/directory sync. The journal may be newer than the main snapshot. A busy
+reader can defer an erasure checkpoint. End the offending read, check
+readiness and allow the pending request to replay.
 
-### Gate 3c: deletion, export, privacy summary, AI label
+Transfer verified encrypted copies off-host. Keep the **latest** journal
+independently of historical main backups. Use the single-file `backup`
+command for a more recent encrypted ledger snapshot, followed by
+`verify-ledger` on that snapshot. Preserve the resulting sequence and
+head in separate trusted, versioned storage. Advance the trusted record
+only after validating and durably copying the corresponding ledger. Keep
+the key separately. Test retrieval, not just upload.
 
-Set `PRIVACY_POLICY_URL`, `PRIVACY_CONTACT`, `PRIVACY_INFO_ENABLED=true`,
-`DATA_DELETION_ENABLED=true`, `DATA_EXPORT_ENABLED=true`,
-`AI_LABEL_ENABLED=true`; recreate. Within a minute of the start the author
-lookup runs once (`Author lookup: N resolved, ...`); `/aura-operator-privacy
-status` shows how many sources are still without an author and `lookup-authors`
-runs it again. Rollback: set the four switches back to `false` and recreate.
+The operator must define and monitor the backup schedule, deletion-journal
+replication lag, recovery objectives, off-host integrity and expiry. Set the
+backup job to alert on nonzero exit, missing runs and missing off-host proof.
+Expire historical backups within the approved window (target at most 30
+days), including snapshots and quarantined copies. Do not age out the only
+current ledger. Aura does not run an off-host backup service or establish
+whether a recovered pair is the newest one. An older valid pair can pass a
+local consistency check. If newer requests may be missing, keep the service
+offline until the latest history is recovered and reconciled.
 
-**When Aura stops for good** (Discord's terms): purge every server
-(`/aura-operator-privacy forget-server` for each, or `DATA_PURGE_MODE=delete`
-after removing the bot from every server and waiting the period), then delete
-`data/` and every backup.
+### Restore drill and cutover
+
+1. Stop the web and bot. Preserve the current directory and sidecars. Obtain
+   an intact **main** backup and the most recent independent **ledger**,
+   including later deletions. Require the current trusted head from separate
+   storage. Do not derive the expected value from the file being tested.
+2. Stage the restore in a fresh directory. In this example the vault holds
+   a chosen `source/aura.db` and a standalone `latest/deletion-ledger.db`.
+   Set `verified_head` to the independently recorded fingerprint. Use
+   `verify-ledger` to compare the sequence too.
+
+```bash
+aura_maintenance verify-ledger /vault/latest/deletion-ledger.db
+aura_maintenance restore-pair /vault/source/aura.db /vault/latest/deletion-ledger.db \
+  "/vault/restored-$stamp" --expect-head "${verified_head:?missing independent proof}"
+aura_maintenance verify-pair "/vault/restored-$stamp/aura.db" "/vault/restored-$stamp/deletion-ledger.db"
+```
+
+3. The tool migrates the copy, applies missing requests and closes the
+   WALs. Require the expected sequence and head, two owner-only images and
+   no sidecars. Refusal means stop and investigate. A drill ends here.
+   Automatic checks run in `python scripts/ops_acceptance.py`, including
+   concurrent writes, subsequent erasures, damage and repeat startup.
+4. For a real recovery, check for lost delivery receipts, active leases,
+   import cursors, counters, billing changes and departures since the
+   snapshot. Reconcile with trusted records before enabling writes or
+   automatic sends. The deletion log cannot reconstruct later ordinary
+   events. If unsure, isolate the deployment and keep it stopped.
+5. For an approved cutover, stop both projects, confirm the new target and
+   quarantine paths and perform the following on the **same filesystem**.
+   If a move fails, keep both projects stopped. Never start against a
+   partial or accidentally empty directory.
+
+```bash
+test ! -e "$vault/previous-$stamp" &&
+  mv -T data "$vault/previous-$stamp" &&
+  mv -T "$vault/restored-$stamp" data
+```
+
+Recreate the bot, verify the live pair and check for a clean gateway start.
+Then recreate web and check both health modes. Confirm erasure, retained
+facts, plans and delivery history using authorized private views. Retire
+the quarantined set under the approved retention policy.
+
+### New encrypted installation
+
+Use a fresh identity and directory for an approved new installation only.
+A live reset requires operator decisions about ongoing obligations, exclusions,
+billing and trial history. Genesis is never a substitute for disaster recovery.
+Build the image, provide the new escrowed key and keep both services stopped.
+Create an empty private `data/` mount if it does not exist.
+
+```bash
+aura_maintenance bootstrap "/vault/genesis-$stamp"
+aura_maintenance verify-pair "/vault/genesis-$stamp/aura.db" "/vault/genesis-$stamp/deletion-ledger.db"
+```
+
+Require sequence zero. Record the initial head and keep the first paired
+backup. Only for a verified **empty** mount, use
+`rmdir data && mv -T "$vault/genesis-$stamp" data`. A nonempty mount must
+stop this procedure. Start the bot once, verify the same lineage, restart
+and check again. Start web after the bot.
+
+### Gate 3a · Encryption and rotation
+
+For an existing plaintext service, stop all writers and work directly from
+the two original files on protected storage. Inject the escrowed key into
+the one-off container. Write to a new private directory with
+`aura_maintenance encrypt data/aura.db /vault/encrypted/aura.db` and
+`aura_maintenance encrypt data/deletion-ledger.db /vault/encrypted/deletion-ledger.db`.
+For each, compare source and destination schema hashes and counts and
+require `cipher=ok`. Verify the pair after migration. Cut over the whole
+directory while stopped. Protect or retire the original plaintext storage
+and any host snapshots. No plaintext scratch copy is needed. The explicit
+`decrypt` command creates a plaintext **output** and is outside this routine.
+
+For rotation, stop both projects, make and verify a paired backup and rotate
+**a copy** of each file with `rekey`. Supply the old key through
+`DATABASE_ENCRYPTION_KEY` and the new one through
+`DATABASE_ENCRYPTION_NEW_KEY` in the isolated maintenance environment.
+Validate both images using the new key and the same trusted head before
+cutover. Never mix key generations. For a restore across rotation, rekey a
+protected copy of the older main image to the current key first. Retain old
+keys separately until the final corresponding backup expires. With a lost
+key, stop, quarantine the complete set and recover the escrowed key.
+No command can restore encrypted data without it.
+
+### Gate 3b · Purge and retention
+
+Review `DATA_PURGE_MODE=report` for a full cycle. It reports scheduled
+cleanup without applying it. Direct privacy actions, replay and removal of
+legacy capture bodies operate in either mode. Only after approval, switch to
+`delete` and recreate the bot. Retention runs before serving a restored
+database. Departures need a ready gateway and a final absence check after
+`GUILD_PURGE_GRACE_DAYS` (default 30). Rejoining clears the pending mark.
+Returning to report mode prevents future scheduled purges. It cannot undo
+one. Never remove individual journal entries.
+
+### Gate 3c · Information and member rights
+
+With approved `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`, enable
+`PRIVACY_INFO_ENABLED` for the private summary, counts, pause/resume and
+notices. `DATA_DELETION_ENABLED` adds member, moderator and operator actions
+and legacy author lookup. Use `/aura-operator-privacy status` and
+`lookup-authors` to track unresolved sources. `DATA_EXPORT_ENABLED`
+controls the admin knowledge export. `AI_LABEL_ENABLED` is independent.
+Keep unapproved switches off. See [configuration](docs/CONFIGURATION.md)
+for retention and exceptions.
+
+At permanent shutdown, stop collection and access, process outstanding
+requests, reconcile billing and legally required records, and retire all
+data, journals, snapshots and keys under the approved policy.
+
+### Monitoring and response
+
+| Signal | Operator action |
+| --- | --- |
+| `GET /api/health` | Check local web liveness. Docker uses this route. It does not depend on Discord, the bot, the database or Stripe. |
+| `GET /api/health?ready=1` | Require 200 through the frontend. A 503 indicates the internal bot probe or last reconciliation failed. Inspect both services. The first probe does not contact Stripe. |
+| Private `POST /internal/v1/ready` | Authenticated bot probe with an empty JSON object. Checks the gateway, workers, both writer reservations and the applied ledger head. Use the web check instead of handling credentials in a shell. |
+| `OPERATOR ALARM`, budget warnings, `Monthly cost brake` | Route restricted logs to a monitored destination. Check the named dependency, quotas, metadata or storage. Look for an explicit recovery or repeat the failed check. |
+| Storage pressure | Check both volumes, WAL readers, retained diagnostics, the current verified ledger and off-host copies. Never reclaim space by deleting live WALs, billing history or the ledger. |
+| Shutdown or crash | Compose grants the bot 60 seconds after SIGTERM. Confirm workers and the API stopped. On a forced termination, preserve sidecars, verify the pair and let startup replay before reopening access. |
+
+Probe both modes externally with a timeout above two seconds. Treat a missing
+process, a missing scheduled backup or consecutive failures as an incident.
+The bot samples every 30 seconds. Most repeated warnings coalesce for five
+minutes per process. Daily budgets, duplicate payments and monthly brakes
+have separate windows. Brief probe failures can be transient writer contention.
+Docker restart policy does not restart a merely unhealthy process.
+Neither the monitors nor the local drills contact the operator directly.
+Configure and test external notification and off-host recovery before launch.
 
 ## Plans and billing (Phase 4c)
 
 Billing ships switched off (`BILLING_MODE=disabled`): a redeploy with this code
 changes nothing for any guild until the steps below are taken on purpose.
 
-**Redeploying `web/` after Phase 4c needs its billing values.** The web backend
-has no mode without billing: it refuses to start unless
-`AURA_WEB_STRIPE_SECRET_KEY`, `AURA_WEB_STRIPE_WEBHOOK_SECRET`,
-`AURA_WEB_STRIPE_PRICE_ID`, `AURA_WEB_BOT_INTERNAL_API_URL` and
-`AURA_WEB_BOT_INTERNAL_API_SECRET` are all set, and the container crash-loops
-with the missing variable named in its log. A `web/` redeploy that only wants
-the Phase 4b dashboard still needs steps 1–3 below first.
+**Deploy the bot and both web services at the same revision.** The web
+backend requires Stripe test credentials, a price catalog, the bot API URL
+and its shared secret even when plan enforcement is disabled. Use
+`AURA_WEB_STRIPE_PRICES` (see the test setup below) or the legacy single
+price alone. Check the protected configuration against
+[the settings reference](docs/CONFIGURATION.md) after a startup refusal.
+Never paste settings or webhook events into logs or issue reports.
 
-**The bot and the web backend move together.** They share one internal API
-contract, and the Phase 4c audit fixes changed it (a required `on_pro_price`
-field in every snapshot, a `payment_pending` standing). Deploy both from the
-same commit. While they differ nothing is corrupted — the bot answers every
-snapshot it does not understand with `400`, the web backend answers Stripe
-with `503`, and Stripe redelivers for up to three days — but no plan changes
-until both are current. The bot's own database needs no manual step: two
-columns (`on_pro_price`, `past_due_since`) are added to `guild_subscriptions`
-at startup, additively and idempotently, before the plan gate reads a row.
-As for every schema change, dry-run the new image against a copy of the live
-database backup first, twice (see the 2026-08-27 deployment report for the
-procedure).
+Follow [First upgrade from #36](#first-upgrade-from-36). The bot installs
+the billing columns automatically. Do not run ad hoc SQL to reset grace
+dates or use a legacy image to write to the migrated store. After recovery,
+verify the oldest unpaid period, active checkout leases and plan state
+against the provider before resuming sales.
 
-**Rolling back, and forward again.** Rolling back to an image from before these
-fixes needs no database change: the old code names its columns explicitly and
-simply ignores the two new ones. Rolling *forward* again afterwards needs one
-statement first, because the old code never maintains `past_due_since` — an
-anchor written before the rollback would survive a payment made during it and
-deny the next failed payment its grace. With the bot stopped, before starting
-the new image:
-
-    docker compose run --rm --entrypoint python aura -c "import sqlite3; c = sqlite3.connect('data/aura.db'); c.execute('UPDATE guild_subscriptions SET past_due_since = NULL'); c.commit()"
-
-Every `past_due` row then re-anchors at its own period start, exactly the
-pre-fix meaning. `on_pro_price` needs nothing: the reconciliation a minute after
-the web backend starts rewrites it for every subscription.
-
-1. **Generate one shared secret** and put it in both files:
-   `python -c "import secrets; print(secrets.token_urlsafe(48))"` →
-   `INTERNAL_API_SECRET=` in `.env`, `AURA_WEB_BOT_INTERNAL_API_SECRET=` in
-   `web/.env`.
+1. **Provision the shared secret** in the secret manager using 48 random
+   bytes encoded as URL-safe base64. Set the same value privately as
+   `INTERNAL_API_SECRET` on the bot and `AURA_WEB_BOT_INTERNAL_API_SECRET`
+   on the backend. Do not print it.
 2. **Bring the bot up first.** Its compose project creates the internal
    `aura-billing` network the web backend joins:
    `docker compose up -d --build`, then look for
@@ -986,7 +1046,7 @@ the web backend starts rewrites it for every subscription.
    Revenue recovery → Retries**, set "If all retries for a payment fail" to
    **Cancel the subscription** (see below).
 4. **Bring the web interface up:** `docker compose -f web/docker-compose.yml up -d --build`.
-   The backend log shows `Stripe billing ready: test mode, price price_…`.
+   Check for `Stripe billing configured: test mode` and `Stripe billing ready` separately.
 5. **Enforce, with your own servers complimentary.** Put your own servers into
    `BILLING_COMPLIMENTARY_GUILD_IDS` first, then set `BILLING_MODE=enforced`
    and restart the bot (the full deploy discipline: online backup, integrity
@@ -1092,10 +1152,9 @@ sessions and rollback.
    step A1 probes them.
 7. **Start the web.** The log shows `Stripe billing ready: pro/month price_…
    (… eur, … usd minor units); …` once every configured price was read and
-   checked. A problem (unknown price, archived, wrong interval or currency,
-   Pro Plus not above Pro) refuses to start with the price named; a Stripe
-   that does not answer within the startup deadline is only a warning, and
-   nothing is sold until the prices have been read.
+   checked. A missing, archived or inconsistent price blocks startup.
+   If Stripe times out at startup, the backend warns and waits for a
+   successful read before selling.
 
 **Upgrades, downgrades and cancellation.** An upgrade (Pro → Pro Plus, same
 interval) takes effect at once and charges the prorated difference
@@ -1123,12 +1182,13 @@ not prove the hosted session was never created, so the lease still expires
 at its original deadline. Do not clear it by hand.
 
 A late confirmation beyond expiry or a subscription created outside Aura
-can still overlap. The bot raises `OPERATOR ALARM: guild … has N subscriptions
-granting a paid plan` at most once per server every six hours. The higher
-plan applies. If two payments do arrive, find both
-subscriptions in the Stripe Dashboard (search the server ID in metadata
-`aura_guild_id`), agree with the admins which one stays, cancel the other
-**immediately** and refund its last invoice (see "Refunds are manual").
+can still overlap. The bot raises a count-only `OPERATOR ALARM` at most
+once per server every six hours per process. The higher plan applies. Use
+the authorized Stripe Dashboard to group active subscriptions by metadata
+`aura_guild_id`, then confirm the current server and billing period. Keep
+subscription and payer identifiers out of support channels and logs. Agree
+with the admins on the subscription to keep before the operator cancels
+and refunds any confirmed duplicate.
 
 ### Click-test matrix (test mode)
 
@@ -1232,7 +1292,7 @@ Copy the laptop's `web/.env` with `scp` (never through git, never printed),
     docker compose -f web/docker-compose.yml up -d --build
 
 Only the `aura-web` project is touched. Check: both containers healthy with
-`RestartCount` 0; the backend log shows `Stripe billing ready: test mode`,
+`RestartCount` 0; the backend log shows `Stripe billing configured: test mode`,
 `Stripe key self-check passed` and the `Request limits per client` line;
 `ss -ltnp` shows `127.0.0.1:3000` and nothing new on a public address.
 

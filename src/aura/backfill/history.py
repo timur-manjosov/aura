@@ -56,6 +56,8 @@ What surfaces here is what it gives up on, and each needs a different answer:
   * `discord.DiscordServerError` and other transient HTTPExceptions -- Discord
     had a bad minute after discord.py's own retries were spent. Exponential
     backoff, bounded attempts.
+  * Transport timeout or disconnection: abandon the partial page. Retry
+    on a later tick with the original cursor.
   * `discord.Forbidden` / `discord.NotFound` -- permanent. Retrying a revoked
     permission forever is not resilience, it is a log full of the same line, so
     these are raised as ChannelUnreadable for the worker to end the run on.
@@ -68,16 +70,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from itertools import pairwise
+from math import isfinite
 
 import discord
+
+from aura.discord_transport import NETWORK_ERRORS, discord_step
 
 logger = logging.getLogger(__name__)
 
 # How many times one page fetch is attempted before this tick gives up and
 # leaves the run for the next one. Four is enough to ride out a bad minute
-# (1 + 2 + 4 + 8 = 15 seconds of backoff) on top of discord.py's own five
+# (1 + 2 + 4 = 7 seconds of backoff) on top of discord.py's own five
 # internal tries, and small enough that a genuinely broken channel is reported
 # in the log rather than retried silently forever inside one tick. Giving up
 # costs nothing: the cursor has not moved, so the next tick starts from exactly
@@ -211,9 +216,8 @@ def _retry_after_seconds(error: discord.HTTPException) -> float | None:
     Returns
     -------
     float or None
-        The requested wait in seconds, clamped to
-        `_MAX_HONOURED_RETRY_AFTER_SECONDS`; None when Discord gave no usable
-        number, in which case the caller falls back to its own backoff.
+        The requested wait in seconds, or None to use local backoff.
+        Only _wait decides whether a requested delay is safe.
 
     Notes
     -----
@@ -252,7 +256,7 @@ async def fetch_history_page(
     after_message_id: int | None,
     before_message_id: int,
     limit: int,
-    sleep: object = asyncio.sleep,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> list[discord.Message] | None:
     """Fetch one page of history, oldest first, honouring Discord's rate limits.
 
@@ -271,7 +275,7 @@ async def fetch_history_page(
         Maximum messages to fetch.
     sleep
         Injected so the backoff schedule is testable without a suite that
-        actually waits fifteen seconds to prove it waited fifteen seconds.
+        waits for the real seven-second backoff.
         Defaults to `asyncio.sleep`; production passes nothing else.
 
     Returns
@@ -288,31 +292,42 @@ async def fetch_history_page(
         Read Message History permission. Everything else is retried or reported
         as None.
     """
+
+    async def read_page() -> list[discord.Message]:
+        """Discard incomplete iterations. Only a whole page advances the run."""
+        return [
+            message
+            async for message in channel.history(
+                limit=limit,
+                after=discord.Object(id=after_message_id) if after_message_id is not None else None,
+                before=discord.Object(id=before_message_id),
+                oldest_first=True,
+            )
+        ]
+
     for attempt in range(1, _MAX_FETCH_ATTEMPTS + 1):
         try:
-            page = [
-                message
-                async for message in channel.history(
-                    limit=limit,
-                    after=discord.Object(id=after_message_id)
-                    if after_message_id is not None
-                    else None,
-                    before=discord.Object(id=before_message_id),
-                    oldest_first=True,
-                )
-            ]
+            page = await discord_step(read_page())
         except (discord.Forbidden, discord.NotFound) as exc:
             # Permanent by nature: someone deleted the channel or took away Read
             # Message History. Retrying is not resilience here, it is a log line
             # repeated hourly, so the run ends in a state a moderator can act on.
-            raise ChannelUnreadable(f"channel {channel.id} cannot be read: {exc}") from exc
+            raise ChannelUnreadable("channel unavailable") from exc
         except discord.RateLimited as exc:
             # discord.py declined to sleep this one out because it exceeded the
             # client's max_ratelimit_timeout. It handed us Discord's own number;
             # honour exactly that rather than substituting a guess.
+            if attempt == _MAX_FETCH_ATTEMPTS:
+                logger.warning("History rate limit persists. Deferring the page.")
+                return None
             if not await _wait(exc.retry_after, sleep=sleep, reason="a rate limit"):
                 return None
             continue
+        except NETWORK_ERRORS as exc:
+            logger.warning(
+                "History read interrupted (%s). Retrying on the next tick.", type(exc).__name__
+            )
+            return None
         except discord.HTTPException as exc:
             if attempt == _MAX_FETCH_ATTEMPTS:
                 logger.warning(
@@ -320,7 +335,7 @@ async def fetch_history_page(
                     "The cursor is unchanged, so the next tick retries from the same place.",
                     channel.id,
                     attempt,
-                    exc,
+                    exc.status,
                 )
                 return None
 
@@ -348,7 +363,7 @@ async def fetch_history_page(
     return None
 
 
-async def _wait(delay: float, *, sleep: object, reason: str) -> bool:
+async def _wait(delay: float, *, sleep: Callable[[float], Awaitable[None]], reason: str) -> bool:
     """Wait `delay` seconds. Returns False if the wait was refused as too long.
 
     Refusing rather than truncating is the only honest option: waiting less than
@@ -356,7 +371,7 @@ async def _wait(delay: float, *, sleep: object, reason: str) -> bool:
     another 429 and another wait. A refused wait means the page is abandoned for
     this tick, which costs nothing -- the cursor has not moved.
     """
-    if delay > _MAX_HONOURED_RETRY_AFTER_SECONDS:
+    if not isfinite(delay) or delay < 0 or delay > _MAX_HONOURED_RETRY_AFTER_SECONDS:
         logger.warning(
             "Refusing to wait %.1fs for %s; abandoning this history page for now "
             "(the cursor is unchanged and the next tick retries)",
@@ -365,5 +380,5 @@ async def _wait(delay: float, *, sleep: object, reason: str) -> bool:
         )
         return False
     if delay > 0:
-        await sleep(delay)  # type: ignore[operator]
+        await sleep(delay)
     return True

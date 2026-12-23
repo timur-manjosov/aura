@@ -35,9 +35,11 @@ import hashlib
 import os
 import re
 import sqlite3
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Final, Protocol
@@ -60,7 +62,7 @@ class DatabaseOpenError(Exception):
     """A database file could not be opened as configured; nothing was changed."""
 
 
-class _DbApiConnection(Protocol):
+class DbApiConnection(Protocol):
     """The DB-API surface both sqlite3 and sqlcipher3 connections share and this module uses."""
 
     def execute(self, sql: str, parameters: Any = ..., /) -> Any: ...
@@ -69,7 +71,9 @@ class _DbApiConnection(Protocol):
 
     def close(self) -> None: ...
 
-    def backup(self, target: Any, /) -> None: ...
+    def backup(
+        self, target: Any, /, *, pages: int, progress: Callable[[int, int, int], None], sleep: float
+    ) -> None: ...
 
 
 def validate_database_key(raw: str) -> str:
@@ -121,7 +125,7 @@ def _key_pragma(key_hex: str) -> str:
 _NOT_A_DATABASE: Final = "file is not a database"
 
 
-def _verify_readable(conn: _DbApiConnection, path: str, *, encrypted: bool) -> None:
+def _verify_readable(conn: DbApiConnection, *, encrypted: bool) -> None:
     """Read the schema once so a wrong key or a wrong file type fails here, not later.
 
     Notes
@@ -137,15 +141,15 @@ def _verify_readable(conn: _DbApiConnection, path: str, *, encrypted: bool) -> N
     except Exception as exc:
         if _NOT_A_DATABASE not in str(exc):
             raise DatabaseOpenError(
-                f"{path}: cannot be read ({type(exc).__name__}). Nothing was changed."
+                f"Database cannot be read ({type(exc).__name__}). Nothing was changed."
             ) from None
         if encrypted:
             raise DatabaseOpenError(
-                f"{path}: the configured key does not open this file (wrong key, or the "
+                "The configured key does not open this file (wrong key, or the "
                 "file is not encrypted). Nothing was changed."
             ) from None
         raise DatabaseOpenError(
-            f"{path}: not readable as a plain SQLite database (it may be encrypted -- set "
+            "Not readable as a plain SQLite database (it may be encrypted -- set "
             "DATABASE_ENCRYPTION_KEY -- or damaged). Nothing was changed."
         ) from None
 
@@ -156,7 +160,7 @@ def open_sync(
     *,
     must_exist: bool = True,
     check_same_thread: bool = True,
-) -> _DbApiConnection:
+) -> DbApiConnection:
     """Open one database file synchronously, verified readable.
 
     Parameters
@@ -189,22 +193,23 @@ def open_sync(
         target = Path(path)
         if not target.exists():
             if must_exist or key_hex is not None:
-                raise DatabaseOpenError(f"{location}: no such database file. Nothing was created.")
+                raise DatabaseOpenError("There is no such database file. Nothing was created.")
             _reserve_private(target)
         if (
             not target.is_file()
             or target.is_symlink()
-            or any(Path(location + suffix).is_symlink() for suffix in _SIDECARS)
+            or target.stat().st_nlink != 1
+            or any(not private_file_candidate(Path(location + suffix)) for suffix in _SIDECARS)
         ):
             raise DatabaseOpenError("Expected a regular database and local sidecars.")
         if (must_exist or key_hex is not None) and not target.stat().st_size:
             raise DatabaseOpenError("Empty database image. Use the initialization command.")
     driver = _sqlcipher() if key_hex is not None else sqlite3
-    conn: _DbApiConnection = driver.connect(location, check_same_thread=check_same_thread)
+    conn: DbApiConnection = driver.connect(location, check_same_thread=check_same_thread)
     try:
         if key_hex is not None:
             conn.execute(f"PRAGMA key = {_key_pragma(key_hex)}")
-        _verify_readable(conn, location, encrypted=key_hex is not None)
+        _verify_readable(conn, encrypted=key_hex is not None)
         _private_workspace(conn)
         return conn
     except BaseException:
@@ -238,17 +243,47 @@ def connect_database(path: str, key_hex: str | None) -> aiosqlite.Connection:
     aiosqlite runs every statement on one worker thread; the connector below
     runs on that thread, so the connection never crosses threads.
     """
-    if key_hex is None:
 
-        def plain_connector() -> sqlite3.Connection:
-            return open_sync(path, None, must_exist=False)  # type: ignore[return-value]
+    def connector() -> sqlite3.Connection:
+        conn = open_sync(path, key_hex, must_exist=key_hex is not None)
+        try:
+            secure_runtime_files(path)
+            conn.execute("PRAGMA synchronous=FULL")
+        except BaseException:
+            conn.close()
+            raise
+        return conn  # type: ignore[return-value]
 
-        return aiosqlite.Connection(plain_connector, _AIOSQLITE_CHUNK_SIZE)
+    return aiosqlite.Connection(connector, _AIOSQLITE_CHUNK_SIZE)
 
-    def encrypted_connector() -> sqlite3.Connection:
-        return open_sync(path, key_hex, must_exist=True)  # type: ignore[return-value]
 
-    return aiosqlite.Connection(encrypted_connector, _AIOSQLITE_CHUNK_SIZE)
+def private_file_candidate(path: Path) -> bool:
+    """Only private, regular database files can safely change permissions."""
+    return not os.path.lexists(path) or (
+        not path.is_symlink() and path.is_file() and path.stat().st_nlink == 1
+    )
+
+
+def secure_runtime_files(path: str) -> None:
+    """Make existing runtime files owner-only on first verified open.
+
+    Notes
+    -----
+    A pre-migration file can carry the caller's older umask. Tighten it
+    before writing, including sidecars from an interrupted prior process.
+    Inspection and backup leave source permissions alone.
+    """
+    if path == ":memory:":
+        return
+    try:
+        for suffix in ("", *_SIDECARS):
+            file = Path(path + suffix)
+            if not private_file_candidate(file):
+                raise DatabaseOpenError("Expected private database files.")
+            if file.exists() and file.stat().st_mode & 0o777 != _PRIVATE_MODE:
+                file.chmod(_PRIVATE_MODE, follow_symlinks=False)
+    except OSError:
+        raise DatabaseOpenError("Cannot secure database permissions.") from None
 
 
 def create_encrypted_database(path: str | Path, key_hex: str) -> None:
@@ -332,11 +367,16 @@ class DatabaseReport:
     table_counts: dict[str, int]
 
 
-def _report(conn: _DbApiConnection, *, encrypted: bool) -> DatabaseReport:
-    integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
+def _report(conn: DbApiConnection, *, encrypted: bool) -> DatabaseReport:
+    if conn.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
+        raise DatabaseOpenError("Database integrity check failed.")
+    if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise DatabaseOpenError("Database contains incomplete references.")
+    integrity = "ok"
     if encrypted:
-        problems = conn.execute("PRAGMA cipher_integrity_check").fetchall()
-        cipher_integrity = "ok" if not problems else f"{len(problems)} problem(s)"
+        if conn.execute("PRAGMA cipher_integrity_check").fetchone() is not None:
+            raise DatabaseOpenError("Encrypted page validation failed.")
+        cipher_integrity = "ok"
     else:
         cipher_integrity = "plaintext"
     schema = "\n".join(
@@ -351,9 +391,10 @@ def _report(conn: _DbApiConnection, *, encrypted: bool) -> DatabaseReport:
             "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
         ).fetchall()
     ]
-    counts = {
-        table: conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0] for table in tables
-    }
+    counts = {}
+    for table in tables:
+        name = table.replace('"', '""')
+        counts[table] = conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0]
     return DatabaseReport(
         integrity=integrity,
         cipher_integrity=cipher_integrity,
@@ -384,6 +425,7 @@ def inspect_database(path: str | Path, key_hex: str | None) -> DatabaseReport:
     """
     conn = open_sync(path, key_hex, must_exist=True)
     try:
+        conn.execute("BEGIN")
         return _report(conn, encrypted=key_hex is not None)
     finally:
         conn.close()
@@ -394,8 +436,9 @@ _PRIVATE_MODE: Final = 0o600
 _MEMORY: Final = 2
 
 
-def _private_workspace(conn: _DbApiConnection) -> None:
+def _private_workspace(conn: DbApiConnection) -> None:
     """Keep transient SQLite sorts and deletion work sets off disk."""
+    conn.execute("PRAGMA trusted_schema=OFF")
     conn.execute("PRAGMA temp_store=MEMORY")
     conn.execute("PRAGMA secure_delete=ON")
     if (
@@ -451,7 +494,13 @@ def _export(
     target_key: str | None,
 ) -> DatabaseReport:
     """Copy directly to the requested format. Decryption is explicit and offline."""
-    if not Path(source).is_file() or Path(source).is_symlink() or not Path(source).stat().st_size:
+    if (
+        not Path(source).is_file()
+        or not Path(source).stat().st_size
+        or any(
+            not private_file_candidate(Path(str(source) + suffix)) for suffix in ("", *_SIDECARS)
+        )
+    ):
         raise DatabaseOpenError("A nonempty source database is required.")
     source_pragma = _key_pragma(source_key) if source_key is not None else None
     target_pragma = _key_pragma(target_key) if target_key is not None else "''"
@@ -459,7 +508,7 @@ def _export(
         with closing(_sqlcipher().connect(str(source))) as conn:
             if source_pragma:
                 conn.execute(f"PRAGMA key = {source_pragma}")
-            _verify_readable(conn, str(source), encrypted=source_key is not None)
+            _verify_readable(conn, encrypted=source_key is not None)
             _private_workspace(conn)
             before = _report(conn, encrypted=source_key is not None)
             conn.execute(f"ATTACH DATABASE ? AS export_target KEY {target_pragma}", (str(target),))
@@ -524,6 +573,23 @@ def export_plaintext(source: str | Path, target: str | Path, key_hex: str) -> Da
     return _export(source, target, source_key=key_hex, target_key=None)
 
 
+BACKUP_SECONDS: Final = 120.0
+_BACKUP_CHUNK_PAGES: Final = 128
+_BUSY_RETRY_SECONDS: Final = 0.05
+
+
+def check_progress(deadline: float, status: int, remaining: int, total: int) -> None:
+    """Stop stalled or overlong backup steps, including SQLITE_BUSY retries.
+
+    Notes
+    -----
+    Both DB-API drivers call this between chunks. The pinned read transaction
+    is released on failure so a slow destination cannot retain WAL forever.
+    """
+    if time.monotonic() >= deadline:
+        raise DatabaseOpenError("Online backup timed out.")
+
+
 def backup_database(source: str | Path, target: str | Path, key_hex: str | None) -> DatabaseReport:
     """Take a consistent online backup of a live database, encrypted with the same key.
 
@@ -557,8 +623,19 @@ def backup_database(source: str | Path, target: str | Path, key_hex: str | None)
                 if key_hex is not None:
                     target_conn.execute(f"PRAGMA key = {_key_pragma(key_hex)}")
                 _private_workspace(target_conn)
-                source_conn.backup(target_conn)
-                target_conn.execute("PRAGMA journal_mode = DELETE").fetchone()
+                # Pin the WAL end mark. Otherwise each writer can restart a
+                # multi-page copy and a busy service may never finish.
+                source_conn.execute("BEGIN")
+                source_conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+                target_conn.execute("PRAGMA synchronous=FULL")
+                source_conn.backup(
+                    target_conn,
+                    pages=_BACKUP_CHUNK_PAGES,
+                    progress=partial(check_progress, time.monotonic() + BACKUP_SECONDS),
+                    sleep=_BUSY_RETRY_SECONDS,
+                )
+                if target_conn.execute("PRAGMA journal_mode = DELETE").fetchone() != ("delete",):
+                    raise DatabaseOpenError("Could not make a standalone backup.")
         report = inspect_database(target, key_hex)
         if report.integrity != "ok" or report.cipher_integrity not in {"ok", "plaintext"}:
             raise DatabaseOpenError("Backup integrity check failed.")

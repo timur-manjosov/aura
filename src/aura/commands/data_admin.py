@@ -34,7 +34,7 @@ from discord import app_commands
 from aura.commands.fact_lookup import any_fact_autocomplete
 from aura.commands.metadata import command_text
 from aura.commands.review import ReviewView
-from aura.cooldown_stamps import forget_expired
+from aura.cooldown_stamps import claim, member_bucket
 from aura.db.connection import utc_now
 from aura.db.repository import get_fact_by_id, get_guild_facts, get_guild_links
 from aura.db.source_guard import observe, watch_snapshot
@@ -53,7 +53,7 @@ _CONFIRMATION_TIMEOUT_SECONDS: Final = 60.0
 _FACT_DISPLAY_LIMIT: Final = 1000
 _NAME_INPUT_MAX_LENGTH: Final = 100
 
-# Guild ID -> monotonic time of its last export, this process.
+# Process-local server bucket -> monotonic time of its last export.
 _last_export: dict[int, float] = {}
 
 
@@ -393,15 +393,17 @@ async def export_command(interaction: discord.Interaction[AuraClient]) -> None:
     guild_id = interaction.guild_id
     cooldown = interaction.client.settings.export_cooldown_seconds
     now_monotonic = time.monotonic()
-    last = _last_export.get(guild_id)
-    if last is not None and now_monotonic - last < cooldown:
+    bucket = member_bucket(guild_id)
+    if not claim(_last_export, bucket, now=now_monotonic, window=cooldown):
+        if bucket not in _last_export:
+            await interaction.response.send_message(t("privacy_retry", locale), ephemeral=True)
+            return
+        last = _last_export[bucket]
         minutes = max(1, int((cooldown - (now_monotonic - last) + 59) // 60))
         await interaction.response.send_message(
             t("export_too_soon", locale, minutes=minutes), ephemeral=True
         )
         return
-    forget_expired(_last_export, now=now_monotonic, window=cooldown)
-    _last_export[guild_id] = now_monotonic
     await interaction.response.defer(ephemeral=True, thinking=True)
     db = interaction.client.db
     assert db is not None
@@ -423,8 +425,8 @@ async def export_command(interaction: discord.Interaction[AuraClient]) -> None:
             await interaction.followup.send(t("export_too_large", locale), ephemeral=True)
             return
         if request.expired:
-            if _last_export.get(guild_id) == now_monotonic:
-                del _last_export[guild_id]
+            if _last_export.get(bucket) == now_monotonic:
+                del _last_export[bucket]
             await interaction.followup.send(t("privacy_retry", locale), ephemeral=True)
             return
     await interaction.followup.send(

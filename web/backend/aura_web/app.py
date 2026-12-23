@@ -432,6 +432,7 @@ def create_app(
                     bot=bot_billing,
                     live_mode=settings.stripe_live_mode,
                     interval_seconds=settings.stripe_reconcile_interval_seconds,
+                    observed=app.state.context.health.reconciled,
                 )
             )
             # A background task, not an awaited call: the probe is advisory,

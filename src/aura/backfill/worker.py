@@ -236,12 +236,11 @@ async def advance_due_backfills(
                 plan_gate=plan_gate,
             ):
                 advanced += 1
-        except Exception:
-            logger.exception(
-                "Backfill run %s (channel %s) failed this tick; its cursor is unchanged "
-                "and the next tick retries from the same place",
+        except Exception as exc:
+            logger.error(
+                "Backfill run %s deferred until next tick (%s). Cursor unchanged.",
                 run.id,
-                run.channel_id,
+                type(exc).__name__,
             )
     return advanced
 
@@ -332,7 +331,7 @@ async def _advance_one(
             "Ending backfill run %s: %s. The cursor is kept as a record; a moderator "
             "can start a new run once the channel is readable again.",
             run.id,
-            exc,
+            type(exc).__name__,
         )
         await _fail(db, run=run, now=now)
         return False

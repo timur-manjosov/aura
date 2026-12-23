@@ -26,6 +26,7 @@ from typing import Protocol
 import discord
 
 from aura.backfill.history import ChannelUnreadable
+from aura.discord_transport import discord_step, temporary
 
 logger = logging.getLogger(__name__)
 
@@ -85,34 +86,22 @@ class ClientBackfillGateway:
         Raises
         ------
         ChannelUnreadable
-            For every failure: a deleted channel, revoked access, a transient API
-            error, or an ID that now names a type with no readable history.
+            When access is denied, the channel is gone or its type is unsupported.
 
         Notes
         -----
-        Every failure here is treated as permanent, and that is a deliberate
-        difference from the digest gateway rather than an oversight. A digest
-        whose channel is temporarily unresolvable simply arrives next hour; a
-        backfill run whose channel cannot be resolved has nothing to do for as
-        long as that lasts, and retrying it forever would fill the log with one
-        line per tick while a moderator waits for a status that never changes.
-        Ending the run with FAILED puts the situation in front of the person who
-        can fix it, and starting a new one afterwards costs one command.
-
-        The isinstance check is not defensive typing. The slash command only
-        accepts a TextChannel, but nothing stops that channel being deleted and
-        its id reused by a channel type with no readable message history, and
-        `history()` on such an object is not a failure worth discovering inside
-        a paid pipeline.
+        A rate limit, server error or lost connection leaves the run pending.
+        The next worker tick starts at the same cursor. A confirmed permanent
+        failure ends the run so the moderator can fix the channel.
         """
         channel = self._client.get_channel(channel_id)
         if channel is None:
             try:
-                channel = await self._client.fetch_channel(channel_id)
+                channel = await discord_step(self._client.fetch_channel(channel_id))
             except discord.HTTPException as exc:
-                raise ChannelUnreadable(
-                    f"channel {channel_id} could not be fetched: {exc}"
-                ) from exc
+                if temporary(exc):
+                    raise
+                raise ChannelUnreadable("channel could not be fetched") from None
 
         if not isinstance(channel, discord.TextChannel):
             raise ChannelUnreadable(

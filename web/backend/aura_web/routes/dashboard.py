@@ -27,14 +27,13 @@ router = APIRouter(prefix="/api", tags=["dashboard"])
 
 
 @router.get("/health")
-async def health() -> Response:
-    """Liveness for the container healthcheck. Reaches nothing external on purpose.
+async def health(request: Request, context: ServiceContext = Depends(get_context)) -> Response:
+    """Liveness by default. An explicit ready=1 also probes the private bot.
 
     Returns
     -------
     Response
-        Always 200. Reaches nothing external on purpose, so the healthcheck
-        reports on this container and not on Discord or Stripe.
+        Liveness returns 200. Readiness returns 503 during an observed outage.
 
     Notes
     -----
@@ -42,6 +41,10 @@ async def health() -> Response:
     during a Discord outage and let the orchestrator restart a process that is
     working perfectly -- turning somebody else's downtime into our own.
     """
+    if request.query_params.get("ready") == "1" and not await context.health.ready(
+        context.bot_billing
+    ):
+        return JSONResponse({"status": "unavailable"}, status_code=503)
     return JSONResponse({"status": "ok"})
 
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -124,7 +125,7 @@ async def sync_subscription(
         snapshot = await stripe.retrieve_subscription(subscription_id)
         if snapshot.livemode != live_mode:
             raise LivemodeMismatchError(
-                f"subscription {subscription_id} is livemode={snapshot.livemode}, "
+                f"subscription is livemode={snapshot.livemode}, "
                 f"this service is configured for livemode={live_mode}"
             )
         if snapshot.guild_id is None:
@@ -134,27 +135,15 @@ async def sync_subscription(
                 # stored copy now never changes again and keeps granting inside
                 # its own window: someone has to look (Phase 4c audit, F-22).
                 logger.error(
-                    "Stripe subscription %s no longer carries Aura guild metadata, but the bot "
-                    "holds version %d of it; that copy is frozen and still decides the guild's "
-                    "plan until it expires. Restore the metadata in Stripe or cancel the "
-                    "subscription.",
-                    subscription_id,
+                    "Stripe subscription lost its Aura guild metadata. "
+                    "Bot version %d remains in effect until expiry. Check Stripe metadata.",
                     state.version,
                 )
             else:
-                logger.info(
-                    "Stripe subscription %s carries no Aura guild metadata; not an Aura "
-                    "subscription",
-                    subscription_id,
-                )
+                logger.info("Skipped a Stripe subscription without Aura metadata.")
             return SyncOutcome.NOT_AURA
         if not snapshot.on_pro_price:
-            logger.warning(
-                "Stripe subscription %s for guild %s is not on one paid plan's configured prices "
-                "at a quantity of at least one; pushing it to the bot as granting nothing",
-                subscription_id,
-                snapshot.guild_id,
-            )
+            logger.warning("No paid plan granted. Check the Stripe price catalog and quantity.")
 
         if snapshot.status == "past_due":
             snapshot = await stripe.include_unpaid_periods(snapshot)
@@ -169,14 +158,11 @@ async def sync_subscription(
         if result.outcome is ApplyOutcome.DUPLICATE:
             return SyncOutcome.DUPLICATE
         logger.info(
-            "Sync of subscription %s lost a race to a concurrent sync (attempt %d of %d); retrying",
-            subscription_id,
+            "Concurrent subscription sync. Retrying (attempt %d of %d)",
             attempt,
             MAX_SYNC_ATTEMPTS,
         )
-    raise SyncConflictError(
-        f"subscription {subscription_id} kept changing during {MAX_SYNC_ATTEMPTS} sync attempts"
-    )
+    raise SyncConflictError(f"subscription kept changing during {MAX_SYNC_ATTEMPTS} sync attempts")
 
 
 @dataclass
@@ -227,12 +213,7 @@ async def reconcile_subscriptions(
                 event_type=None,
                 live_mode=live_mode,
             )
-        except (StripeAPIError, BotBillingError, SyncConflictError, LivemodeMismatchError) as exc:
-            logger.warning(
-                "Reconciliation could not sync subscription %s: %s",
-                subscription_id,
-                type(exc).__name__,
-            )
+        except (StripeAPIError, BotBillingError, SyncConflictError, LivemodeMismatchError):
             report.failed.append(subscription_id)
             continue
         if outcome is SyncOutcome.APPLIED:
@@ -247,6 +228,7 @@ async def run_reconciler(
     live_mode: bool,
     interval_seconds: float,
     first_delay_seconds: float = FIRST_RECONCILIATION_DELAY_SECONDS,
+    observed: Callable[[bool], None] | None = None,
 ) -> None:
     """Reconcile periodically for the process's life. Never dies of a failure it can survive.
 
@@ -258,6 +240,8 @@ async def run_reconciler(
         Whether this deployment accepts live events.
     interval_seconds
         How long to wait between passes.
+    observed
+        Receives the complete pass result for operator readiness.
     first_delay_seconds
         How long to wait before the first pass, so startup is not slowed by it.
 
@@ -270,16 +254,19 @@ async def run_reconciler(
     """
     await asyncio.sleep(first_delay_seconds)
     while True:
+        success = False
         try:
             report = await reconcile_subscriptions(stripe=stripe, bot=bot, live_mode=live_mode)
+            success = not report.failed
             logger.info(
                 "Stripe reconciliation: %d Aura subscription(s) examined, %d re-synced, %d failed",
                 report.examined,
                 report.applied,
                 len(report.failed),
             )
-        except (StripeAPIError, BotBillingError) as exc:
-            logger.warning("Stripe reconciliation could not run: %s", type(exc).__name__)
-        except Exception:
-            logger.exception("Stripe reconciliation failed; continuing")
+        except Exception as exc:
+            if observed is None:
+                logger.warning("Stripe reconciliation could not run (%s)", type(exc).__name__)
+        if observed is not None:
+            observed(success)
         await asyncio.sleep(interval_seconds)

@@ -31,6 +31,7 @@ from pathlib import Path
 
 import aiosqlite
 
+from aura.db import capacity
 from aura.db.connection import connection_lock, utc_iso, utc_now_iso, write_transaction
 from aura.db.digest_state import ADVANCING, install_digest_handoffs
 from aura.db.models import Fact, FactStatus
@@ -223,6 +224,7 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     await conn.executescript(schema_sql)
     await conn.commit()
     await install_window(conn)
+    await capacity.install(conn)
     await install_vector_triggers(conn)
     await install_post_reservations(conn)
     await install_digest_handoffs(conn)

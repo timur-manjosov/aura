@@ -248,10 +248,8 @@ exactly once. The design rules are in `docs/DESIGN.md`, "Stufe 6d".
 
 ## Data Obligations (P7a): Deletion Is the One Exception
 
-P7a implemented what Discord's Developer Terms and the privacy groundwork
-require before a public listing (private report
-`reports/p7a-data-obligations-<date>.md`). Everything ships dark; DEPLOYMENT.md,
-"Data obligations (P7a)", has the switches and the Gate 3 steps.
+See [Privacy and recovery](DEPLOYMENT.md#privacy-and-recovery-6o-6m) for
+the active storage protections and separate Gate 3 switches.
 
 **Deletion lives in one module.** `aura.db.deletion` is the only code that
 deletes knowledge-model rows (a structural test enforces it). Its rules: a
@@ -262,9 +260,9 @@ without the link"), a whole server (`purge_guild`, billing rows never), one
 fact (`forget_fact`, its replacement chain repaired: a predecessor points at
 the next surviving fact, or stays retired with no successor -- a deleted
 replacement never brings an outdated fact back), and retention by age. Each
-rule runs in ONE transaction, a dry run is the same statements rolled back
-(so dry-run counts equal real counts by construction), and each is bounded by
-a moment: only rows that existed then -- for message-derived rows, from
+rule updates the main store in one transaction. Explicit dry runs roll back.
+Age-based retention reports use counts over the same predicates. Respect the
+request cutoff so only rows that existed then -- for message-derived rows, from
 messages written by then -- are touched.
 
 **Restore with the latest deletion ledger.** Record each explicit removal,
@@ -568,7 +566,7 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   the code is AGPL-3.0-only (`LICENSE`); name, logo and images are excluded. (5) Discord
   verification and the Message Content application are due only when Aura
   approaches 100 servers / 10,000 users (P6). (6) No native-speaker review of
-  the eight non-German P7a texts. (7) Stufe 6a: `guild_trials` and
+  the updated privacy texts across all nine languages. (7) Stufe 6a: `guild_trials` and
   `guild_import_allowance` hold only a server ID and timestamps and are kept by
   every deletion rule, including `purge_guild`, so a trial or the one-time
   import cannot be had again by removing and re-inviting Aura (abuse

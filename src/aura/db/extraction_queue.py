@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 import aiosqlite
 from pydantic import BaseModel
 
+from aura.db.capacity import admitted
 from aura.db.connection import connection_lock, utc_iso, write_transaction
 from aura.db.source_guard import source_allowed
 from aura.db.volatile import keep_source_locked
@@ -145,11 +146,13 @@ async def enqueue_message(
 
     if not 0 <= window_seconds <= MAX_BATCH_WINDOW_SECONDS:
         raise ValueError("Invalid live batch window")
-    async with write_transaction(conn):
+    async with write_transaction(conn, immediate=True):
         if not await source_allowed(conn, guild_id, message_id, author_id):
             return False
         # A later withdrawal takes this same lock to remove the row.
         if withdrawn is not None and withdrawn.is_set():
+            return False
+        if not await admitted(conn, guild_id, capture=True):
             return False
         cursor = await conn.execute(
             """

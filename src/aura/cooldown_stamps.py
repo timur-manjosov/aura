@@ -76,3 +76,34 @@ def forget_expired(
     for key in expired:
         del stamps[key]
     return len(expired)
+
+
+MAX_COOLDOWN_STAMPS: Final = 65_536
+
+
+def claim(
+    stamps: dict[int, float],
+    key: int,
+    *,
+    now: float,
+    window: float,
+    capacity: int = MAX_COOLDOWN_STAMPS,
+) -> bool:
+    """Reserve one slot in monotonic insertion order or refuse at capacity.
+
+    Notes
+    -----
+    Remove only an expired prefix. Each accepted timestamp enters and
+    leaves once. Never refund a live cooldown to accommodate another key.
+    """
+    expired = []
+    for previous, stamp in stamps.items():
+        if now - stamp < window:
+            break
+        expired.append(previous)
+    for previous in expired:
+        del stamps[previous]
+    if key in stamps or len(stamps) >= capacity:
+        return False
+    stamps[key] = now
+    return True

@@ -20,7 +20,13 @@ from typing import Final
 
 from aura.db.connection import utc_iso
 from aura.db.deletion import latest_snowflake_at
-from aura.db.encryption import DatabaseOpenError, create_encrypted_database, open_sync
+from aura.db.encryption import (
+    DatabaseOpenError,
+    DbApiConnection,
+    create_encrypted_database,
+    open_sync,
+    secure_runtime_files,
+)
 
 _LEGACY: Final = (
     "id",
@@ -111,6 +117,58 @@ def receipt(fingerprint: str, completed_at: str | None, counts: str | None) -> s
     return _digest((fingerprint, completed_at, counts))
 
 
+def verified_head(conn: DbApiConnection, *, checkpoint: Head | None = None) -> Head:
+    """Check every receipt and the matching database prefix in one read snapshot.
+
+    Notes
+    -----
+    Call inside a transaction. The encrypted pages authenticate the log.
+    The chain detects gaps and mismatched restores, including valid files
+    from different installations. It cannot date an isolated snapshot.
+    """
+    try:
+        row = conn.execute(
+            "SELECT lineage,sequence,fingerprint FROM journal_head WHERE singleton=1"
+        ).fetchone()
+        if not row:
+            raise DatabaseOpenError("Missing deletion ledger head.")
+        expected = Head(*row)
+        if (
+            not isinstance(expected.lineage, str)
+            or len(expected.lineage) != 2 * _LINEAGE_BYTES
+            or any(ch not in "0123456789abcdef" for ch in expected.lineage)
+        ):
+            raise DatabaseOpenError("Invalid deletion ledger lineage.")
+        head = Head.empty(expected.lineage)
+        cursor = conn.execute(f"SELECT {COLUMNS}, fingerprint, receipt FROM deletions ORDER BY id")
+        while rows := cursor.fetchmany(_READ_SIZE):
+            for row in rows:
+                head = head.advance(row[:-2])
+                requested = datetime.fromisoformat(row[8])
+                if (
+                    head.fingerprint != row[-2]
+                    or receipt(head.fingerprint, row[9], row[10]) != row[-1]
+                    or utc_iso(requested) != row[8]
+                    or latest_snowflake_at(requested) != row[13]
+                ):
+                    raise DatabaseOpenError("Deletion ledger record check failed.")
+        if head != expected:
+            raise DatabaseOpenError("Incomplete deletion ledger.")
+        if checkpoint is not None:
+            if checkpoint.sequence == 0:
+                matches = checkpoint == Head.empty(head.lineage)
+            else:
+                marker = conn.execute(
+                    "SELECT fingerprint FROM deletions WHERE id=?", (checkpoint.sequence,)
+                ).fetchone()
+                matches = checkpoint.lineage == head.lineage and marker == (checkpoint.fingerprint,)
+            if not matches:
+                raise DatabaseOpenError("A matching current ledger is required.")
+        return head
+    except (ValueError, TypeError, IndexError, OverflowError):
+        raise DatabaseOpenError("Invalid ledger record.") from None
+
+
 def prepare(path: str, key: str | None, *, required: bool) -> Head:
     """Create, upgrade or verify an entire journal before admitting any traffic.
 
@@ -133,9 +191,9 @@ def prepare(path: str, key: str | None, *, required: bool) -> Head:
             os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600))
     elif not target.is_file() or target.is_symlink() or target.stat().st_size == 0:
         raise DatabaseOpenError("Invalid deletion ledger file.")
-    os.chmod(target, 0o600)
     conn = open_sync(path, key, must_exist=not fresh)
     try:
+        secure_runtime_files(path)
         conn.execute("PRAGMA temp_store=MEMORY")
         conn.execute("PRAGMA secure_delete=ON")
         conn.execute("PRAGMA synchronous=FULL")
@@ -191,26 +249,7 @@ def prepare(path: str, key: str | None, *, required: bool) -> Head:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_history_guild ON deletions(guild_id,id) WHERE kind='guild'"
         )
-        expected = Head(
-            *conn.execute(
-                "SELECT lineage,sequence,fingerprint FROM journal_head WHERE singleton=1"
-            ).fetchone()
-        )
-        head = Head.empty(expected.lineage)
-        cursor = conn.execute(f"SELECT {COLUMNS}, fingerprint, receipt FROM deletions ORDER BY id")
-        while rows := cursor.fetchmany(_READ_SIZE):
-            for row in rows:
-                head = head.advance(row[:-2])
-                requested = datetime.fromisoformat(row[8])
-                if (
-                    head.fingerprint != row[-2]
-                    or receipt(head.fingerprint, row[9], row[10]) != row[-1]
-                    or utc_iso(requested) != row[8]
-                    or latest_snowflake_at(requested) != row[13]
-                ):
-                    raise DatabaseOpenError("Deletion ledger record check failed.")
-        if head != expected:
-            raise DatabaseOpenError("Incomplete deletion ledger.")
+        head = verified_head(conn)
         conn.commit()
         return head
     finally:

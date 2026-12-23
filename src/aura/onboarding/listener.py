@@ -17,7 +17,7 @@ import discord
 
 from aura.billing import PlanGate
 from aura.billing.plan_gate import gate_permits
-from aura.card_delivery import PreparedMessage, summary_refused, wait_for_summary_step
+from aura.card_delivery import PreparedMessage, summary_refused
 from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
 from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now
@@ -37,6 +37,7 @@ from aura.db.onboarding_state import (
 from aura.db.source_guard import Observation, observe, source_allowed
 from aura.db.vector_sources import selection_version_locked
 from aura.discord_context import can_post_summary, fact_channel_names
+from aura.discord_transport import discord_step
 from aura.onboarding.builder import OnboardingContent, build_onboarding_content
 from aura.onboarding.formatter import build_onboarding_embed, onboarding_locale
 from aura.onboarding.gateway import OnboardingGateway
@@ -100,7 +101,7 @@ async def _arrival(
     try:
         if private:
             # Leave time to acknowledge the slash command even during a wave.
-            await wait_for_summary_step(wave.turn.acquire())
+            await discord_step(wave.turn.acquire())
         else:
             await wave.turn.acquire()
         try:
@@ -169,7 +170,7 @@ async def _send(
 
     result = WelcomeResult.UNAVAILABLE
     try:
-        if permitted() and await wait_for_summary_step(
+        if permitted() and await discord_step(
             prepared.send(destination, can_fallback=can_fallback)
         ):
             result = WelcomeResult.SENT
@@ -259,7 +260,7 @@ async def _dispatch(
         return WelcomeResult.UNAVAILABLE
     reason = "unresolved"
     try:
-        channel = await wait_for_summary_step(gateway.resolve_channel(config.channel_id))
+        channel = await discord_step(gateway.resolve_channel(config.channel_id))
     except Exception as exc:
         channel = None
         reason = type(exc).__name__

@@ -15,6 +15,7 @@ from decimal import Decimal
 from enum import StrEnum
 from math import isfinite
 from typing import Final, Protocol
+from weakref import WeakKeyDictionary
 
 import aiosqlite
 from pydantic import BaseModel
@@ -353,6 +354,12 @@ async def budgeted_write(
         yield
 
 
+# Two dates per open writer at most. Only reporting is conditional, never enforcement.
+_LAST_WARNING: Final[WeakKeyDictionary[aiosqlite.Connection, dict[CrossGuildBudgetMode, str]]] = (
+    WeakKeyDictionary()
+)
+
+
 async def require_capacity_locked(
     conn: aiosqlite.Connection, *, day: str, ledger: Ledger, budget: BudgetPolicy
 ) -> None:
@@ -370,16 +377,20 @@ async def require_capacity_locked(
     counts, spent = await _snapshot(conn, day)
     projected = spent + _PRICES[ledger]
     if projected > Decimal(str(limit)):
-        logger.warning(
-            "Cross-guild operator budget exceeded for UTC day %s with next %s "
-            "(mode=%s, projected=$%s, limit=$%s). Per ledger: %s",
-            day,
-            ledger,
-            mode,
-            projected,
-            limit,
-            ", ".join(f"{key}={value}" for key, value in counts.items()),
-        )
+        notified = _LAST_WARNING.setdefault(conn, {})
+        if notified.get(mode, "") < day:
+            notified[mode] = day
+            logger.warning(
+                "Cross-guild operator budget exceeded for UTC day %s with next %s "
+                "(mode=%s, projected=$%s, limit=$%s). Per ledger: %s. "
+                "Review counters before the next UTC reset.",
+                day,
+                ledger,
+                mode,
+                projected,
+                limit,
+                ", ".join(f"{key}={value}" for key, value in counts.items()),
+            )
         if mode is CrossGuildBudgetMode.HARD:
             raise BudgetExhausted
 

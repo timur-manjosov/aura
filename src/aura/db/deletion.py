@@ -54,6 +54,7 @@ from typing import Final
 import aiosqlite
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.digest_state import ADVANCING
 from aura.db.source_guard import actor_tag, prior_action
 
 # Discord's epoch (2015-01-01T00:00:00Z) in milliseconds: a snowflake's top 42
@@ -743,6 +744,19 @@ async def forget_fact(
     return DeletionCounts(rows=dict(counts))
 
 
+# Operational counters only. Always longer than a monthly billing window.
+OPERATION_HISTORY_DAYS: Final = 90
+_CALL_HISTORY: Final = (
+    "ask_calls",
+    "backfill_calls",
+    "variant_calls",
+    "supersession_calls",
+    "extraction_calls",
+    "detached_calls",
+    "care_calls",
+)
+
+
 async def apply_retention(
     conn: aiosqlite.Connection,
     *,
@@ -777,72 +791,86 @@ async def apply_retention(
     signals_before = utc_iso(now - timedelta(days=policy.proactive_signal_days))
     ask_before = utc_iso(now - timedelta(days=policy.ask_member_id_days))
     onboarding_before = utc_iso(now - timedelta(days=policy.onboarding_send_days))
+    history_before = utc_iso(now - timedelta(days=OPERATION_HISTORY_DAYS))
+    current_month = utc_day(now)[:7] + "-01"
     counts: Counter[str] = Counter()
+
+    async def expire(
+        table: str,
+        condition: str,
+        parameters: tuple[object, ...],
+        *,
+        replacement: str | None = None,
+    ) -> None:
+        key = table if replacement is None else table + ".anonymized"
+        if dry_run:
+            [(count,)] = await conn.execute_fetchall(
+                f"SELECT COUNT(*) FROM {table} WHERE {condition}", parameters
+            )
+            if count:
+                counts[key] += count
+            return
+        operation = (
+            f"DELETE FROM {table}" if replacement is None else f"UPDATE {table} SET {replacement}"
+        )
+        await _run(conn, counts, key, f"{operation} WHERE {condition}", parameters)
+
     async with connection_lock(conn):
         try:
-            await conn.execute("BEGIN IMMEDIATE")
-            await _run(
-                conn,
-                counts,
-                "checkout_leases",
-                "DELETE FROM checkout_leases WHERE expires_at <= ?",
-                (int(now.timestamp()),),
-            )
-            await _run(
-                conn,
-                counts,
-                "proactive_signals",
-                "DELETE FROM proactive_signals WHERE created_at < ?",
-                (signals_before,),
-            )
-            await _run(
-                conn,
-                counts,
+            await conn.execute("BEGIN" if dry_run else "BEGIN IMMEDIATE")
+            await expire("checkout_leases", "expires_at<=?", (int(now.timestamp()),))
+            await expire("proactive_signals", "created_at<?", (signals_before,))
+            # A short diagnostics window must not refund monthly costs.
+            await expire(
                 "proactive_escalations",
-                "DELETE FROM proactive_escalations WHERE escalated_at < ?",
-                (signals_before,),
+                "escalated_at<? AND escalation_day<?",
+                (signals_before, current_month),
             )
-            # 6c: the pre-gate counts follow the trail they explain. A day key
-            # is compared with the cutoff's day: a day wholly before it goes.
-            await _run(
-                conn,
-                counts,
-                "proactive_intake",
-                "DELETE FROM proactive_intake WHERE day < ?",
-                (signals_before[:10],),
+            await expire(
+                "proactive_escalations",
+                "escalated_at<? AND escalation_day>=? AND (actor_tag IS NOT NULL OR message_id>0 OR channel_id!=0)",
+                (signals_before, current_month),
+                replacement="message_id=-id,actor_tag=NULL,channel_id=0",
             )
-            await _run(
-                conn,
-                counts,
-                "ask_calls.anonymized",
-                f"UPDATE ask_calls SET user_id = {REMOVED_ID} "
-                f"WHERE created_at < ? AND user_id != {REMOVED_ID}",
-                (ask_before,),
+            await expire("proactive_intake", "day<?", (signals_before[:10],))
+            await expire(
+                "ask_calls",
+                f"created_at<? AND user_id!={REMOVED_ID} AND call_day>=?",
+                (ask_before, history_before[:10]),
+                replacement=f"user_id={REMOVED_ID}",
             )
-            await _run(
-                conn,
-                counts,
-                "onboarding_sends",
-                "DELETE FROM onboarding_sends WHERE sent_at < ?",
-                (onboarding_before,),
-            )
-            await _run(
-                conn,
-                counts,
-                "onboarding_daily",
-                "DELETE FROM onboarding_daily WHERE day < ?",
-                (utc_day(now),),
-            )
+            await expire("onboarding_sends", "sent_at<?", (onboarding_before,))
+            await expire("onboarding_daily", "day<?", (utc_day(now),))
             if policy.held_queue_days is not None:
-                # Stufe 6a: the held queue keeps raw message text past one
-                # batch window; nothing in it lives longer than its days.
-                await _run(
-                    conn,
-                    counts,
+                await expire(
                     "extraction_queue",
-                    "DELETE FROM extraction_queue WHERE enqueued_at < ?",
+                    "enqueued_at<?",
                     (utc_iso(now - timedelta(days=policy.held_queue_days)),),
                 )
+
+            # Hard accounting and replay state never enter this list.
+            day = history_before[:10]
+            for table in _CALL_HISTORY:
+                await expire(table, "call_day<?", (day,))
+            await expire("proactive_posts", "post_day<?", (day,))
+            await expire(
+                "backfill_runs",
+                "state IN ('completed','cancelled','failed') AND updated_at<? "
+                "AND NOT EXISTS (SELECT 1 FROM backfill_calls WHERE run_id=backfill_runs.id AND call_day>=?)",
+                (history_before, day),
+            )
+            # Retain both the latest outcome and the most recent window
+            # boundary, including an uncertain handoff after a restart.
+            await expire(
+                "digest_runs",
+                f"""ran_at<? AND id IS NOT (
+                    SELECT id FROM digest_runs d WHERE d.guild_id=digest_runs.guild_id ORDER BY id DESC LIMIT 1
+                ) AND id IS NOT (
+                    SELECT id FROM digest_runs d WHERE d.guild_id=digest_runs.guild_id AND {ADVANCING}
+                    ORDER BY covered_until DESC, id DESC LIMIT 1
+                )""",
+                (history_before,),
+            )
             await _finish(conn, dry_run=dry_run, changed=bool(counts))
         except BaseException:
             await conn.rollback()

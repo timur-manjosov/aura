@@ -24,6 +24,7 @@ import aiosqlite
 import discord
 
 from aura.db.connection import utc_now_iso, write_through, write_transaction
+from aura.discord_transport import discord_step
 from aura.i18n import t
 
 logger = logging.getLogger(__name__)
@@ -90,8 +91,10 @@ async def post_capture_notice_once(
     try:
         if not await _claim(conn, channel.id, stamp):
             return False
-        await channel.send(
-            t("privacy_capture_notice", locale), allowed_mentions=discord.AllowedMentions.none()
+        await discord_step(
+            channel.send(
+                t("privacy_capture_notice", locale), allowed_mentions=discord.AllowedMentions.none()
+            )
         )
     except asyncio.CancelledError:
         await write_through(_release(conn, channel.id, stamp))

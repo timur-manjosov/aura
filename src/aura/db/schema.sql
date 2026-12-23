@@ -1179,3 +1179,15 @@ CREATE INDEX IF NOT EXISTS idx_care_older ON care_suggestions(older_fact_id);
 CREATE INDEX IF NOT EXISTS idx_care_newer ON care_suggestions(newer_fact_id)
     WHERE newer_fact_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_verdict_newer ON care_pair_verdicts(newer_fact_id);
+-- UTC cleanup windows. Keep the two useful digest anchors on old servers.
+CREATE INDEX IF NOT EXISTS idx_signals_created ON proactive_signals(created_at);
+CREATE INDEX IF NOT EXISTS idx_escalations_time ON proactive_escalations(escalated_at);
+CREATE INDEX IF NOT EXISTS idx_intake_day ON proactive_intake(day);
+CREATE INDEX IF NOT EXISTS idx_posts_day ON proactive_posts(post_day);
+CREATE INDEX IF NOT EXISTS idx_ask_link_time ON ask_calls(created_at) WHERE user_id!=0;
+CREATE INDEX IF NOT EXISTS idx_onboarding_sent ON onboarding_sends(sent_at);
+CREATE INDEX IF NOT EXISTS idx_digest_history ON digest_runs(ran_at);
+CREATE INDEX IF NOT EXISTS idx_digest_advancing ON digest_runs(guild_id,covered_until DESC,id DESC)
+    WHERE outcome IN ('posted','skipped_empty');
+CREATE INDEX IF NOT EXISTS idx_backfill_closed ON backfill_runs(updated_at)
+    WHERE state IN ('completed','cancelled','failed');

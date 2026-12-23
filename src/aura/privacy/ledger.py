@@ -18,6 +18,7 @@ from typing import Final
 
 import aiosqlite
 
+from aura.db.availability import write_probe
 from aura.db.connection import connection_lock, utc_iso, write_transaction
 from aura.db.deletion import DeletionCounts, MemberDeletionMode, latest_snowflake_at
 from aura.db.encryption import DatabaseOpenError, connect_database
@@ -127,6 +128,12 @@ class DeletionLedger:
             raise DatabaseOpenError(
                 "Deletion ledger changed externally. Verify it before continuing."
             )
+
+    async def probe(self, checkpoint: Head) -> bool:
+        """Confirm the journal is writable and every durable intent has settled."""
+        async with write_probe(self._conn):
+            await self._check_locked()
+            return self._head == checkpoint
 
     async def verify_head(self, checkpoint: Head | None = None) -> Head:
         """Check that the main database names a prefix of this verified history."""

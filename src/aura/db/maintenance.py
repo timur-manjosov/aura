@@ -6,23 +6,25 @@ Run inside the bot's container, where the key is in the environment:
     docker compose run --rm --no-deps --entrypoint python aura \\
         -m aura.db.maintenance encrypt data/aura.db data/aura.encrypted.db
 
-`encrypt`, `decrypt` and `rekey` need the bot STOPPED (they read or rewrite the
-file as a whole); `verify` and `backup` are safe while it runs. Every command
-prints integrity results, the schema fingerprint and row counts per table --
-never a row's content -- and exits non-zero on any failure. The key is read
+Stop all writers for conversion, rotation and restore. Inspection and
+encrypted online backup are safe during writes. Only verification can
+run without a key. Reports show integrity and known table counts or a
+verified journal head. Failures exit nonzero. The key is read
 from `DATABASE_ENCRYPTION_KEY` (and the new key for `rekey` from
 `DATABASE_ENCRYPTION_NEW_KEY`), never from the command line, so it does not
 land in a shell history or a process list.
 
-Imports only `aura.db.encryption`.
+Paired commands run the same schema and deletion checks as bot startup.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from aura.db.encryption import (
     DATABASE_KEY_ENV,
@@ -40,6 +42,8 @@ from aura.db.encryption import (
 
 def _key_from_env(name: str, *, required: bool) -> str | None:
     """Return the validated key in an environment variable, or None when unset and optional."""
+    if os.environ.get("DB_ENCRYPTION_KEY", "").strip():
+        raise DatabaseOpenError("Use DATABASE_ENCRYPTION_KEY.")
     raw = os.environ.get(name, "").strip()
     if not raw:
         if required:
@@ -71,7 +75,13 @@ def format_report(label: str, report: DatabaseReport) -> str:
         f"schema={report.schema_hash} tables={len(report.table_counts)} "
         f"rows={sum(report.table_counts.values())}"
     ]
-    lines.extend(f"  {table}\t{count}" for table, count in report.table_counts.items())
+    # Database-provided object names can contain arbitrary strings.
+    schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
+    known = set(re.findall(r"^CREATE TABLE IF NOT EXISTS (\w+)", schema, re.MULTILINE))
+    known.update({"deletions", "journal_head"})
+    lines.extend(
+        f"  {table}\t{count}" for table, count in report.table_counts.items() if table in known
+    )
     return "\n".join(lines)
 
 
@@ -86,11 +96,25 @@ def _build_parser() -> argparse.ArgumentParser:
     decrypt = commands.add_parser("decrypt", help="write a plaintext copy of an encrypted file")
     decrypt.add_argument("source")
     decrypt.add_argument("target")
-    backup = commands.add_parser("backup", help="online backup with the same key")
+    backup = commands.add_parser("backup", help="encrypted online backup with the same key")
     backup.add_argument("source")
     backup.add_argument("target")
     rekey = commands.add_parser("rekey", help="re-encrypt a file under DATABASE_ENCRYPTION_NEW_KEY")
     rekey.add_argument("path")
+    bootstrap = commands.add_parser("bootstrap", help="initialize a new encrypted installation")
+    bootstrap.add_argument("target", type=Path)
+    ledger = commands.add_parser(
+        "verify-ledger", help="verify the current independent deletion log"
+    )
+    ledger.add_argument("ledger", type=Path)
+    for name in ("verify-pair", "backup-pair", "restore-pair"):
+        pair = commands.add_parser(name, help=f"{name} with the current ledger")
+        pair.add_argument("source", type=Path)
+        pair.add_argument("ledger", type=Path)
+        if name != "verify-pair":
+            pair.add_argument("target", type=Path)
+        if name == "restore-pair":
+            pair.add_argument("--expect-head", required=True)
     return parser
 
 
@@ -123,15 +147,37 @@ def run(argv: Sequence[str]) -> int:
             assert key is not None
             print(format_report("plaintext copy", export_plaintext(args.source, args.target, key)))
         elif args.command == "backup":
-            key = _key_from_env(DATABASE_KEY_ENV, required=False)
+            key = _key_from_env(DATABASE_KEY_ENV, required=True)
             print(format_report("backup", backup_database(args.source, args.target, key)))
-        else:
+        elif args.command == "rekey":
             old_key = _key_from_env(DATABASE_KEY_ENV, required=True)
             new_key = _key_from_env(NEW_DATABASE_KEY_ENV, required=True)
             assert old_key is not None and new_key is not None
             print(format_report("rekeyed", rekey_database(args.path, old_key, new_key)))
-    except DatabaseOpenError as exc:
-        print(f"refused: {exc}", file=sys.stderr)
+        else:
+            from aura.db import recovery
+
+            key = _key_from_env(DATABASE_KEY_ENV, required=True)
+            assert key is not None
+            if args.command == "bootstrap":
+                head = recovery.bootstrap(args.target, key)
+            elif args.command == "verify-ledger":
+                head = recovery.verify_ledger(args.ledger, key)
+            elif args.command == "verify-pair":
+                head = recovery.verify_pair(args.source, args.ledger, key)
+            elif args.command == "backup-pair":
+                head = recovery.backup_pair(args.source, args.ledger, args.target, key)
+            else:
+                head = recovery.restore_pair(
+                    args.source, args.ledger, args.target, key, expected=args.expect_head
+                )
+            print(f"{args.command} ok sequence={head.sequence} head={head.fingerprint}")
+    except Exception as exc:
+        # Keep database messages, command arguments and storage paths out of job logs.
+        print(
+            f"refused: {args.command} failed ({type(exc).__name__}). Check storage, file pair and key configuration.",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

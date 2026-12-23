@@ -1,6 +1,58 @@
 # Project status
 
-## Run 2 · Verified on the branch based on `f8d0416` (#35)
+## Run 3 · Local verification on the branch based on `4354515` (#36)
+
+### End-to-end privacy (6o)
+
+- `/aura-privacy` shows private per-server counts and pause/resume controls
+  with privacy information enabled. Deletion is a separate switch. A pause
+  keeps existing knowledge. Resuming admits only new automatic input.
+  Direct requests and deliberate moderator actions remain separate.
+- Live capture uses bounded memory and durable source references. Cold reads
+  require access to the unchanged message. The bot checks withdrawal before
+  admission and staging, retires derived indexes, cancels affected work and
+  rechecks snapshots before handoff. An already accepted Discord post, a
+  downloaded file or a request already sent to a provider cannot be recalled.
+- Explicit erasures commit an intent in the separate ledger, update the main
+  store, verify the WAL checkpoint and advance the applied prefix. Startup
+  and subsequent sweeps replay missing effects in order, even in report mode.
+  Tests cover interruption, an older main snapshot and repeat startups on
+  SQLite and SQLCipher. Restoring an old ledger too can lose later requests.
+- Automatic server purge needs delete mode, an expired departure and a
+  ready gateway confirming continued absence. Returning clears the mark.
+  Purges preserve billing and event records, trial/import history and the
+  deletion ledger. Ledger references and diagnostic tags are sensitive.
+  Unknown legacy authors and personal information in other people's facts
+  require review. Logical erasure is not physical media sanitization.
+- Both services reduce logged data to operational events. The dashboard
+  explains retention and separate switches. Bot and web catalogue checks
+  cover all nine locales. Updated privacy notices, controls, counts and data
+  explanations still need native review, including English and German.
+
+### Operation and recovery (6m)
+
+- `aura.db.maintenance` supports encrypted bootstrap, verified paired backup
+  during writes, independent ledger verification and staged restoration
+  against a trusted head. The bot and recovery tool use the same schema
+  sequence. Check [the first upgrade](../DEPLOYMENT.md#first-upgrade-from-36)
+  before replacing an older image.
+- Bot readiness checks the gateway, long-running workers, write capacity
+  and journal checkpoint. Web liveness stays local. Readiness also reflects
+  the last Stripe reconciliation pass. Repeated errors coalesce. Low disk
+  space and capacity limits raise operator events. SIGTERM stops intake
+  and joins tracked work before closing storage.
+- Exercise both tracks with `python scripts/privacy_acceptance.py` and
+  `python scripts/ops_acceptance.py`. Fixtures are synthetic. Database,
+  process signals and caches are real. Remote services are doubles.
+- **Operator checks remain open.** Verify image rollout, key escrow, backup
+  retention and freshness, off-host restore, monitoring delivery, external
+  settings and incident procedures. A main snapshot cannot recover ordinary
+  changes or delivery receipts made after it. Review these before cutover.
+- **Stage 7 remains open.** Approve the imprint, GDPR privacy information,
+  processing agreements, data subject procedures, provider terms and lawful
+  retention periods. No technical check is legal sign-off.
+
+## Run 2 · Merged in #36
 
 ### Digest (6k)
 
@@ -115,8 +167,8 @@ Follow [rollout](ROLLOUT.md) and [deployment](../DEPLOYMENT.md) before
 enabling changes. Verify application intents, actual Discord delivery,
 provider configuration, customer support for former managers, billing
 emails and recovery in a test deployment. No live settings or launch
-approval follow from these checks. Run 3 covers privacy (6o), operations
-(6m) and the twenty-server rehearsal (6p). Targeted fixes and the stage 7
+approval follow from these checks. Run 4 is reserved for the twenty-server
+rehearsal (6p). Targeted fixes and the stage 7
 launch gates follow in the [roadmap](ROADMAP.md).
 
 ---

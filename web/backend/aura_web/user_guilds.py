@@ -15,7 +15,8 @@ Invariants:
 
 * Keyed by a SHA-256 digest of the access token, never the token itself, so
   this structure holds no credential. A refreshed or newly issued token is a
-  new key; the old entry simply ages out.
+  new key. Session rotation, expiry and logout retire the old key and
+  its pending request.
 * Bounded: at most ``max_entries`` users are remembered, least recently used
   forgotten first, because every signed-in user adds one.
 * A credential failure (DiscordAuthError) drops the user's entry and is never

@@ -21,6 +21,7 @@ from enum import StrEnum
 
 import aiosqlite
 
+from aura.billing.entitlement import PlanTier
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
 from aura.db.ask_state import (
@@ -33,6 +34,7 @@ from aura.db.ask_state import (
 from aura.db.connection import connection_lock, utc_day, write_transaction
 from aura.db.cross_guild_budget import BudgetExhausted, Ledger, require_capacity_locked
 from aura.db.proactive_posts import hold_post_locked, settle_post
+from aura.operations import Incident, alarms_for
 from aura.plans.calendar import month_window
 from aura.plans.cost_brake import free_brake_locked, month_brake_locked
 from aura.plans.limits import Capability, PlanLimits
@@ -116,7 +118,10 @@ async def answer_brake_locked(
         budget_usd=settings.free_global_daily_budget_usd,
         now=now,
     ):
+        alarms_for(conn).failed(Incident.FREE)
         return AnswerBrake.FREE_DAILY_BUDGET
+    if limits.tier is PlanTier.FREE:
+        alarms_for(conn).healthy(Incident.FREE)
     return AnswerBrake.NONE
 
 

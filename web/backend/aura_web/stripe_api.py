@@ -344,9 +344,7 @@ class SubscriptionSnapshot:
         return payload
 
 
-def _discord_id_from_metadata(
-    metadata: dict[str, Any], key: str, subscription_id: str
-) -> str | None:
+def _discord_id_from_metadata(metadata: dict[str, Any], key: str) -> str | None:
     raw = metadata.get(key)
     if raw is None:
         return None
@@ -359,8 +357,7 @@ def _discord_id_from_metadata(
     # normalises to was not written by this service's checkout.
     if parsed is None or parsed != raw or int(parsed) <= 0 or int(parsed) > _MAX_SQLITE_INTEGER:
         logger.warning(
-            "Stripe subscription %s carries an unusable %s metadata value; treating it as absent",
-            subscription_id,
+            "Stripe subscription has unusable %s metadata. Treating it as absent.",
             key,
         )
         return None
@@ -564,10 +561,8 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
     return SubscriptionSnapshot(
         subscription_id=subscription_id,
         customer_id=customer_id,
-        guild_id=_discord_id_from_metadata(metadata, GUILD_METADATA_KEY, subscription_id),
-        purchaser_user_id=_discord_id_from_metadata(
-            metadata, PURCHASER_METADATA_KEY, subscription_id
-        ),
+        guild_id=_discord_id_from_metadata(metadata, GUILD_METADATA_KEY),
+        purchaser_user_id=_discord_id_from_metadata(metadata, PURCHASER_METADATA_KEY),
         status=status,
         cancel_at_period_end=cancel_at_period_end,
         cancel_at=cancel_at,

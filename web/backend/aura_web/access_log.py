@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections import OrderedDict
+from collections.abc import Callable
 from typing import Final
 
 UVICORN_ACCESS_LOGGER: Final = "uvicorn.access"
@@ -46,8 +50,47 @@ def install_access_log_redaction() -> None:
         access_logger.addFilter(QueryStringRedactingFilter())
 
 
+_EVENT_WINDOW: Final = 300.0
+_MAX_SITES: Final = 512
+_MANAGED_LOGS: Final = ("aura_web.health",)
+
+
 class ServiceEvents(logging.Filter):
     """Strip exception details and third-party payloads before stream formatting."""
+
+    def __init__(self, *, monotonic: Callable[[], float] = time.monotonic) -> None:
+        super().__init__()
+        self._time = monotonic
+        self._lock = threading.Lock()
+        self._sites: OrderedDict[tuple[str, int, int], tuple[float, int]] = OrderedDict()
+
+    def _admit(self, record: logging.LogRecord) -> bool:
+        """Bound noisy call sites without caching message text or arguments.
+
+        Notes
+        -----
+        A handler filter runs outside the handler lock, including in workers.
+        Incidents with a dedicated lifecycle already have their own cooldown.
+        """
+        if (
+            record.levelno < logging.WARNING
+            or record.name in _MANAGED_LOGS
+            or str(record.msg).startswith("OPERATOR ALARM")
+        ):
+            return True
+        key = (record.name, record.lineno, record.levelno)
+        with self._lock:
+            now = self._time()
+            since, count = self._sites.pop(key, (float("-inf"), 0))
+            if now - since < _EVENT_WINDOW:
+                self._sites[key] = (since, count + 1)
+                return False
+            self._sites[key] = (now, 0)
+            if len(self._sites) > _MAX_SITES:
+                self._sites.popitem(last=False)
+        if count:
+            record.msg = f"{record.msg} (suppressed repeats: {count})"
+        return True
 
     def filter(self, record: logging.LogRecord) -> bool:
         if not (record.name.startswith("aura_web.") or record.name == UVICORN_ACCESS_LOGGER):
@@ -59,7 +102,7 @@ class ServiceEvents(logging.Filter):
         if record.exc_info and record.exc_info[0]:
             record.msg = f"{record.msg} ({record.exc_info[0].__name__})"
         record.exc_info = record.exc_text = record.stack_info = None
-        return True
+        return self._admit(record)
 
 
 def configure_web_logging() -> None:

@@ -512,10 +512,10 @@ class TestStartupWiring:
             patch.object(main_module, "configure_logging"),
             patch.object(main_module, "load_settings", return_value=MagicMock()),
             patch.object(main_module, "get_translator"),
-            patch.object(main_module, "create_client") as create,
+            patch.object(main_module, "create_client"),
+            patch.object(main_module, "serve", side_effect=DatabaseOpenError("wrong key")),
             pytest.raises(SystemExit) as stopped,
         ):
-            create.return_value.run.side_effect = DatabaseOpenError("wrong key")
             main_module.main()
         assert stopped.value.code == 1
 

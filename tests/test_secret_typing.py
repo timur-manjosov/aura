@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import aiosqlite
 import pytest
@@ -178,18 +178,18 @@ class TestEveryLlmCallSiteSendsThePlainKey:
 
 
 class TestTheDiscordLoginReceivesThePlainToken:
-    def test_client_run_is_given_the_token_itself(self) -> None:
+    def test_client_start_is_given_the_token_itself(self) -> None:
         from aura import main as entry
 
-        client = MagicMock()
         with (
             patch.object(entry, "load_settings", settings),
             patch.object(entry, "configure_logging"),
-            patch.object(entry, "create_client", return_value=client),
+            patch.object(entry.AuraClient, "start") as start,
         ):
             entry.main()
 
-        (token,), _ = client.run.call_args
+        start.assert_awaited_once()
+        (token,), _ = start.await_args
         assert type(token) is str
         assert token == DISCORD_TOKEN
 

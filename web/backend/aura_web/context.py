@@ -12,7 +12,7 @@ needs to be able to write.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 from fastapi import Request
@@ -23,6 +23,7 @@ from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError, DiscordClient
+from aura_web.health import WebHealth
 from aura_web.price_book import PriceBook
 from aura_web.sessions import (
     OAuthStateStore,
@@ -60,6 +61,7 @@ class ServiceContext:
     # plan changes (per user and per server) and plan page reads.
     price_book: PriceBook
     plan_limiter: SetupLimiter
+    health: WebHealth = field(default_factory=WebHealth)
 
 
 def get_context(request: Request) -> ServiceContext:

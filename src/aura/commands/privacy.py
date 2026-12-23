@@ -30,7 +30,7 @@ from discord import app_commands
 from aura.commands.metadata import command_text
 from aura.commands.review import ReviewView
 from aura.config import DataPurgeMode
-from aura.cooldown_stamps import forget_expired, member_bucket
+from aura.cooldown_stamps import claim, member_bucket
 from aura.db.connection import utc_now
 from aura.db.deletion import DeletionCounts, MemberDeletionMode, member_counts
 from aura.db.source_guard import watch_snapshot
@@ -212,13 +212,16 @@ class DeletionConfirmView(ReviewView):
         self._resolved = True
         self.stop()
         now_monotonic = time.monotonic()
-        if _too_soon(self._invoker_id, now_monotonic):
+        if not claim(
+            _last_request,
+            member_bucket(self._invoker_id),
+            now=now_monotonic,
+            window=REQUEST_COOLDOWN_SECONDS,
+        ):
             await interaction.response.edit_message(
                 content=t("privacy_too_soon", self._locale), embed=None, view=None
             )
             return
-        forget_expired(_last_request, now=now_monotonic, window=REQUEST_COOLDOWN_SECONDS)
-        _last_request[member_bucket(self._invoker_id)] = now_monotonic
         await interaction.response.defer()
         client = interaction.client
         db = getattr(client, "db", None)
