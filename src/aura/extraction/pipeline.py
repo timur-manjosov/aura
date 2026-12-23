@@ -7,7 +7,7 @@ Five stages, cheapest first, each only reached if the previous one passed:
   2. channel opted in by a moderator (one indexed DB read)
   3. fact-worthiness above threshold (local CPU, free -- see
      aura.extraction.fact_worthiness)
-  4. enqueue into the durable batch (one row)
+  4. enqueue a durable reference and keep the live text in memory
 
 and then, minutes later and entirely separately, the sweeper closes the batch:
 
@@ -288,8 +288,8 @@ async def handle_extraction_message(
         assert message.guild is not None  # guaranteed by should_extract
 
         # Free, no I/O, and first: with no model configured for extraction
-        # there is nothing that could ever drain the queue, so enqueueing would
-        # accumulate raw message text forever for a pipeline that cannot run.
+        # the worker cannot drain the queue. Do not retain source references
+        # or fill the live text window for a disabled pipeline.
         if not settings.is_llm_configured(ModelComponent.EXTRACTION):
             return
 
@@ -300,8 +300,7 @@ async def handle_extraction_message(
             return
 
         # Phase 4c: automatic extraction is a Pro trigger. After the channel
-        # switch, before any embedding inference and before any raw message
-        # text is written to the queue.
+        # switch, before embedding or opening a live text window.
         if not tiers_on(plan_gate):
             if not plan_gate.allows_pro(message.guild.id):
                 return

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from typing import Final
 
@@ -60,8 +61,8 @@ async def install_window(conn: aiosqlite.Connection) -> None:
         await checkpoint_erasure(conn)
 
 
-async def keep_source_locked(
-    conn: aiosqlite.Connection,
+def keep_source_locked(
+    conn: sqlite3.Connection,
     *,
     channel_id: int,
     message_id: int,
@@ -69,17 +70,22 @@ async def keep_source_locked(
     content: str,
     window: float,
 ) -> None:
-    """Keep the live payload in RAM. Eviction costs a later source read."""
+    """Keep the live payload in memory inside the reference transaction.
+
+    Notes
+    -----
+    Run on the writer thread. Eviction costs a later source read.
+    """
     if len(content) > MAX_WINDOW_CHARS or len(name) > MAX_CHANNEL_CHARS:
         return
-    cursor = await conn.execute(
+    cursor = conn.execute(
         "INSERT INTO volatile_sources(channel_id,message_id,channel_name,content,expires) "
         "VALUES(?,?,?,?,?)",
         (channel_id, message_id, name, content, time.monotonic() + window + SWEEP_MARGIN_SECONDS),
     )
     assert cursor.lastrowid is not None
     if cursor.lastrowid > MAX_WINDOW_ROWS:
-        await conn.execute(
+        conn.execute(
             "DELETE FROM volatile_sources WHERE slot<=?", (cursor.lastrowid - MAX_WINDOW_ROWS,)
         )
 

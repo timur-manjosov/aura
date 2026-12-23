@@ -53,7 +53,7 @@ from aura.db.encryption import DatabaseOpenError, connect_database
 from aura.db.guild_departures import clear_departure, mark_departed, reconcile_departures
 from aura.db.guild_trials import load_trials
 from aura.db.proactive_signals import OutdatedDiagnosticTableError
-from aura.db.source_guard import watch_purges
+from aura.db.source_guard import dispatch_source, watch_purges
 from aura.db.subscriptions import load_subscription_records
 from aura.digest import ClientDigestGateway, run_digest_scheduler
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, message_embeddings
@@ -712,7 +712,15 @@ class AuraClient(discord.Client):
         self.alarms.healthy(Incident.DISPATCH)
         self._dispatches[key] = withdrawn = asyncio.Event()
         try:
-            with message_embeddings(message):
+            with (
+                message_embeddings(message),
+                dispatch_source(
+                    self.db,
+                    message.guild.id if message.guild is not None else None,
+                    message.id,
+                    message.author.id,
+                ),
+            ):
                 async with asyncio.TaskGroup() as group:
                     group.create_task(
                         handle_extraction_message(

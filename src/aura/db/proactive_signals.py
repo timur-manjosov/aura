@@ -25,6 +25,7 @@ end another operation's in-flight transaction early.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 from enum import StrEnum
 from typing import Final
@@ -32,10 +33,10 @@ from typing import Final
 import aiosqlite
 from pydantic import BaseModel, Field
 
-from aura.db.capacity import admitted
-from aura.db.connection import connection_lock, utc_now_iso, write_transaction
+from aura.db.capacity import append_source
+from aura.db.connection import connection_lock, utc_now_iso
 from aura.db.proactive_state import DAY_COUNT_SQL
-from aura.db.source_guard import actor_tag, source_allowed
+from aura.db.source_guard import actor_tag
 
 _SIGNAL_COLUMNS = (
     "id, guild_id, channel_id, message_id, stage1_score, stage1_passed, "
@@ -465,12 +466,10 @@ async def record_signal(
     Non-finite scores are rejected by DecisionTrail's own field constraints
     before they can reach this function; see that model's docstring.
     """
-    async with write_transaction(conn, immediate=True):
-        if not await source_allowed(conn, guild_id, message_id, author_id):
-            return
-        if not await admitted(conn, guild_id, capture=False):
-            return
-        await conn.execute(
+    tag = actor_tag(conn, guild_id, author_id)
+
+    def insert(db: sqlite3.Connection) -> bool:
+        cursor = db.execute(
             """
             INSERT INTO proactive_signals
                 (guild_id, channel_id, message_id, stage1_score, stage1_passed,
@@ -494,9 +493,19 @@ async def record_signal(
                 decision.daily_cap,
                 decision.verdict,
                 utc_now_iso(),
-                actor_tag(conn, guild_id, author_id),
+                tag,
             ),
         )
+        return cursor.rowcount == 1
+
+    await append_source(
+        conn,
+        guild_id=guild_id,
+        message_id=message_id,
+        author_id=author_id,
+        capture=False,
+        insert=insert,
+    )
 
 
 async def update_synthesis_outcome(

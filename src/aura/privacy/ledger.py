@@ -251,6 +251,11 @@ class DeletionLedger:
         """Return the full journal for offline inspection."""
         return [entry async for entry in self.since(0)]
 
+    @property
+    def revision(self) -> Head | None:
+        """Expose a stable identity until a durable intent advances the journal."""
+        return self._head if self._head.sequence else None
+
     async def count(self) -> int:
         """Return the number of verified operations."""
         return self._head.sequence

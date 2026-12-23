@@ -35,10 +35,11 @@ in-memory database) gets its own lock tied to whichever loop actually uses it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Coroutine, Iterator
+import sqlite3
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Literal, cast
 from weakref import WeakKeyDictionary
 
 import aiosqlite
@@ -163,6 +164,43 @@ async def write_transaction(
         except BaseException:
             await write_through(conn.rollback())
             raise
+
+
+async def write_on_worker_locked[T](
+    conn: aiosqlite.Connection, write: Callable[[sqlite3.Connection], T]
+) -> T:
+    """Commit a short synchronous operation on the connection's own thread.
+
+    Notes
+    -----
+    The caller holds the operation lock through admission and cancellation.
+    Keep the driver's worker interface here. Its public statement methods
+    require a round trip for every step and cannot group a conditional write.
+    Only the worker touches the underlying handle. Return values, never cursors.
+    """
+    if not connection_lock(conn).locked():
+        raise RuntimeError("The operation lock must cover a worker transaction.")
+
+    def perform() -> T:
+        nonlocal write
+        try:
+            db = conn._conn
+            if db.in_transaction:
+                raise RuntimeError("A write requires an idle connection")
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                result = write(db)
+                db.commit()
+                return result
+            except BaseException:
+                db.rollback()
+                raise
+        finally:
+            # aiosqlite holds the last callable until the next queue read.
+            del write
+
+    dispatch = cast(Callable[[Callable[[], T]], Coroutine[object, object, T]], conn._execute)
+    return await write_through(dispatch(perform))
 
 
 async def write_through[T](operation: Coroutine[object, object, T]) -> T:

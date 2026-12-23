@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
+from collections.abc import Callable
 from typing import Final
 
 import aiosqlite
 
+from aura.db.connection import connection_lock, write_on_worker_locked
+from aura.db.source_guard import source_allowed
 from aura.operations import Incident, alarms_for
 
 MAX_SIGNALS: Final = 1_000_000
@@ -44,7 +49,44 @@ async def install(conn: aiosqlite.Connection) -> None:
         """)
 
 
-async def admitted(conn: aiosqlite.Connection, guild_id: int, *, capture: bool) -> bool:
+async def append_source(
+    conn: aiosqlite.Connection,
+    *,
+    guild_id: int,
+    message_id: int,
+    author_id: int | None,
+    capture: bool,
+    insert: Callable[[sqlite3.Connection], bool],
+    withdrawn: asyncio.Event | None = None,
+) -> bool:
+    """Append one signal or capture under the same lock as source withdrawal.
+
+    Notes
+    -----
+    Check policy on the event loop before reserving a writer. Erasures
+    use the same lock to record intent. Run admission, insertion, optional
+    volatile storage and commit in one worker request. A later withdrawal
+    waits for the entire transaction, even if its caller is cancelled.
+    """
+
+    def append(db: sqlite3.Connection) -> bool | None:
+        if not _admitted(db, guild_id, capture=capture):
+            return None
+        return insert(db)
+
+    async with connection_lock(conn):
+        if not await source_allowed(conn, guild_id, message_id, author_id):
+            return False
+        if withdrawn is not None and withdrawn.is_set():
+            return False
+        result = await write_on_worker_locked(conn, append)
+    if result is None:
+        alarms_for(conn).failed(Incident.CAPTURE if capture else Incident.DIAGNOSTICS)
+        return False
+    return result
+
+
+def _admitted(conn: sqlite3.Connection, guild_id: int, *, capture: bool) -> bool:
     """Check inside BEGIN IMMEDIATE. Never evict existing data to make room.
 
     Notes
@@ -54,24 +96,16 @@ async def admitted(conn: aiosqlite.Connection, guild_id: int, *, capture: bool) 
     """
     table = _TABLES[int(capture)]
     limit = MAX_REFERENCES if capture else MAX_SIGNALS
-    [
-        (
-            version,
-            volume,
-        )
-    ] = await conn.execute_fetchall(
+    version, volume = conn.execute(
         "SELECT data_version,(SELECT volume FROM activity_counts WHERE kind=? AND guild_id=? AND version=data_version) FROM pragma_data_version",
         (table, guild_id),
-    )
+    ).fetchone()
     if volume is None:
-        [(volume,)] = await conn.execute_fetchall(
+        (volume,) = conn.execute(
             f"SELECT COUNT(*) FROM {table} WHERE guild_id=?", (guild_id,)
-        )
-        await conn.execute(
+        ).fetchone()
+        conn.execute(
             "INSERT OR REPLACE INTO activity_counts VALUES(?,?,?,?)",
             (table, guild_id, volume, version),
         )
-    if volume < limit:
-        return True
-    alarms_for(conn).failed(Incident.CAPTURE if capture else Incident.DIAGNOSTICS)
-    return False
+    return bool(volume < limit)
