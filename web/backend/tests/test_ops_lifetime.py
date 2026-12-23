@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Final
 from unittest.mock import AsyncMock
 
@@ -16,7 +16,7 @@ from aura_web.config import WebSettings
 from aura_web.context import ServiceContext
 from aura_web.discord_api import DiscordClient, DiscordUnavailableError, PartialGuild
 from aura_web.rate_limit import BucketPolicy, RateLimitBucket, RateLimiter
-from aura_web.sessions import DiscordTokens, DiscordUser
+from aura_web.sessions import DiscordTokens, DiscordUser, OAuthStateStore, SessionStore
 from aura_web.setup_limits import SetupLimiter
 from aura_web.user_guilds import UserGuildCache
 from helpers import build_app
@@ -206,3 +206,77 @@ async def test_one_failed_cleanup_is_visible_until_next_complete_pass(
     events = [r.getMessage() for r in caplog.records if r.name == "aura_web.health"]
     assert len(events) == 2 and "99" in events[1]
     assert "local marker" not in caplog.text
+
+
+def test_quiet_session_creation_has_linear_total_deadline_checks() -> None:
+    """Instrument comparisons instead of turning a wall-clock duration into a threshold."""
+    checks = 0
+
+    class Measured(datetime):
+        def __ge__(self, other: datetime, /) -> bool:
+            nonlocal checks
+            checks += 1
+            return super().__ge__(other)
+
+    origin = Measured(2026, 1, 1, tzinfo=UTC)
+    sessions = SessionStore(ttl_seconds=60, max_sessions=_CAPACITY, clock=lambda: origin)
+    states = OAuthStateStore(ttl_seconds=60, max_states=_CAPACITY, clock=lambda: origin)
+    for _ in range(100):
+        sessions.create(DiscordUser("1", "test", None, None), DiscordTokens("fake", None, origin))
+        states.issue()
+    assert checks <= 4 * (len(sessions) + len(states))
+
+
+def test_deadline_order_recovers_after_a_clock_step() -> None:
+    """The oldest login can still be valid when later sessions have expired."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    now = start
+    sessions = SessionStore(ttl_seconds=60, max_sessions=4, clock=lambda: now)
+    states = OAuthStateStore(ttl_seconds=60, max_states=4, clock=lambda: now)
+
+    def enroll(offset: int) -> tuple[str, str]:
+        nonlocal now
+        now = start + timedelta(seconds=offset)
+        return sessions.create(
+            DiscordUser("1", "test", None, None), DiscordTokens("fake", None, now)
+        ), states.issue()
+
+    first = enroll(50)
+    bad_order = enroll(10)
+    next_pair = enroll(20)
+    another = enroll(5)
+    assert sessions.delete(another[0]) is not None and states.consume(another[1])
+    enroll(65)
+    assert len(sessions) == len(states) == 4
+    enroll(70)
+    assert len(sessions) == len(states) == 4
+    assert sessions.get(bad_order[0]) is None and not states.consume(bad_order[1])
+    now = start + timedelta(seconds=80)
+    sessions.expire()
+    states.expire()
+    assert len(sessions) == len(states) == 3
+    assert sessions.get(next_pair[0]) is None and not states.consume(next_pair[1])
+    assert sessions.get(first[0]) is not None and states.consume(first[1])
+
+
+def test_expiry_matches_full_scan_through_clock_changes_and_partial_removal() -> None:
+    """Compare the incremental ordering against a direct scan after every mutation."""
+    import random
+
+    rng = random.Random(6)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    states = OAuthStateStore(ttl_seconds=60, max_states=_CAPACITY, clock=lambda: now)
+    expected: dict[str, datetime] = {}
+    for _ in range(1_000):
+        now += timedelta(seconds=rng.choice((-4, -1, 0, 1, 2, 6)))
+        expected = {key: deadline for key, deadline in expected.items() if deadline > now}
+        if rng.randrange(5) == 0:
+            states.expire()
+        else:
+            expected[states.issue()] = now + timedelta(seconds=60)
+        if expected and rng.randrange(3) == 0:
+            key = rng.choice(tuple(expected))
+            del expected[key]
+            assert states.consume(key)
+        assert len(states) == len(expected)
+    assert all(states.consume(key) for key in expected)
