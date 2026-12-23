@@ -11,7 +11,7 @@ from aura.answer_dates import AnswerTime
 from aura.db.models import FactStatus
 from aura.db.pending_facts import FactCategory
 from aura.extraction.distiller import DistilledFact
-from aura.extraction.verifier import verify_if_configured
+from aura.extraction.verifier import build_verification_messages, verify_if_configured
 from multilingual_cases import groups
 from tests.test_answer_dates import FRIDAY, _fact
 from tests.test_extraction_verifier import MODEL, _check, _queued, _response, _settings
@@ -161,3 +161,40 @@ async def test_capture_does_not_group_messages_across_utc_dates() -> None:
     assert await verify_if_configured(
         [old, _queued(12, today.content)], [today], channel_name="events", settings=_settings()
     ) == [today]
+
+
+@pytest.mark.parametrize(("locale", "first", "second"), _PAIRS)
+def test_clock_groups_use_source_positions_without_repeating_the_input(
+    locale: str, first: str, second: str
+) -> None:
+    """The verifier receives a cue about peers. No untrusted words enter its rules."""
+    other = "Yoga starts at 12:00."
+    batch = [
+        _queued(817, first),
+        _queued(305, other),
+        _queued(224, second),
+        _queued(653, "Yoga starts at 14:00."),
+    ]
+    messages = build_verification_messages(batch, [(3, second), (1, first)], "events")
+    baseline = build_verification_messages(batch[:2], [(1, first)], "events")
+    assert messages[0] == baseline[0]
+    assert baseline[1]["content"].endswith("CANDIDATES")
+    note = messages[1]["content"].rsplit("CANDIDATES", 1)[1]
+    assert "[1, 3], [2, 4]" in note, locale
+    assert all(str(m.message_id) not in note and m.content not in note for m in batch)
+
+
+@pytest.mark.parametrize("difference", ["day", "channel", "guild", "correction", "repeat"])
+def test_a_clock_note_requires_attested_peers_in_one_batch(difference: str) -> None:
+    first = _queued(1, "Tour at 16:00.")
+    second = _queued(2, "Tour at 17:00.")
+    updates: dict[str, dict[str, object]] = {
+        "day": {"message_created_at": first.message_created_at + timedelta(days=1)},
+        "channel": {"channel_id": first.channel_id + 1},
+        "guild": {"guild_id": first.guild_id + 1},
+        "correction": {"content": "Correction, tour at 17:00."},
+        "repeat": {"content": "Tour at 4 pm."},
+    }
+    batch = [first, second.model_copy(update=updates[difference])]
+    result = build_verification_messages(batch, [(1, first.content)], "events")
+    assert result[1]["content"].endswith("CANDIDATES")

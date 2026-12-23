@@ -57,7 +57,7 @@ import logging
 from collections import Counter, defaultdict
 from datetime import UTC, date, time
 from enum import Enum
-from typing import Final, Literal
+from typing import Final, Literal, NamedTuple
 
 import litellm
 from litellm.types.utils import ModelResponse
@@ -245,8 +245,44 @@ Start with {"checks":[{ and finish with }]}. Keep candidate numbers as \
 integers. No markdown or additional keys."""
 
 
+class _Report(NamedTuple):
+    """The prompt has ordinal numbers. Storage has message IDs."""
+
+    number: int
+    message_id: int
+    reading: time
+
+
+type _ClockGroups = list[list[_Report]]
+
+
+def _clock_groups(batch: list[QueuedMessage]) -> _ClockGroups:
+    """Find literal peers inside one channel and source day.
+
+    Notes
+    -----
+    Read the same prefix as both models, once on a worker. Index only
+    bounded input. The prompt receives positions, never message IDs.
+    """
+    if len(batch) < 2:
+        return []
+    type Key = tuple[int, int, date, tuple[str, str]]
+    groups: dict[Key, list[_Report]] = defaultdict(list)
+    for position, message in enumerate(batch, 1):
+        if slot := single_clock(message.content[:_MAX_MESSAGE_CHARS]):
+            wording, reading = slot
+            day = message.message_created_at.astimezone(UTC).date()
+            key = message.guild_id, message.channel_id, day, wording
+            groups[key].append(_Report(position, message.message_id, reading))
+    return [group for group in groups.values() if len({item.reading for item in group}) > 1]
+
+
 def build_verification_messages(
-    batch: list[QueuedMessage], candidates: list[tuple[int, str]], channel_name: str
+    batch: list[QueuedMessage],
+    candidates: list[tuple[int, str]],
+    channel_name: str,
+    *,
+    groups: _ClockGroups | None = None,
 ) -> list[dict[str, str]]:
     """Build the system and user messages for one verification call.
 
@@ -260,6 +296,8 @@ def build_verification_messages(
         from 1 in this order.
     channel_name
         The channel name the distiller was shown.
+    groups
+        Precomputed peers from this batch. Reuse the same groups after review.
 
     Returns
     -------
@@ -282,6 +320,20 @@ def build_verification_messages(
         f"<<<MESSAGES\n{numbered_messages}\nMESSAGES\n\n"
         f"<<<CANDIDATES\n{numbered_candidates}\nCANDIDATES"
     )
+    # Only ordinal numbers cross the data fence. Keep the system rules
+    # identical and pay no prompt overhead on ordinary batches.
+    if groups is None:
+        groups = _clock_groups(batch)
+    if groups:
+        positions = ", ".join(
+            "[" + ", ".join(str(item.number) for item in group) + "]" for group in groups
+        )
+        user_prompt += (
+            f"\n\nTiming note for message numbers {positions}: the wording matches apart "
+            "from the clock. The time difference alone is NOT a correction. Treat these "
+            "as separate reports. Check each against its own source. Use corrected_later "
+            "only for an explicit retraction or update."
+        )
     return [
         {"role": "system", "content": _SYSTEM_PROMPT},
         {"role": "user", "content": user_prompt},
@@ -327,49 +379,41 @@ def _kept_indices(raw: _RawVerification, candidate_count: int) -> tuple[list[int
     return sorted(kept), reasons
 
 
-def _incomplete_schedules(batch: list[QueuedMessage], kept: list[DistilledFact]) -> set[int]:
+def _incomplete_schedules(groups: _ClockGroups, kept: list[DistilledFact]) -> set[int]:
     """Withhold a one-sided or misquoted schedule from automatic staging.
 
     Notes
     -----
-    Two otherwise equal announcements in one channel can disagree without
-    either correcting the other. Compare distinct readings, not proposal
-    counts. Never synthesize a missing proposal. Work and space are linear
-    in the bounded prompt and candidates, on the source-check worker.
+    A rejected proposal is never restored. Require every distinct
+    reading from its own source, in linear time and space.
     """
-    if len(batch) < 2 or not kept:
+    if not groups or not kept:
         return set()
-    type Key = tuple[int, int, date, tuple[str, str]]
-    reported: dict[Key, set[time]] = defaultdict(set)
-    sources: dict[int, tuple[Key, time]] = {}
-    for message in batch:
-        if slot := single_clock(message.content[:_MAX_MESSAGE_CHARS]):
-            wording, reading = slot
-            day = message.message_created_at.astimezone(UTC).date()
-            key = message.guild_id, message.channel_id, day, wording
-            sources[message.message_id] = (key, reading)
-            reported[key].add(reading)
-
-    represented: dict[Key, set[time]] = defaultdict(set)
-    incomplete: set[Key] = set()
+    readings: dict[int, set[time | None]] = defaultdict(set)
     for item in kept:
-        source = sources.get(item.message_id)
-        if source is None or len(reported[source[0]]) < 2:
-            continue
-        key, reading = source
-        candidate = single_clock(item.content)
-        if candidate is None or candidate[1] != reading:
-            incomplete.add(key)
+        slot = single_clock(item.content)
+        readings[item.message_id].add(slot[1] if slot else None)
+    incomplete: set[int] = set()
+    for group in groups:
+        supplied: set[time] = set()
+        for row in group:
+            if row.message_id not in readings:
+                continue
+            if readings[row.message_id] != {row.reading}:
+                break
+            supplied.add(row.reading)
         else:
-            represented[key].add(reading)
-    incomplete.update(key for key, times in represented.items() if times != reported[key])
-    return {mid for mid, (key, _) in sources.items() if key in incomplete}
+            if supplied == {row.reading for row in group}:
+                continue
+        incomplete.update(row.message_id for row in group)
+    return incomplete
 
 
 def _check_sources(
     batch: list[QueuedMessage],
     proposals: list[DistilledFact],
     reasons: Counter[str],
+    groups: _ClockGroups | None = None,
 ) -> list[DistilledFact]:
     """Apply cheap, per-source constraints even without a remote verdict.
 
@@ -392,7 +436,9 @@ def _check_sources(
             reasons["unstated_detail"] += 1
         else:
             kept.append(item)
-    if incomplete := _incomplete_schedules(batch, kept):
+    if groups is None:
+        groups = _clock_groups(batch)
+    if incomplete := _incomplete_schedules(groups, kept):
         retained = [item for item in kept if item.message_id not in incomplete]
         reasons["incomplete_schedule"] += len(kept) - len(retained)
         return retained
@@ -456,7 +502,8 @@ async def verify_distilled_facts(
         logger.error("A candidate names a message outside its own batch; failing closed")
         return None
 
-    messages = build_verification_messages(batch, candidates, channel_name)
+    groups = await asyncio.to_thread(_clock_groups, batch)
+    messages = build_verification_messages(batch, candidates, channel_name, groups=groups)
     extra_body = openrouter_extra_body(
         model,
         providers=parse_provider_list(settings.extraction_verify_providers),
@@ -507,7 +554,7 @@ async def verify_distilled_facts(
         return VERIFICATION_UNAVAILABLE if is_retryable(kind) else None
 
     kept = await asyncio.to_thread(
-        _check_sources, batch, [distilled[index] for index in kept_indices], reasons
+        _check_sources, batch, [distilled[index] for index in kept_indices], reasons, groups
     )
     logger.info(
         "Extraction verification kept %d of %d candidate(s)%s",
