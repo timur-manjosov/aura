@@ -1,7 +1,8 @@
 """6o acceptance with private local files, generated keys and offline doubles.
 
 Run with `python scripts/privacy_acceptance.py` from the repository root.
-Both storage drivers are required. No model, operator file or gateway is used.
+Use both storage drivers and the cached local embedder. No remote model,
+operator file or gateway is used.
 """
 
 from __future__ import annotations
@@ -32,6 +33,8 @@ if __name__ == "__main__":
                 "p7a_commands",
                 "p7a_surface",
                 "operator_privacy_command",
+                "pending_command",
+                "pending_facts",
                 "vector_cache",
                 "knowledge_api",
                 "internal_api",

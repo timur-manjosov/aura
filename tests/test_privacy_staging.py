@@ -6,12 +6,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiosqlite
 import numpy as np
+import pytest
 
 from aura.billing import PlanGate
 from aura.care import scan
 from aura.db.deletion import forget_fact, purge_guild
+from aura.db.encryption import is_integrity_error
 from aura.db.extraction_queue import clear_batch, read_batch
-from aura.db.pending_facts import Draft, FactCategory, stage_batch
+from aura.db.pending_facts import Draft, FactCategory, stage_batch, stage_pending_fact
 from aura.db.repository import get_fact_by_id
 from aura.extraction import pipeline
 from aura.extraction.distiller import DistilledFact
@@ -169,6 +171,82 @@ async def test_care_checks_its_pair_within_the_reservation(store: LocalStore) ->
         assert not await db.execute_fetchall("SELECT guild_id FROM care_calls")
         assert not await db.execute_fetchall("SELECT guild_id FROM care_scan_state")
         judge.assert_not_awaited()
+
+
+async def test_explicit_and_speculative_predecessors(store: LocalStore) -> None:
+    """A missing explicit reference rolls back. A computed hint can expire."""
+    async with store.open() as db:
+        message = snowflake(BEFORE)
+        old_id = await add_fact(db, guild_id=GUILD_A, author=OTHER, when=BEFORE)
+        await forget_fact(db, guild_id=GUILD_A, fact_id=old_id)
+        draft = Draft(message, "Summary", b"vector", FactCategory.RULE, old_id, 0.9)
+        with pytest.raises(Exception) as failed:
+            await stage_pending_fact(
+                db,
+                guild_id=GUILD_A,
+                channel_id=CHANNEL_A,
+                message_id=message,
+                content=draft.content,
+                embedding=draft.embedding,
+                category=draft.category,
+                similar_fact_id=old_id,
+                similar_fact_score=draft.similar_fact_score,
+            )
+        assert is_integrity_error(failed.value)
+        assert not db.in_transaction
+        assert not await db.execute_fetchall("SELECT id FROM pending_facts")
+        staged = await stage_batch(
+            db,
+            guild_id=GUILD_A,
+            channel_id=CHANNEL_A,
+            authors={message: OTHER},
+            drafts=[draft],
+            require_queued=False,
+        )
+        assert staged is not None and len(staged) == 1
+        assert staged[0].similar_fact_id is None and staged[0].similar_fact_score is None
+        assert not await db.execute_fetchall("PRAGMA foreign_key_check")
+
+
+async def test_last_reference_checks_the_whole_transaction(store: LocalStore) -> None:
+    """A failed insert in a later SQL statement rolls back earlier chunks too."""
+    async with store.open() as db:
+        message = snowflake(BEFORE)
+        current = await add_fact(db, guild_id=GUILD_A, author=OTHER, when=BEFORE)
+        previous = await add_fact(db, guild_id=GUILD_A, author=OTHER, when=BEFORE)
+        await forget_fact(db, guild_id=GUILD_A, fact_id=previous)
+        drafts = [
+            Draft(message, f"Summary {i}", b"vector", FactCategory.RULE, current, 0.9)
+            for i in range(120)
+        ]
+        drafts.append(Draft(message, "Last", b"vector", FactCategory.RULE, previous, 0.8))
+        with pytest.raises(Exception) as failed:
+            await stage_batch(
+                db,
+                guild_id=GUILD_A,
+                channel_id=CHANNEL_A,
+                authors={message: OTHER},
+                drafts=drafts,
+                require_queued=False,
+                require_existing_hints=True,
+            )
+        assert is_integrity_error(failed.value)
+        assert not db.in_transaction
+        assert not await db.execute_fetchall("SELECT id FROM pending_facts")
+        staged = await stage_batch(
+            db,
+            guild_id=GUILD_A,
+            channel_id=CHANNEL_A,
+            authors={message: OTHER},
+            drafts=drafts,
+            require_queued=False,
+        )
+        assert staged is not None and len(staged) == len(drafts)
+        assert all(
+            item.similar_fact_id == current and item.similar_fact_score == 0.9
+            for item in staged[:-1]
+        )
+        assert staged[-1].similar_fact_id is None and staged[-1].similar_fact_score is None
 
 
 async def test_many_drafts_stay_ordered_idempotent_and_drop_old_hints(store: LocalStore) -> None:
