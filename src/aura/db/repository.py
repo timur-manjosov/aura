@@ -1463,7 +1463,7 @@ async def get_linked_fact_ids(
         chunk = unique_ids[start : start + _LINK_QUERY_CHUNK_SIZE]
         placeholders = ", ".join("?" for _ in chunk)
         async with connection_lock(conn):
-            async with conn.execute(
+            rows = await conn.execute_fetchall(
                 f"""
                 SELECT edge.origin, edge.neighbour
                 FROM (
@@ -1479,8 +1479,7 @@ async def get_linked_fact_ids(
                 ORDER BY edge.origin, edge.neighbour
                 """,
                 (*chunk, *chunk, guild_id, guild_id),
-            ) as cursor:
-                rows = await cursor.fetchall()
+            )
 
         # Each origin belongs to exactly one chunk. The two index probes
         # are disjoint for that origin because fact_a_id < fact_b_id.
