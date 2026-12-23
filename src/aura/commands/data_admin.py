@@ -36,10 +36,10 @@ from aura.commands.metadata import command_text
 from aura.commands.review import ReviewView
 from aura.cooldown_stamps import claim, member_bucket
 from aura.db.connection import utc_now
-from aura.db.repository import get_fact_by_id, get_guild_facts, get_guild_links
+from aura.db.repository import get_export_snapshot, get_fact_by_id
 from aura.db.source_guard import observe, watch_snapshot
 from aura.i18n import t
-from aura.privacy.export import ExportTooLargeError, build_export
+from aura.privacy.export import MAX_EXPORT_FILE_BYTES, ExportTooLargeError, build_export
 from aura.privacy.ledger import DeletionReason
 from aura.privacy.requests import execute_fact_deletion, execute_guild_purge
 from aura.rendering import collapse_display_text, defuse_links, escape_display_markdown
@@ -408,11 +408,14 @@ async def export_command(interaction: discord.Interaction[AuraClient]) -> None:
     db = interaction.client.db
     assert db is not None
     with observe(db, guild_id) as request:
-        facts = await get_guild_facts(db, guild_id)
+        snapshot = await get_export_snapshot(db, guild_id, max_bytes=MAX_EXPORT_FILE_BYTES)
+        if snapshot is None:
+            await interaction.followup.send(t("export_too_large", locale), ephemeral=True)
+            return
+        facts, links = snapshot
         if not facts:
             await interaction.followup.send(t("export_empty", locale), ephemeral=True)
             return
-        links = await get_guild_links(db, guild_id)
         try:
             files = (
                 []

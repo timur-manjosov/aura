@@ -14,9 +14,12 @@ from aura.db.models import Fact
 # Owner, status and source are read with the category in one snapshot. The
 # partial index on confirmed candidates also covers manually entered facts
 # (no category). Time and ID form a total order even on a coarse clock.
-DISPLAY_FACT_SQL: Final = """
-SELECT f.id, f.guild_id, f.channel_id, f.message_id, f.content, f.status,
-       f.superseded_by_id, f.created_at, f.superseded_at,
+DISPLAY_FIELDS: Final = """
+f.id, f.guild_id, f.channel_id, f.message_id, f.content, f.status,
+f.superseded_by_id, f.created_at, f.superseded_at
+"""
+DISPLAY_FACT_SQL: Final = f"""
+SELECT {DISPLAY_FIELDS},
        (SELECT p.category FROM pending_facts AS p
         WHERE p.guild_id=f.guild_id AND p.confirmed_fact_id=f.id
           AND p.status='confirmed' ORDER BY p.id DESC LIMIT 1)

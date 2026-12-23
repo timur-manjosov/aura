@@ -36,6 +36,7 @@ from aura.db import capacity
 from aura.db.connection import (
     connection_lock,
     idle_rows_locked,
+    staged_transaction_locked,
     utc_iso,
     utc_now_iso,
     write_transaction,
@@ -45,7 +46,7 @@ from aura.db.models import Fact, FactStatus
 from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
 from aura.db.source_guard import SourceWithdrawn, source_allowed
-from aura.db.summary_facts import DISPLAY_FACT_SQL, summary_fact
+from aura.db.summary_facts import DISPLAY_FACT_SQL, DISPLAY_FIELDS, summary_fact
 from aura.db.vector_sources import install_vector_triggers
 from aura.db.volatile import install_window
 
@@ -926,6 +927,54 @@ async def unlink_facts(
     return removed
 
 
+async def get_export_snapshot(
+    conn: aiosqlite.Connection, guild_id: int, *, max_bytes: int
+) -> tuple[list[Fact], list[tuple[int, int]]] | None:
+    """Read a guild's display history and pairs at one database revision.
+
+    Returns
+    -------
+    tuple or None
+        Ordered facts without vectors and their ordered links. None when
+        even a lower bound on the CSV exceeds the attachment budget.
+
+    Notes
+    -----
+    A queued writer could otherwise insert a link to a missing row between
+    reads. Pin a read transaction even if another connection commits. The
+    worker counts mandatory fields only. Formatting checks the exact bytes
+    later, outside the writer turn. Never stage an oversized file on disk.
+    """
+
+    def read(db: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[tuple[int, int]]] | None:
+        remaining = max_bytes
+        history: list[sqlite3.Row] = []
+        pairs: list[tuple[int, int]] = []
+        for row in db.execute(
+            f"SELECT {DISPLAY_FIELDS} FROM facts f WHERE f.guild_id = ? ORDER BY f.id",
+            (guild_id,),
+        ):
+            remaining -= len(str(row[0])) + len(row[4].encode("utf-8")) + len(row[5])
+            if remaining < 0:
+                return None
+            history.append(row)
+        if history:
+            for a, b in db.execute(_GUILD_LINKS_SQL, (guild_id, guild_id)):
+                # Both IDs appear in the linked-facts cells, once in each direction.
+                remaining -= len(str(a)) + len(str(b))
+                if remaining < 0:
+                    return None
+                pairs.append((a, b))
+        return history, pairs
+
+    async with connection_lock(conn):
+        async with staged_transaction_locked(conn, read, immediate=False, dry_run=True) as rows:
+            if rows is None:
+                return None
+    history, pairs = rows
+    return await asyncio.to_thread(lambda: [summary_fact(row) for row in history]), pairs
+
+
 async def get_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fact]:
     """Return every fact of a guild, active and superseded, by ID.
 
@@ -939,8 +988,8 @@ async def get_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fac
     Returns
     -------
     list[Fact]
-        All of the guild's facts, oldest ID first. For the export (P7a), which
-        hands over the whole knowledge base including its history.
+        The full models, oldest ID first. For a display-only history use
+        get_export_snapshot to omit vectors and pin the corresponding links.
     """
     async with (
         connection_lock(conn),
@@ -949,7 +998,7 @@ async def get_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fac
         ) as cursor,
     ):
         rows = await cursor.fetchall()
-    return [_row_to_fact(row) for row in rows]
+    return await asyncio.to_thread(lambda: [_row_to_fact(row) for row in rows])
 
 
 async def get_guild_links(conn: aiosqlite.Connection, guild_id: int) -> list[tuple[int, int]]:
