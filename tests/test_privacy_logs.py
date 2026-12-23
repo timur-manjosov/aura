@@ -92,3 +92,22 @@ def test_failure_diagnostics_need_no_source_file_lookup() -> None:
             event = describe_call_failure(exc, CallFailureKind.TRANSPORT)
     assert "test_privacy_logs.py:" in event
     assert _MARK not in event and str(MEMBER) not in event
+
+
+def test_operational_references_are_local_to_each_output_sink() -> None:
+    from aura.logging_config import EventFilter
+
+    first, second = EventFilter(), EventFilter()
+    reference = 111_222_333_444_555_666
+
+    def render(events: EventFilter, pattern: str, arg: object) -> str:
+        record = logging.LogRecord("aura.main", logging.INFO, __file__, 1, pattern, (arg,), None)
+        assert events.filter(record)
+        return record.getMessage()
+
+    text = render(first, "Group %s", reference)
+    assert str(reference) not in text and "Group" in text
+    assert text == render(first, "Group %s", str(reference))
+    assert text != render(second, "Group %s", str(reference))
+    assert render(first, "Count %d", 500) == "Count 500"
+    assert "private" not in render(first, "Count %d", "private")

@@ -66,3 +66,24 @@ def test_web_settings_diagnose_only_the_field(web_settings: WebSettings) -> None
         with pytest.raises(ValidationError) as error:
             WebSettings(_env_file=None, **(web_settings.model_dump() | {field: marker}))
         assert marker not in str(error.value)
+
+
+def test_operational_references_are_local_to_each_output_sink() -> None:
+    from aura_web.access_log import ServiceEvents
+
+    first, second = ServiceEvents(), ServiceEvents()
+    reference = 111_222_333_444_555_666
+
+    def render(events: ServiceEvents, pattern: str, arg: object) -> str:
+        record = logging.LogRecord(
+            "aura_web.routes.billing", logging.INFO, __file__, 1, pattern, (arg,), None
+        )
+        assert events.filter(record)
+        return record.getMessage()
+
+    text = render(first, "Group %s", reference)
+    assert str(reference) not in text and "Group" in text
+    assert text == render(first, "Group %s", str(reference))
+    assert text != render(second, "Group %s", str(reference))
+    assert render(first, "Count %d", 500) == "Count 500"
+    assert "private" not in render(first, "Count %d", "private")

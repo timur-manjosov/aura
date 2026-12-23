@@ -10,7 +10,10 @@ Imports nothing from `aura`; it runs before configuration exists.
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
+import secrets
 import sys
 import threading
 import time
@@ -40,6 +43,9 @@ logger = logging.getLogger(__name__)
 
 _EVENT_WINDOW: Final = 300.0
 _MAX_SITES: Final = 512
+# Long numeric identifiers get a local correlation tag. No lookup map.
+_NUMERIC_REFERENCE: Final = re.compile(r"\d{15,}")
+_TAG_BYTES: Final = 8
 _MANAGED_LOGS: Final = (
     "aura.operations",
     "aura.db.cross_guild_budget",
@@ -60,8 +66,13 @@ class EventFilter(logging.Filter):
     def __init__(self, *, monotonic: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
         self._time = monotonic
+        self._salt = secrets.token_bytes()
         self._lock = threading.Lock()
         self._sites: OrderedDict[tuple[str, int, int], tuple[float, int]] = OrderedDict()
+
+    def _reference(self, match: re.Match[str]) -> str:
+        value = match.group().encode("utf-8")
+        return "ref-" + hashlib.blake2b(value, key=self._salt, digest_size=_TAG_BYTES).hexdigest()
 
     def _admit(self, record: logging.LogRecord) -> bool:
         """Bound noisy call sites without caching message text or arguments.
@@ -105,7 +116,17 @@ class EventFilter(logging.Filter):
         if record.exc_info and record.exc_info[0]:
             record.msg = f"{record.msg} ({record.exc_info[0].__name__})"
         record.exc_info = record.exc_text = record.stack_info = None
-        return self._admit(record)
+        if not self._admit(record):
+            return False
+        # Format once before the stream handler. Even a malformed format
+        # must not reach logging's fallback dump of the original arguments.
+        try:
+            line = record.getMessage().replace("\r", " ").replace("\n", " ")
+            record.msg = _NUMERIC_REFERENCE.sub(self._reference, line)
+        except Exception:
+            record.msg = "Invalid event format"
+        record.args = ()
+        return True
 
 
 def configure_logging(level: str = "INFO") -> None:

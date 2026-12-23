@@ -33,6 +33,9 @@ model providers themselves, and denial of service by volume.
 **The bot is advisory.** It has no moderation authority: it never kicks,
 bans, deletes messages or manages roles, so a compromised answer cannot turn
 into a moderation action. Its logs hold no message content and no member IDs.
+The bot and web backend also replace long numeric identifiers at the output
+boundary with local correlation tags. The tags change when the process restarts.
+Treat logs as restricted operational records even with these controls.
 Encryption is **optional and at rest only**: with `DATABASE_ENCRYPTION_KEY`
 set, the database and the deletion ledger are SQLCipher files. That protects
 the files and their copies. It does not protect against someone logged in on
