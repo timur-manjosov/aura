@@ -14,13 +14,10 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
-from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write, ledger_count
 
-_CARE_COUNT: Final = "(SELECT COUNT(*) FROM care_calls WHERE guild_id=:guild AND call_day=:day)"
-_JUDGE_COUNT: Final = (
-    "(SELECT COUNT(*) FROM supersession_calls WHERE guild_id=:guild AND call_day=:day) + "
-    + _CARE_COUNT
-)
+_CARE_COUNT: Final = ledger_count(Ledger.CARE)
+_JUDGE_COUNT: Final = f"{ledger_count(Ledger.SUPERSESSION)} + {_CARE_COUNT}"
 _SHARED_LIMIT: Final = f" WHERE ({_JUDGE_COUNT}) < :cap"
 _CARE_INSERT: Final = (
     "INSERT INTO care_calls (guild_id, called_at, call_day) SELECT :guild, :called_at, :day"

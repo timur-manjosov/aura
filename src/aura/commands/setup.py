@@ -150,6 +150,10 @@ class SetupOpenGate:
         self._last_open: OrderedDict[int, float] = OrderedDict()
         self.loading = asyncio.Semaphore(concurrency)
 
+    def forget_guild(self, guild_id: int) -> None:
+        """Drop a retired server's setup cooldown."""
+        self._last_open.pop(guild_id, None)
+
     def claim(self, guild_id: int) -> float | None:
         """Claim an opening for a server.
 

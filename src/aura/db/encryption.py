@@ -35,6 +35,8 @@ import hashlib
 import os
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -111,7 +113,7 @@ def _sqlcipher() -> ModuleType:
 
 def _key_pragma(key_hex: str) -> str:
     """Return the PRAGMA value for a raw key; `key_hex` must already be validated."""
-    assert DATABASE_KEY_PATTERN.match(key_hex)
+    key_hex = validate_database_key(key_hex)
     return f"\"x'{key_hex}'\""
 
 
@@ -128,26 +130,24 @@ def _verify_readable(conn: _DbApiConnection, path: str, *, encrypted: bool) -> N
     kind of file); every other failure -- a read-only directory where a WAL
     file cannot be opened, a missing permission -- is reported as itself, so
     a backup in the wrong place is never mistaken for a lost key. SQLite's
-    messages name the condition, never the file's content.
+    details can include external input, so report only the failure category.
     """
     try:
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
     except Exception as exc:
-        conn.close()
         if _NOT_A_DATABASE not in str(exc):
             raise DatabaseOpenError(
-                f"{path}: cannot be read ({type(exc).__name__}: {str(exc)[:120]}). "
-                "Nothing was changed."
-            ) from exc
+                f"{path}: cannot be read ({type(exc).__name__}). Nothing was changed."
+            ) from None
         if encrypted:
             raise DatabaseOpenError(
                 f"{path}: the configured key does not open this file (wrong key, or the "
                 "file is not encrypted). Nothing was changed."
-            ) from exc
+            ) from None
         raise DatabaseOpenError(
             f"{path}: not readable as a plain SQLite database (it may be encrypted -- set "
             "DATABASE_ENCRYPTION_KEY -- or damaged). Nothing was changed."
-        ) from exc
+        ) from None
 
 
 def open_sync(
@@ -183,17 +183,33 @@ def open_sync(
         given key (or without one).
     """
     location = str(path)
-    if must_exist and not Path(location).exists():
-        raise DatabaseOpenError(f"{location}: no such database file. Nothing was created.")
-    if key_hex is None:
-        plain = sqlite3.connect(location, check_same_thread=check_same_thread)
-        _verify_readable(plain, location, encrypted=False)
-        return plain
-    dbapi = _sqlcipher()
-    encrypted = dbapi.connect(location, check_same_thread=check_same_thread)
-    encrypted.execute(f"PRAGMA key = {_key_pragma(key_hex)}")
-    _verify_readable(encrypted, location, encrypted=True)
-    return encrypted  # type: ignore[no-any-return]
+    if key_hex is not None:
+        key_hex = validate_database_key(key_hex)
+    if location != ":memory:":
+        target = Path(path)
+        if not target.exists():
+            if must_exist or key_hex is not None:
+                raise DatabaseOpenError(f"{location}: no such database file. Nothing was created.")
+            _reserve_private(target)
+        if (
+            not target.is_file()
+            or target.is_symlink()
+            or any(Path(location + suffix).is_symlink() for suffix in _SIDECARS)
+        ):
+            raise DatabaseOpenError("Expected a regular database and local sidecars.")
+        if (must_exist or key_hex is not None) and not target.stat().st_size:
+            raise DatabaseOpenError("Empty database image. Use the initialization command.")
+    driver = _sqlcipher() if key_hex is not None else sqlite3
+    conn: _DbApiConnection = driver.connect(location, check_same_thread=check_same_thread)
+    try:
+        if key_hex is not None:
+            conn.execute(f"PRAGMA key = {_key_pragma(key_hex)}")
+        _verify_readable(conn, location, encrypted=key_hex is not None)
+        _private_workspace(conn)
+        return conn
+    except BaseException:
+        conn.close()
+        raise
 
 
 def connect_database(path: str, key_hex: str | None) -> aiosqlite.Connection:
@@ -259,19 +275,16 @@ def create_encrypted_database(path: str | Path, key_hex: str) -> None:
     For files that may legitimately start empty, such as the deletion ledger.
     The main database is never created this way (see the module docstring).
     """
-    _refuse_existing(path)
-    conn: _DbApiConnection = _sqlcipher().connect(str(path))
-    try:
-        conn.execute(f"PRAGMA key = {_key_pragma(key_hex)}")
-        # Writing the header is what makes the file exist with this key.
-        conn.execute("PRAGMA user_version = 0")
-        conn.execute("CREATE TABLE IF NOT EXISTS _created (id INTEGER)")
-        conn.execute("DROP TABLE _created")
-        conn.commit()
-    finally:
-        conn.close()
-    _restrict_permissions(path)
-    open_sync(path, key_hex, must_exist=True).close()
+    pragma = _key_pragma(key_hex)
+    with private_destination(path):
+        with closing(_sqlcipher().connect(str(path))) as conn:
+            conn.execute(f"PRAGMA key = {pragma}")
+            _private_workspace(conn)
+            # Materialize at least one encrypted page before verifying the image.
+            conn.execute("CREATE TABLE _created (id INTEGER)")
+            conn.execute("DROP TABLE _created")
+            conn.commit()
+        open_sync(path, key_hex).close()
 
 
 def is_integrity_error(error: BaseException) -> bool:
@@ -376,15 +389,58 @@ def inspect_database(path: str | Path, key_hex: str | None) -> DatabaseReport:
         conn.close()
 
 
+_SIDECARS: Final = ("-wal", "-shm", "-journal")
+_PRIVATE_MODE: Final = 0o600
+_MEMORY: Final = 2
+
+
+def _private_workspace(conn: _DbApiConnection) -> None:
+    """Keep transient SQLite sorts and deletion work sets off disk."""
+    conn.execute("PRAGMA temp_store=MEMORY")
+    conn.execute("PRAGMA secure_delete=ON")
+    if (
+        conn.execute("PRAGMA temp_store").fetchone()[0] != _MEMORY
+        or not conn.execute("PRAGMA secure_delete").fetchone()[0]
+    ):
+        raise DatabaseOpenError("Private workspace settings unavailable.")
+
+
 def _refuse_existing(target: str | Path) -> None:
-    for suffix in ("", "-wal", "-shm", "-journal"):
-        if Path(f"{target}{suffix}").exists():
-            raise DatabaseOpenError(f"{target}{suffix} already exists; refusing to overwrite it.")
+    for suffix in ("", *_SIDECARS):
+        if os.path.lexists(f"{target}{suffix}"):
+            raise DatabaseOpenError("Destination or sidecar already exists. Refusing to overwrite.")
 
 
-def _restrict_permissions(target: str | Path) -> None:
-    """Make a written database file readable by its owner only."""
-    os.chmod(target, 0o600)
+def _reserve_private(target: str | Path) -> None:
+    """Set owner-only access before a driver writes any page or creates a WAL."""
+    _refuse_existing(target)
+    try:
+        os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_RDWR, _PRIVATE_MODE))
+    except OSError as exc:
+        raise DatabaseOpenError(
+            f"Cannot reserve private database ({type(exc).__name__})."
+        ) from None
+
+
+@contextmanager
+def private_destination(target: str | Path) -> Iterator[None]:
+    """Own a new file throughout validation. Remove failed copies, never the source.
+
+    Notes
+    -----
+    Reserve exclusively inside the operator's private directory. Keep an
+    inode check so replacement by another operation cannot delete its file.
+    """
+    _reserve_private(target)
+    path = Path(target)
+    identity = path.stat()
+    try:
+        yield
+    except BaseException:
+        if path.is_file() and not path.is_symlink() and os.path.samestat(identity, path.stat()):
+            for suffix in (*_SIDECARS, ""):
+                Path(str(target) + suffix).unlink(missing_ok=True)
+        raise
 
 
 def _export(
@@ -394,36 +450,27 @@ def _export(
     source_key: str | None,
     target_key: str | None,
 ) -> DatabaseReport:
-    """Copy every table, index and row of `source` into a new file with another key."""
-    _refuse_existing(target)
-    if not Path(source).exists():
-        raise DatabaseOpenError(f"{source}: no such database file. Nothing was created.")
-    # sqlcipher_export runs on a SQLCipher connection even for a plaintext
-    # source: SQLCipher reads a plaintext file when no key is set.
-    conn: _DbApiConnection = _sqlcipher().connect(str(source))
-    if source_key is not None:
-        conn.execute(f"PRAGMA key = {_key_pragma(source_key)}")
-    _verify_readable(conn, str(source), encrypted=source_key is not None)
-    before = _report(conn, encrypted=source_key is not None)
+    """Copy directly to the requested format. Decryption is explicit and offline."""
+    if not Path(source).is_file() or Path(source).is_symlink() or not Path(source).stat().st_size:
+        raise DatabaseOpenError("A nonempty source database is required.")
+    source_pragma = _key_pragma(source_key) if source_key is not None else None
     target_pragma = _key_pragma(target_key) if target_key is not None else "''"
-    try:
-        # The attached file's name is a bound parameter; its key cannot be,
-        # and is a validated hex string or the empty literal.
-        conn.execute(f"ATTACH DATABASE ? AS export_target KEY {target_pragma}", (str(target),))
-        conn.execute("SELECT sqlcipher_export('export_target')")
-        conn.execute("DETACH DATABASE export_target")
-    finally:
-        conn.close()
-    _restrict_permissions(target)
-    after = inspect_database(target, target_key)
-    if after.table_counts != before.table_counts or after.schema_hash != before.schema_hash:
-        raise DatabaseOpenError(
-            f"{target}: the copy does not match its source (schema or row counts differ); "
-            "the source is unchanged, delete the copy."
-        )
-    if after.integrity != "ok" or after.cipher_integrity not in {"ok", "plaintext"}:
-        raise DatabaseOpenError(f"{target}: the copy failed its integrity check.")
-    return after
+    with private_destination(target):
+        with closing(_sqlcipher().connect(str(source))) as conn:
+            if source_pragma:
+                conn.execute(f"PRAGMA key = {source_pragma}")
+            _verify_readable(conn, str(source), encrypted=source_key is not None)
+            _private_workspace(conn)
+            before = _report(conn, encrypted=source_key is not None)
+            conn.execute(f"ATTACH DATABASE ? AS export_target KEY {target_pragma}", (str(target),))
+            conn.execute("SELECT sqlcipher_export('export_target')")
+            conn.execute("DETACH DATABASE export_target")
+        after = inspect_database(target, target_key)
+        if after.table_counts != before.table_counts or after.schema_hash != before.schema_hash:
+            raise DatabaseOpenError("Copy differs from source schema or counts.")
+        if after.integrity != "ok" or after.cipher_integrity not in {"ok", "plaintext"}:
+            raise DatabaseOpenError("Copy integrity check failed.")
+        return after
 
 
 def export_encrypted(source: str | Path, target: str | Path, key_hex: str) -> DatabaseReport:
@@ -503,26 +550,19 @@ def backup_database(source: str | Path, target: str | Path, key_hex: str | None)
     DatabaseOpenError
         If the target exists or the backup cannot be read back.
     """
-    _refuse_existing(target)
-    source_conn = open_sync(source, key_hex, must_exist=True)
-    try:
-        if key_hex is None:
-            target_conn: _DbApiConnection = sqlite3.connect(str(target))
-        else:
-            target_conn = _sqlcipher().connect(str(target))
-            target_conn.execute(f"PRAGMA key = {_key_pragma(key_hex)}")
-        try:
-            source_conn.backup(target_conn)
-            # The copy inherits the live file's WAL mode, which needs a
-            # writable directory just to be read. A backup is a single,
-            # self-contained file instead, readable wherever it is stored.
-            target_conn.execute("PRAGMA journal_mode = DELETE").fetchone()
-        finally:
-            target_conn.close()
-    finally:
-        source_conn.close()
-    _restrict_permissions(target)
-    return inspect_database(target, key_hex)
+    with private_destination(target):
+        with closing(open_sync(source, key_hex)) as source_conn:
+            driver = _sqlcipher() if key_hex else sqlite3
+            with closing(driver.connect(str(target))) as target_conn:
+                if key_hex is not None:
+                    target_conn.execute(f"PRAGMA key = {_key_pragma(key_hex)}")
+                _private_workspace(target_conn)
+                source_conn.backup(target_conn)
+                target_conn.execute("PRAGMA journal_mode = DELETE").fetchone()
+        report = inspect_database(target, key_hex)
+        if report.integrity != "ok" or report.cipher_integrity not in {"ok", "plaintext"}:
+            raise DatabaseOpenError("Backup integrity check failed.")
+        return report
 
 
 def rekey_database(path: str | Path, old_key_hex: str, new_key_hex: str) -> DatabaseReport:
@@ -546,13 +586,18 @@ def rekey_database(path: str | Path, old_key_hex: str, new_key_hex: str) -> Data
         If the old key does not open the file, the keys are equal, or the file
         cannot be read back with the new key.
     """
+    old_key_hex = validate_database_key(old_key_hex)
+    new_key_hex = validate_database_key(new_key_hex)
     if old_key_hex == new_key_hex:
         raise DatabaseOpenError("The new key equals the old one; nothing to rotate.")
     conn = open_sync(path, old_key_hex, must_exist=True)
     try:
         # rekey cannot run with a WAL that holds pages; fold it in first.
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.execute("PRAGMA journal_mode = DELETE")
+        if (
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            or conn.execute("PRAGMA journal_mode = DELETE").fetchone()[0] != "delete"
+        ):
+            raise DatabaseOpenError("Stop all other connections before rotating the key.")
         conn.execute(f"PRAGMA rekey = {_key_pragma(new_key_hex)}")
     finally:
         conn.close()

@@ -101,8 +101,7 @@ def _require_absolute_http_url(value: str, field_name: str) -> str:
     parsed = urlparse(value)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError(
-            f"{field_name} must be an absolute http(s) URL including a host, got {value!r}. "
-            + ENV_EXAMPLE_HINT
+            f"{field_name} must be an absolute http(s) URL including a host. " + ENV_EXAMPLE_HINT
         )
     return value
 
@@ -179,7 +178,7 @@ def parse_trusted_proxy_addresses(value: str) -> frozenset[IPv4Address | IPv6Add
         except ValueError:
             raise ValueError(
                 "TRUSTED_PROXY_ADDRESSES must be single IP addresses separated by commas "
-                f"(no hostnames, networks or ports), got {entry!r}."
+                "(no hostnames, networks or ports)."
             ) from None
         if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
             address = address.ipv4_mapped
@@ -484,8 +483,7 @@ class WebSettings(BaseSettings):
         """
         if not value.isdigit():
             raise ValueError(
-                f"DISCORD_CLIENT_ID must be a numeric Discord snowflake, got {value!r}. "
-                + ENV_EXAMPLE_HINT
+                "DISCORD_CLIENT_ID must be a numeric Discord snowflake. " + ENV_EXAMPLE_HINT
             )
         return value
 
@@ -694,9 +692,7 @@ class WebSettings(BaseSettings):
         if not stripped or not all(
             character.isalnum() or character in "_-." for character in stripped
         ):
-            raise ValueError(
-                f"cookie names must be non-empty and alphanumeric/._- only, got {value!r}"
-            )
+            raise ValueError("cookie names must be non-empty and alphanumeric/._- only.")
         return stripped
 
 
@@ -731,4 +727,4 @@ def load_web_settings() -> WebSettings:
             str(error.get("ctx", {}).get("error", error["msg"]))
             for error in exc.errors(include_input=False)
         ]
-        raise WebConfigurationError(" ".join(messages)) from exc
+        raise WebConfigurationError(" ".join(messages)) from None

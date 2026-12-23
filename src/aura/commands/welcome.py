@@ -65,6 +65,10 @@ class WelcomedGuilds:
         self._capacity = capacity
         self._seen: OrderedDict[int, None] = OrderedDict()
 
+    def forget_guild(self, guild_id: int) -> None:
+        """A fully purged server starts with a new welcome."""
+        self._seen.pop(guild_id, None)
+
     def claim(self, guild_id: int) -> bool:
         """Record a server as welcomed, reporting whether it was new.
 

@@ -25,10 +25,12 @@ from contextlib import asynccontextmanager, suppress
 
 import httpx
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import Response
 
+from aura_web.access_log import configure_web_logging
 from aura_web.billing_sync import run_reconciler
 from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
@@ -38,6 +40,7 @@ from aura_web.client_address import ClientAddressMiddleware
 from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
 from aura_web.context import ServiceContext
 from aura_web.discord_api import DiscordClient
+from aura_web.errors import ErrorCode, error_response
 from aura_web.price_book import PriceBook
 from aura_web.rate_limit import (
     BucketPolicy,
@@ -95,7 +98,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             with `setdefault`, so a route that deliberately chose its own
             value keeps it.
         """
-        response = await call_next(request)
+        try:
+            response = await call_next(request)
+        except Exception as exc:
+            logger.error("Request failed (%s)", type(exc).__name__)
+            response = error_response(ErrorCode.INTERNAL_ERROR, status_code=500)
         response.headers.setdefault("Cache-Control", "no-store")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -372,10 +379,8 @@ def create_app(
                 ),
             )
             logger.info(
-                "Aura web backend ready: redirect_uri=%s, cookie=%s (secure=%s, samesite=%s), "
+                "Aura web backend ready. Cookie secure=%s, samesite=%s, "
                 "session TTL %ds, bot-guild cache %.0fs, user-guild cache %.0fs",
-                settings.oauth_redirect_uri,
-                settings.session_cookie_name,
                 settings.session_cookie_secure,
                 settings.session_cookie_samesite,
                 settings.session_ttl_seconds,
@@ -390,7 +395,7 @@ def create_app(
                 "reconciliation every %.0fs",
                 "LIVE" if settings.stripe_live_mode else "test",
                 settings.price_catalog.describe(),
-                settings.stripe_portal_configuration_id or "account default",
+                "custom" if settings.stripe_portal_configuration_id else "account default",
                 settings.stripe_reconcile_interval_seconds,
             )
             logger.info(
@@ -444,6 +449,12 @@ def create_app(
         redoc_url=None,
         openapi_url=None,
     )
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(_request: Request, _error: RequestValidationError) -> Response:
+        """FastAPI's default validation response includes the original input."""
+        return error_response(ErrorCode.INVALID_REQUEST, status_code=422)
+
     limiter = rate_limiter if rate_limiter is not None else rate_limiter_from_settings(settings)
     app.state.rate_limiter = limiter
     # add_middleware wraps what is already there, so the last one added runs
@@ -481,14 +492,11 @@ def build_app() -> FastAPI:
     rather than a pydantic traceback surfacing through the ASGI loader, the
     same contract aura.main gives the bot process.
     """
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)-8s %(name)s: %(message)s",
-    )
+    configure_web_logging()
     try:
         settings = load_web_settings()
-    except WebConfigurationError as exc:
-        logger.critical("Startup aborted: %s", exc)
+    except WebConfigurationError:
+        logger.critical("Startup aborted. Check web service settings before restart.")
         sys.exit(1)
 
     logging.getLogger().setLevel(settings.log_level.upper())

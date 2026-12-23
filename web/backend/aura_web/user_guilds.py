@@ -222,7 +222,7 @@ class UserGuildCache:
             raise exc
         logger.warning(
             "Could not refresh a user's guild list from Discord (%s); serving a cached list %.0fs old",
-            exc,
+            type(exc).__name__,
             age,
         )
         return entry.guilds

@@ -113,8 +113,54 @@ _STRIPE_ID_BODY = re.compile(r"^[A-Za-z0-9]{1,200}$")
 # What of a Stripe error body may reach a log line (see _error_summary): the
 # type and code are snake_case vocabulary, the param a form field name such as
 # "line_items[0][price]". Anything else in those fields is dropped, not escaped.
-_ERROR_VOCABULARY: Final = re.compile(r"[a-z_]{1,64}")
-_ERROR_PARAM: Final = re.compile(r"[a-z0-9_\[\]]{1,128}")
+_ERROR_VOCABULARY: Final = frozenset(
+    {
+        "invalid_request_error",
+        "api_error",
+        "card_error",
+        "idempotency_error",
+        "authentication_error",
+        "more_permissions_required",
+        "parameter_unknown",
+        "parameter_invalid",
+        "parameter_missing",
+        "resource_missing",
+        "payment_intent_authentication_failure",
+        "card_declined",
+        "incorrect_number",
+        "expired_card",
+        "rate_limit",
+        "api_key_expired",
+        "permission_error",
+        "invoice_payment_intent_requires_action",
+    }
+)
+_ERROR_PARAMETERS: Final = frozenset(
+    {
+        "line_items[0][price]",
+        "line_items[0][quantity]",
+        "payment_method_types",
+        "payment_method_types[0]",
+        "success_url",
+        "cancel_url",
+        "return_url",
+        "mode",
+        "currency",
+        "customer",
+        "configuration",
+        "payment_behavior",
+        "proration_behavior",
+        "from_subscription",
+        "subscription",
+        "price",
+        "subscription_data",
+        "items[0][price]",
+        "phases",
+        "expand",
+        "invoice",
+        "metadata",
+    }
+)
 
 
 class StripeAPIError(Exception):
@@ -128,9 +174,10 @@ class StripeUnavailableError(StripeAPIError):
 class StripeRejectedError(StripeAPIError):
     """Stripe refused the request itself (HTTP 4xx) -- not transient, an operator must look."""
 
-    def __init__(self, message: str, *, status_code: int) -> None:
+    def __init__(self, message: str, *, status_code: int, summary: str = "") -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.diagnostic = f"(HTTP {status_code}{summary})"
 
 
 def is_stripe_id(value: object, prefix: str) -> TypeGuard[str]:
@@ -1260,14 +1307,14 @@ class StripeClient:
             logger.warning(
                 "Stripe key self-check could not verify the key's permissions (%s); "
                 "startup continues.",
-                exc,
+                exc.diagnostic,
             )
             return KeyCheckResult.UNVERIFIED
         except StripeUnavailableError as exc:
             logger.warning(
                 "Stripe key self-check could not run (%s); startup continues. A missing "
                 "Invoices (read) permission would show up as failing subscription syncs.",
-                exc,
+                type(exc).__name__,
             )
             return KeyCheckResult.UNVERIFIED
         logger.info("Stripe key self-check passed: the key can read invoices.")
@@ -1310,9 +1357,11 @@ class StripeClient:
                 f"Stripe returned HTTP {response.status_code} for {context}"
             )
         if response.status_code >= 400:
+            summary = _error_summary(response)
             raise StripeRejectedError(
-                f"Stripe rejected {context} (HTTP {response.status_code}{_error_summary(response)})",
+                f"Stripe rejected {context} (HTTP {response.status_code}{summary})",
                 status_code=response.status_code,
+                summary=summary,
             )
         if response.status_code >= 300:
             raise StripeUnavailableError(
@@ -1360,10 +1409,10 @@ def _error_summary(response: httpx.Response) -> str:
     parts = [
         str(error[key])
         for key in ("type", "code")
-        if isinstance(error.get(key), str) and _ERROR_VOCABULARY.fullmatch(error[key])
+        if isinstance(error.get(key), str) and error[key] in _ERROR_VOCABULARY
     ]
     summary = "/".join(parts)
     param = error.get("param")
-    if isinstance(param, str) and _ERROR_PARAM.fullmatch(param):
+    if isinstance(param, str) and param in _ERROR_PARAMETERS:
         summary = f"{summary}, param {param}" if summary else f"param {param}"
     return f": {summary}" if summary else ""

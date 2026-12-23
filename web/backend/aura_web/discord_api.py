@@ -354,7 +354,9 @@ class DiscordClient:
                     "Discord refused a token revocation at logout (HTTP %d)", response.status_code
                 )
         except httpx.HTTPError as exc:
-            logger.warning("Could not reach Discord to revoke a token at logout: %s", exc)
+            logger.warning(
+                "Could not reach Discord to revoke a token at logout: %s", type(exc).__name__
+            )
 
     async def fetch_current_user(self, access_token: str) -> DiscordUser:
         """Read the identity behind a user access token (the ``identify`` scope).
@@ -451,7 +453,9 @@ class DiscordClient:
                 headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
         except httpx.HTTPError as exc:
-            raise DiscordUnavailableError(f"Could not reach Discord for {context}: {exc}") from exc
+            raise DiscordUnavailableError(
+                f"Could not reach Discord for {context} ({type(exc).__name__})"
+            ) from None
 
         if response.status_code == 400:
             # The token endpoint answers a reused, expired or forged code with
@@ -466,7 +470,9 @@ class DiscordClient:
         try:
             response = await self._http.get(f"{self._api_base}{path}", headers=headers)
         except httpx.HTTPError as exc:
-            raise DiscordUnavailableError(f"Could not reach Discord for {context}: {exc}") from exc
+            raise DiscordUnavailableError(
+                f"Could not reach Discord for {context} ({type(exc).__name__})"
+            ) from None
         _raise_for_status(response, context=context)
         return _parse_json(response, context=context)
 

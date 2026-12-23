@@ -57,7 +57,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from ipaddress import IPv6Address, IPv6Network
 from typing import Final
-from urllib.parse import quote
 
 from starlette.requests import Request
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -489,26 +488,17 @@ class RateLimitMiddleware:
 
         if decision.limit_lifted:
             logger.info(
-                "Rate limit lifted for client %s in the %s bucket: no refusal for %ds; "
+                "Rate limit lifted in the %s bucket after %ds. "
                 "%d refusal(s) since the last line were not logged",
-                key,
                 bucket.value,
                 REFUSAL_LOG_INTERVAL_SECONDS,
                 decision.unlogged_refusals,
             )
         if not decision.allowed:
             if decision.log_refusal:
-                # The method and path only: the query string can carry an OAuth
-                # code or state, and nothing here needs it. The path is quoted
-                # as uvicorn's access log quotes it: it arrives percent-decoded,
-                # and a decoded %0a would otherwise start a forged log line.
                 logger.warning(
-                    "Rate limit reached for client %s in the %s bucket (%s %s); refusing for "
-                    "%ds; %d refusal(s) since the last line were not logged",
-                    key,
+                    "Rate limit reached in the %s bucket for %ds. %d refusal(s) since the last line were not logged",
                     bucket.value,
-                    scope.get("method", "?"),
-                    quote(scope["path"]),
                     decision.retry_after_seconds,
                     decision.unlogged_refusals,
                 )

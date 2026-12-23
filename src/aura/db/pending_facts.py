@@ -42,6 +42,7 @@ from aura.db.repository import (
     insert_fact_within_transaction,
     retire_fact_within_transaction,
 )
+from aura.db.source_guard import source_allowed
 
 _PENDING_COLUMNS = (
     "id, guild_id, channel_id, message_id, content, embedding, category, status, "
@@ -342,6 +343,8 @@ async def stage_pending_fact(
     """
     created_at = utc_now_iso()
     async with write_transaction(conn):
+        if not await source_allowed(conn, guild_id, message_id, source_author_id):
+            return None
         cursor = await conn.execute(
             """
             INSERT INTO pending_facts

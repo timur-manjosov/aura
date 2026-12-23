@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import csv
 import io
+import unicodedata
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -93,7 +94,9 @@ def csv_safe_cell(value: str) -> str:
         it would otherwise start with a formula character.
     """
     cleaned = value.replace("\x00", "�")
-    if cleaned[:1] in _FORMULA_PREFIXES:
+    # Spreadsheet importers differ in which whitespace and format marks they discard.
+    first = next((c for c in cleaned if not c.isspace() and unicodedata.category(c) != "Cf"), "")
+    if cleaned[:1] in _FORMULA_PREFIXES or first in _FORMULA_PREFIXES:
         return "'" + cleaned
     return cleaned
 

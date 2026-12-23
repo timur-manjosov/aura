@@ -20,10 +20,44 @@ _LOG_FORMAT: Final = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
 # dumps every event (message text included), LiteLLM dumps whole prompts, and
 # aiosqlite logs each statement with its parameters. P7a: they never log below
 # INFO, whatever LOG_LEVEL says -- logs hold no message or fact text.
-CONTENT_BEARING_LOGGERS: Final[tuple[str, ...]] = ("discord", "LiteLLM", "aiosqlite")
+CONTENT_BEARING_LOGGERS: Final[tuple[str, ...]] = (
+    "discord",
+    "LiteLLM",
+    "LiteLLM Router",
+    "LiteLLM Proxy",
+    "aiosqlite",
+    "httpx",
+    "httpcore",
+)
 _DATE_FORMAT: Final = "%Y-%m-%d %H:%M:%S"
 
 logger = logging.getLogger(__name__)
+
+
+class EventFilter(logging.Filter):
+    """Emit first-party events without exception values, stacks or SDK payloads.
+
+    Notes
+    -----
+    Apply at the handler. Child loggers bypass ancestor logger filters.
+    Discord, asyncio and HTTP clients can render arbitrary inputs even at WARNING.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not (record.name.startswith("aura.") or record.name == "__main__"):
+            if record.levelno < logging.WARNING:
+                return False
+            record.name = (
+                record.name.split(".", 1)[0]
+                if record.name.startswith(("discord.", "asyncio.", "aiohttp."))
+                else "dependency"
+            )
+            record.msg = "Library event"
+            record.args = ()
+        if record.exc_info and record.exc_info[0]:
+            record.msg = f"{record.msg} ({record.exc_info[0].__name__})"
+        record.exc_info = record.exc_text = record.stack_info = None
+        return True
 
 
 def configure_logging(level: str = "INFO") -> None:
@@ -63,6 +97,7 @@ def configure_logging(level: str = "INFO") -> None:
     root_logger.handlers.clear()
 
     handler = logging.StreamHandler(sys.stdout)
+    handler.addFilter(EventFilter())
     handler.setFormatter(logging.Formatter(_LOG_FORMAT, datefmt=_DATE_FORMAT))
     root_logger.addHandler(handler)
 
@@ -70,11 +105,12 @@ def configure_logging(level: str = "INFO") -> None:
     # the same level so gateway events are as visible/quiet as everything else
     # -- but never below INFO (see CONTENT_BEARING_LOGGERS).
     for name in CONTENT_BEARING_LOGGERS:
-        logging.getLogger(name).setLevel(max(resolved_level, logging.INFO))
+        # LiteLLM installs independent stream handlers ahead of the root.
+        floor = logging.CRITICAL + 1 if name.startswith("LiteLLM") else logging.INFO
+        logging.getLogger(name).setLevel(max(resolved_level, floor))
 
     if used_fallback:
         logger.warning(
-            "Unknown LOG_LEVEL %r; falling back to INFO. "
+            "Unknown LOG_LEVEL. Falling back to INFO. "
             "Valid values: DEBUG, INFO, WARNING, ERROR, CRITICAL.",
-            level,
         )

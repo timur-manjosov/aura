@@ -303,13 +303,13 @@ async def guild_plan_page(
             return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
         plan = visible[canonical]
     except BotBillingError as exc:
-        logger.warning("Could not read a server's plan from the bot (%s)", exc)
+        logger.warning("Could not read a server's plan from the bot (%s)", type(exc).__name__)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
     try:
         usage = await context.bot_billing.get_plan_usage(canonical)
     except BotBillingError as exc:
         # The count is a courtesy; the page works without it.
-        logger.warning("Could not read a server's usage from the bot (%s)", exc)
+        logger.warning("Could not read a server's usage from the bot (%s)", type(exc).__name__)
         usage = None
 
     now = time.time()
@@ -321,7 +321,9 @@ async def guild_plan_page(
         try:
             own = await _read_own_subscription(context, owned[0], now=int(now))
         except StripeAPIError as exc:
-            logger.warning("Could not read a payer's subscription for the plan page (%s)", exc)
+            logger.warning(
+                "Could not read a payer's subscription for the plan page (%s)", type(exc).__name__
+            )
             own_unavailable = True
 
     price_id = own.snapshot.price_id if own is not None else None
@@ -481,7 +483,9 @@ async def _authorize_change(
         # Fails closed: a bot that cannot check (or an older one without the
         # check) never lets a plan change through.
         logger.warning(
-            "Refused a plan change for guild %s: the bot could not check (%s)", guild_id, exc
+            "Refused a plan change for guild %s: the bot could not check (%s)",
+            guild_id,
+            type(exc).__name__,
         )
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
     if not authorized:

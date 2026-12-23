@@ -49,6 +49,7 @@ from aura.db.cross_guild_budget import (
     Ledger,
     cost_per_call_usd,
     ledger_calls_expression,
+    ledger_count,
     ledger_table,
 )
 from aura.plans.calendar import month_window
@@ -71,7 +72,8 @@ _DAILY_COUNTS: Final = (
         for item in Ledger
         for table, column in (ledger_table(item),)
     )
-    + " ORDER BY guild_id"
+    + " UNION ALL SELECT guild_id,purpose,COUNT(*) FROM detached_calls "
+    "WHERE call_day=:day GROUP BY guild_id,purpose ORDER BY guild_id"
 )
 _CEILINGS: Final = {item: Decimal(str(cost_per_call_usd(item))) for item in Ledger}
 
@@ -156,12 +158,7 @@ async def _month_cost_locked(
     """
     rates = _typical_costs(settings)
     window = month_window(now)
-    query = "SELECT " + ", ".join(
-        f"(SELECT {ledger_calls_expression(item)} FROM {table} "
-        f"WHERE guild_id = :guild AND {column} BETWEEN :first AND :last)"
-        for item in rates
-        for table, column in (ledger_table(item),)
-    )
+    query = "SELECT " + ", ".join(ledger_count(item, month=True) for item in rates)
     [row] = await conn.execute_fetchall(
         query, {"guild": guild_id, "first": window.first_day, "last": window.last_day}
     )

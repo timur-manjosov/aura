@@ -21,6 +21,7 @@ from aura.card_delivery import PreparedMessage, summary_refused, wait_for_summar
 from aura.cards import build_onboarding_card
 from aura.config import MessageLook, Settings
 from aura.db.connection import connection_lock, utc_day, utc_iso, utc_now
+from aura.db.deletion import latest_snowflake_at
 from aura.db.guild_locale import effective_locale
 from aura.db.onboarding_config import (
     OnboardingConfig,
@@ -33,6 +34,7 @@ from aura.db.onboarding_state import (
     finish_welcome,
     reserve_welcome,
 )
+from aura.db.source_guard import Observation, observe, source_allowed
 from aura.db.vector_sources import selection_version_locked
 from aura.discord_context import can_post_summary, fact_channel_names
 from aura.onboarding.builder import OnboardingContent, build_onboarding_content
@@ -68,6 +70,11 @@ class _Wave:
     content: OnboardingContent | None = None
     revision: tuple[object, int] | None = None
     capped_on: date | None = None
+
+    def forget_selection(self) -> None:
+        """Release retained text even while a channel lookup is in flight."""
+        self.content = None
+        self.revision = None
 
 
 _WAVES: Final[dict[tuple[aiosqlite.Connection, int, int, int], _Wave]] = {}
@@ -188,6 +195,7 @@ async def _dispatch(
     plan_gate: PlanGate,
     wave: _Wave,
     ticket: int,
+    selection: Observation,
     copy_locale: str | None,
 ) -> WelcomeResult | None:
     """Check current channel and evidence as part of reserving a delivery.
@@ -201,7 +209,6 @@ async def _dispatch(
     private = copy_locale is not None
     if private and member.joined_at is None:
         return WelcomeResult.UNAVAILABLE
-    joined_at = utc_iso(member.joined_at or utc_now())
 
     def allowed() -> bool:
         return gate_permits(plan_gate, guild.id, Capability.ONBOARDING)
@@ -214,6 +221,12 @@ async def _dispatch(
     config = await get_onboarding_config(db, guild_id=guild.id)
     if config is None or not config.onboarding_enabled:
         return WelcomeResult.UNAVAILABLE
+    joined = member.joined_at or now
+    if not private and not await source_allowed(
+        db, guild.id, latest_snowflake_at(joined), member.id
+    ):
+        return WelcomeResult.UNAVAILABLE
+    joined_at = utc_iso(joined)
     if ticket <= wave.failed_through and config == wave.failed_route:
         return WelcomeResult.UNAVAILABLE
     async with connection_lock(db):
@@ -236,6 +249,8 @@ async def _dispatch(
         )
         # Publish only a complete selection. A cancellation or read error
         # must never give old rows a new day or revision.
+        if selection.expired:
+            return None
         wave.day, wave.revision, wave.content = now.date(), revision, content
     else:
         content = wave.content
@@ -263,7 +278,8 @@ async def _dispatch(
 
     def permitted() -> bool:
         return (
-            allowed()
+            not selection.expired
+            and allowed()
             and (private or can_post_summary(channel))
             and _can_read(channel, member, private=private)
         )
@@ -340,16 +356,18 @@ async def _welcome(
             ticket,
         ):
             for _ in range(_MAX_SELECTIONS):
-                result = await _dispatch(
-                    member,
-                    db=db,
-                    gateway=gateway,
-                    settings=settings,
-                    plan_gate=plan_gate,
-                    copy_locale=copy_locale,
-                    wave=wave,
-                    ticket=ticket,
-                )
+                with observe(db, guild_id, on_change=wave.forget_selection) as selection:
+                    result = await _dispatch(
+                        member,
+                        db=db,
+                        gateway=gateway,
+                        settings=settings,
+                        plan_gate=plan_gate,
+                        copy_locale=copy_locale,
+                        wave=wave,
+                        ticket=ticket,
+                        selection=selection,
+                    )
                 if result is not None:
                     return result
             logger.warning("Welcome inputs changed twice for guild %s", guild_id)

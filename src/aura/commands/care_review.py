@@ -23,12 +23,13 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import aiosqlite
 import discord
 
 from aura.care.dates import last_event_date
+from aura.commands.review import ReviewView
 from aura.db.care import (
     CareSuggestion,
     Resolution,
@@ -43,6 +44,7 @@ from aura.db.care import (
 from aura.db.connection import utc_now
 from aura.db.models import Fact
 from aura.db.repository import get_fact_by_id
+from aura.db.source_guard import watch_snapshot
 from aura.display_safety import safe_inline
 from aura.fact_time import fact_written_at
 from aura.i18n import t
@@ -177,7 +179,7 @@ CountRemaining = Callable[[], Awaitable[int]]
 """Counts what still waits in /aura-pending."""
 
 
-class _ModeratorOnlyView(discord.ui.View):
+class _ModeratorOnlyView(ReviewView):
     """A view whose every press is re-authorised: invoker, server, Manage Server now."""
 
     def __init__(self, *, guild_id: int, invoker_id: int, locale: str, timeout: float) -> None:
@@ -186,7 +188,6 @@ class _ModeratorOnlyView(discord.ui.View):
         self._invoker_id = invoker_id
         self._locale = locale
         self._done = False
-        self.message: discord.Message | None = None
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         """Let only the moderator who ran the command, still holding Manage Server, press.
@@ -258,6 +259,15 @@ class _ModeratorOnlyView(discord.ui.View):
                 )
 
 
+class _Choice(NamedTuple):
+    """IDs required to describe a decision without retaining the review text."""
+
+    id: int
+    kind: SuggestionKind
+    older_fact_id: int
+    newer_fact_id: int | None
+
+
 class CareReviewView(_ModeratorOnlyView):
     """The decision buttons for one suggestion.
 
@@ -287,7 +297,10 @@ class CareReviewView(_ModeratorOnlyView):
             timeout=_REVIEW_TIMEOUT_SECONDS,
         )
         self._db = db
-        self._suggestion = suggestion
+        watch_snapshot(db, self)
+        self._suggestion = _Choice(
+            suggestion.id, suggestion.kind, suggestion.older_fact_id, suggestion.newer_fact_id
+        )
         self._next_view = next_view
         self._show_next = show_next
         self._count_remaining = count_remaining
@@ -391,14 +404,14 @@ def _attach(view: discord.ui.View | None, interaction: discord.Interaction) -> N
         view.message = interaction.message
 
 
-def _retired_fact(suggestion: CareSuggestion, resolution: Resolution) -> int:
+def _retired_fact(suggestion: _Choice, resolution: Resolution) -> int:
     if resolution is Resolution.RETIRE_NEWER:
         assert suggestion.newer_fact_id is not None
         return suggestion.newer_fact_id
     return suggestion.older_fact_id
 
 
-def _accepted_text(suggestion: CareSuggestion, resolution: Resolution, locale: str) -> str:
+def _accepted_text(suggestion: _Choice, resolution: Resolution, locale: str) -> str:
     if suggestion.kind is SuggestionKind.PAST:
         return t("care_accepted_past", locale, retired=suggestion.older_fact_id)
     assert suggestion.newer_fact_id is not None
@@ -434,6 +447,7 @@ class UndoView(_ModeratorOnlyView):
             timeout=_REVIEW_TIMEOUT_SECONDS,
         )
         self._db = db
+        watch_snapshot(db, self)
         self._suggestion_id = suggestion_id
         self._retired_fact_id = retired_fact_id
         self._next_view = next_view

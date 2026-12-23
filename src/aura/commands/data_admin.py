@@ -19,6 +19,7 @@ server. Every executed deletion is recorded in the deletion ledger.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import logging
@@ -32,9 +33,11 @@ from discord import app_commands
 
 from aura.commands.fact_lookup import any_fact_autocomplete
 from aura.commands.metadata import command_text
+from aura.commands.review import ReviewView
 from aura.cooldown_stamps import forget_expired
 from aura.db.connection import utc_now
 from aura.db.repository import get_fact_by_id, get_guild_facts, get_guild_links
+from aura.db.source_guard import observe, watch_snapshot
 from aura.i18n import t
 from aura.privacy.export import ExportTooLargeError, build_export
 from aura.privacy.ledger import DeletionReason
@@ -107,7 +110,7 @@ async def _permission_error(
     logger.error("Unhandled error in /%s", name, exc_info=error)
 
 
-class ForgetFactView(discord.ui.View):
+class ForgetFactView(ReviewView):
     """Confirm or cancel deleting one fact; only the invoking moderator may press."""
 
     def __init__(self, *, locale: str, invoker_id: int, guild_id: int, fact_id: int) -> None:
@@ -117,7 +120,6 @@ class ForgetFactView(discord.ui.View):
         self._guild_id = guild_id
         self._fact_id = fact_id
         self._resolved = False
-        self.message: discord.Message | None = None
         self.confirm.label = t("forget_confirm_button", locale)
         self.cancel.label = t("privacy_cancel_button", locale)
 
@@ -134,9 +136,14 @@ class ForgetFactView(discord.ui.View):
         bool
             True only for the invoking moderator.
         """
-        if interaction.user.id != self._invoker_id:
+        if interaction.user.id != self._invoker_id or interaction.guild_id != self._guild_id:
             await interaction.response.send_message(
                 t("privacy_wrong_user", self._locale), ephemeral=True
+            )
+            return False
+        if not interaction.permissions.manage_guild:
+            await interaction.response.send_message(
+                t("data_admin_permission_error", self._locale), ephemeral=True
             )
             return False
         return True
@@ -144,6 +151,8 @@ class ForgetFactView(discord.ui.View):
     @discord.ui.button(style=discord.ButtonStyle.danger)
     async def confirm(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
         """Delete the fact, re-reading it so a race fails cleanly."""
+        if not await self.interaction_check(interaction):
+            return
         if self._resolved:
             if not interaction.response.is_done():
                 await interaction.response.defer()
@@ -151,29 +160,30 @@ class ForgetFactView(discord.ui.View):
         self._resolved = True
         self.stop()
         client = interaction.client
+        await interaction.response.defer()
         db = getattr(client, "db", None)
         ledger = getattr(client, "deletion_ledger", None)
-        assert db is not None and ledger is not None  # set up before commands go live
-        fact = await get_fact_by_id(db, guild_id=self._guild_id, fact_id=self._fact_id)
-        if fact is None:
-            await interaction.response.edit_message(
-                content=t("forget_not_found", self._locale, fact_id=self._fact_id),
-                embed=None,
-                view=None,
-            )
-            return
-        await execute_fact_deletion(
-            db,
-            ledger,
-            guild_id=self._guild_id,
-            fact_id=fact.id,
-            fact_created_at=fact.created_at,
-            reason=DeletionReason.MODERATOR_REQUEST,
-            now=utc_now(),
-        )
-        await interaction.response.edit_message(
-            content=t("forget_done", self._locale, fact_id=self._fact_id), embed=None, view=None
-        )
+        try:
+            if db is None or ledger is None:
+                raise RuntimeError("Storage unavailable")
+            fact = await get_fact_by_id(db, guild_id=self._guild_id, fact_id=self._fact_id)
+            if fact is None:
+                message = t("forget_not_found", self._locale, fact_id=self._fact_id)
+            else:
+                await execute_fact_deletion(
+                    db,
+                    ledger,
+                    guild_id=self._guild_id,
+                    fact_id=fact.id,
+                    fact_created_at=fact.created_at,
+                    reason=DeletionReason.MODERATOR_REQUEST,
+                    now=utc_now(),
+                )
+                message = t("forget_done", self._locale, fact_id=self._fact_id)
+        except Exception as exc:
+            logger.error("Fact removal unconfirmed (%s)", type(exc).__name__)
+            message = t("privacy_retry", self._locale)
+        await interaction.edit_original_response(content=message, embed=None, view=None)
 
     @discord.ui.button(style=discord.ButtonStyle.secondary)
     async def cancel(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
@@ -246,6 +256,7 @@ async def forget_command(interaction: discord.Interaction[AuraClient], fact_id: 
         guild_id=interaction.guild_id,
         fact_id=fact.id,
     )
+    watch_snapshot(db, view)
     await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
     view.message = await interaction.original_response()
 
@@ -265,7 +276,9 @@ class DeleteServerDataModal(discord.ui.Modal):
     """Asks for the server's name before deleting all of its data."""
 
     def __init__(self, *, locale: str, guild_id: int) -> None:
-        super().__init__(title=t("server_delete_modal_title", locale)[:45])
+        super().__init__(
+            title=t("server_delete_modal_title", locale)[:45], timeout=_CONFIRMATION_TIMEOUT_SECONDS
+        )
         self._locale = locale
         self._guild_id = guild_id
         self.name_input: discord.ui.TextInput[discord.ui.Modal] = discord.ui.TextInput(
@@ -301,14 +314,18 @@ class DeleteServerDataModal(discord.ui.Modal):
         client = interaction.client
         db = getattr(client, "db", None)
         ledger = getattr(client, "deletion_ledger", None)
-        assert db is not None and ledger is not None  # set up before commands go live
         await interaction.response.defer(ephemeral=True, thinking=True)
-        counts = await execute_guild_purge(
-            db, ledger, guild_id=guild.id, reason=DeletionReason.ADMIN_REQUEST, now=utc_now()
-        )
-        await interaction.followup.send(
-            t("server_delete_done", self._locale, count=counts.total), ephemeral=True
-        )
+        try:
+            if db is None or ledger is None:
+                raise RuntimeError("Storage unavailable")
+            counts = await execute_guild_purge(
+                db, ledger, guild_id=guild.id, reason=DeletionReason.ADMIN_REQUEST, now=utc_now()
+            )
+            message = t("server_delete_done", self._locale, count=counts.total)
+        except Exception as exc:
+            logger.error("Server erasure unconfirmed (%s)", type(exc).__name__)
+            message = t("privacy_retry", self._locale)
+        await interaction.followup.send(message, ephemeral=True)
 
     async def on_error(  # type: ignore[override]
         self, _interaction: discord.Interaction, error: Exception
@@ -388,17 +405,28 @@ async def export_command(interaction: discord.Interaction[AuraClient]) -> None:
     await interaction.response.defer(ephemeral=True, thinking=True)
     db = interaction.client.db
     assert db is not None
-    facts = await get_guild_facts(db, guild_id)
-    if not facts:
-        await interaction.followup.send(t("export_empty", locale), ephemeral=True)
-        return
-    try:
-        files = build_export(
-            facts, await get_guild_links(db, guild_id), locale=locale, exported_at=utc_now()
-        )
-    except ExportTooLargeError:
-        await interaction.followup.send(t("export_too_large", locale), ephemeral=True)
-        return
+    with observe(db, guild_id) as request:
+        facts = await get_guild_facts(db, guild_id)
+        if not facts:
+            await interaction.followup.send(t("export_empty", locale), ephemeral=True)
+            return
+        links = await get_guild_links(db, guild_id)
+        try:
+            files = (
+                []
+                if request.expired
+                else await asyncio.to_thread(
+                    build_export, facts, links, locale=locale, exported_at=utc_now()
+                )
+            )
+        except ExportTooLargeError:
+            await interaction.followup.send(t("export_too_large", locale), ephemeral=True)
+            return
+        if request.expired:
+            if _last_export.get(guild_id) == now_monotonic:
+                del _last_export[guild_id]
+            await interaction.followup.send(t("privacy_retry", locale), ephemeral=True)
+            return
     await interaction.followup.send(
         t("export_ready", locale, count=len(facts)),
         files=[discord.File(io.BytesIO(file.data), filename=file.filename) for file in files],

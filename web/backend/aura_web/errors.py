@@ -28,6 +28,7 @@ class ErrorCode(StrEnum):
     OAUTH_FAILED = "oauth_failed"
     DISCORD_UNAVAILABLE = "discord_unavailable"
     # Phase 4c: billing.
+    INTERNAL_ERROR = "internal_error"
     INVALID_REQUEST = "invalid_request"
     UNSUPPORTED_MEDIA_TYPE = "unsupported_media_type"
     FORBIDDEN_ORIGIN = "forbidden_origin"

@@ -125,7 +125,8 @@ async def guilds(request: Request, context: ServiceContext = Depends(get_context
         # revoked, or the user removed the authorization. The session is dead
         # either way, so it is ended rather than left to fail on every load.
         logger.info(
-            "Discord refused a user's token while listing guilds (%s); ending the session", exc
+            "Discord refused a user's token while listing guilds (%s); ending the session",
+            type(exc).__name__,
         )
         context.sessions.delete(request.cookies.get(context.settings.session_cookie_name))
         return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
@@ -134,7 +135,8 @@ async def guilds(request: Request, context: ServiceContext = Depends(get_context
         # to apply the second half of the filter, and answering with the
         # user's full guild list would show servers Aura is not in.
         logger.warning(
-            "Could not build the guild list from Discord (%s); refusing the request", exc
+            "Could not build the guild list from Discord (%s); refusing the request",
+            type(exc).__name__,
         )
         return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
 

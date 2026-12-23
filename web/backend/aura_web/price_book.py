@@ -169,7 +169,7 @@ class PriceBook:
             logger.warning(
                 "Could not read the configured Stripe prices at startup (%s); startup goes on, "
                 "and nothing can be bought until a later read succeeds.",
-                exc,
+                type(exc).__name__,
             )
             return
         self._store(prices)
@@ -220,13 +220,13 @@ class PriceBook:
                     logger.error(
                         "The configured Stripe prices are no longer sellable (%s); nothing can "
                         "be bought until this is fixed in Stripe or in the configuration.",
-                        exc,
+                        type(exc).__name__,
                     )
                     self._prices = None
                     self._failed_at = now
                     return None
                 except StripeAPIError as exc:
-                    logger.warning("Could not refresh the Stripe prices (%s)", exc)
+                    logger.warning("Could not refresh the Stripe prices (%s)", type(exc).__name__)
                     self._failed_at = now
             if self._prices is not None and now - self._fetched_at < self._max_age:
                 return self._prices

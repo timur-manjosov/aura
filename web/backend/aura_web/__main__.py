@@ -36,21 +36,13 @@ def uvicorn_config(app: FastAPI, *, host: str, port: int) -> uvicorn.Config:
     Returns
     -------
     uvicorn.Config
-        uvicorn's own logging configuration left alone, its access log on but
-        without query strings, and its proxy-header handling off.
+        The application's logging configuration with filtered access events.
 
     Notes
     -----
-    The access log is left on: it is the record that shows a 400 on the
-    callback route, which is what a rejected state looks like from outside. It
-    names the client aura_web.client_address resolved, because that middleware
-    rewrites the address before the log line reads it. Its query strings are
-    cut off (aura_web.access_log): the callback's carries the OAuth code.
-
-    ``proxy_headers`` is off so X-Forwarded-For is read in exactly one place,
-    with exactly one rule (aura_web.client_address). uvicorn's own handling
-    defaults to on and trusts 127.0.0.1; with both, the address a request is
-    limited and logged under would depend on which rule saw the header first.
+    Keep a method, a route category, a protocol and a status. Client
+    addresses, identifiers and query strings stay out of service logs.
+    Only aura_web.client_address resolves trusted proxies for rate limits.
     """
     install_access_log_redaction()
     return uvicorn.Config(app, host=host, port=port, log_config=None, proxy_headers=False)

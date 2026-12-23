@@ -231,18 +231,18 @@ async def callback(request: Request, context: ServiceContext = Depends(get_conte
         tokens = await context.discord.exchange_code(code, settings.oauth_redirect_uri)
         user = await context.discord.fetch_current_user(tokens.access_token)
     except DiscordAuthError as exc:
-        logger.warning("Discord rejected the authorization code exchange: %s", exc)
+        logger.warning("Discord rejected the authorization code exchange: %s", type(exc).__name__)
         response = error_response(ErrorCode.OAUTH_FAILED, status_code=400)
         _clear_cookie(response, name=settings.oauth_state_cookie_name, context=context)
         return response
     except DiscordAPIError as exc:
-        logger.warning("Could not complete the OAuth exchange with Discord: %s", exc)
+        logger.warning("Could not complete the OAuth exchange with Discord: %s", type(exc).__name__)
         response = error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
         _clear_cookie(response, name=settings.oauth_state_cookie_name, context=context)
         return response
 
     session_token = context.sessions.create(user, tokens)
-    logger.info("Opened a session for Discord user %s", user.id)
+    logger.info("Session opened")
 
     redirect = RedirectResponse(url=settings.post_login_redirect_url, status_code=303)
     _set_cookie(
@@ -296,7 +296,7 @@ async def logout(request: Request, context: ServiceContext = Depends(get_context
         # logout cannot fail on somebody else's availability.
         context.user_guilds.forget(session.tokens.access_token)
         await context.discord.revoke_token(session.tokens.access_token)
-        logger.info("Closed the session for Discord user %s", session.user.id)
+        logger.info("Session closed")
 
     response = Response(status_code=204)
     _clear_cookie(response, name=context.settings.session_cookie_name, context=context)

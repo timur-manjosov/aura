@@ -1,0 +1,42 @@
+"""6o acceptance with private local files, generated keys and offline doubles.
+
+Run with `python scripts/privacy_acceptance.py` from the repository root.
+Both storage drivers are required. No model, operator file or gateway is used.
+"""
+
+from __future__ import annotations
+
+from _local_acceptance import run_checks
+
+if __name__ == "__main__":
+    raise SystemExit(
+        run_checks(
+            bot=(
+                "privacy_actions",
+                "privacy_capture",
+                "privacy_lifecycle",
+                "privacy_logs",
+                "privacy_memory",
+                "privacy_recovery",
+                "privacy_storage",
+                "deletion_ledger",
+                "data_deletion",
+                "care_deletion_and_migration",
+                "database_encryption",
+                "p7a_answer_paths",
+                "p7a_commands",
+                "p7a_surface",
+                "operator_privacy_command",
+                "vector_cache",
+                "knowledge_api",
+                "internal_api",
+            ),
+            web=(
+                "privacy_output",
+                "access_log",
+                "knowledge_routes",
+                "frontend_knowledge",
+                "web_secret_typing",
+            ),
+        )
+    )

@@ -31,9 +31,11 @@ class ClientGuildPresence:
         Returns
         -------
         bool
-            discord.py's own readiness flag, false while (re)connecting.
+            A fully initialized and connected gateway, including after a resume.
         """
-        return self._client.is_ready() and not self._client.is_closed()
+        return (
+            self._client.gateway_online and self._client.is_ready() and not self._client.is_closed()
+        )
 
     def is_member_of(self, guild_id: int) -> bool:
         """Report whether Aura is in a server, counting temporarily unavailable ones.

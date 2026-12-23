@@ -133,7 +133,7 @@ class BotGuildCache:
         logger.warning(
             "Could not refresh Aura's guild membership from Discord (%s); "
             "serving a cached list %.0fs old",
-            exc,
+            type(exc).__name__,
             age,
         )
         return self._guild_ids

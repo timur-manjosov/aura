@@ -34,6 +34,7 @@ ADDED_INDEXES: Final[tuple[str, ...]] = (
     "CREATE INDEX IF NOT EXISTS idx_facts_source_author ON facts(source_author_id)",
     "CREATE INDEX IF NOT EXISTS idx_pending_facts_source_author ON pending_facts(source_author_id)",
     "CREATE INDEX IF NOT EXISTS idx_ask_calls_user ON ask_calls(user_id)",
+    "CREATE INDEX IF NOT EXISTS idx_queue_author ON extraction_queue(author_id, guild_id)",
 )
 
 

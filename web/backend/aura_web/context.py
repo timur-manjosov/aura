@@ -147,14 +147,16 @@ async def resolve_active_session(
     try:
         refreshed = await context.discord.refresh_tokens(session.tokens.refresh_token)
     except DiscordAuthError as exc:
-        logger.info("Discord refused a token refresh (%s); ending the session", exc)
+        logger.info("Discord refused a token refresh (%s); ending the session", type(exc).__name__)
         context.sessions.delete(token)
         return None
     except DiscordAPIError as exc:
         # Unavailability is NOT a reason to destroy a session -- the
         # credential is probably still good and we simply could not ask.
         # The request fails; the login survives the outage.
-        logger.warning("Could not refresh a Discord token (%s); failing this request", exc)
+        logger.warning(
+            "Could not refresh a Discord token (%s); failing this request", type(exc).__name__
+        )
         raise
 
     context.sessions.replace_tokens(token, refreshed)

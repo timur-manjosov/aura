@@ -42,7 +42,7 @@ from typing import Final, Protocol
 import aiosqlite
 
 from aura.db.connection import connection_lock
-from aura.db.deletion import REMOVED_ID
+from aura.db.deletion import REMOVED_ID, resolve_source_author
 
 logger = logging.getLogger(__name__)
 
@@ -135,14 +135,9 @@ async def _missing_sources(conn: aiosqlite.Connection) -> list[tuple[int, int]]:
 async def _store_author(
     conn: aiosqlite.Connection, *, channel_id: int, message_id: int, author_id: int
 ) -> None:
-    async with connection_lock(conn):
-        for table in ("facts", "pending_facts"):
-            await conn.execute(
-                f"UPDATE {table} SET source_author_id = ? "
-                "WHERE channel_id = ? AND message_id = ? AND source_author_id IS NULL",
-                (author_id, channel_id, message_id),
-            )
-        await conn.commit()
+    await resolve_source_author(
+        conn, channel_id=channel_id, message_id=message_id, author_id=author_id
+    )
 
 
 async def lookup_missing_authors(

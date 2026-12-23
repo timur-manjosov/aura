@@ -93,6 +93,7 @@ CREATE TABLE IF NOT EXISTS proactive_signals (
     -- `score` like the Phase 2a-1 column it replaces: that one held a
     -- one-sided similarity, the two numbers are not comparable, and a shared
     -- name would have silently mixed both scales into one recalibration set.
+    actor_tag BLOB,
     stage1_score REAL NOT NULL,
     stage1_passed INTEGER NOT NULL CHECK (stage1_passed IN (0, 1)),
     stage2_top_score REAL,
@@ -188,6 +189,7 @@ CREATE TABLE IF NOT EXISTS proactive_escalations (
     guild_id INTEGER NOT NULL,
     channel_id INTEGER NOT NULL,
     message_id INTEGER NOT NULL,
+    actor_tag BLOB,
     escalated_at TEXT NOT NULL,
     -- The UTC calendar day (YYYY-MM-DD) escalated_at falls in, stored rather
     -- than derived per query so the daily count is one indexed equality
@@ -287,20 +289,9 @@ CREATE INDEX IF NOT EXISTS idx_extraction_channel_config_guild
 -- Phase 3a-2's batch collector: candidate messages waiting for their channel's
 -- batch window to close (see aura.extraction.pipeline).
 --
--- WHY THIS TABLE HOLDS RAW MESSAGE TEXT, when proactive_signals deliberately
--- does not and a Fact deliberately stores a distilled sentence instead of a
--- copy. This is the one place in Aura that keeps a verbatim message, and it is
--- a bounded, deliberate exception rather than a lapse:
---
---   * The batch MUST survive a container restart -- the same durability bar
---     the escalation ledger is held to -- so it cannot live in a Python dict.
---   * The alternative, storing only IDs and re-fetching each message from
---     Discord when the batch closes, trades one LLM call's worth of work for N
---     HTTP round trips, makes flushing depend on the gateway being healthy,
---     and re-reads content Aura already had in hand.
---   * The row's life is one batch window (minutes), and it is deleted the
---     moment the batch is distilled -- or earlier, if the message is edited or
---     deleted first. Nothing here is a record; it is a buffer.
+-- Only references survive restart. The two legacy text fields stay empty for
+-- schema compatibility. Live payloads use the volatile_sources TEMP table.
+-- A cold batch must revalidate the original sources before any model call.
 --
 -- The primary key is (channel_id, message_id) rather than a surrogate id, so a
 -- redelivered gateway event cannot enqueue the same message twice and pay to
@@ -476,8 +467,7 @@ CREATE INDEX IF NOT EXISTS idx_extraction_calls_guild_day
 -- judges exactly one staged candidate, so the ledger can point at it, which
 -- makes "what did this spend actually buy?" answerable by a join rather than by
 -- correlating timestamps. The candidate is always staged before its slot is
--- claimed, so the reference is never dangling -- and candidates are never
--- deleted (see pending_facts above), so it stays resolvable forever.
+-- claimed. Erasure detaches usage to preserve limits without the reference.
 CREATE TABLE IF NOT EXISTS supersession_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     guild_id INTEGER NOT NULL,
@@ -1152,3 +1142,40 @@ CREATE TABLE IF NOT EXISTS care_scan_state (
     ),
     pairs_waiting INTEGER NOT NULL DEFAULT 0 CHECK (pairs_waiting >= 0)
 );
+-- An applied prefix of the separate privacy journal. No subject identifiers.
+CREATE TABLE IF NOT EXISTS privacy_checkpoint (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    lineage TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK (sequence >= 0),
+    fingerprint TEXT NOT NULL
+);
+
+-- A spent call survives the erasure of the FK target. Only time, kind and
+-- guild are needed for the same UTC daily/monthly limits as the live rows.
+CREATE TABLE IF NOT EXISTS detached_calls (
+    guild_id INTEGER NOT NULL,
+    purpose TEXT NOT NULL CHECK (purpose IN ('variant', 'supersession')),
+    called_at TEXT NOT NULL,
+    call_day TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_detached_day ON detached_calls(call_day, purpose, guild_id);
+CREATE INDEX IF NOT EXISTS idx_detached_guild ON detached_calls(guild_id, purpose, call_day);
+
+CREATE INDEX IF NOT EXISTS idx_supersession_candidate ON supersession_calls(pending_fact_id);
+CREATE INDEX IF NOT EXISTS idx_variant_fact ON variant_calls(fact_id);
+CREATE INDEX IF NOT EXISTS idx_onboarding_member ON onboarding_sends(user_id, guild_id);
+CREATE INDEX IF NOT EXISTS idx_due_departures ON guild_departures(purge_after);
+-- An erasure checks every child of a removed parent. Index both sides of
+-- undirected relationships, including the side not leading a compound key.
+CREATE INDEX IF NOT EXISTS idx_successor ON facts(superseded_by_id)
+    WHERE superseded_by_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_links_b ON fact_links(fact_b_id);
+CREATE INDEX IF NOT EXISTS idx_pending_confirmed ON pending_facts(confirmed_fact_id)
+    WHERE confirmed_fact_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_pending_similar ON pending_facts(similar_fact_id)
+    WHERE similar_fact_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_backfill_run ON backfill_calls(run_id);
+CREATE INDEX IF NOT EXISTS idx_care_older ON care_suggestions(older_fact_id);
+CREATE INDEX IF NOT EXISTS idx_care_newer ON care_suggestions(newer_fact_id)
+    WHERE newer_fact_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_verdict_newer ON care_pair_verdicts(newer_fact_id);

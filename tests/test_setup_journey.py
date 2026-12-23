@@ -114,6 +114,7 @@ class Server:
         await add_fact_context_menu.callback(interaction, source)
         modal = interaction.response.send_modal.await_args.args[0]
         submission = self.interaction()
+        modal.content_input._value = FACT  # Discord submits the field, including unchanged text.
         await modal.on_submit(submission)
         (stored,) = await get_active_facts(self.observer, GUILD)
         assert stored.content == FACT

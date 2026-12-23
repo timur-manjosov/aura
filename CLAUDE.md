@@ -267,12 +267,12 @@ rule runs in ONE transaction, a dry run is the same statements rolled back
 a moment: only rows that existed then -- for message-derived rows, from
 messages written by then -- are touched.
 
-**The ledger makes deletions survive a restore.** Every executed deletion is
-recorded first in `data/deletion-ledger.db` (its own file, never restored with
-a database backup; content-free: kind, reason, server, a member's Discord ID,
-counts) and re-applied at every start and every purge tick, bounded to its
-moment. Who it is about is kept because a deletion could not be re-applied
-otherwise.
+**Restore with the latest deletion ledger.** Record each explicit removal,
+departure purge and automatic-use choice in `DELETION_LEDGER_PATH` first.
+It retains identifiers, scope, timestamps and receipts for replay. Age-based
+retention is evaluated separately. Bind the main checkpoint to an ordered
+prefix and finish outstanding effects before serving. Never replace both
+files with historical copies. See [the security boundaries](docs/SECURITY.md).
 
 **Leaving a server** marks it (`guild_departures`); after
 `GUILD_PURGE_GRACE_DAYS` (30) the purge job deletes its data -- only in
@@ -292,7 +292,7 @@ protects the files and their copies, not a logged-in attacker (the key is in
 never log below INFO. A structural test sweeps every logger call.
 
 **Members are told.** `/aura-privacy` (summary, policy link, contact, the
-member's own delete button), "Privacy: /aura-privacy" under answers, a line in
+member’s counts, pause/resume and optional delete button), "Privacy: /aura-privacy" under answers, a line in
 the welcome message, a one-time notice in a channel when capture is switched
 on there, and "🤖 AI-generated" on both answer types (the card looks show it
 as plain "AI-generated", Stufe 6d) -- each behind a switch, the cards byte for
@@ -563,9 +563,8 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   privacy summary's texts and its link/contact are placeholders from settings
   and locale files. (2) Questions for the tax advisor: how long the billing rows
   (`guild_subscriptions`, `stripe_processed_events`) must stay -- they are kept
-  by every rule. (3) Diagnostic rows that point at a member's message without
-  naming its author (`proactive_signals`, `proactive_escalations`) are not
-  found by a member's request; they leave by retention (90 days). (4) Resolved:
+  by every rule. (3) Treat diagnostic tags and journal references as
+  personal data. Member erasure removes tags and anonymizes legacy links. (4) Resolved:
   the code is AGPL-3.0-only (`LICENSE`); name, logo and images are excluded. (5) Discord
   verification and the Message Content application are due only when Aura
   approaches 100 servers / 10,000 users (P6). (6) No native-speaker review of
@@ -576,8 +575,9 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   protection). The legal texts must name them, their purpose and that they
   are not deleted.
 
-- **Plan limits (6i).** Held batches retain raw message text for up to
-  `PLAN_HELD_QUEUE_DAYS` days. Bound and age them out, including erasure.
+- **Plan limits (6i).** Held batches retain references for up to
+  `PLAN_HELD_QUEUE_DAYS` days. Keep message text in the bounded live window
+  only. After restart or eviction, verify the original source before use.
   Reserve the combined monthly allowance inside the ask claim or before
   proactive handoff. Release known non-deliveries. The checkout and notice
   tables belong to the bot and participate in guild deletion. Match

@@ -229,7 +229,9 @@ async def reconcile_subscriptions(
             )
         except (StripeAPIError, BotBillingError, SyncConflictError, LivemodeMismatchError) as exc:
             logger.warning(
-                "Reconciliation could not sync subscription %s: %s", subscription_id, exc
+                "Reconciliation could not sync subscription %s: %s",
+                subscription_id,
+                type(exc).__name__,
             )
             report.failed.append(subscription_id)
             continue
@@ -277,7 +279,7 @@ async def run_reconciler(
                 len(report.failed),
             )
         except (StripeAPIError, BotBillingError) as exc:
-            logger.warning("Stripe reconciliation could not run: %s", exc)
+            logger.warning("Stripe reconciliation could not run: %s", type(exc).__name__)
         except Exception:
             logger.exception("Stripe reconciliation failed; continuing")
         await asyncio.sleep(interval_seconds)

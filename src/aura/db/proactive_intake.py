@@ -80,14 +80,16 @@ async def add_intake_counts(
     All rows or none: an exception rolls the transaction back, so a count is
     never half-added.
     """
-    rows = [
-        (guild_id, day, reason.value, count, utc_iso(now))
-        for (guild_id, day, reason), count in counts.items()
-        if count > 0
-    ]
-    if not rows:
-        return
     async with connection_lock(conn):
+        # A purge can retire entries until this writer actually owns the lock.
+        stamp = utc_iso(now)
+        rows = [
+            (guild_id, day, reason.value, count, stamp)
+            for (guild_id, day, reason), count in counts.items()
+            if count > 0
+        ]
+        if not rows:
+            return
         try:
             await conn.executemany(
                 """

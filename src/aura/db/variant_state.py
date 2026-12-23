@@ -26,17 +26,14 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.db.connection import connection_lock, utc_day, utc_iso
-from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
+from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write, ledger_count
 
 # One statement that checks the cap and writes the row, so the check cannot be
 # separated from the write even by a second process sharing the database file.
-_ACQUIRE_VARIANT_SLOT_SQL = """
+_COUNT = ledger_count(Ledger.VARIANT)
+_ACQUIRE_VARIANT_SLOT_SQL = f"""
 INSERT INTO variant_calls (guild_id, fact_id, called_at, call_day)
-SELECT ?, ?, ?, ?
-WHERE (
-        SELECT COUNT(*) FROM variant_calls
-        WHERE guild_id = ? AND call_day = ?
-    ) < ?
+SELECT :guild, :fact, :called_at, :day WHERE {_COUNT} < :cap
 """
 
 # Mirrors MAX_DAILY_CAP in the other three ledgers, for the same reason: the
@@ -105,8 +102,8 @@ async def count_variant_calls_on(conn: aiosqlite.Connection, *, guild_id: int, d
     """
     async with connection_lock(conn):
         async with conn.execute(
-            "SELECT COUNT(*) FROM variant_calls WHERE guild_id = ? AND call_day = ?",
-            (guild_id, day),
+            f"SELECT {_COUNT}",
+            {"guild": guild_id, "day": day},
         ) as cursor:
             row = await cursor.fetchone()
     return int(row[0]) if row else 0
@@ -185,12 +182,18 @@ async def try_acquire_variant_call_slot(
     async with budgeted_write(conn, day=day, ledger=Ledger.VARIANT, budget=budget):
         cursor = await conn.execute(
             _ACQUIRE_VARIANT_SLOT_SQL,
-            (guild_id, fact_id, called_at, day, guild_id, day, daily_cap),
+            {
+                "guild": guild_id,
+                "fact": fact_id,
+                "called_at": called_at,
+                "day": day,
+                "cap": daily_cap,
+            },
         )
         granted = cursor.rowcount == 1
         async with conn.execute(
-            "SELECT COUNT(*) FROM variant_calls WHERE guild_id = ? AND call_day = ?",
-            (guild_id, day),
+            f"SELECT {_COUNT}",
+            {"guild": guild_id, "day": day},
         ) as count_cursor:
             row = await count_cursor.fetchone()
         return VariantCallAttempt(

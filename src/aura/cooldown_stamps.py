@@ -12,7 +12,27 @@ Imports nothing from the rest of Aura.
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 from typing import Final
+
+_PROCESS_SALT: Final = secrets.token_bytes(32)
+_TAG_BYTES: Final = 16
+
+
+def member_bucket(user_id: int) -> int:
+    """Derive a process-local rate-limit bucket.
+
+    Notes
+    -----
+    A short cooldown must survive deletion without retaining the Discord ID.
+    Buckets are never persisted or shared between processes.
+    """
+    digest = hashlib.blake2b(
+        str(user_id).encode("ascii"), key=_PROCESS_SALT, digest_size=_TAG_BYTES
+    )
+    return int.from_bytes(digest.digest())
+
 
 COOLDOWN_TABLE_SOFT_LIMIT: Final[int] = 4_096
 

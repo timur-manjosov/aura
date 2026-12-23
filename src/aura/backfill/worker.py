@@ -123,9 +123,11 @@ from aura.db.connection import utc_day, utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.extraction_queue import QueuedMessage, queued_message_ids
 from aura.db.pending_facts import staged_message_ids
+from aura.db.source_guard import withheld_sources
 from aura.discord_context import channel_display_name
 from aura.extraction.distiller import DistillationUnavailable, distill_facts
 from aura.extraction.pipeline import should_extract, stage_distilled_candidates
+from aura.extraction.sources import withheld
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
 from aura.extraction.verify_retry import VERIFICATION_RETRIES, backfill_key
 from aura.plans.calendar import month_window
@@ -610,6 +612,10 @@ async def _select_candidates(
     if not eligible:
         return []
 
+    guild = eligible[0].guild
+    assert guild is not None
+    blocked = await withheld_sources(db, guild.id, [(m.id, m.author.id) for m in eligible])
+    eligible = [m for m in eligible if m.id not in blocked and m.guild and m.guild.id == guild.id]
     message_ids = [message.id for message in eligible]
     already_queued = await queued_message_ids(db, channel_id=channel_id, message_ids=message_ids)
     already_staged = await staged_message_ids(db, channel_id=channel_id, message_ids=message_ids)
@@ -743,6 +749,8 @@ async def _distill_and_stage(
         )
         return 0, 1
 
+    if await withheld(db, ordered):
+        return None
     distilled = await distill_facts(
         ordered,
         channel_name=channel_display_name(channel, channel.id),
@@ -768,6 +776,8 @@ async def _distill_and_stage(
         # when EXTRACTION_VERIFY_MODEL is set. A failed verification says
         # nothing about the messages, so the batch is held and tried again
         # (aura.extraction.verify_retry) instead of moved past.
+        if await withheld(db, ordered):
+            return None
         verified = await verify_if_configured(
             ordered,
             distilled,

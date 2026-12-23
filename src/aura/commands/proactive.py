@@ -287,6 +287,8 @@ def _render_signal(signal: ProactiveSignal, locale: str) -> tuple[str, str]:
 
     name = f"{glyph} {verdict_label}"
     value = f"{trail}\n[{t('debug_signals_jump', locale)}]({permalink}) · {relative_time}"
+    if signal.message_id < 0:
+        value = f"{trail}\n{relative_time}"
     return name, value
 
 

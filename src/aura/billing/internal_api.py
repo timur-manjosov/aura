@@ -665,8 +665,7 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
         web.StreamResponse
             The handler's response, or a JSON error body: 401 for a missing or
             wrong secret, 404/405/413 for the routing and size failures aiohttp
-            raises, and 500 for anything else, which is logged with a
-            traceback.
+            raises, and 500 for anything else, logged by type only.
 
         Notes
         -----
@@ -682,10 +681,7 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
         except UnicodeEncodeError:
             presented_bytes = b""
         if not hmac.compare_digest(presented_bytes, expected):
-            logger.warning(
-                "Refused an internal billing API request from %s: missing or wrong shared secret",
-                request.remote,
-            )
+            logger.warning("Internal API authentication declined")
             return _error(InternalApiErrorCode.UNAUTHORIZED, 401)
 
         try:
@@ -698,8 +694,8 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
             return _error(InternalApiErrorCode.PAYLOAD_TOO_LARGE, 413)
         except web.HTTPException as exc:
             return web.json_response({"error": "http_error"}, status=exc.status)
-        except Exception:
-            logger.exception("Internal billing API request to %s failed", request.path[:100])
+        except Exception as exc:
+            logger.error("Internal API request failed (%s)", type(exc).__name__)
             return _error(InternalApiErrorCode.INTERNAL_ERROR, 500)
 
     return middleware

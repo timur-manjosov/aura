@@ -324,10 +324,10 @@ class TestRestartDurability:
 
             batch = await read_batch(second, channel_id=CHANNEL_A, limit=20)
             assert [message.message_id for message in batch] == [1, 2, 3]
-            # And the content itself survived, not just the row count -- the
-            # batch has to be distillable, not merely present.
-            assert all(message.content for message in batch)
-            assert all(message.channel_name == "announcements" for message in batch)
+            # Cold batches are resolved from the original source at flush.
+            # test_privacy_capture exercises that handoff with a local fake.
+            assert all(message.content == message.channel_name == "" for message in batch)
+            assert all(message.message_created_at == NOW for message in batch)
         finally:
             await second.close()
 

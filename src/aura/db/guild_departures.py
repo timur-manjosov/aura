@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 
 import aiosqlite
 
-from aura.db.connection import connection_lock, utc_iso
+from aura.db.connection import connection_lock, utc_iso, write_transaction
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,7 @@ async def mark_departed(
     """
     if grace_days < 1:
         raise ValueError("grace_days must be at least 1")
-    async with connection_lock(conn):
+    async with write_transaction(conn):
         cursor = await conn.execute(
             """
             INSERT INTO guild_departures (guild_id, left_at, purge_after)
@@ -78,11 +78,12 @@ async def mark_departed(
             """,
             (guild_id, utc_iso(now), utc_iso(now + timedelta(days=grace_days))),
         )
-        await conn.commit()
     return cursor.rowcount == 1
 
 
-async def clear_departure(conn: aiosqlite.Connection, *, guild_id: int) -> bool:
+async def clear_departure(
+    conn: aiosqlite.Connection, *, guild_id: int, expected: GuildDeparture | None = None
+) -> bool:
     """Forget a departure because Aura is back in that server.
 
     Parameters
@@ -91,15 +92,24 @@ async def clear_departure(conn: aiosqlite.Connection, *, guild_id: int) -> bool:
         Open database connection.
     guild_id
         The server.
+    expected
+        A sweep must not clear a newer departure observed since its snapshot.
 
     Returns
     -------
     bool
         True if a mark was removed.
     """
-    async with connection_lock(conn):
-        cursor = await conn.execute("DELETE FROM guild_departures WHERE guild_id = ?", (guild_id,))
-        await conn.commit()
+    async with write_transaction(conn):
+        if expected is None:
+            cursor = await conn.execute(
+                "DELETE FROM guild_departures WHERE guild_id = ?", (guild_id,)
+            )
+        else:
+            cursor = await conn.execute(
+                "DELETE FROM guild_departures WHERE guild_id=? AND left_at=? AND purge_after=?",
+                (guild_id, expected.left_at, expected.purge_after),
+            )
     return cursor.rowcount == 1
 
 
@@ -141,10 +151,13 @@ async def due_departures(conn: aiosqlite.Connection, *, now: datetime) -> list[G
     list[GuildDeparture]
         Marks with `purge_after` at or before `now`.
     """
-    moment = utc_iso(now)
-    return [
-        departure for departure in await get_departures(conn) if departure.purge_after <= moment
-    ]
+    async with connection_lock(conn):
+        rows = await conn.execute_fetchall(
+            "SELECT guild_id,left_at,purge_after FROM guild_departures WHERE purge_after<=? "
+            "ORDER BY purge_after,guild_id",
+            (utc_iso(now),),
+        )
+    return [GuildDeparture(*row) for row in rows]
 
 
 async def reconcile_departures(
@@ -181,15 +194,23 @@ async def reconcile_departures(
     A server Aura left while offline gets its period starting now, not at the
     unknown moment it actually left -- the later, conservative end.
     """
+    if grace_days < 1:
+        raise ValueError("grace_days must be at least 1")
     present = set(present_guild_ids)
-    marked = 0
-    for guild_id in sorted(set(guilds_with_data) - present):
-        if await mark_departed(conn, guild_id=guild_id, now=now, grace_days=grace_days):
-            marked += 1
-    cleared = 0
-    for departure in await get_departures(conn):
-        if departure.guild_id in present and await clear_departure(
-            conn, guild_id=departure.guild_id
-        ):
-            cleared += 1
-    return marked, cleared
+    missing = set(guilds_with_data) - present
+    left, due = utc_iso(now), utc_iso(now + timedelta(days=grace_days))
+    async with write_transaction(conn, immediate=True):
+        prior = {
+            row[0] for row in await conn.execute_fetchall("SELECT guild_id FROM guild_departures")
+        }
+        new, returned = missing - prior, prior & present
+        if new:
+            await conn.executemany(
+                "INSERT INTO guild_departures(guild_id,left_at,purge_after) VALUES(?,?,?)",
+                ((guild, left, due) for guild in new),
+            )
+        if returned:
+            await conn.executemany(
+                "DELETE FROM guild_departures WHERE guild_id=?", ((guild,) for guild in returned)
+            )
+    return len(new), len(returned)

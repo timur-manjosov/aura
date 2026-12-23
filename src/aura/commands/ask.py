@@ -58,11 +58,13 @@ from aura.billing.plan_gate import tiers_on
 from aura.cards import build_legacy_answer_card, legacy_answer_markdown
 from aura.commands.metadata import command_text
 from aura.config import AnswerFormat, CardStyle, MessageLook, ModelComponent, Settings
+from aura.cooldown_stamps import member_bucket
 from aura.db.ask_state import AskCallOutcome, try_acquire_ask_call_slot
 from aura.db.connection import utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.models import Fact
 from aura.db.repository import facts_still_current
+from aura.db.source_guard import observe
 from aura.discord_context import channel_display_name, fact_channel_names
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, score_active_facts
 from aura.grounding import (
@@ -788,7 +790,10 @@ class _AskCooldown(app_commands.checks.Cooldown):
 @app_commands.command(name="aura-ask", description=command_text("help_cmd_aura_ask"))
 @app_commands.describe(question=command_text("ask_option_question"))
 @app_commands.guild_only()
-@app_commands.checks.dynamic_cooldown(lambda _: _AskCooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS))
+@app_commands.checks.dynamic_cooldown(
+    lambda _: _AskCooldown(_COOLDOWN_USES, _COOLDOWN_SECONDS),
+    key=lambda interaction: member_bucket(interaction.user.id),
+)
 async def ask_command(interaction: discord.Interaction[AuraClient], question: str) -> None:
     """Answer question by synthesizing across the guild's relevant active facts, with sources.
 
@@ -806,6 +811,34 @@ async def ask_command(interaction: discord.Interaction[AuraClient], question: st
     None
     """
     assert interaction.guild_id is not None  # guaranteed by guild_only()
+    db = interaction.client.db
+    task = asyncio.current_task()
+    if db is None or task is None:
+        await _process_question(interaction, question)
+        return
+
+    def stop_question() -> None:
+        task.cancel()
+
+    with observe(
+        db,
+        interaction.guild_id,
+        user_id=interaction.user.id,
+        on_change=stop_question,
+        erasure_only=True,
+    ) as request:
+        try:
+            await _process_question(interaction, question)
+        except asyncio.CancelledError:
+            if not request.expired or task.cancelling() > 1:
+                raise
+            task.uncancel()
+            await _remove_public_deferral(interaction)
+
+
+async def _process_question(interaction: discord.Interaction[AuraClient], question: str) -> None:
+    """Run inside the invoker's erasure scope, including the first await."""
+    assert interaction.guild_id is not None
     assert interaction.channel_id is not None  # guaranteed by guild_only(): always a real channel
     locale = str(interaction.locale)
 

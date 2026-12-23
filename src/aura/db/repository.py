@@ -36,7 +36,9 @@ from aura.db.digest_state import ADVANCING, install_digest_handoffs
 from aura.db.models import Fact, FactStatus
 from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
+from aura.db.source_guard import SourceWithdrawn, source_allowed
 from aura.db.vector_sources import install_vector_triggers
+from aura.db.volatile import install_window
 
 logger = logging.getLogger(__name__)
 
@@ -213,12 +215,14 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     # in free pages, so a deletion request also removes the text from the file.
     # Debian's SQLite build already defaults to this; set explicitly so the
     # promise does not depend on how a given SQLite was compiled.
+    await conn.execute("PRAGMA temp_store = MEMORY")
     await conn.execute("PRAGMA secure_delete = ON")
     # Consume the result before DDL. SQLCipher can otherwise hold an old schema snapshot.
     await conn.execute_fetchall("PRAGMA journal_mode = WAL")
     schema_sql = await asyncio.to_thread(_SCHEMA_PATH.read_text, encoding="utf-8")
     await conn.executescript(schema_sql)
     await conn.commit()
+    await install_window(conn)
     await install_vector_triggers(conn)
     await install_post_reservations(conn)
     await install_digest_handoffs(conn)
@@ -376,6 +380,8 @@ async def create_fact(
     computation itself belongs there, one call site, not here.
     """
     async with write_transaction(conn, immediate=True):
+        if message_id and not await source_allowed(conn, guild_id, message_id, source_author_id):
+            raise SourceWithdrawn("The source is unavailable")
         fact = await insert_fact_within_transaction(
             conn,
             guild_id=guild_id,

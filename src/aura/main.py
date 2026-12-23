@@ -38,6 +38,7 @@ from aura.commands import (
     register_setup_command,
     register_supersede_command,
 )
+from aura.commands.setup import OPEN_GATE
 from aura.commands.welcome import WelcomedGuilds, WelcomeSetupView, post_welcome
 from aura.config import ConfigurationError, ModelComponent, Settings, load_settings
 from aura.db import init_schema
@@ -50,6 +51,7 @@ from aura.db.pending_facts import verify_pending_facts_schema
 from aura.db.privacy_schema import verify_data_obligations_schema
 from aura.db.proactive_signals import OutdatedDiagnosticTableError, verify_signal_schema
 from aura.db.proactive_state import verify_escalation_schema
+from aura.db.source_guard import watch_purges
 from aura.db.subscriptions import load_subscription_records, verify_subscriptions_schema
 from aura.digest import ClientDigestGateway, run_digest_scheduler
 from aura.embeddings import SYNTHESIS_FACT_LIMIT, message_embeddings
@@ -60,6 +62,7 @@ from aura.extraction import (
     withdraw_message,
     withdraw_messages,
 )
+from aura.extraction.sources import discord_loader
 from aura.i18n import DEFAULT_LOCALE, TranslationLoadError, Translator, get_translator
 from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
 from aura.logging_config import configure_logging
@@ -99,7 +102,15 @@ class AuraClient(discord.Client):
     """Minimal Discord client that exposes only slash (application) commands."""
 
     def __init__(self, *, intents: discord.Intents, settings: Settings) -> None:
-        super().__init__(intents=intents)
+        # Discord event objects include full chat text. Do not retain the default history cache.
+        super().__init__(
+            intents=intents,
+            max_messages=None,
+            member_cache_flags=discord.MemberCacheFlags.none(),
+            chunk_guilds_at_startup=False,
+        )
+        self.gateway_online = False
+        self._presence_lock = asyncio.Lock()
         self.tree = app_commands.CommandTree(self)
         self.settings = settings
         self.db: aiosqlite.Connection | None = None
@@ -176,6 +187,11 @@ class AuraClient(discord.Client):
         self.db = await connect_database(
             self.settings.database_path, self.settings.database_key_hex
         )
+        self.deletion_ledger = await DeletionLedger.open(
+            self.settings.deletion_ledger_path,
+            self.settings.database_key_hex,
+            database=self.db,
+        )
         await init_schema(self.db)
         # CREATE TABLE IF NOT EXISTS cannot reshape a table that already
         # exists, so a database carried over from Phase 2a-1 would keep its
@@ -208,10 +224,9 @@ class AuraClient(discord.Client):
 
         # P7a: the deletion ledger, re-applied before any event can read the
         # database, so a restored backup never serves a deleted row.
-        self.deletion_ledger = await DeletionLedger.open(
-            self.settings.deletion_ledger_path, self.settings.database_key_hex
-        )
-        await reapply_ledger(self.db, self.deletion_ledger)
+        for memory in (self.proactive_intake, self.welcomed_guilds, OPEN_GATE):
+            watch_purges(self.db, memory)
+        await reapply_ledger(self.db, self.deletion_ledger, bind_empty=True)
         self.purge_sweeper = asyncio.create_task(
             run_purge_sweeper(
                 self.db, self.deletion_ledger, ClientGuildPresence(self), settings=self.settings
@@ -385,7 +400,11 @@ class AuraClient(discord.Client):
         )
         self.extraction_sweeper = asyncio.create_task(
             run_extraction_sweeper(
-                self.db, self.embedding_model, settings=self.settings, plan_gate=plan_gate
+                self.db,
+                self.embedding_model,
+                settings=self.settings,
+                plan_gate=plan_gate,
+                load_source=discord_loader(self),
             )
         )
 
@@ -789,6 +808,14 @@ class AuraClient(discord.Client):
             plan_gate=self.plan_gate,
         )
 
+    async def on_disconnect(self) -> None:
+        """Freeze absence decisions throughout a resumable interruption."""
+        self.gateway_online = False
+
+    async def on_resumed(self) -> None:
+        """A successful resume also restores the guild cache without a READY event."""
+        self.gateway_online = True
+
     async def on_ready(self) -> None:
         """Log a clear, greppable line once the gateway is live, then reconcile departures.
 
@@ -801,22 +828,26 @@ class AuraClient(discord.Client):
         includes temporarily unavailable servers, so an outage never reads as
         a departure.
         """
+        self.gateway_online = True
         logger.info(
-            "Aura is ready: logged in as %s, serving %d guild(s)",
-            self.user,
+            "Aura is ready, serving %d guild(s)",
             len(self.guilds),
         )
         if self.db is None:
             return
         await self._start_trials({guild.id for guild in self.guilds})
         try:
-            marked, cleared = await reconcile_departures(
-                self.db,
-                guilds_with_data=await guilds_with_data(self.db),
-                present_guild_ids={guild.id for guild in self.guilds},
-                now=utc_now(),
-                grace_days=self.settings.guild_purge_grace_days,
-            )
+            async with self._presence_lock:
+                stored = await guilds_with_data(self.db)
+                if not self.gateway_online:
+                    return
+                marked, cleared = await reconcile_departures(
+                    self.db,
+                    guilds_with_data=stored,
+                    present_guild_ids={guild.id for guild in self.guilds},
+                    now=utc_now(),
+                    grace_days=self.settings.guild_purge_grace_days,
+                )
         except Exception:
             logger.exception("Could not reconcile the servers Aura has left")
             return
@@ -842,12 +873,14 @@ class AuraClient(discord.Client):
         if self.db is None:
             return
         try:
-            if await mark_departed(
-                self.db,
-                guild_id=guild.id,
-                now=utc_now(),
-                grace_days=self.settings.guild_purge_grace_days,
-            ):
+            async with self._presence_lock:
+                marked = await mark_departed(
+                    self.db,
+                    guild_id=guild.id,
+                    now=utc_now(),
+                    grace_days=self.settings.guild_purge_grace_days,
+                )
+            if marked:
                 logger.info(
                     "Aura left server %s; its data is due for purging in %d day(s)",
                     guild.id,
@@ -877,9 +910,11 @@ class AuraClient(discord.Client):
         """
         if self.db is None:
             return
-        await self._start_trials({guild.id})
         try:
-            if await clear_departure(self.db, guild_id=guild.id):
+            async with self._presence_lock:
+                returned = await clear_departure(self.db, guild_id=guild.id)
+            await self._start_trials({guild.id})
+            if returned:
                 logger.info("Aura is back in server %s; its data is kept", guild.id)
                 return
         except Exception:

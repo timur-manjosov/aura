@@ -119,10 +119,10 @@ class DiscordUser:
     this service knows about a person.
     """
 
-    id: str
-    username: str
-    global_name: str | None
-    avatar: str | None
+    id: str = field(repr=False)
+    username: str = field(repr=False)
+    global_name: str | None = field(repr=False)
+    avatar: str | None = field(repr=False)
 
 
 @dataclass

@@ -70,6 +70,7 @@ class TestCsvExport:
             "@SUM(A1)",
             "\t=1",
             "\r=1",
+            " =not first",
             "＝1+1",
             "＋1",
             "－1",
@@ -79,9 +80,7 @@ class TestCsvExport:
     def test_a_formula_never_starts_a_cell(self, hostile: str) -> None:
         assert csv_safe_cell(hostile).startswith("'")
 
-    @pytest.mark.parametrize(
-        "plain", ["Raid on Friday", "1+1 is two", " =not first", "", "émoji 🎉"]
-    )
+    @pytest.mark.parametrize("plain", ["Raid on Friday", "1+1 is two", "", "émoji 🎉"])
     def test_ordinary_text_is_untouched(self, plain: str) -> None:
         assert csv_safe_cell(plain) == plain
 
@@ -377,7 +376,7 @@ class TestLogsHoldNoContent:
         configure_logging("DEBUG")
         try:
             for name in CONTENT_BEARING_LOGGERS:
-                assert logging.getLogger(name).level == logging.INFO
+                assert logging.getLogger(name).level >= logging.INFO
             assert logging.getLogger().level == logging.DEBUG
         finally:
             configure_logging("INFO")
@@ -745,3 +744,27 @@ def test_model_log_summary_uses_only_counts_and_fixed_categories() -> None:
         Result.model_validate({"count": "unknown", marker: "example"})
     assert content_free_reason(error.value) == "2 schema error(s)"
     assert content_free_reason(ValueError(marker)) == "ValueError"
+
+
+async def test_cancelled_notice_may_be_retried(db: aiosqlite.Connection) -> None:
+    channel = _channel()
+    channel.send.side_effect = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        await post_capture_notice_once(db, channel, locale="en-US")
+    assert await post_capture_notice_once(db, _channel(), locale="en-US")
+
+
+async def test_old_notice_cannot_release_another_claim(db: aiosqlite.Connection) -> None:
+    """The channel can be configured anew during delivery."""
+    channel = _channel()
+
+    async def replaced(*args: object, **kwargs: object) -> None:
+        await db.execute(
+            "UPDATE extraction_channel_config SET privacy_notice_posted_at = 'replaced'"
+        )
+        await db.commit()
+        raise OSError
+
+    channel.send.side_effect = replaced
+    assert not await post_capture_notice_once(db, channel, locale="en-US")
+    assert not await post_capture_notice_once(db, _channel(), locale="en-US")

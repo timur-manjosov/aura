@@ -25,6 +25,7 @@ from discord import app_commands
 
 from aura.commands.fact_lookup import active_fact_autocomplete
 from aura.commands.metadata import command_text
+from aura.commands.review import ReviewView
 from aura.db.models import Fact, FactStatus
 from aura.db.repository import (
     FactAlreadySupersededError,
@@ -32,6 +33,7 @@ from aura.db.repository import (
     get_fact_by_id,
     supersede_fact_with_existing_successor,
 )
+from aura.db.source_guard import watch_snapshot
 from aura.display_safety import safe_inline
 from aura.i18n import t
 
@@ -56,7 +58,7 @@ def _truncate(content: str, limit: int) -> str:
     return content[: limit - 1] + "…"
 
 
-class SupersedeConfirmView(discord.ui.View):
+class SupersedeConfirmView(ReviewView):
     """The explicit confirm/cancel step before a supersession is committed.
 
     interaction_check restricts both buttons to the moderator who invoked the
@@ -81,8 +83,8 @@ class SupersedeConfirmView(discord.ui.View):
         super().__init__(timeout=_CONFIRMATION_TIMEOUT_SECONDS)
         self._db = db
         self._guild_id = guild_id
-        self._old_fact = old_fact
-        self._new_fact = new_fact
+        self._old_fact_id = old_fact.id
+        self._new_fact_id = new_fact.id
         self._locale = locale
         self._invoker_id = invoker_id
         # Set post-super().__init__(): only once _init_children() has run does
@@ -93,7 +95,7 @@ class SupersedeConfirmView(discord.ui.View):
         # Populated by the caller right after the confirmation message is
         # sent, so on_timeout has something to edit -- send_message's return
         # value isn't the message itself, only interaction.original_response() is.
-        self.message: discord.Message | None = None
+        watch_snapshot(db, self)
         # Guards against a genuine double-fire race: a moderator's client can
         # send two component interactions (e.g. Confirm then Cancel, or the
         # same button twice) before this message's first edit_message(view=None)
@@ -117,9 +119,15 @@ class SupersedeConfirmView(discord.ui.View):
             True only for the moderator who ran the command. Anyone else gets an
             ephemeral refusal and False, so discord.py never dispatches the callback.
         """
-        if interaction.user.id != self._invoker_id:
+        if interaction.user.id != self._invoker_id or interaction.guild_id != self._guild_id:
             await interaction.response.send_message(
                 t("supersede_wrong_user_error", self._locale), ephemeral=True
+            )
+            return False
+        permissions = getattr(interaction, "permissions", None)
+        if permissions is None or not permissions.manage_guild:
+            await interaction.response.send_message(
+                t("supersede_permission_error", self._locale), ephemeral=True
             )
             return False
         return True
@@ -153,15 +161,15 @@ class SupersedeConfirmView(discord.ui.View):
         try:
             await supersede_fact_with_existing_successor(
                 self._db,
-                old_fact_id=self._old_fact.id,
-                new_fact_id=self._new_fact.id,
+                old_fact_id=self._old_fact_id,
+                new_fact_id=self._new_fact_id,
                 guild_id=self._guild_id,
             )
         except FactAlreadySupersededError:
             # Someone else superseded old_fact_id (or it stopped existing)
             # between showing this confirmation and this button press.
             await interaction.response.edit_message(
-                content=t("supersede_old_race_error", self._locale, fact_id=self._old_fact.id),
+                content=t("supersede_old_race_error", self._locale, fact_id=self._old_fact_id),
                 embed=None,
                 view=None,
             )
@@ -171,7 +179,7 @@ class SupersedeConfirmView(discord.ui.View):
             # new_fact_id stopped being active in that same window -- e.g. it
             # was itself superseded by a third fact in the meantime.
             await interaction.response.edit_message(
-                content=t("supersede_new_race_error", self._locale, fact_id=self._new_fact.id),
+                content=t("supersede_new_race_error", self._locale, fact_id=self._new_fact_id),
                 embed=None,
                 view=None,
             )
@@ -182,8 +190,8 @@ class SupersedeConfirmView(discord.ui.View):
             content=t(
                 "supersede_success",
                 self._locale,
-                old_fact_id=self._old_fact.id,
-                new_fact_id=self._new_fact.id,
+                old_fact_id=self._old_fact_id,
+                new_fact_id=self._new_fact_id,
             ),
             embed=None,
             view=None,

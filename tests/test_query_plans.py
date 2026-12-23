@@ -45,3 +45,18 @@ def test_the_cross_guild_day_count_searches_an_index(
 def test_per_message_queries_search_an_index(db: sqlite3.Connection, query: str) -> None:
     parameters = tuple(1 for _ in range(query.count("?")))
     assert _plan(db, query, parameters).startswith("SEARCH")
+
+
+@pytest.mark.parametrize("ledger", [Ledger.SUPERSESSION, Ledger.VARIANT])
+@pytest.mark.parametrize("month", [False, True])
+def test_both_pieces_of_spent_usage_are_indexed(
+    db: sqlite3.Connection, ledger: Ledger, month: bool
+) -> None:
+    from aura.db.cross_guild_budget import ledger_count
+
+    params = {"day": "2026-12-18", "guild": 1, "first": "2026-12-01", "last": "2026-12-31"}
+    for scope in (True, False):
+        sql = ledger_count(ledger, guild=scope, month=month)
+        plan = [r[3] for r in db.execute(f"EXPLAIN QUERY PLAN SELECT {sql}", params)]
+        for table in (ledger_table(ledger)[0], "detached_calls"):
+            assert any(row.startswith(f"SEARCH {table} ") for row in plan), plan

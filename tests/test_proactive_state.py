@@ -951,6 +951,7 @@ class TestKnowledgeModelIsolation:
             "escalation_day",
             "stood_down_at",
             "extra_answer_calls",
+            "actor_tag",
         }
 
 

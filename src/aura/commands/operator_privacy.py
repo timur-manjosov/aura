@@ -66,7 +66,11 @@ def parse_discord_id(raw: str | None) -> int | None:
     if raw is None:
         return None
     stripped = raw.strip()
-    if not stripped.isascii() or not stripped.isdigit():
+    if (
+        len(stripped) > len(str(MAX_SQLITE_INTEGER))
+        or not stripped.isascii()
+        or not stripped.isdigit()
+    ):
         return None
     value = int(stripped)
     return value if 0 < value <= MAX_SQLITE_INTEGER else None
@@ -113,8 +117,8 @@ async def forget_member_command(
     None
     """
     member = parse_discord_id(user_id)
-    guild_id = parse_discord_id(server_id) if server_id else None
-    if member is None or (server_id and guild_id is None):
+    guild_id = parse_discord_id(server_id)
+    if member is None or (server_id is not None and guild_id is None):
         await interaction.response.send_message(
             "Not a Discord ID; nothing was deleted.", ephemeral=True
         )

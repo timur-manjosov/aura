@@ -28,6 +28,7 @@ from aura.db.digest_state import (
     try_claim_digest_run,
 )
 from aura.db.guild_locale import effective_locale
+from aura.db.source_guard import observe
 from aura.digest.builder import DigestContent, prepare_digest
 from aura.digest.formatter import build_digest_embed, digest_locale
 from aura.digest.gateway import ClientDigestGateway, DigestGateway
@@ -345,11 +346,13 @@ async def preview_digest(
     message = await _render(
         content, config, guild, look=settings.digest_look, card_style=settings.answer_card_style
     )
-    async with connection_lock(db):
-        if not await snapshot.current_locked(db, config):
+    # Another writer can finish while the final boundary read yields.
+    with observe(db, guild.id) as selection:
+        async with connection_lock(db):
+            if not await snapshot.current_locked(db, config):
+                return DigestPreview("changed")
+        if last != await last_covered_until(db, guild_id=guild.id) or selection.expired:
             return DigestPreview("changed")
-    if last != await last_covered_until(db, guild_id=guild.id):
-        return DigestPreview("changed")
     if not gate_permits(plan_gate, guild.id, Capability.DIGEST):
         return DigestPreview("plan")
     return DigestPreview("ready", message)

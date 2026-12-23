@@ -38,10 +38,27 @@ set, the database and the deletion ledger are SQLCipher files. That protects
 the files and their copies. It does not protect against someone logged in on
 the server, where the key also lives.
 
-**Setting Aura up is checked on every click.** `/aura-setup` and the welcome
-message's "Set up Aura" button need Manage Server, and the assistant checks
-again on every click that it is the same member, in the same server, still
-with Manage Server, and that the assistant is still open:
+**Erasure and recovery (6o).** Member actions operate on attributed sources.
+Unlink keeps the fact text. A pause here covers future automatic processing
+on this server. It leaves reviewed knowledge, existing candidates and direct
+questions available. A server purge preserves the billing records, trial
+and starter-import safeguards and the separate recovery journal.
+
+Protect the latest journal independently. Its identifiers and timestamps
+remain personal data. The ordered checksums and main checkpoint detect
+missing, reordered, changed or mismatched records. SQLCipher provides keyed
+page authentication when enabled. Checksums alone cannot authenticate a
+plaintext file. A consistent rollback of both files requires an independent
+record of the latest accepted history to detect.
+
+The application can withdraw its own live references. It cannot revoke
+delivered Discord messages, exports or requests already sent to a provider.
+A moderator's fact can itself contain personal text. Backups have their own
+retention. WAL truncation and SQLite secure deletion do not promise physical
+overwriting of SSD blocks, process memory, swap or filesystem snapshots.
+
+**Setup permissions.** Each step checks the invoking member, server, current
+Manage Server permission and wizard lifetime.
 
 - It writes nothing before Apply, and only through the same functions the
   existing settings commands use. Apply runs at most once.

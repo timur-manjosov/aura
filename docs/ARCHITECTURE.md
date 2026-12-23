@@ -102,7 +102,7 @@ tables are bookkeeping:
 | Tables | Purpose |
 |---|---|
 | `fact_variants` | Audited paraphrases of a fact, used only to score it. |
-| `pending_facts`, `extraction_queue` | Extraction candidates awaiting review; messages waiting for their batch. |
+| `pending_facts`, `extraction_queue` | Distilled candidates and queued references. Raw queued text lives in `temp.volatile_sources` during the live window. |
 | `proactive_channel_config`, `extraction_channel_config`, `digest_config`, `onboarding_config` | Per-channel and per-guild switches set by moderators. |
 | `proactive_escalations`, `extraction_calls`, `supersession_calls`, `variant_calls`, `ask_calls`, `backfill_calls`, `care_calls` | The daily-cap ledgers. |
 | `care_suggestions`, `care_pair_verdicts`, `care_scan_state` | Knowledge care: open and decided suggestions (a decided one is never shown again for the same texts), the judge's verdict per pair of fact texts (never paid for twice), and how each server's last scan ended. Derived from facts; none of it is a fifth part of the knowledge model. |
@@ -115,9 +115,21 @@ tables are bookkeeping:
 | `backfill_runs` | Progress through channel history. |
 | `guild_subscriptions`, `stripe_processed_events` | Stripe subscription snapshots and applied events. Never deleted by any rule. |
 | `guild_departures` | Servers Aura has left, for the purge job. |
+| `privacy_checkpoint` | Last applied prefix of the separate deletion ledger. |
+| `detached_calls` | Paid slots with no remaining candidate or variant source. |
 
-The deletion ledger is a second file (`DELETION_LEDGER_PATH`) that is never
-restored with a database backup.
+Keep `DELETION_LEDGER_PATH` current across main database recovery. The bot
+writes an intent first, commits the main change, checks WAL truncation, then
+records completion and advances the main prefix. Each step can be repeated.
+A restore starts from its older prefix. The gate runs before event handlers
+or internal API reads. The two files have separate transactions.
+
+`db.source_guard` also applies withdrawal cutoffs to later capture and
+imports. Reopening capture permits new messages only. The first legacy
+author lookup applies earlier requests. An unknown author cannot be
+attributed automatically. On erasure the bot releases cached lexical and
+vector indexes, volatile queue entries and summary selections. Current
+delivery and export paths recheck evidence or reject a changed snapshot.
 
 ## Data flow of the four triggers
 
@@ -161,7 +173,7 @@ stage candidates:
 flowchart LR
     MSG[Message] --> F0{Human guild text,<br/>channel opted in}
     F0 --> F1{Fact-worthiness<br/>local score}
-    F1 --> Q[(extraction_queue)]
+    F1 --> Q[(References and volatile text)]
     Q -->|batch window or size| CAP{Extraction cap}
     CAP --> D[Distillation call]
     D --> V{Verification<br/>if configured}

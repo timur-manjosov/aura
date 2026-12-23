@@ -186,6 +186,7 @@ class _Cache:
         entry = self._entries.pop(guild_id, None)
         if entry is not None and entry.index is not None:
             self._size -= entry.index.estimated_bytes
+            entry.index.texts.expire(guild_id)
 
     def invalidate(self, guild_id: int) -> None:
         """Forget local changes immediately on SQLite's worker thread."""
@@ -197,7 +198,8 @@ class _Cache:
         with self._mutex:
             if external != self._external:
                 self._external = external
-                self._entries.clear()
+                for owner in list(self._entries):
+                    self._drop(owner)
                 self._building.clear()
                 self._size = 0
             entry = self._entries.get(guild_id)
@@ -219,7 +221,9 @@ class _Cache:
         with self._mutex:
             if self._building.get(guild_id) is not version:
                 return False
-            if index.estimated_bytes <= _MAX_BYTES:
+            if index.estimated_bytes > _MAX_BYTES:
+                index.texts.expire(guild_id)
+            else:
                 version.index = index
                 self._size += index.estimated_bytes
                 self._entries[guild_id] = version
@@ -279,4 +283,6 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
             )
             return VectorIndex.build([], (), dimension)
         async with cache.cold_slots:
-            return await _build(conn, guild_id, dimension)
+            uncached = await _build(conn, guild_id, dimension)
+            uncached.texts.expire(guild_id)
+            return uncached

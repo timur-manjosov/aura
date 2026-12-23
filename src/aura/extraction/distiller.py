@@ -414,19 +414,17 @@ async def distill_facts(
     except (ValidationError, ValueError) as exc:
         # json.JSONDecodeError is a ValueError subclass, so it is covered here.
         logger.error(
-            "Distillation response was malformed for a %d-message batch in #%s: %s",
+            "Distillation response was malformed for a %d-message batch: %s",
             len(candidates),
-            channel_name,
             content_free_reason(exc),
         )
         return None
     except Exception as exc:
         kind = record_call_failure(exc, purpose=USAGE_PURPOSE, model=model)
         logger.error(
-            "Distillation call failed (%s) for a %d-message batch in #%s",
+            "Distillation call failed (%s) for a %d-message batch",
             describe_call_failure(exc, kind),
             len(candidates),
-            channel_name,
         )
         # P5c: only a failure outside the batch is worth another attempt.
         return DISTILLATION_UNAVAILABLE if is_retryable(kind) else None

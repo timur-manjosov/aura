@@ -267,12 +267,16 @@ class TestAddFactContextMenuCallback:
         interaction = _make_interaction(db=conn, embedding_model=embedding_model)
         message = _make_message(content="the pinned announcement", guild_id=GUILD_A)
 
+        async def open_form(form: AddFactModal) -> None:
+            assert form.content_input.default == "the pinned announcement"
+
+        interaction.response.send_modal.side_effect = open_form
         await add_fact_context_menu.callback(interaction, message)
 
         interaction.response.send_modal.assert_awaited_once()
         (modal,), _ = interaction.response.send_modal.call_args
         assert isinstance(modal, AddFactModal)
-        assert modal.content_input.default == "the pinned announcement"
+        assert not modal.content_input.default and not modal.content_input.value
         # Confirms the exact model object flows through unmangled, not just
         # "some model-shaped object."
         assert modal._model is embedding_model
@@ -289,7 +293,7 @@ class TestAddFactContextMenuCallback:
         (modal,), _ = interaction.response.send_modal.call_args
         assert modal.content_input.default is None
 
-    async def test_uses_the_messages_own_guild_not_some_other_source(
+    async def test_opens_only_for_the_current_server(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         interaction = _make_interaction(db=conn, guild_id=GUILD_A, embedding_model=embedding_model)
@@ -297,10 +301,8 @@ class TestAddFactContextMenuCallback:
 
         await add_fact_context_menu.callback(interaction, message)
 
-        (modal,), _ = interaction.response.send_modal.call_args
-        assert modal._guild_id == GUILD_B
-        assert modal._channel_id == 7
-        assert modal._message_id == 42
+        interaction.response.send_modal.assert_not_called()
+        interaction.response.send_message.assert_awaited_once()
 
 
 class TestAddFactModalSubmit:

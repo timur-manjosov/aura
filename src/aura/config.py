@@ -15,7 +15,12 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    EnvSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
 
 from aura.db.encryption import validate_database_key
 
@@ -1782,6 +1787,30 @@ class Settings(BaseSettings):
     # a migration (python -m aura.db.maintenance encrypt), never just a setting
     # change: with a key set, a plaintext or missing file is refused at start.
     database_encryption_key: SecretStr | None = None
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        """Reject a common misspelling without adding a second setting.
+
+        Notes
+        -----
+        Unknown process variables are otherwise ignored. An operator
+        expecting encryption must never start in plaintext by mistake.
+        """
+        for source in (env_settings, dotenv_settings):
+            if isinstance(source, EnvSettingsSource) and "db_encryption_key" in source.env_vars:
+                raise ConfigurationError(
+                    "Use DATABASE_ENCRYPTION_KEY. The abbreviated name is unsupported."
+                )
+        return init_settings, env_settings, dotenv_settings, file_secret_settings
+
     # The content-free record of every executed deletion, kept in its own file
     # so restoring a database backup never restores it; re-applied at every
     # start and every purge tick (aura.privacy.ledger).
@@ -1898,9 +1927,7 @@ class Settings(BaseSettings):
             return None
         parsed = urlparse(value)
         if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            raise ValueError(
-                f"BILLING_DASHBOARD_URL must be an absolute http(s) URL, got {value!r}."
-            )
+            raise ValueError("BILLING_DASHBOARD_URL must be an absolute http(s) URL.")
         return value
 
     @field_validator("billing_complimentary_guild_ids", "billing_complimentary_plus_guild_ids")
@@ -1926,8 +1953,7 @@ class Settings(BaseSettings):
                 or int(entry) > MAX_SQLITE_INTEGER
             ):
                 raise ValueError(
-                    f"{str(info.field_name).upper()} contains {entry!r}, which is not a "
-                    "Discord guild ID."
+                    f"{str(info.field_name).upper()} contains an invalid Discord guild ID."
                 )
             normalised.append(str(int(entry)))
         return ",".join(normalised)
@@ -1956,7 +1982,7 @@ class Settings(BaseSettings):
             return None
         parsed = urlparse(value)
         if parsed.scheme != "https" or not parsed.netloc or any(c.isspace() for c in value):
-            raise ValueError(f"PRIVACY_POLICY_URL must be an absolute https URL, got {value!r}.")
+            raise ValueError("PRIVACY_POLICY_URL must be an absolute https URL.")
         return value
 
     @field_validator("privacy_contact")
@@ -2260,4 +2286,4 @@ def load_settings() -> Settings:
             str(error.get("ctx", {}).get("error", error["msg"]))
             for error in exc.errors(include_input=False)
         ]
-        raise ConfigurationError(" ".join(messages)) from exc
+        raise ConfigurationError(" ".join(messages)) from None

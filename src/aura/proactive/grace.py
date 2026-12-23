@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum, auto
 
+from aura.cooldown_stamps import member_bucket
+
 logger = logging.getLogger(__name__)
 
 
@@ -130,12 +132,14 @@ class GraceRegistry:
         bool
             True if this task owns the message through the last send.
         """
-        state = self._observed.setdefault(channel_id, _Channel(asker_id))
+        state = self._observed.setdefault(channel_id, _Channel(member_bucket(asker_id)))
         if message_id in state.messages:
             yield False
             return
         self.notice_human_message(channel_id=channel_id, author_id=asker_id, message_id=message_id)
-        state.messages[message_id] = _PendingGrace(asker_id, message_id, turn=state.turn)
+        state.messages[message_id] = _PendingGrace(
+            member_bucket(asker_id), message_id, turn=state.turn
+        )
         try:
             yield True
         finally:
@@ -147,7 +151,7 @@ class GraceRegistry:
         """Carry a cancellation across both gaps, including zero-length grace."""
         state = self._observed.get(channel_id)
         if state is None or message_id not in state.messages:
-            return _PendingGrace(asker_id, message_id)
+            return _PendingGrace(member_bucket(asker_id), message_id)
         pending = state.messages[message_id]
         if pending.turn != state.turn:
             pending.cancel_event.set()
@@ -175,6 +179,7 @@ class GraceRegistry:
         I/O. Wake the current timer directly. Replays and the asker's own
         follow-ups do not interrupt the conversation.
         """
+        author_id = member_bucket(author_id)
         state = self._observed.get(channel_id)
         if state is not None:
             if message_id in state.messages:
@@ -282,13 +287,8 @@ class GraceRegistry:
             if superseded.message_id >= message_id:
                 return GraceWaitOutcome.CANCELLED_BY_HUMAN
             logger.warning(
-                "A new grace period for channel %s (message %s) is superseding one "
-                "already pending there (message %s) -- check that "
-                "PROACTIVE_GRACE_PERIOD_SECONDS is comfortably below "
-                "PROACTIVE_COOLDOWN_SECONDS",
-                channel_id,
-                message_id,
-                superseded.message_id,
+                "Overlapping grace periods. Check that PROACTIVE_GRACE_PERIOD_SECONDS "
+                "is comfortably below PROACTIVE_COOLDOWN_SECONDS."
             )
             superseded.cancel_event.set()
 
