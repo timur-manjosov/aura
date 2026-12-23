@@ -204,7 +204,49 @@ const NETWORK_UNREACHABLE = "network_unreachable";
 /** The error code for an answer that arrived but is not what the backend sends. */
 const MALFORMED_RESPONSE = "error_generic";
 
-type Attempt = { kind: "response"; response: Response } | { kind: "unreachable" };
+/** Match the web service's upstream limit. Count bytes after HTTP decompression. */
+const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+const INVALID_BODY = Symbol("invalid body");
+
+type Attempt = { kind: "response"; response: Response; body: unknown } | { kind: "unreachable" };
+
+/**
+ * Grow a single buffer geometrically. A split code point or a missing
+ * Content-Length must not change the result. A transport error still
+ * belongs to the attempt, even after the response headers arrived.
+ */
+async function readJson(response: Response): Promise<unknown> {
+  if (response.status === 204) return undefined;
+  if (!response.body) return INVALID_BODY;
+  const reader = response.body.getReader();
+  let bytes = new Uint8Array(0);
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const end = length + value.length;
+      if (end > MAX_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        return INVALID_BODY;
+      }
+      if (end > bytes.length) {
+        const larger = new Uint8Array(Math.min(MAX_RESPONSE_BYTES, Math.max(end, 2 * bytes.length)));
+        larger.set(bytes);
+        bytes = larger;
+      }
+      bytes.set(value, length);
+      length = end;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, length)));
+  } catch {
+    return INVALID_BODY;
+  }
+}
 
 async function attempt(path: string, init: RequestInit | undefined): Promise<Attempt> {
   const controller = new AbortController();
@@ -216,10 +258,9 @@ async function attempt(path: string, init: RequestInit | undefined): Promise<Att
       headers: { Accept: "application/json", ...(init?.headers ?? {}) },
       signal: controller.signal,
     });
-    return { kind: "response", response };
+    // Keep the abort signal active until the last byte.
+    return { kind: "response", response, body: await readJson(response) };
   } catch {
-    // A rejected or aborted fetch is the network, not the backend: there is
-    // no code to read off a response that never arrived.
     return { kind: "unreachable" };
   } finally {
     clearTimeout(timer);
@@ -253,17 +294,14 @@ async function request(
   if (outcome.kind === "unreachable") {
     return { kind: "error", code: NETWORK_UNREACHABLE };
   }
-  const { response } = outcome;
+  const { response, body } = outcome;
 
   if (response.status === 204) {
     return { kind: "ok", value: undefined };
   }
 
-  let body: unknown = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
+  if (body === INVALID_BODY) {
+    return { kind: "error", code: MALFORMED_RESPONSE };
   }
 
   if (!response.ok) {
