@@ -40,14 +40,14 @@ from __future__ import annotations
 import unicodedata
 from typing import Final
 
-import regex  # type: ignore[import-untyped]
-
 from aura.rendering import (
+    GRAPHEME,
     ITEM_TEXT_LIMIT,
     defuse_links,
-    discord_units,
     escape_display_markdown,
     shorten,
+    strip_invisible,
+    whole_prefix,
 )
 
 # Re-exported: the link defusing lives in aura.rendering so that the classic fact
@@ -71,8 +71,6 @@ __all__ = [
 # real chats stay under it), short enough that a phone never scrolls sideways.
 LONG_RUN_CHARS: Final = 32
 
-# One Unicode extended grapheme cluster, including emoji and Hangul Jamo.
-_CLUSTER: Final = regex.compile(r"\X")
 # Keep more space for the current wording than the struck-out predecessor.
 PREVIOUS_ITEM_MAX_CHARS: Final = 90
 # Allow for collapsed whitespace without reading an unbounded fact.
@@ -90,38 +88,6 @@ _PROSE_EMPHASIS: Final = frozenset("*_")
 
 # How many lines of prose are kept at most; the rest is joined into the last.
 PROSE_MAX_LINES: Final = 12
-
-_KEPT_FORMAT: Final = frozenset({"\u200c", "\u200d"})
-
-
-def strip_invisible(text: str) -> str:
-    """Return `text` without control and format characters, newlines included.
-
-    Parameters
-    ----------
-    text
-        Any text.
-
-    Returns
-    -------
-    str
-        The text with every character of category Cc (controls, newlines and
-        tabs turned into spaces) and Cf (format characters, except the
-        zero-width joiner and non-joiner) removed. Replace lone surrogates
-        before passing a string to Discord's UTF-8 encoder.
-    """
-    kept: list[str] = []
-    for character in text:
-        category = unicodedata.category(character)
-        if category == "Cc":
-            kept.append(" ")
-        elif category == "Cs":
-            kept.append("\ufffd")
-        elif category == "Cf" and character not in _KEPT_FORMAT:
-            continue
-        else:
-            kept.append(character)
-    return "".join(kept)
 
 
 def break_long_runs(text: str, run: int = LONG_RUN_CHARS) -> str:
@@ -148,7 +114,7 @@ def break_long_runs(text: str, run: int = LONG_RUN_CHARS) -> str:
         return text
     pieces: list[str] = []
     streak = 0
-    for cluster in text if text.isascii() else _CLUSTER.findall(text):
+    for cluster in text if text.isascii() else GRAPHEME.findall(text):
         if cluster.isspace():
             streak = 0
         else:
@@ -158,24 +124,6 @@ def break_long_runs(text: str, run: int = LONG_RUN_CHARS) -> str:
             streak += len(cluster)
         pieces.append(cluster)
     return "".join(pieces)
-
-
-def _whole_prefix(text: str, end: int) -> str:
-    """Return a prefix ending at the last display boundary at or before end.
-
-    Notes
-    -----
-    One extra code point distinguishes a complete last cluster from a
-    prefix of it. Neither truncation nor line wrapping rescans a long run.
-    """
-    if text.isascii():
-        return text[:end].rstrip()
-    cut = 0
-    for cluster in _CLUSTER.finditer(text, 0, end + 1):
-        if cluster.end() > end:
-            break
-        cut = cluster.end()
-    return text[:cut].rstrip()
 
 
 def _clean_line(text: str) -> str:
@@ -188,15 +136,7 @@ def _one_line(text: str, limit: int, *, utf16: bool = False) -> str:
     collapsed = _clean_line(text)
     if not collapsed:
         return _EMPTY_PLACEHOLDER
-    if (discord_units(collapsed) if utf16 else len(collapsed)) <= limit:
-        return collapsed
-    end = max(0, limit - 1)
-    if utf16:
-        # Count supplementary characters twice. A split pair contributes
-        # nothing, and the cluster check also protects a multi-emoji sequence.
-        budget = collapsed[:end].encode("utf-16-le")[: end * 2]
-        end = len(budget.decode("utf-16-le", errors="ignore"))
-    return _whole_prefix(collapsed, end) + _EMPTY_PLACEHOLDER
+    return shorten(collapsed, limit, utf16=utf16)
 
 
 def safe_inline(text: str, limit: int, *, at_line_start: bool = True) -> str:
@@ -336,5 +276,5 @@ def _summary_prefix(text: str, limit: int) -> str:
             boundary = line.rfind(" ", 0, cut)
             if boundary > 0 and unicodedata.east_asian_width(line[cut - 1]) not in {"W", "F"}:
                 cut = boundary
-        line = _whole_prefix(line, cut) + _EMPTY_PLACEHOLDER
+        line = whole_prefix(line, cut) + _EMPTY_PLACEHOLDER
     return line
