@@ -6,6 +6,7 @@ repository start the same way.
 
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from contextlib import suppress
@@ -21,6 +22,7 @@ from aura_web.app import build_app
 # failed lifespan startup, a port already taken), kept so the container's exit
 # code means what it meant before this module built the server itself.
 STARTUP_FAILURE_EXIT_CODE: Final[int] = 3
+_MAX_PORT: Final = 65535
 
 
 def uvicorn_config(app: FastAPI, *, host: str, port: int) -> uvicorn.Config:
@@ -50,10 +52,20 @@ def uvicorn_config(app: FastAPI, *, host: str, port: int) -> uvicorn.Config:
 
 def main() -> None:
     """Serve the application on the configured host and port."""
+    app = build_app()
+    port = os.environ.get("AURA_WEB_PORT", "8080").strip()
+    if not (
+        port.isascii()
+        and port.isdigit()
+        and len(port) <= len(str(_MAX_PORT))
+        and 0 < int(port) <= _MAX_PORT
+    ):
+        logging.getLogger(__name__).critical("Startup aborted. Check AURA_WEB_PORT.")
+        sys.exit(STARTUP_FAILURE_EXIT_CODE)
     config = uvicorn_config(
-        build_app(),
+        app,
         host=os.environ.get("AURA_WEB_HOST", "0.0.0.0"),
-        port=int(os.environ.get("AURA_WEB_PORT", "8080")),
+        port=int(port),
     )
     server = uvicorn.Server(config)
     with suppress(KeyboardInterrupt):

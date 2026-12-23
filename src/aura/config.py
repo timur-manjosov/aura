@@ -1938,24 +1938,25 @@ class Settings(BaseSettings):
         A typo here is not harmless: an ID that silently fails to parse is a
         server the operator believes is on Pro and is not. So every entry must
         be a plain positive decimal ID that fits the database's integer type,
-        and anything else refuses to start with the offending entry named.
+        and any error identifies the position without copying its value.
         Empty entries (a trailing comma) are ignored, since they carry no
         intent to be wrong about.
         """
         normalised: list[str] = []
-        for raw_entry in value.split(","):
+        for index, raw_entry in enumerate(value.split(","), start=1):
             entry = raw_entry.strip()
             if not entry:
                 continue
+            digits = entry.lstrip("0")
             if (
-                not (entry.isascii() and entry.isdigit())
-                or int(entry) <= 0
-                or int(entry) > MAX_SQLITE_INTEGER
+                not (digits.isascii() and digits.isdigit())
+                or len(digits) > len(str(MAX_SQLITE_INTEGER))
+                or int(digits) > MAX_SQLITE_INTEGER
             ):
                 raise ValueError(
-                    f"{str(info.field_name).upper()} contains an invalid Discord guild ID."
+                    f"{str(info.field_name).upper()} has an invalid guild ID at position {index}."
                 )
-            normalised.append(str(int(entry)))
+            normalised.append(digits)
         return ",".join(normalised)
 
     @field_validator("internal_api_host")

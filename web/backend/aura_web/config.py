@@ -16,6 +16,7 @@ than configuring something subtly wrong.
 
 from __future__ import annotations
 
+import logging
 from ipaddress import IPv4Address, IPv6Address, ip_address
 from typing import Final, Literal
 from urllib.parse import urlparse
@@ -435,6 +436,15 @@ class WebSettings(BaseSettings):
     log_level: str = "INFO"
 
     _price_catalog: PriceCatalog | None = PrivateAttr(default=None)
+
+    @field_validator("log_level")
+    @classmethod
+    def _level(cls, value: str) -> str:
+        """Reject unknown levels before a logging library can echo their input."""
+        level = value.strip().upper()
+        if level not in logging.getLevelNamesMapping():
+            raise ValueError("AURA_WEB_LOG_LEVEL must name a logging level.")
+        return level
 
     @field_validator("discord_client_id", "bot_internal_api_url")
     @classmethod
