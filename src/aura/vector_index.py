@@ -10,6 +10,7 @@ from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import Final
 from weakref import WeakKeyDictionary
 
@@ -28,6 +29,8 @@ _MAX_GUILDS: Final = 64
 _MAX_BYTES: Final = 128 * 1024 * 1024
 _BUILD_ATTEMPTS: Final = 3
 _CONCURRENT_BUILDS: Final = 2
+# One turn reads up to 3 MiB of standard canonical vectors.
+_PAGE: Final = 2048
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
@@ -255,6 +258,11 @@ class _Cache:
                 self._entries.move_to_end(guild_id)
             return entry
 
+    def building(self, guild_id: int, version: _Version) -> bool:
+        """Avoid loading more pages after the local writer invalidates the first."""
+        with self._mutex:
+            return self.builders[guild_id].pending is version
+
     def publish(self, guild_id: int, version: _Version, index: VectorIndex) -> bool:
         """Publish only a current build. An oversized handoff never enters either LRU."""
         with self._mutex:
@@ -277,11 +285,49 @@ class _Cache:
 _CACHES: Final[WeakKeyDictionary[aiosqlite.Connection, _Cache]] = WeakKeyDictionary()
 
 
-async def _build(conn: aiosqlite.Connection, guild_id: int, dimension: int) -> VectorIndex:
-    """Read canonical facts and variant blobs, then build outside the DB lock."""
-    facts = await get_active_facts(conn, guild_id)
-    variants = await active_variant_vectors(conn, guild_id)
-    return await asyncio.to_thread(VectorIndex.build, facts, variants, dimension)
+class _Abandoned(Exception):
+    """Stop a partial read. Retry under the same limit as a late write."""
+
+
+async def _build(
+    conn: aiosqlite.Connection, guild_id: int, dimension: int, version: _Version | None = None
+) -> VectorIndex:
+    """Yield the writer between indexed pages, then assemble in original ID order.
+
+    Notes
+    -----
+    Descending pages cannot chase new inserts. Every active variant has
+    exactly one canonical parent and thus one page. Only the versioned
+    path can discard a partial snapshot on mutation. Keep the two original
+    reads for unversioned callers, including open transactions.
+    """
+    if version is None:
+        facts = await get_active_facts(conn, guild_id)
+        variants = await active_variant_vectors(conn, guild_id)
+        return await asyncio.to_thread(VectorIndex.build, facts, variants, dimension)
+
+    before_id: int | None = None
+    pages: list[list[Fact]] = []
+    alternatives: list[Iterable[tuple[int, bytes]]] = []
+    while True:
+        page = await get_active_facts(conn, guild_id, newest=_PAGE, before_id=before_id)
+        if not page:
+            break
+        pages.append(page)
+        alternatives.append(
+            await active_variant_vectors(conn, guild_id, span=(page[0].id, page[-1].id))
+        )
+        if not _CACHES[conn].building(guild_id, version):
+            raise _Abandoned
+        if len(page) < _PAGE:
+            break
+        before_id = page[0].id
+
+    def assemble() -> VectorIndex:
+        facts = list(chain.from_iterable(reversed(pages)))
+        return VectorIndex.build(facts, chain.from_iterable(alternatives), dimension)
+
+    return await asyncio.to_thread(assemble)
 
 
 async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int) -> VectorIndex:
@@ -311,7 +357,10 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
                     return version.index
 
             async with cache.cold_slots:
-                index = await _build(conn, guild_id, dimension)
+                try:
+                    index = await _build(conn, guild_id, dimension, version)
+                except _Abandoned:
+                    continue
             async with connection_lock(conn):
                 if stamp != await idle_version_locked(conn):
                     continue

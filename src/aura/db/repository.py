@@ -1062,7 +1062,11 @@ async def get_fact_texts(
 
 
 async def get_active_facts(
-    conn: aiosqlite.Connection, guild_id: int, *, newest: int | None = None
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    *,
+    newest: int | None = None,
+    before_id: int | None = None,
 ) -> list[Fact]:
     """Return all active facts or the guild's most recent IDs.
 
@@ -1074,6 +1078,9 @@ async def get_active_facts(
         Guild to read.
     newest
         Optional positive bound. Return this window in ascending ID order.
+    before_id
+        Exclusive upper bound for a backward page. A paginated reader
+        must independently validate the complete generation.
 
     Notes
     -----
@@ -1082,6 +1089,9 @@ async def get_active_facts(
     """
     sql = f"SELECT {_FACT_COLUMNS} FROM facts WHERE guild_id = ? AND status = ?"
     params: tuple[object, ...] = (guild_id, FactStatus.ACTIVE)
+    if before_id is not None:
+        sql += " AND id < ?"
+        params += (before_id,)
     if newest is not None:
         if newest < 1:
             raise ValueError("The active fact window must be positive")
