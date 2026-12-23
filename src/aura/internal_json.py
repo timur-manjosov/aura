@@ -13,6 +13,7 @@ Imports the standard library only.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Final
 
 # A Discord snowflake on the wire: a decimal string without a sign, leading
@@ -68,7 +69,7 @@ def reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate key {key!r}")
+            raise ValueError("duplicate JSON key")
         result[key] = value
     return result
 
@@ -94,6 +95,32 @@ def reject_non_finite_constant(name: str) -> Any:
     raise ValueError(f"non-standard JSON constant {name}")
 
 
+def _wire_object(value: object) -> dict[str, Any] | None:
+    """Validate decoded scalars including nested keys.
+
+    Notes
+    -----
+    JSON escapes can create an isolated surrogate even from ASCII bytes.
+    A decimal exponent can also overflow without using a named constant.
+    Walk the bounded tree once without consuming the call stack.
+    """
+    if not isinstance(value, dict):
+        return None
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, float) and not math.isfinite(item):
+            return None
+        elif isinstance(item, str) and not item.isascii():
+            item.encode("utf-8")
+    return value
+
+
 def parse_strict_json_object(raw: bytes) -> dict[str, Any] | None:
     """Parse a body as one strict JSON object.
 
@@ -115,6 +142,6 @@ def parse_strict_json_object(raw: bytes) -> dict[str, Any] | None:
             object_pairs_hook=reject_duplicate_keys,
             parse_constant=reject_non_finite_constant,
         )
-    except (UnicodeDecodeError, ValueError, RecursionError):
+        return _wire_object(payload)
+    except (ValueError, RecursionError):
         return None
-    return payload if isinstance(payload, dict) else None

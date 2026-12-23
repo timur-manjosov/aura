@@ -15,7 +15,7 @@ passes a byte ceiling. Both failures are raised as httpx errors, so every
 caller's existing ``except httpx.HTTPError`` already turns them into its own
 "upstream unavailable" error and the request fails closed.
 
-This module imports nothing from the rest of the service.
+Only the decimal length check is shared with the inbound transport.
 """
 
 from __future__ import annotations
@@ -24,6 +24,8 @@ import asyncio
 from typing import Any, Final
 
 import httpx
+
+from aura_web.body_limits import declared_over_limit
 
 # Far above any answer this service expects -- a full page of 200 Discord
 # guilds is about 60 KB, a page of 100 Stripe subscriptions a few hundred --
@@ -125,13 +127,11 @@ def bound_responses(
 
 async def _read_bounded(response: httpx.Response, request: httpx.Request, limit: int) -> bytes:
     declared = response.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > limit:
-        raise UpstreamResponseTooLargeError(
-            f"declared body of {declared} bytes exceeds {limit}", request=request
-        )
+    if declared_over_limit(declared, limit):
+        raise UpstreamResponseTooLargeError(f"declared body exceeds {limit} bytes", request=request)
     received = bytearray()
     async for chunk in response.aiter_bytes():
-        received.extend(chunk)
-        if len(received) > limit:
+        if len(chunk) > limit - len(received):
             raise UpstreamResponseTooLargeError(f"body exceeds {limit} bytes", request=request)
+        received.extend(chunk)
     return bytes(received)

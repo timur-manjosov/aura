@@ -1,18 +1,18 @@
 """Reading request bodies with a hard size ceiling, and parsing JSON without ambiguity.
 
-Two routes read bodies in this service and both face the internet: Stripe's
-webhook (unauthenticated until its signature checks out) and the billing
-actions (authenticated, but sent by a browser). Neither may let a caller decide
-how much memory a request costs, and neither may accept JSON two parsers could
-read differently.
+The browser endpoints and signed webhook share the same size checks.
+Validate the raw signature before interpreting an event as JSON.
 """
 
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from starlette.requests import Request
+
+from aura_web.body_limits import declared_over_limit
 
 
 class BodyTooLargeError(Exception):
@@ -47,13 +47,13 @@ async def read_bounded_body(request: Request, limit: int) -> bytes:
     soon as it crosses the limit rather than after being buffered in full.
     """
     declared = request.headers.get("content-length")
-    if declared is not None and declared.isdigit() and int(declared) > limit:
+    if declared_over_limit(declared, limit):
         raise BodyTooLargeError
     received = bytearray()
     async for chunk in request.stream():
-        received.extend(chunk)
-        if len(received) > limit:
+        if len(chunk) > limit - len(received):
             raise BodyTooLargeError
+        received.extend(chunk)
     return bytes(received)
 
 
@@ -65,13 +65,39 @@ def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             # first-one-wins in other parsers; a proxy validating one reading
             # and this service acting on the other is the textbook smuggling
             # shape. Neither reading is honoured.
-            raise ValueError(f"duplicate key {key!r}")
+            raise ValueError("duplicate JSON key")
         result[key] = value
     return result
 
 
 def _reject_constant(name: str) -> Any:
     raise ValueError(f"non-standard JSON constant {name}")
+
+
+def _wire_object(value: object) -> dict[str, Any] | None:
+    """Validate decoded scalars including nested keys.
+
+    Notes
+    -----
+    JSON escapes can create an isolated surrogate even from ASCII bytes.
+    A decimal exponent can also overflow without using a named constant.
+    Walk the bounded tree once without consuming the call stack.
+    """
+    if not isinstance(value, dict):
+        return None
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item)
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, float) and not math.isfinite(item):
+            return None
+        elif isinstance(item, str) and not item.isascii():
+            item.encode("utf-8")
+    return value
 
 
 def parse_json_object(raw: bytes) -> dict[str, Any] | None:
@@ -94,6 +120,6 @@ def parse_json_object(raw: bytes) -> dict[str, Any] | None:
             object_pairs_hook=_reject_duplicate_keys,
             parse_constant=_reject_constant,
         )
-    except (UnicodeDecodeError, ValueError, RecursionError):
+        return _wire_object(parsed)
+    except (ValueError, RecursionError):
         return None
-    return parsed if isinstance(parsed, dict) else None
