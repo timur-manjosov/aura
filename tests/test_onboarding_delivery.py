@@ -951,3 +951,22 @@ async def test_unrenderable_rules_do_not_hide_a_readable_welcome(pair: DBPair) -
         await _deliver(db, gw, _member(), _settings(fact_limit=1))
     assert len(gw.sent) == 1
     assert "목요일 독서 모임." in str(gw.sent[0].embed.to_dict())
+
+
+async def test_busy_welcome_needs_three_writer_turns_per_reused_selection(pair: DBPair) -> None:
+    """Read settings and revision together. Only reserve and settlement may follow."""
+    from aura.db.connection import connection_lock
+
+    db, _ = pair
+    gateway = FakeGateway()
+    await ready_guild(db, gateway)
+    lock = connection_lock(db)
+    size = 10
+    first_selection_turns = 2  # daily count and the unbounded projection
+    with (
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch.object(lock, "acquire", wraps=lock.acquire) as turns,
+    ):
+        await asyncio.gather(*(_deliver(db, gateway, _member(user_id=i + 1)) for i in range(size)))
+    assert len(gateway.sent) == size
+    assert turns.await_count <= 3 * size + first_selection_turns

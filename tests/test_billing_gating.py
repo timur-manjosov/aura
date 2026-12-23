@@ -303,25 +303,30 @@ class TestDigest:
 
 
 class TestOnboarding:
-    async def _join(self, gate: PlanGate) -> AsyncMock:
+    async def _join(self, db: aiosqlite.Connection, gate: PlanGate) -> list[str]:
         member = MagicMock(spec=discord.Member)
         member.bot = False
         member.id = 42
         member.guild = MagicMock()
         member.guild.id = GUILD
-        with patch(
-            "aura.onboarding.listener.get_onboarding_config", AsyncMock(return_value=None)
-        ) as reader:
+        statements: list[str] = []
+        await db.set_trace_callback(statements.append)
+        try:
             await handle_member_join(
-                member, db=MagicMock(), gateway=MagicMock(), settings=llm_settings(), plan_gate=gate
+                member, db=db, gateway=MagicMock(), settings=llm_settings(), plan_gate=gate
             )
-        return reader
+        finally:
+            await db.set_trace_callback(None)
+        return statements
 
-    async def test_a_free_guild_does_not_even_read_its_configuration(self) -> None:
-        (await self._join(free_gate())).assert_not_awaited()
+    async def test_a_free_guild_does_not_even_read_its_configuration(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        assert not await self._join(conn, free_gate())
 
-    async def test_a_pro_guild_does(self) -> None:
-        (await self._join(pro_gate())).assert_awaited_once()
+    async def test_a_pro_guild_does(self, conn: aiosqlite.Connection) -> None:
+        [query] = await self._join(conn, pro_gate())
+        assert "FROM onboarding_config" in query
 
 
 class TestBackfill:

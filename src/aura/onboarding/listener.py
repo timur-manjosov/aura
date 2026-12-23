@@ -234,9 +234,11 @@ async def _dispatch(
     now = utc_now()
     if wave.capped_on == now.date():
         return WelcomeResult.LIMIT
-    config = await get_onboarding_config(db, guild_id=guild.id)
-    if config is None or not config.onboarding_enabled:
-        return WelcomeResult.UNAVAILABLE
+    async with connection_lock(db):
+        config = await get_onboarding_config_locked(db, guild_id=guild.id)
+        if config is None or not config.onboarding_enabled:
+            return WelcomeResult.UNAVAILABLE
+        revision = await selection_version_locked(db, guild.id)
     joined = member.joined_at or now
     if not private and not await source_allowed(
         db, guild.id, latest_snowflake_at(joined), member.id
@@ -245,8 +247,6 @@ async def _dispatch(
     joined_at = utc_iso(joined)
     if ticket <= wave.failed_through and config == wave.failed_route:
         return WelcomeResult.UNAVAILABLE
-    async with connection_lock(db):
-        revision = await selection_version_locked(db, guild.id)
     if (
         wave.content is None
         or wave.day != now.date()
