@@ -71,6 +71,7 @@ class LedgerEntry:
     completed_at: str | None = None
     source_message_id: int | None = field(default=None, repr=False)
     candidate_id: int | None = None
+    origins: str | None = field(default=None, repr=False)
     fingerprint: str = ""
 
 
@@ -182,10 +183,15 @@ class DeletionLedger:
                 entry.source_message_id,
                 entry.candidate_id,
                 latest_snowflake_at(entry.requested_at),
+                entry.origins,
             )
-            after = self._head.advance(fields)
+            after = (
+                await asyncio.to_thread(self._head.advance, fields)
+                if entry.origins is not None
+                else self._head.advance(fields)
+            )
             await self._conn.execute(
-                f"INSERT INTO deletions ({COLUMNS},fingerprint) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                f"INSERT INTO deletions ({COLUMNS},fingerprint) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (*fields, after.fingerprint),
             )
             await self._conn.execute(
@@ -237,7 +243,8 @@ class DeletionLedger:
                     completed_at=row[9],
                     source_message_id=row[11],
                     candidate_id=row[12],
-                    fingerprint=row[14],
+                    origins=row[14],
+                    fingerprint=row[15],
                 )
 
     async def entries(self) -> list[LedgerEntry]:
@@ -271,15 +278,33 @@ class DeletionLedger:
             "sha256",
         )
 
-    async def prior_action(self, guild_id: int, message_id: int, author_id: int) -> str | None:
-        """Respect the original choice even if a legacy author was unavailable at the time."""
+    async def prior_action(
+        self, guild_id: int, message_id: int, author_id: int
+    ) -> LedgerEntry | None:
+        """Extend the earliest applicable choice to a newly attributed source.
+
+        Notes
+        -----
+        Preserve the original time boundary. Replaying a supplement must
+        never remove contributions made after that request.
+        """
         async with connection_lock(self._conn):
             rows = await self._conn.execute_fetchall(
-                "SELECT mode FROM deletions WHERE user_id=? AND kind='member' "
+                "SELECT mode,reason,requested_at FROM deletions WHERE user_id=? AND kind='member' "
                 "AND (guild_id IS NULL OR guild_id=?) AND cutoff>=? ORDER BY id LIMIT 1",
                 (author_id, guild_id, message_id),
             )
-        return next((str(row[0]) for row in rows), None)
+        for mode, reason, stamp in rows:
+            return LedgerEntry(
+                kind=DeletionKind.MEMBER,
+                reason=DeletionReason(reason),
+                requested_at=datetime.fromisoformat(stamp),
+                guild_id=guild_id,
+                user_id=author_id,
+                mode=MemberDeletionMode(mode),
+                origins=json.dumps([[guild_id, message_id]], separators=(",", ":")),
+            )
+        return None
 
     async def paused(self, guild_id: int, user_id: int) -> bool:
         """A rejoin after an actual server purge starts with no previous setting."""

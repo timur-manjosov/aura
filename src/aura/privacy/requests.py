@@ -23,10 +23,11 @@ from aura.db.deletion import (
     forget_fact,
     forget_member,
     purge_guild,
+    resolved_origins,
     withdraw_capture,
 )
 from aura.db.guild_departures import GuildDeparture
-from aura.db.source_guard import bind_policy, revoke
+from aura.db.source_guard import bind_policy, revoke, source_policy
 from aura.privacy.history import Head
 from aura.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
 
@@ -189,7 +190,18 @@ async def _execute(
                 ):
                     return DeletionCounts()
             async with connection_lock(db):
-                if entry.kind is DeletionKind.FACT:
+                if entry.kind is DeletionKind.MEMBER:
+                    assert entry.user_id is not None
+                    intent = replace(
+                        entry,
+                        origins=await resolved_origins(
+                            db,
+                            guild_id=entry.guild_id,
+                            user_id=entry.user_id,
+                            before=entry.requested_at,
+                        ),
+                    )
+                elif entry.kind is DeletionKind.FACT:
                     rows = await db.execute_fetchall(
                         "SELECT f.message_id,p.id FROM facts f LEFT JOIN pending_facts p "
                         "ON p.guild_id=f.guild_id AND p.confirmed_fact_id=f.id "
@@ -206,6 +218,54 @@ async def _execute(
     return await write_through(submit())
 
 
+async def resolve_source_author(
+    db: aiosqlite.Connection, *, channel_id: int, message_id: int, author_id: int
+) -> None:
+    """Resolve missing provenance, serializing the decision with erasure.
+
+    Notes
+    -----
+    A pre-lookup backup has no author to match. For an existing request,
+    journal a supplement before removing the source. Otherwise mark the
+    lookup so a future request can carry that reference in its own intent.
+    No Discord request runs under either lock.
+    """
+    ledger = source_policy(db)
+
+    async def resolve(active: DeletionLedger | None) -> None:
+        async with connection_lock(db):
+            rows = await db.execute_fetchall(
+                "SELECT guild_id FROM facts WHERE channel_id=? AND message_id=? AND source_author_id IS NULL "
+                "UNION SELECT guild_id FROM pending_facts WHERE channel_id=? AND message_id=? AND source_author_id IS NULL",
+                (channel_id, message_id, channel_id, message_id),
+            )
+        for (guild,) in rows:
+            if active is not None and author_id:
+                previous = await active.prior_action(guild, message_id, author_id)
+                if previous is not None:
+                    await active.record(previous)
+                    await _catch_up(db, active)
+                    continue
+            async with write_transaction(db, immediate=True):
+                for table in ("facts", "pending_facts"):
+                    await db.execute(
+                        f"UPDATE {table} SET source_author_id=?,author_looked_up=1 "
+                        "WHERE guild_id=? AND channel_id=? AND message_id=? AND source_author_id IS NULL",
+                        (author_id, guild, channel_id, message_id),
+                    )
+
+    async def serialized() -> None:
+        if ledger is None:
+            await resolve(None)
+            return
+        if not isinstance(ledger, DeletionLedger):
+            raise RuntimeError("Author resolution requires the bound deletion ledger.")
+        async with ledger.operations:
+            await resolve(ledger)
+
+    await write_through(serialized())
+
+
 async def reapply_entry(db: aiosqlite.Connection, entry: LedgerEntry) -> DeletionCounts:
     """Run one time-bounded rule. Never apply a partial or unknown operation."""
     if entry.kind is DeletionKind.MEMBER:
@@ -216,6 +276,7 @@ async def reapply_entry(db: aiosqlite.Connection, entry: LedgerEntry) -> Deletio
             guild_id=entry.guild_id,
             mode=entry.mode,
             before=entry.requested_at,
+            origins=entry.origins,
         )
     assert entry.guild_id is not None
     if entry.kind is DeletionKind.GUILD:

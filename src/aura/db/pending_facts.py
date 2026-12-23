@@ -862,7 +862,7 @@ async def confirm_pending_fact(
         )
         # The guarded write above also serializes us with other connections.
         async with conn.execute(
-            f"SELECT {_PENDING_COLUMNS}, source_author_id FROM pending_facts "
+            f"SELECT {_PENDING_COLUMNS}, author_looked_up, source_author_id FROM pending_facts "
             "WHERE id = ? AND guild_id = ?",
             (pending_id, guild_id),
         ) as cursor:
@@ -890,6 +890,7 @@ async def confirm_pending_fact(
             embedding=candidate.embedding,
             created_at=now,
             source_author_id=row[-1],
+            author_looked_up=bool(row[-2]),
         )
         if replace_fact_id is not None and not await retire_fact_within_transaction(
             conn,

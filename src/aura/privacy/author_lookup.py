@@ -42,7 +42,8 @@ from typing import Final, Protocol
 import aiosqlite
 
 from aura.db.connection import connection_lock
-from aura.db.deletion import REMOVED_ID, resolve_source_author
+from aura.db.deletion import REMOVED_ID
+from aura.privacy.requests import resolve_source_author
 
 logger = logging.getLogger(__name__)
 
@@ -115,29 +116,22 @@ class AuthorLookupResult:
     rate_limited: bool = False
 
 
-async def _missing_sources(conn: aiosqlite.Connection) -> list[tuple[int, int]]:
-    async with (
-        connection_lock(conn),
-        conn.execute(
-            """
-            SELECT channel_id, message_id FROM facts
-            WHERE source_author_id IS NULL AND message_id > 0
-            UNION
-            SELECT channel_id, message_id FROM pending_facts
-            WHERE source_author_id IS NULL AND message_id > 0
-            ORDER BY 1, 2
-            """
-        ) as cursor,
-    ):
-        return [(row[0], row[1]) for row in await cursor.fetchall()]
+_UNRESOLVED: Final = """
+SELECT channel_id, message_id FROM facts
+WHERE source_author_id IS NULL AND message_id > 0
+UNION
+SELECT channel_id, message_id FROM pending_facts
+WHERE source_author_id IS NULL AND message_id > 0
+"""
 
 
-async def _store_author(
-    conn: aiosqlite.Connection, *, channel_id: int, message_id: int, author_id: int
-) -> None:
-    await resolve_source_author(
-        conn, channel_id=channel_id, message_id=message_id, author_id=author_id
-    )
+async def _missing_sources(conn: aiosqlite.Connection, limit: int) -> list[tuple[int, int]]:
+    """Only materialize the current ordered batch on the event loop."""
+    async with connection_lock(conn):
+        rows = await conn.execute_fetchall(
+            f"{_UNRESOLVED} ORDER BY 1,2 LIMIT ?", (min(max(limit, 0), MAX_LOOKUPS_PER_RUN),)
+        )
+        return [(channel, message) for channel, message in rows]
 
 
 async def lookup_missing_authors(
@@ -173,10 +167,10 @@ async def lookup_missing_authors(
     Only fills NULLs (`WHERE source_author_id IS NULL`), so a value a newer
     write stored meanwhile is never overwritten, and a second run is cheap.
     """
-    missing = await _missing_sources(conn)
+    missing = await _missing_sources(conn, limit)
     resolved = unknown = failed = 0
     rate_limited = False
-    for index, (channel_id, message_id) in enumerate(missing[:limit]):
+    for index, (channel_id, message_id) in enumerate(missing):
         if index:
             await sleep(pause_seconds)
         answer = await source.author_of(channel_id, message_id)
@@ -191,8 +185,11 @@ async def lookup_missing_authors(
             unknown += 1
         else:
             resolved += 1
-        await _store_author(conn, channel_id=channel_id, message_id=message_id, author_id=author_id)
-    remaining = len(await _missing_sources(conn))
+        await resolve_source_author(
+            conn, channel_id=channel_id, message_id=message_id, author_id=author_id
+        )
+    async with connection_lock(conn):
+        [(remaining,)] = await conn.execute_fetchall(f"SELECT COUNT(*) FROM ({_UNRESOLVED})")
     logger.info(
         "Author lookup: %d resolved, %d unknown (message gone or unreadable), %d failed, "
         "%d still missing%s",

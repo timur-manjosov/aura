@@ -56,7 +56,7 @@ import aiosqlite
 from aura.db import fact_work
 from aura.db.connection import connection_lock, utc_day, utc_iso
 from aura.db.digest_state import ADVANCING
-from aura.db.source_guard import actor_tag, prior_action
+from aura.db.source_guard import actor_tag
 
 # Discord's epoch (2015-01-01T00:00:00Z) in milliseconds: a snowflake's top 42
 # bits count milliseconds since then.
@@ -466,6 +466,7 @@ async def forget_member(
     guild_id: int | None,
     mode: MemberDeletionMode,
     before: datetime,
+    origins: str | None = None,
     dry_run: bool = False,
 ) -> DeletionCounts:
     """Remove what Aura holds about one Discord user, in one server or in all of them.
@@ -483,6 +484,9 @@ async def forget_member(
     before
         Only rows from before this moment (for message-derived rows: from a
         message written by then) are touched.
+    origins
+        Journaled pairs of server and message IDs for sources whose author
+        was absent in an older backup. Only unresolved rows in scope match.
     dry_run
         Count without changing anything.
 
@@ -514,15 +518,26 @@ async def forget_member(
     moment = utc_iso(before)
     counts: Counter[str] = Counter()
 
+    async def affected(table: str) -> list[int]:
+        sql = (
+            f"SELECT id FROM {table} WHERE source_author_id=? AND message_id BETWEEN 1 AND ?{scope}"
+        )
+        params: tuple[object, ...] = (user_id, newest_message, *scope_params)
+        if origins:
+            sql += f"""
+                UNION ALL SELECT id FROM {table} WHERE source_author_id IS NULL
+                AND message_id BETWEEN 1 AND ?{scope}
+                AND (guild_id,message_id) IN (
+                    SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?)
+                )
+            """
+            params = (*params, newest_message, *scope_params, origins)
+        return await _ids(conn, sql, params)
+
     async with connection_lock(conn):
         try:
             await conn.execute("BEGIN IMMEDIATE")
-            fact_ids = await _ids(
-                conn,
-                "SELECT id FROM facts WHERE source_author_id = ? AND message_id > 0 "
-                f"AND message_id <= ?{scope}",
-                (user_id, newest_message, *scope_params),
-            )
+            fact_ids = await affected("facts")
             if mode is MemberDeletionMode.DELETE_FACTS:
                 await _delete_facts(conn, fact_ids, counts)
             elif fact_ids:
@@ -532,16 +547,11 @@ async def forget_member(
                     counts,
                     "facts.unlinked",
                     """
-                    UPDATE facts SET channel_id = 0, message_id = 0, source_author_id = NULL
+                    UPDATE facts SET channel_id = 0, message_id = 0, source_author_id = NULL, author_looked_up = 0
                     WHERE id IN (SELECT id FROM doomed_facts)
                     """,
                 )
-            candidate_ids = await _ids(
-                conn,
-                "SELECT id FROM pending_facts WHERE source_author_id = ? AND message_id > 0 "
-                f"AND message_id <= ?{scope}",
-                (user_id, newest_message, *scope_params),
-            )
+            candidate_ids = await affected("pending_facts")
             await _delete_candidates(conn, candidate_ids, counts)
             await _run(
                 conn,
@@ -990,57 +1000,33 @@ async def _detach_diagnostics(
     await conn.execute("DELETE FROM departing_actors")
 
 
-async def resolve_source_author(
-    conn: aiosqlite.Connection, *, channel_id: int, message_id: int, author_id: int
-) -> None:
-    """Resolve legacy ownership and apply earlier choices in the same transaction.
+async def resolved_origins(
+    conn: aiosqlite.Connection, *, guild_id: int | None, user_id: int, before: datetime
+) -> str | None:
+    """Collect just the references that could predate an author's lookup.
 
     Notes
     -----
-    Never expose an intermediate attributed row. The first matching choice
-    wins because unlinking already ended that source association permanently.
+    Run under the main write lock before appending the request. The SQLite
+    worker aggregates distinct references in one pass over the author's
+    indexed rows. Ordinary, attributed-at-creation data needs no extension.
     """
-    counts: Counter[str] = Counter()
-    async with connection_lock(conn):
-        try:
-            await conn.execute("BEGIN IMMEDIATE")
-            guilds = await _ids(
-                conn,
-                "SELECT guild_id FROM facts WHERE channel_id=? AND message_id=? AND source_author_id IS NULL "
-                "UNION SELECT guild_id FROM pending_facts WHERE channel_id=? AND message_id=? AND source_author_id IS NULL",
-                (channel_id, message_id, channel_id, message_id),
-            )
-            where = (
-                " WHERE guild_id=? AND channel_id=? AND message_id=? AND source_author_id IS NULL"
-            )
-            for guild in guilds:
-                params = (guild, channel_id, message_id)
-                mode = await prior_action(conn, guild, message_id, author_id) if author_id else None
-                if mode is None:
-                    for table in ("facts", "pending_facts"):
-                        await conn.execute(
-                            f"UPDATE {table} SET source_author_id=?" + where, (author_id, *params)
-                        )
-                    continue
-                if mode == MemberDeletionMode.DELETE_FACTS:
-                    await _delete_facts(
-                        conn, await _ids(conn, "SELECT id FROM facts" + where, params), counts
-                    )
-                else:
-                    await _run(
-                        conn,
-                        counts,
-                        "facts.unlinked",
-                        "UPDATE facts SET channel_id=0,message_id=0" + where,
-                        params,
-                    )
-                await _delete_candidates(
-                    conn, await _ids(conn, "SELECT id FROM pending_facts" + where, params), counts
-                )
-            await _finish(conn, dry_run=False, changed=bool(counts))
-        except BaseException:
-            await conn.rollback()
-            raise
+    [(origins,)] = await conn.execute_fetchall(
+        """
+        SELECT NULLIF(json_group_array(json_array(guild_id,message_id)), '[]')
+        FROM (
+            SELECT guild_id,message_id FROM facts
+            WHERE source_author_id=:author AND author_looked_up=1
+            UNION
+            SELECT guild_id,message_id FROM pending_facts
+            WHERE source_author_id=:author AND author_looked_up=1
+            ORDER BY guild_id,message_id
+        )
+        WHERE (:guild IS NULL OR guild_id=:guild) AND message_id BETWEEN 1 AND :cutoff
+        """,
+        {"guild": guild_id, "author": user_id, "cutoff": latest_snowflake_at(before)},
+    )
+    return origins
 
 
 async def member_counts(

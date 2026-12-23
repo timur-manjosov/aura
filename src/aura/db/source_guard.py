@@ -29,8 +29,6 @@ class SourcePolicy(Protocol):
 
     def actor_tag(self, guild_id: int, user_id: int) -> bytes: ...
 
-    async def prior_action(self, guild_id: int, message_id: int, author_id: int) -> str | None: ...
-
 
 _POLICIES: Final[WeakKeyDictionary[aiosqlite.Connection, SourcePolicy]] = WeakKeyDictionary()
 
@@ -101,14 +99,9 @@ def actor_tag(conn: aiosqlite.Connection, guild_id: int, user_id: int | None) ->
     return policy.actor_tag(guild_id, user_id)
 
 
-async def prior_action(
-    conn: aiosqlite.Connection, guild_id: int, message_id: int, author_id: int
-) -> str | None:
-    """Find the first applicable member choice when an old author becomes known."""
-    policy = _POLICIES.get(conn)
-    if policy is None:
-        return None
-    return await policy.prior_action(guild_id, message_id, author_id)
+def source_policy(conn: aiosqlite.Connection) -> SourcePolicy | None:
+    """Expose the bound policy to the service serializing late author lookups."""
+    return _POLICIES.get(conn)
 
 
 @dataclass(eq=False, slots=True, weakref_slot=True)

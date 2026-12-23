@@ -15,7 +15,9 @@ CREATE TABLE IF NOT EXISTS facts (
     -- P7a), 0 = looked up and unknown. A deletion request deletes the row or
     -- clears this column with the message link. Not a knowledge-model
     -- component: like `embedding`, it is derived from the origin reference.
-    source_author_id INTEGER
+    source_author_id INTEGER,
+    -- Older backups may lack an author that was learned later.
+    author_looked_up INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_facts_guild_status ON facts(guild_id, status);
@@ -415,6 +417,7 @@ CREATE TABLE IF NOT EXISTS pending_facts (
     resolved_by_id INTEGER,
     -- P7a: the source message's author; same meaning as facts.source_author_id.
     source_author_id INTEGER,
+    author_looked_up INTEGER NOT NULL DEFAULT 0,
     UNIQUE (channel_id, message_id, content)
 );
 

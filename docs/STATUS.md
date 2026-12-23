@@ -27,8 +27,10 @@
   ready gateway confirming continued absence. Returning clears the mark.
   Purges preserve billing and event records, trial/import history and the
   deletion ledger. Ledger references and diagnostic tags are sensitive.
-  Unknown legacy authors and personal information in other people's facts
-  require review. Logical erasure is not physical media sanitization.
+  A later author lookup and member request replay in either order, even
+  against a snapshot predating attribution. No replay can infer references
+  missing from both the snapshot and pre-upgrade history. Unknown authors
+  and personal information in other people's facts require review. Logical erasure is not physical media sanitization.
 - Both services reduce logged data to operational events. The dashboard
   explains retention and separate switches. Bot and web catalogue checks
   cover all nine locales. Updated privacy notices, controls, counts and data

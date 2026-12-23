@@ -128,8 +128,11 @@ or internal API reads. The two files have separate transactions.
 
 `db.source_guard` also applies withdrawal cutoffs to later capture and
 imports. Reopening capture permits new messages only. The first legacy
-author lookup applies earlier requests. An unknown author cannot be
-attributed automatically. On erasure the bot releases cached lexical and
+author lookup applies earlier requests. For these late attributions the
+journal binds only the affected server and message references to the request,
+so a backup taken before the lookup cannot undo it. Sources attributed at
+creation need no additional references. An unknown author still requires
+review. On erasure the bot releases cached lexical and
 vector indexes, volatile queue entries and summary selections. Current
 delivery and export paths recheck evidence or reject a changed snapshot.
 

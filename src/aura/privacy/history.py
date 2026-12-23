@@ -41,7 +41,7 @@ _LEGACY: Final = (
     "completed_at",
     "counts",
 )
-COLUMNS: Final = ", ".join(_LEGACY) + ", source_message_id, candidate_id, cutoff"
+COLUMNS: Final = ", ".join(_LEGACY) + ", source_message_id, candidate_id, cutoff, origins"
 _HEAD: Final = """
 CREATE TABLE journal_head (
     singleton INTEGER PRIMARY KEY CHECK (singleton=1),
@@ -66,6 +66,7 @@ CREATE TABLE deletions (
     source_message_id INTEGER,
     candidate_id INTEGER,
     cutoff INTEGER NOT NULL,
+    origins TEXT CHECK (origins IS NULL OR kind='member'),
     fingerprint TEXT NOT NULL,
     receipt TEXT,
     CHECK ((kind='member' AND user_id IS NOT NULL AND mode IS NOT NULL)
@@ -98,9 +99,38 @@ class Head:
         """Hash the immutable part. Completion can safely follow a crash."""
         if row[0] != self.sequence + 1:
             raise DatabaseOpenError("Privacy journal order check failed.")
+        if row[14] is not None:
+            _check_origins(row[14], row[3], row[13])
+        # An absent extension preserves the original v2 fingerprint.
+        immutable = row[11:] if row[14] is not None else row[11:14]
         return Head(
-            self.lineage, self.sequence + 1, _digest((self.fingerprint, *row[:9], *row[11:]))
+            self.lineage, self.sequence + 1, _digest((self.fingerprint, *row[:9], *immutable))
         )
+
+
+def _check_origins(data: object, guild: object, cutoff: object) -> None:
+    """Accept only scoped pairs of positive IDs within the original time boundary."""
+    if isinstance(data, str) and type(cutoff) is int:
+        try:
+            values = json.loads(data)
+            if (
+                isinstance(values, list)
+                and values
+                and all(
+                    isinstance(pair, list)
+                    and len(pair) == 2
+                    and type(pair[0]) is int
+                    and 0 < pair[0] < 2**63
+                    and (guild is None or pair[0] == guild)
+                    and type(pair[1]) is int
+                    and 0 < pair[1] <= cutoff
+                    for pair in values
+                )
+            ):
+                return
+        except (ValueError, RecursionError):
+            pass
+    raise DatabaseOpenError("Invalid origin references in deletion history.")
 
 
 def _digest(fields: tuple[object, ...]) -> str:
@@ -175,7 +205,7 @@ def prepare(path: str, key: str | None, *, required: bool) -> Head:
     Notes
     -----
     Run on a worker. One IMMEDIATE transaction includes the legacy conversion
-    and validation. Stream in ledger order, O(n) reads and O(1) working space.
+    and validation. Stream in ledger order, O(n) reads and one page of records.
     Refuse to infer an empty history from an existing but empty/wrong file.
     """
     target = Path(path)
@@ -227,10 +257,11 @@ def prepare(path: str, key: str | None, *, required: bool) -> Head:
                             None,
                             None,
                             latest_snowflake_at(datetime.fromisoformat(row[8])),
+                            None,
                         )
                         head = head.advance(fields)
                         conn.execute(
-                            "INSERT INTO deletions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "INSERT INTO deletions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             (*fields, head.fingerprint, receipt(head.fingerprint, row[9], row[10])),
                         )
                 conn.execute("DROP TABLE previous_deletions")
@@ -240,6 +271,12 @@ def prepare(path: str, key: str | None, *, required: bool) -> Head:
             )
         elif tables != {"deletions", "journal_head"}:
             raise DatabaseOpenError("Unexpected deletion ledger format.")
+        elif "origins" not in {
+            r[1] for r in conn.execute("PRAGMA table_info(deletions)").fetchall()
+        }:
+            conn.execute(
+                "ALTER TABLE deletions ADD COLUMN origins TEXT CHECK (origins IS NULL OR kind='member')"
+            )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_history_user ON deletions(user_id,guild_id,kind,id)"
         )

@@ -20,6 +20,7 @@ if __name__ == "__main__":
                 "privacy_lifecycle",
                 "privacy_logs",
                 "privacy_memory",
+                "privacy_origins",
                 "privacy_recovery",
                 "privacy_staging",
                 "privacy_storage",

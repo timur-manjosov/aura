@@ -75,8 +75,8 @@ _FACT_COLUMNS = (
 
 _INSERT_FACT_SQL = """
 INSERT INTO facts
-    (guild_id, channel_id, message_id, content, embedding, status, created_at, source_author_id)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    (guild_id, channel_id, message_id, content, embedding, status, created_at, source_author_id, author_looked_up)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -268,6 +268,7 @@ async def insert_fact_within_transaction(
     embedding: bytes,
     created_at: str,
     source_author_id: int | None = None,
+    author_looked_up: bool = False,
 ) -> Fact:
     """Insert one active fact into an already-open transaction.
 
@@ -288,6 +289,8 @@ async def insert_fact_within_transaction(
         The Discord user who wrote the source message, when known (P7a).
         Stored so a deletion request can find the fact; never part of the
         returned `Fact`.
+    author_looked_up
+        Carry legacy provenance across candidate confirmation for replay.
 
     Returns
     -------
@@ -323,6 +326,7 @@ async def insert_fact_within_transaction(
             FactStatus.ACTIVE,
             created_at,
             source_author_id,
+            int(author_looked_up),
         ),
     )
     fact_id = cursor.lastrowid
