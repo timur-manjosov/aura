@@ -220,6 +220,13 @@ for _index, _words in enumerate(
     for _word in _words:
         WEEKDAYS[_word] = _index
 
+# Genitives used after "do" (by) in Polish deadlines. Keep a single
+# vocabulary for recognizing the cutoff and attributing it to a day.
+for _index, _word in enumerate(
+    ("poniedzialku", "wtorku", "srody", "czwartku", "piatku", "soboty", "niedzieli")
+):
+    WEEKDAYS[_word] = _index
+
 WEEKDAY_ALTERNATION: Final = "|".join(sorted(WEEKDAYS, key=len, reverse=True))
 JA_WEEKDAYS: Final = "月火水木金土日"
 KO_WEEKDAYS: Final = "월화수목금토일"
@@ -814,9 +821,13 @@ def last_event_date(text: str, *, written_at: datetime) -> date | None:
 _DATE_SHAPE: Final = re.compile(rf"\d[-./]\d|[月월]|(?:{MONTH_ALTERNATION})\b")
 
 
-_DEADLINE: Final = re.compile(r"\b(?:by|until|bis|hasta|ate|jusqu|kadar|do)\b|まで|까지")
+# Polish "do" denotes a cutoff before a weekday. English "do" by
+# itself supplies no timing evidence ("we do register on Monday").
+_DEADLINE: Final = re.compile(
+    rf"\b(?:by|until|bis|hasta|ate|jusqu|kadar)\b|\bdo\s+(?=(?:{WEEKDAY_ALTERNATION})\b)|まで|까지"
+)
 _NAMED_WEEKDAY: Final = re.compile(
-    rf"\b(?:{WEEKDAY_ALTERNATION}|poniedzialku|wtorku|srody|czwartku|piatku|soboty|niedzieli)s?\b"
+    rf"\b(?:{WEEKDAY_ALTERNATION})s?\b"
     rf"|[{JA_WEEKDAYS}]曜|[{KO_WEEKDAYS}]요일"
 )
 

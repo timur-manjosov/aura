@@ -383,3 +383,39 @@ async def test_a_relation_label_alone_cannot_resolve_a_clock_dispute(
     assert card.count("discord.com/channels/") == 2
     assert reply.lead not in card
     check.assert_not_awaited()
+
+
+@pytest.mark.parametrize("proactive", [False, True])
+@pytest.mark.parametrize("gap", [True, False])
+async def test_an_event_hour_never_substitutes_for_the_only_requested_registration_detail(
+    conn: aiosqlite.Connection,
+    proactive: bool,
+    gap: bool,
+) -> None:
+    event, message = await _proactive_setup(conn)
+    lead = "The event runs every Saturday at 19:00."
+    await conn.execute("UPDATE facts SET content=?", (lead,))
+    await conn.commit()
+    question = "Can I still register for Saturday?"
+    message.content = question
+    message.created_at = FRIDAY
+    settings = _settings(answer_format="v2", proactive_answer_format="v2")
+    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    with (
+        patch(
+            path + ".synthesize_contract_answer",
+            return_value=_contract_for(
+                event, lead=lead, not_covered_topics=["registration"] if gap else []
+            ),
+        ),
+        patch(path + ".verify_answer_v2", return_value=GroundingOutcome.GROUNDED) as check,
+    ):
+        if proactive:
+            assert not (await _respond(conn, message, settings)).posted
+            message.channel.send.assert_not_awaited()
+        else:
+            interaction = _interaction(conn, _MatchingModel(), settings)
+            interaction.created_at = FRIDAY
+            await _ask(interaction, question)
+            assert "19:00" not in str(_sent(interaction)["embed"].to_dict())
+    check.assert_not_awaited()

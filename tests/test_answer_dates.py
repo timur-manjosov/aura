@@ -1321,3 +1321,15 @@ def test_a_contact_question_keeps_standing_instructions(question: str) -> None:
 def test_a_contact_without_dates_cannot_witness_a_scheduled_event(question: str) -> None:
     assert not _matches(question, "Notify Jo if you cannot come.")
     assert not _matches(question, "Contact Jo by Tuesday.")
+
+
+@pytest.mark.parametrize(
+    "reminder", ["Wann war nochmal die Bandprobe?", "When was the band rehearsal again?"]
+)
+def test_a_schedule_reminder_does_not_revive_a_past_exception(reminder: str) -> None:
+    facts = [_fact("Every Friday at 19:00."), _fact("Cancelled on December 11, 2026.", number=2)]
+    clock = AnswerTime.read(reminder, FRIDAY, facts)
+    assert clock.select(facts) == facts[:1]
+    assert clock.supports("Every Friday at 19:00.", facts[:1])
+    history = AnswerTime.read("When was the band rehearsal on December 11, 2026?", FRIDAY, facts)
+    assert facts[1] in history.select(facts)

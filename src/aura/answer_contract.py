@@ -792,6 +792,11 @@ its fact. Never invent a default, an exception or an exclusive period.
 When the lead fully answers a specific question, return points: []. Include
 all required conditions, but skip unsolicited steps, schedules and unrelated
 details even if they concern the same event.
+A partial answer must resolve at least one requested detail. Where to look
+does not answer what is listed there. An event time does not answer how or
+whether to register. If only related details are available, use
+answers_question false and no citations. For a registration request report
+the recorded deadline as such, never deduce availability.
 Each point must be an object with text and facts, never a string.
 A relation needs two distinct facts on the requested subject. Include both
 sides of a relevant disagreement and all point citations in used_fact_numbers.

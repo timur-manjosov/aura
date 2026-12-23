@@ -172,6 +172,35 @@ _CONTACT_REQUEST: Final = re.compile(
     r"\b(?:whom? (?:should|do|can|must) (?:i|we) (?:tell|notify|contact|inform)|"
     r"a quien|(?:a|para) quem|wem|a qui|kime|komu)\b|誰に|누구(?:에게|한테)"
 )
+# Distinguish the role of a calendar expression, independent of the UI
+# language. These cues cannot establish availability, a date or an hour.
+_SIGNUP: Final = re.compile(
+    r"\b(?:sign[ -]?ups?|register(?:ed|ing)?|registrations?|enrol(?:l?ment)?|"
+    r"anmeld\w*|eintrag\w*|melde\w* (?:ich |wir )?(?:mich|uns)\b.{0,80}\ban|"
+    r"inscri\w*|inscrev\w*|apunt\w*|kayit\w*|kayd(?:ol|i)\w*|zapis\w*|rejestr\w*)\b"
+    r"|申(?:し)?込|参加登録|신청|참가\s*등록"
+)
+_CLOSING: Final = re.compile(
+    r"\b(?:deadline|closes|anmeldeschluss|anmeldefrist|fecha limite|date limite|"
+    r"cierra|encerra|cloture|son gun)\b|締め?切|마감"
+)
+# A cutoff alone never establishes *current* availability. The independent
+# verifier still checks semantics and any other conditions for enrolment.
+_AVAILABILITY: Final = re.compile(
+    r"\b(?:open|closed|still available|still possible|abiert[ao]s?|cerrad[ao]s?|"
+    r"abert[ao]s?|fechad[ao]s?|offen|geschlossen|noch moglich|geoffnet|"
+    r"ouvertes?|fermees?|acik|kapali|otwart[ey]|zamkniet[ey])\b"
+    r"|受付中|受付終了|申(?:し)?込めま|신청\s*가능|마감되"
+)
+_REMINDER: Final = re.compile(
+    r"\b(?:noch ?mal|noch gleich|again|otra vez|mesmo|deja|tekrar|jeszcze raz)\b|だっけ|였지"
+)
+_SEPARATE_REQUEST: Final = re.compile(
+    r"[?？&+;]|\b(?:and|und|y|e|et|ve|i (?:kiedy|jak|gdzie|o ktorej))\b"
+    r"|と(?:時間|場所)|(?:하고|이고)\s"
+)
+
+
 _MORE_DETAILS: Final = re.compile(
     r"[?？,!;、，]|[&+/]|\b(?:and|or|where|how|who|y|donde|como|e|onde|quem|"
     r"und|oder|wo|wer|et|ou|qui|comment|ve|nerede|nasil|kim|i|lub|gdzie|jak|kto)\b"
@@ -411,6 +440,25 @@ class _Scope:
             or self.end
             or self.daily
             or self.week_of
+        )
+
+    @property
+    def bare_weekday(self) -> bool:
+        """A single weekday with no occurrence, interval, frequency or exception."""
+        return len(self.week.days) == 1 and not (
+            self.ambiguous
+            or self.days
+            or self.start
+            or self.end
+            or self.months
+            or self.week_of
+            or self.week.sparse
+            or self.relative
+            or self.recurring
+            or self.yearless
+            or self.historical
+            or self.releases
+            or self.week.negated
         )
 
     def covers(self, day: date) -> bool:
@@ -854,6 +902,8 @@ class AnswerTime:
     _conflicts: dict[int, tuple[Fact, ...]] = field(repr=False)
     _hours: dict[int, tuple[_Scope, ...]] = field(repr=False)
     _untimed: frozenset[int] = field(default_factory=frozenset, repr=False)
+    _cutoffs: frozenset[int] = field(default_factory=frozenset, repr=False)
+    _schedule_only: frozenset[int] = field(default_factory=frozenset, repr=False)
 
     @classmethod
     def read(
@@ -888,10 +938,18 @@ class AnswerTime:
         if target.ambiguous:
             return cls(stamp, target, {}, {}, {})
         time_only = _asks_for_time_alone(question)
-        contact = False
-        if target.week_of and not target.hours:
-            request = _phrase(question)
-            contact = bool(_CONTACT_REQUEST.search(request) and not _TIME_REQUEST.search(request))
+        request = _phrase(question).strip().rstrip("?？!")
+        contact = bool(
+            target.week_of
+            and not target.hours
+            and _CONTACT_REQUEST.search(request)
+            and not _TIME_REQUEST.search(request)
+        )
+        reminder = target.historical and not target.bounded and bool(_REMINDER.search(request))
+        registration = bool(_SIGNUP.search(request))
+        single_signup = registration and not _SEPARATE_REQUEST.search(request)
+        cutoffs: set[int] = set()
+        schedule_only: set[int] = set()
         untimed: set[int] = set()
         sources: dict[int, _Scope] = {}
         hours: dict[int, tuple[_Scope, ...]] = {}
@@ -903,18 +961,30 @@ class AnswerTime:
             written = fact_written_at(fact).astimezone(UTC)
             # A standing rule like "sign up by Thursday" can explain the
             # process. It cannot certify an arbitrary Thursday in the future.
+            folded = _phrase(fact.content) if contact or registration else ""
+            signup = registration and bool(_SIGNUP.search(folded))
+            cutoff = ((contact or signup) and dates.weekday_deadline(folded)) or (
+                signup and bool(_CLOSING.search(folded))
+            )
             scope = _read(
                 fact.content,
                 written.date(),
                 source=True,
-                resolve_bare=target.bounded
-                and not (contact and dates.weekday_deadline(_phrase(fact.content))),
+                resolve_bare=target.bounded and not cutoff,
             )
+            # A casual schedule reminder is ambiguous about the past.
+            # Do not let an old, dated cancellation displace the routine.
+            if reminder and scope.days:
+                continue
+            if signup and cutoff and scope.bare_weekday and not target.historical:
+                cutoffs.add(fact.id)
+            if single_signup and not signup and scope.has_calendar:
+                schedule_only.add(fact.id)
             if scope.next_event:
                 listings.setdefault(scope.next_event, []).append(
                     (written.date(), next(iter(scope.days)), fact)
                 )
-            if scope.matches(target, stamp.date(), contact=contact):
+            if fact.id in cutoffs or scope.matches(target, stamp.date(), contact=contact):
                 sources[fact.id] = scope
                 if len(scope.hours) == 1 and (slot := single_clock(fact.content)):
                     # Preserve the resolved day. "Tomorrow" from two different
@@ -944,7 +1014,16 @@ class AnswerTime:
                 alternatives = tuple(reports)
                 for item in reports:
                     conflicts.setdefault(item.id, alternatives)
-        return cls(stamp, target, sources, conflicts, hours, frozenset(untimed))
+        return cls(
+            stamp,
+            target,
+            sources,
+            conflicts,
+            hours,
+            frozenset(untimed),
+            frozenset(cutoffs),
+            frozenset(schedule_only),
+        )
 
     def missing_requested_detail(
         self, question: str, cited: Sequence[int], gaps: Sequence[str], lead: str
@@ -954,11 +1033,14 @@ class AnswerTime:
         Notes
         -----
         A model can acknowledge a gap and still mark a related venue as
-        an answer to "when", or volunteer the schedule for "what". Only
-        apply this guard to admitted gaps. A date can simply qualify a
+        an answer to "when", or volunteer the schedule for "what". An
+        event schedule alone cannot answer a registration question.
+        For other partial answers a date can simply qualify a
         requested object. An explicit clock time can identify a slot, so
         leave those cases to the independent check.
         """
+        if cited and self._schedule_only.issuperset(cited):
+            return True
         if not (gaps and cited):
             return False
         if self._untimed.issuperset(cited):
@@ -1007,7 +1089,11 @@ class AnswerTime:
 
     def select(self, facts: Sequence[Fact]) -> list[Fact]:
         """Retain retrieval order and the original source objects."""
-        return [fact for fact in facts if fact.id in self.sources]
+        return [
+            fact
+            for fact in facts
+            if fact.id in self.sources and not (self._cutoffs and fact.id in self._schedule_only)
+        ]
 
     def context(self, facts: Sequence[Fact]) -> str:
         """Give both vendors a UTC clock and the same interpretation of relative words."""
@@ -1018,6 +1104,14 @@ class AnswerTime:
             lines.append("Historical question. A recorded past date in past tense is relevant.")
         for index, fact in enumerate(facts, 1):
             scope = self.sources.get(fact.id)
+            if fact.id in self._cutoffs:
+                lines.append(
+                    f"[{index}] gives a registration deadline, independent of the event date. "
+                    "For the matching activity this answers the registration part. Report only "
+                    "the rule as recorded, with the original cutoff weekday and any stated hour. "
+                    "Use a neutral deadline label in the target language. Never say open or "
+                    "closed, infer a week, an event date, recurrence or current availability."
+                )
             if scope and scope.yearless:
                 lines.append(
                     f"[{index}] has no year. Report the recorded day and month without "
@@ -1058,6 +1152,32 @@ class AnswerTime:
         """Refuse a wrong date or an unsupported citation even if the verifier would agree."""
         if not facts or any(fact.id not in self.sources for fact in facts):
             return False
+        if not self._cutoffs.isdisjoint(fact.id for fact in facts):
+            # A bare signup deadline can answer an enrolment question,
+            # even for a different event day. It proves no event date,
+            # and an event hour cannot supply a missing deadline.
+            quote = _read(text, self.asked_at.date(), source=True, resolve_bare=False)
+            if quote.ambiguous:
+                return False
+            folded = _phrase(text)
+            if _AVAILABILITY.search(folded):
+                return False
+            if quote.bounded or quote.hours:
+                if _SIGNUP.search(folded):
+                    return (
+                        quote.bare_weekday
+                        and (dates.weekday_deadline(folded) or _CLOSING.search(folded) is not None)
+                        and any(
+                            f.id in self._cutoffs
+                            and quote.week.days == self.sources[f.id].week.days
+                            and quote.hours == self.sources[f.id].hours
+                            and self.sources[f.id].covers_period(quote)
+                            for f in facts
+                        )
+                    )
+                facts = [fact for fact in facts if fact.id not in self._cutoffs]
+                if not facts:
+                    return False
         answer_week = self.target.week_of
         if self.target.week.days and len(self.target.days) == 1:
             answer_week = dates.monday(next(iter(self.target.days)))
