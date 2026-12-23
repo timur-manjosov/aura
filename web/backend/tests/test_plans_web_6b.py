@@ -1362,3 +1362,50 @@ async def test_an_accepted_upgrade_reconciles_even_when_the_browser_leaves(
     [update] = stack.bot.applied_snapshots
     assert update["snapshot"]["plan"] == "pro_plus"
     assert (await client.get(PLAN_PAGE)).status_code == 401
+
+
+async def test_checkout_and_plan_page_use_the_same_view(make_stack: StackFactory) -> None:
+    stack = await make_stack()
+    stack.subscribe(PRO_MONTH)
+    client = await stack.browser("5000")
+    stack.bot.authorize_refusals.add(("1000", "5000"))
+    for response in (
+        await client.get(PLAN_PAGE),
+        await change(client, CHECKOUT),
+    ):
+        assert response.status_code == 403
+        assert response.json() == {"error": "guild_not_manageable"}
+    assert not stripe_writes(stack.stripe)
+
+
+@pytest.mark.parametrize(
+    ("path", "stage"),
+    [
+        (UPGRADE, "price_book.current"),
+        (DOWNGRADE, "price_book.current"),
+        (CANCEL_DOWNGRADE, "stripe.retrieve_schedule"),
+    ],
+)
+async def test_the_final_plan_decision_uses_current_membership(
+    make_stack: StackFactory, path: str, stage: str
+) -> None:
+    stack = await make_stack()
+    stack.subscribe(PRO_MONTH if path == UPGRADE else PLUS_MONTH)
+    client = await stack.browser("5000")
+    if path == CANCEL_DOWNGRADE:
+        assert (await change(client, DOWNGRADE)).status_code == 200
+        stack.stripe.request_log.clear()
+
+    name, method = stage.split(".")
+    service = getattr(stack.app.state.context, name)
+    read = getattr(service, method)
+
+    async def updated(*args: object, **kwargs: object) -> object:
+        result: object = await read(*args, **kwargs)
+        stack.bot.authorize_refusals.add(("1000", "5000"))
+        return result
+
+    with patch.object(service, method, updated):
+        reply = await change(client, path)
+    assert reply.status_code == 403
+    assert not stripe_writes(stack.stripe)

@@ -410,7 +410,12 @@ async def create_checkout(
         return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
 
     try:
-        plan = (await context.bot_billing.get_guild_plans([guild_id]))[guild_id]
+        visible = await context.bot_billing.get_guild_plans(
+            [guild_id], actor_user_id=caller.session.user.id
+        )
+        if guild_id not in visible:
+            return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+        plan = visible[guild_id]
     except BotBillingError as exc:
         # Fails closed: without the bot's answer there is no way to know whether
         # this guild is already paying, and a second subscription is a real
