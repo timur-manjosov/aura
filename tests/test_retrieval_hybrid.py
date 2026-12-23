@@ -481,7 +481,7 @@ async def test_score_view_keeps_stable_related_facts_and_similarity_fallback() -
     )
     assert [f.id for f in uncertain.related_facts] == [1, 2, 4]
     uncertain.related_facts[0].content = "Unrelated"
-    with patch.object(cache, "index_for", side_effect=RuntimeError):
+    with patch.object(cache, "for_snapshot", side_effect=RuntimeError):
         fallback = await retrieve_for_question(
             index.compare_all(np.array([0.0, 1.0])),
             question="Festival",

@@ -443,24 +443,25 @@ def _retrieve_blocking(
     guild_id: int,
     config: HybridRetrievalConfig,
     cache: LexicalIndexCache,
+    index: LexicalIndex | None,
 ) -> AskRetrieval:
-    """Score the words, then assemble. All of it CPU work, run in a worker thread."""
+    """Score this question independently, also when the build was shared."""
     try:
-        terms = (
-            similarity_results.texts
-            if isinstance(similarity_results, SimilarityScores)
-            else [(fact.id, fact.content) for fact, _ in similarity_results]
-        )
-        index = cache.index_for(guild_id, terms)
-        coverage = question_coverage(index, question)
+        if not isinstance(similarity_results, SimilarityScores):
+            index = cache.index_for(
+                guild_id, [(fact.id, fact.content) for fact, _ in similarity_results]
+            )
+        coverage = {} if index is None else question_coverage(index, question)
     except Exception as error:
         logger.warning(
             "/aura-ask word matching failed (%s); answering from embedding similarity only",
             type(error).__name__,
             exc_info=True,
         )
-        return assemble_retrieval(similarity_results, {}, config, lexical_available=False)
-    return assemble_retrieval(similarity_results, coverage, config, lexical_available=True)
+        index, coverage = None, {}
+    return assemble_retrieval(
+        similarity_results, coverage, config, lexical_available=index is not None
+    )
 
 
 async def retrieve_for_question(
@@ -503,9 +504,18 @@ async def retrieve_for_question(
     """
     if not similarity_results:
         return assemble_retrieval([], {}, config, lexical_available=True)
+    index = None
+    if isinstance(similarity_results, SimilarityScores):
+        try:
+            index = await cache.for_snapshot(guild_id, similarity_results.texts)
+        except Exception as error:
+            logger.warning(
+                "/aura-ask word index unavailable (%s); answering from embedding similarity only",
+                type(error).__name__,
+            )
     try:
         return await asyncio.to_thread(
-            _retrieve_blocking, similarity_results, question, guild_id, config, cache
+            _retrieve_blocking, similarity_results, question, guild_id, config, cache, index
         )
     except RuntimeError as error:
         logger.warning(
