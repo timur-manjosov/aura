@@ -10,9 +10,11 @@ from typing import Final
 import aiosqlite
 
 from aura.db.availability import briefly, write_probe
+from aura.db.connection import connection_lock
 from aura.operations import Alarms, Incident
 from aura.privacy.history import Head
 from aura.privacy.ledger import DeletionLedger
+from aura.privacy.requests import reapply_ledger
 
 PROBE_INTERVAL: Final = 30.0
 _SNAPSHOT_SECONDS: Final = 1.0
@@ -62,8 +64,24 @@ class Readiness:
         except Exception:
             return False
 
+    async def recover(self) -> bool:
+        """Retry interrupted erasures on the local monitor, never on a health request."""
+        if not connection_lock(self._db).pending_replay:
+            return True
+        self._expiry = float("-inf")
+        try:
+            await reapply_ledger(self._db, self._ledger)
+        except Exception:
+            self._alarms.failed(Incident.STORAGE)
+            return False
+        return True
+
     async def check(self) -> bool:
         """Sample storage at most once per short interval. Check live tasks on every request."""
+        if connection_lock(self._db).pending_replay:
+            self._alarms.failed(Incident.STORAGE)
+            self._expiry = float("-inf")
+            return False
         if not self._gateway():
             return False
         if not self._workers():
@@ -86,7 +104,12 @@ class Readiness:
                     self._alarms.healthy(Incident.STORAGE)
                 else:
                     self._alarms.failed(Incident.STORAGE)
-        return self._result and self._gateway() and self._workers()
+        return (
+            self._result
+            and self._gateway()
+            and self._workers()
+            and not connection_lock(self._db).pending_replay
+        )
 
     async def close(self) -> None:
         """Join any remaining probe before storage is closed."""

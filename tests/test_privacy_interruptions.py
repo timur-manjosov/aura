@@ -1,0 +1,162 @@
+"""Repeated cancellation and delayed erasure recovery on both storage drivers."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import patch
+
+import pytest
+
+from aura.db.connection import connection_lock, write_through, write_transaction
+from aura.db.repository import get_active_facts
+from aura.privacy.requests import reapply_ledger
+from aura.readiness import Readiness
+from aura.vector_index import active_index
+from tests.offline_storage import LocalStore, local_store  # noqa:F401
+from tests.privacy_data import BEFORE, GUILD_A, MEMBER, add_fact
+from tests.test_privacy_recovery import remove_member
+
+
+async def _deliver_cancel(task: asyncio.Task[None]) -> None:
+    """Let one cancellation reach the blocked task before the next arrives."""
+    assert task.cancel()
+    loop = asyncio.get_running_loop()
+    ack = loop.create_future()
+    loop.call_soon(ack.set_result, None)
+    await ack
+
+
+async def test_multiple_cancellations_join_publication() -> None:
+    blocked = asyncio.Event()
+    entered = asyncio.Event()
+    published = asyncio.Event()
+
+    async def publish() -> None:
+        entered.set()
+        await blocked.wait()
+        published.set()
+
+    job = asyncio.create_task(write_through(publish()))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=5)
+        for _ in range(3):
+            await _deliver_cancel(job)
+            assert not job.done()
+    finally:
+        blocked.set()
+        await asyncio.gather(job, return_exceptions=True)
+        await asyncio.wait_for(published.wait(), timeout=5)
+    assert job.cancelled()
+
+
+async def test_rollback_holds_the_lock_through_repeated_cancellation(store: LocalStore) -> None:
+    async with store.open() as db:
+        entered, release = asyncio.Event(), asyncio.Event()
+        rolling = asyncio.Event()
+        rollback = db.rollback
+
+        async def hold() -> None:
+            rolling.set()
+            await release.wait()
+            await rollback()
+
+        async def update() -> None:
+            async with write_transaction(db, immediate=True):
+                entered.set()
+                await asyncio.Event().wait()
+
+        with patch.object(db, "rollback", side_effect=hold):
+            job = asyncio.create_task(update())
+            try:
+                await asyncio.wait_for(entered.wait(), timeout=5)
+                await _deliver_cancel(job)
+                await asyncio.wait_for(rolling.wait(), timeout=5)
+                await _deliver_cancel(job)
+                assert connection_lock(db).locked() and not job.done()
+            finally:
+                release.set()
+                await asyncio.gather(job, return_exceptions=True)
+        assert not db.in_transaction and job.cancelled()
+        assert not connection_lock(db).locked()
+
+
+async def test_readers_wait_for_recovery_after_a_durable_request(store: LocalStore) -> None:
+    """A rejected store operation must not leave the former view available."""
+    async with store.open() as db, store.ledger() as ledger:
+        await reapply_ledger(db, ledger, bind_empty=True)
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        assert (await active_index(db, GUILD_A, 384)).facts
+        ready = Readiness(
+            db, ledger, gateway=lambda: True, workers=lambda: True, monotonic=lambda: 0
+        )
+        assert await ready.check()
+        with patch("aura.privacy.requests.reapply_entry", side_effect=OSError("interrupted")):
+            with pytest.raises(OSError):
+                await remove_member(db, ledger)
+            assert (await ledger.entries())[0].completed_at is None
+            assert not await ready.check()
+            with pytest.raises(RuntimeError, match="replay"):
+                await get_active_facts(db, GUILD_A)
+            with pytest.raises(RuntimeError, match="replay"):
+                await active_index(db, GUILD_A, 384)
+            assert not await ready.recover()
+            assert not await ready.check()
+        assert await ready.recover()
+        assert await ready.check()
+        assert not await get_active_facts(db, GUILD_A)
+        assert not (await active_index(db, GUILD_A, 384)).facts
+        assert (await ledger.entries())[0].completed_at
+        assert (await reapply_ledger(db, ledger)).total == 0
+        await ready.close()
+
+
+async def test_lock_rechecks_an_existing_waiter_after_replay_failure(store: LocalStore) -> None:
+    async with store.open() as db:
+        entered = asyncio.Event()
+
+        async def sample() -> None:
+            entered.set()
+            await get_active_facts(db, GUILD_A)
+
+        lock = connection_lock(db)
+        async with lock:
+            waiter = asyncio.create_task(sample())
+            await asyncio.wait_for(entered.wait(), timeout=5)
+            with pytest.raises(OSError), lock.replay():
+                raise OSError("interrupted")
+        with pytest.raises(RuntimeError, match="replay"):
+            await asyncio.wait_for(waiter, timeout=5)
+        assert not lock.locked()
+
+
+async def test_local_monitor_recovers_without_gateway_service(store: LocalStore) -> None:
+    from aura import main
+    from tests.test_client_wiring import _client
+
+    async with store.open() as db, store.ledger() as ledger:
+        await reapply_ledger(db, ledger, bind_empty=True)
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        with patch("aura.privacy.requests.reapply_entry", side_effect=OSError("interrupted")):
+            with pytest.raises(OSError):
+                await remove_member(db, ledger)
+        client = _client()
+        client.gateway_online = False
+        client.readiness = Readiness(db, ledger, gateway=lambda: False, workers=lambda: True)
+        ticks = []
+
+        async def advance(interval: float) -> None:
+            ticks.append(interval)
+            if len(ticks) == 2:
+                client.stopping = True
+
+        with (
+            patch("aura.main.asyncio.sleep", side_effect=advance),
+            patch("aura.main.check_free_space"),
+        ):
+            await main._watch(client)
+        assert ticks == [main.PROBE_INTERVAL] * 2
+        assert not await get_active_facts(db, GUILD_A)
+        assert (await ledger.entries())[0].completed_at
+        assert not await client.readiness.check()
+        client.readiness = None
+        await client.close()

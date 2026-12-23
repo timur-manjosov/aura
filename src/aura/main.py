@@ -1150,6 +1150,7 @@ async def _watch(client: AuraClient) -> None:
         if client.readiness is not None:
             if not client.gateway_online:
                 client.alarms.failed(Incident.GATEWAY)
+            await client.readiness.recover()
             await client.readiness.check()
             await check_free_space(
                 client.alarms, (client.settings.database_path, client.settings.deletion_ledger_path)

@@ -15,6 +15,7 @@ if __name__ == "__main__":
                 "fact_lifecycle",
                 "privacy_actions",
                 "privacy_capture",
+                "privacy_interruptions",
                 "privacy_lifecycle",
                 "privacy_logs",
                 "privacy_memory",

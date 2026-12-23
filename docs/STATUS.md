@@ -16,6 +16,8 @@
 - Explicit erasures commit an intent in the separate ledger, update the main
   store, verify the WAL checkpoint and advance the applied prefix. Startup
   and subsequent sweeps replay missing effects in order, even in report mode.
+  A replay error suspends ordinary database operations until a successful
+  replay. The monitor retries locally.
   Tests cover interruption, an older main snapshot and repeat startups on
   SQLite and SQLCipher. Restoring an old ledger too can lose later requests.
 - Automatic server purge needs delete mode, an expired departure and a

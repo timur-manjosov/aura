@@ -20,6 +20,7 @@ if __name__ == "__main__":
                 "ops_alerts",
                 "ops_resources",
                 "ops_transport",
+                "privacy_interruptions",
                 "privacy_recovery",
                 "database_encryption",
                 "p6c_migration",

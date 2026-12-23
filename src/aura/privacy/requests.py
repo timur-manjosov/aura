@@ -253,6 +253,14 @@ async def _catch_up(
     *,
     bind_empty: bool = False,
 ) -> DeletionCounts:
+    """Only reopen the store after every outstanding effect has settled."""
+    with connection_lock(db).replay():
+        return await _apply_suffix(db, ledger, bind_empty=bind_empty)
+
+
+async def _apply_suffix(
+    db: aiosqlite.Connection, ledger: DeletionLedger, *, bind_empty: bool
+) -> DeletionCounts:
     """Apply only the suffix absent from this snapshot. No historical rescan per tick."""
     async with connection_lock(db):
         rows = await db.execute_fetchall(

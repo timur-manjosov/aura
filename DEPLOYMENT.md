@@ -969,7 +969,11 @@ data, journals, snapshots and keys under the approved policy.
 
 Probe both modes externally with a timeout above two seconds. Treat a missing
 process, a missing scheduled backup or consecutive failures as an incident.
-The bot samples every 30 seconds. Most repeated warnings coalesce for five
+The bot samples every 30 seconds. Failed journal replay suspends ordinary
+access to the shared store. The local monitor retries on its next sample,
+even with the gateway offline. Health requests do not trigger recovery.
+Resolve storage contention and verify the current pair if the failure
+persists. Most repeated warnings coalesce for five
 minutes per process. Daily budgets, duplicate payments and monthly brakes
 have separate windows. Brief probe failures can be transient writer contention.
 Docker restart policy does not restart a merely unhealthy process.

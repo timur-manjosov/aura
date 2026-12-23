@@ -35,17 +35,58 @@ in-memory database) gets its own lock tied to whichever loop actually uses it.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Coroutine
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Coroutine, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
+from typing import Literal
 from weakref import WeakKeyDictionary
 
 import aiosqlite
 
-_connection_locks: WeakKeyDictionary[aiosqlite.Connection, asyncio.Lock] = WeakKeyDictionary()
+
+class OperationLock(asyncio.Lock):
+    """Stop ordinary access to a store whose deletion replay failed.
+
+    Notes
+    -----
+    Check admission *after* taking the lock to cover existing waiters.
+    Only the task replaying the durable history may use a suspended store.
+    Normal operation adds no extra wait or database round trip.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pending_replay = False
+        self._owner: asyncio.Task[object] | None = None
+
+    async def acquire(self) -> Literal[True]:
+        await super().acquire()
+        if self.pending_replay and asyncio.current_task() is not self._owner:
+            self.release()
+            raise RuntimeError("Storage unavailable until deletion replay succeeds.")
+        return True
+
+    @contextmanager
+    def replay(self) -> Iterator[None]:
+        """Run under the ledger operation lock. Only full success permits reads."""
+        if self._owner is not None:
+            raise RuntimeError("Deletion replay is already in progress.")
+        self._owner = asyncio.current_task()
+        try:
+            yield
+        except BaseException:
+            self.pending_replay = True
+            raise
+        else:
+            self.pending_replay = False
+        finally:
+            self._owner = None
 
 
-def connection_lock(conn: aiosqlite.Connection) -> asyncio.Lock:
+_connection_locks: WeakKeyDictionary[aiosqlite.Connection, OperationLock] = WeakKeyDictionary()
+
+
+def connection_lock(conn: aiosqlite.Connection) -> OperationLock:
     """Return this connection's operation-serialization lock, creating it on first use.
 
     Parameters
@@ -75,7 +116,7 @@ def connection_lock(conn: aiosqlite.Connection) -> asyncio.Lock:
     """
     lock = _connection_locks.get(conn)
     if lock is None:
-        lock = asyncio.Lock()
+        lock = OperationLock()
         _connection_locks[conn] = lock
     return lock
 
@@ -112,7 +153,7 @@ async def write_transaction(
             yield
             await conn.commit()
         except BaseException:
-            await conn.rollback()
+            await write_through(conn.rollback())
             raise
 
 
@@ -123,14 +164,20 @@ async def write_through[T](operation: Coroutine[object, object, T]) -> T:
     -----
     A cancellation can arrive after the SQLite worker committed but before
     its caller sees the result. Keep a strong reference and join the local
-    operation before propagating cancellation. The operation must acquire
-    its own lock and must never wait for an external service.
+    operation before propagating even repeated cancellation. The operation
+    owns its lock, or is the rollback of an already locked transaction.
+    Never wait for an external service here.
     """
     task = asyncio.create_task(operation)
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        await asyncio.shield(task)
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                continue
+        task.result()  # Surface a failed write even if its caller was cancelled.
         raise
 
 
