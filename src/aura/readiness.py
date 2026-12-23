@@ -11,6 +11,7 @@ import aiosqlite
 
 from aura.db.availability import briefly, write_probe
 from aura.db.connection import connection_lock
+from aura.db.volatile import expire_sources
 from aura.operations import Alarms, Incident
 from aura.privacy.history import Head
 from aura.privacy.ledger import DeletionLedger
@@ -75,6 +76,25 @@ class Readiness:
             self._alarms.failed(Incident.STORAGE)
             return False
         return True
+
+    async def maintain(self) -> None:
+        """Keep expiry independent of network progress and public probes.
+
+        Notes
+        -----
+        Always recover the protected store first. A blocked worker or a
+        disconnected gateway must not extend the volatile extraction window.
+        The read path also rejects expired bodies if cleanup is delayed.
+        """
+        if not await self.recover():
+            return
+        try:
+            async with asyncio.timeout(_PROBE_DEADLINE):
+                await expire_sources(self._db)
+        except Exception:
+            self._alarms.failed(Incident.WINDOW)
+        else:
+            self._alarms.healthy(Incident.WINDOW)
 
     async def check(self) -> bool:
         """Sample storage at most once per short interval. Check live tasks on every request."""

@@ -21,6 +21,8 @@ ALARM_INTERVAL: Final = 300.0
 class Incident(StrEnum):
     """Fixed keys and actions keep account details out of messages and memory."""
 
+    WINDOW = "Memory cleanup delayed. Check storage locks and the local monitor."
+    HISTORY = "Capture history unavailable. Check gateway limits and channel access."
     CAPTURE = "Capture reference capacity reached. Check the extraction queue and workers."
     DIAGNOSTICS = "Diagnostic capacity reached. Review retention and disk usage."
     GATEWAY = "Gateway unavailable. Check Discord connectivity and gateway intents."

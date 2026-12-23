@@ -277,7 +277,7 @@ async def due_channels(
             SELECT channel_id FROM extraction_queue
             GROUP BY channel_id
             HAVING MIN(enqueued_at) <= ?
-            ORDER BY MIN(enqueued_at) ASC
+            ORDER BY MIN(enqueued_at) ASC, channel_id ASC
             """,
             (cutoff,),
         ) as cursor:

@@ -12,6 +12,7 @@ if __name__ == "__main__":
     raise SystemExit(
         run_checks(
             bot=(
+                "capture_window",
                 "ops_backup",
                 "ops_bootstrap",
                 "ops_shutdown",

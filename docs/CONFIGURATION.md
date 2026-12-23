@@ -344,8 +344,12 @@ Keep the latest matching ledger when restoring an older main snapshot.
   detached jobs. Shutdown joins jobs before closing the database.
   The temporary capture window holds at most
   2,048 bodies of up to 8,192 characters for the batch window plus a 60-second
-  margin, pruned by the worker. Cold reads use at most 20 fetches per channel
-  per sweep. At 65,536 queued references or 1,000,000 signals per server the
+  margin. Reads reject expired bodies immediately. The worker and an
+  independent local monitor prune the window. Cold reads use at most 20
+  fetches per channel and 100 total per sweep. A rate limit or three
+  consecutive failures pause cold reads for at least 30 seconds. A longer
+  SDK retry delay wins. Warm processing continues and the next sweep rotates
+  the starting point. At 65,536 queued references or 1,000,000 signals per server the
   affected table stops admitting rows and raises an alarm. Existing records
   remain. Review the worker and retention before accepting more traffic.
 - The vector cache admits up to 64 servers and 128 MiB of estimated data.

@@ -83,7 +83,7 @@ from aura.db.supersession_state import try_acquire_supersession_call_slot
 from aura.db.volatile import expire_sources
 from aura.embeddings import EMBEDDING_DTYPE, best_matches, embed_texts
 from aura.extraction.distiller import DistillationUnavailable, DistilledFact, distill_facts
-from aura.extraction.sources import SourceLoader, resolve, still_queued, withheld
+from aura.extraction.sources import ColdReads, SourceLoader, resolve, still_queued, withheld
 from aura.extraction.supersession import judge_relationship
 from aura.extraction.verifier import VerificationUnavailable, verify_if_configured
 from aura.extraction.verify_retry import VERIFICATION_RETRIES, live_key
@@ -467,7 +467,8 @@ async def flush_due_batches(
     )
 
     flushed = 0
-    for channel_id in channels:
+    cold = ColdReads(db, load_source) if load_source is not None else None
+    for channel_id in cold.channels(channels) if cold is not None else channels:
         try:
             if await _flush_channel(
                 db,
@@ -476,7 +477,7 @@ async def flush_due_batches(
                 settings=settings,
                 now=now,
                 plan_gate=plan_gate,
-                load_source=load_source,
+                load_source=cold,
             ):
                 flushed += 1
         except Exception:
@@ -492,7 +493,7 @@ async def _flush_channel(
     settings: Settings,
     now: datetime,
     plan_gate: PlanGate,
-    load_source: SourceLoader | None = None,
+    load_source: ColdReads | None = None,
 ) -> bool:
     """Distill one channel's due batch and stage what it produced. Returns whether it ran.
 
