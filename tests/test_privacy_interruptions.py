@@ -279,3 +279,149 @@ async def test_cancellation_during_begin_joins_the_driver_before_unlock(store: L
         assert not db.in_transaction and not connection_lock(db).locked()
         async with write_transaction(db, immediate=True):
             await db.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("report", [False, True])
+async def test_server_erasure_batches_regular_and_dependent_tables(
+    store: LocalStore, report: bool
+) -> None:
+    """One unit of work, one commit or rollback and at most one checkpoint."""
+    from aura.db.deletion import purge_guild
+    from tests.privacy_data import REQUEST, populate, snapshot
+
+    async with store.open() as db:
+        await populate(db)
+        original = await snapshot(db)
+        with patch.object(db, "_execute", wraps=db._execute) as dispatched:
+            counts = await purge_guild(db, guild_id=GUILD_A, before=REQUEST, dry_run=report)
+            assert counts.rows["facts"] and counts.rows["pending_facts"]
+            assert dispatched.await_count == (2 if report else 3)
+        assert not db.in_transaction
+        assert (original == await snapshot(db)) is report
+        assert not await db.execute_fetchall("PRAGMA foreign_key_check")
+
+
+async def test_member_selection_is_one_statement_for_the_entire_set(store: LocalStore) -> None:
+    """The driver must never return all affected IDs for individual reinsertion."""
+    from aura.db.connection import utc_iso
+    from aura.db.deletion import MemberDeletionMode, forget_member
+    from tests.privacy_data import CHANNEL_A, EMBEDDING, REQUEST, snowflake
+
+    async with store.open() as db:
+        size = 1_000
+        await db.executemany(
+            "INSERT INTO facts(guild_id,channel_id,message_id,content,embedding,status,created_at,source_author_id) "
+            "VALUES(?,?,?,'rule',?,'active',?,?)",
+            [
+                (GUILD_A, CHANNEL_A, snowflake(BEFORE), EMBEDDING, utc_iso(BEFORE), MEMBER)
+                for _ in range(size)
+            ],
+        )
+        await db.commit()
+        selected = 0
+
+        def count(sql: str) -> None:
+            nonlocal selected
+            if sql.startswith("INSERT") and "INTO doomed_facts" in sql:
+                selected += 1
+
+        await db.set_trace_callback(count)
+        try:
+            result = await forget_member(
+                db,
+                user_id=MEMBER,
+                guild_id=GUILD_A,
+                mode=MemberDeletionMode.DELETE_FACTS,
+                before=REQUEST,
+            )
+        finally:
+            await db.set_trace_callback(None)
+        assert result.rows == {"facts": size}
+        assert selected == 1
+        assert not await db.execute_fetchall("SELECT 1 FROM facts")
+
+
+async def test_erasure_refuses_a_foreign_write_without_ending_it(store: LocalStore) -> None:
+    """Reject a non-idle connection before assuming ownership of the transaction."""
+    from aura.db.deletion import purge_guild
+    from tests.privacy_data import REQUEST
+
+    async with store.open() as db:
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        await db.execute("UPDATE facts SET content='local change'")
+        try:
+            with pytest.raises(RuntimeError, match="idle connection"):
+                await purge_guild(db, guild_id=GUILD_A, before=REQUEST)
+            assert db.in_transaction
+            assert await db.execute_fetchall("SELECT content FROM facts") == [("local change",)]
+        finally:
+            await db.rollback()
+
+
+async def test_last_purge_step_failure_restores_every_table(store: LocalStore) -> None:
+    """The last dependency must be able to veto all preceding work on both drivers."""
+    from aura.db.deletion import purge_guild
+    from aura.db.encryption import is_integrity_error
+    from aura.db.guild_departures import mark_departed
+    from tests.privacy_data import REQUEST, populate, snapshot
+
+    async with store.open() as db:
+        await populate(db)
+        await mark_departed(db, guild_id=GUILD_A, now=BEFORE, grace_days=30)
+        original = await snapshot(db)
+        await db.executescript("""
+            CREATE TEMP TRIGGER stop_final_delete BEFORE DELETE ON guild_departures
+            BEGIN SELECT RAISE(ABORT, 'fixture'); END;
+        """)
+        with pytest.raises(Exception) as failure:
+            await purge_guild(db, guild_id=GUILD_A, before=REQUEST)
+        assert is_integrity_error(failure.value)
+        assert not db.in_transaction and await snapshot(db) == original
+        await db.execute("DROP TRIGGER stop_final_delete")
+        assert (await purge_guild(db, guild_id=GUILD_A, before=REQUEST)).total
+        assert not await db.execute_fetchall("PRAGMA foreign_key_check")
+
+
+async def test_worker_erasure_finishes_under_repeated_cancellation(store: LocalStore) -> None:
+    """Hold the SQL driver and let the loop deliver cancellation before commit."""
+    import threading
+
+    from aura.db.deletion import purge_guild
+    from tests.privacy_data import REQUEST
+
+    loop = asyncio.get_running_loop()
+    inside = asyncio.Event()
+    release = threading.Event()
+
+    def hold() -> int:
+        loop.call_soon_threadsafe(inside.set)
+        assert release.wait(timeout=20)
+        return 1
+
+    async with store.open() as db:
+        await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
+        await db.create_function("hold_delete", 0, hold)
+        await db.executescript("""
+            CREATE TEMP TRIGGER hold_fact BEFORE DELETE ON facts
+            BEGIN SELECT hold_delete(); END;
+        """)
+
+        async def erase() -> None:
+            await purge_guild(db, guild_id=GUILD_A, before=REQUEST)
+
+        job = asyncio.create_task(erase())
+        try:
+            await asyncio.wait_for(inside.wait(), timeout=10)
+            for _ in range(2):
+                await _deliver_cancel(job)
+                assert connection_lock(db).locked() and not job.done()
+        finally:
+            release.set()
+            await asyncio.gather(job, return_exceptions=True)
+        assert job.cancelled() and not db.in_transaction and not connection_lock(db).locked()
+        assert not await db.execute_fetchall("SELECT 1 FROM facts")
+        assert not await db.execute_fetchall(
+            "SELECT 1 FROM temp.sqlite_master WHERE name LIKE 'doomed_%'"
+        )
+    async with store.open() as db:
+        assert not await db.execute_fetchall("SELECT 1 FROM facts")

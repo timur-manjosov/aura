@@ -193,29 +193,53 @@ async def write_transaction(
     the worker queue. Always queue rollback on failure, including failures
     during BEGIN or COMMIT. Never await external services in this block.
     """
+    async with connection_lock(conn):
+        async with staged_transaction_locked(conn, lambda _: None, immediate=immediate):
+            yield
+
+
+@asynccontextmanager
+async def staged_transaction_locked[T](
+    conn: aiosqlite.Connection,
+    stage: Callable[[sqlite3.Connection], T],
+    *,
+    immediate: bool,
+    dry_run: bool = False,
+) -> AsyncIterator[T]:
+    """Run the first unit of work on the driver, then allow local checks.
+
+    Notes
+    -----
+    The caller holds the lock through publication. A successful dry run
+    always rolls back. Its deferred mode supports read-only count queries.
+    A failed admission must leave another owner's transaction untouched.
+    """
     owned = False
 
-    def begin(db: sqlite3.Connection) -> None:
+    def begin(db: sqlite3.Connection) -> T:
         nonlocal owned
         if db.in_transaction:
             raise RuntimeError("A write requires an idle connection")
         owned = True
         if immediate:
             db.execute("BEGIN IMMEDIATE")
-        elif db.isolation_level is None:
-            # This driver mode never opens a transaction on first DML.
+        elif dry_run or db.isolation_level is None:
             db.execute("BEGIN")
+        return stage(db)
 
-    async with connection_lock(conn):
-        try:
-            # Join a queued BEGIN before deciding whose work we may roll back.
-            await write_through(_worker_locked(conn, begin))
-            yield
+    try:
+        # Join a queued BEGIN before deciding whose work we may roll back.
+        result = await write_through(_worker_locked(conn, begin))
+        yield result
+        if not dry_run:
             await conn.commit()
-        except BaseException:
-            if owned:
-                await write_through(conn.rollback())
-            raise
+    except BaseException:
+        if owned:
+            await write_through(conn.rollback())
+        raise
+    else:
+        if dry_run:
+            await write_through(conn.rollback())
 
 
 async def write_on_worker_locked[T](

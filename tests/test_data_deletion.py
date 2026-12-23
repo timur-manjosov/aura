@@ -411,12 +411,12 @@ class TestPurgeGuild:
         original = deletion._run
         calls = 0
 
-        async def failing_run(*args: object, **kwargs: object) -> None:
+        def failing_run(*args: object, **kwargs: object) -> None:
             nonlocal calls
             calls += 1
             if calls == 6:
                 raise RuntimeError("disk full")
-            await original(*args, **kwargs)  # type: ignore[arg-type]
+            original(*args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(deletion, "_run", failing_run)
         with pytest.raises(RuntimeError):

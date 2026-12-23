@@ -136,6 +136,12 @@ review. On erasure the bot releases cached lexical and
 vector indexes, volatile queue entries and summary selections. Current
 delivery and export paths recheck evidence or reject a changed snapshot.
 
+Erasure stages ID sets in memory with `INSERT … SELECT`. The driver
+performs the dependent changes in one request. Before commit the bot
+identifies detached jobs. It cancels them after commit and holds the
+operation lock through WAL truncation. A failed checkpoint leaves the
+request pending. Report-only retention uses counts in a read transaction.
+
 During one gateway dispatch, both listeners can use the same source
 decision only for the exact connection, server, message, author and
 journal revision. Withdrawal and dispatch exit clear it. A changed
