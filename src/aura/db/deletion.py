@@ -53,6 +53,7 @@ from typing import Final
 
 import aiosqlite
 
+from aura.db import fact_work
 from aura.db.connection import connection_lock, utc_day, utc_iso
 from aura.db.digest_state import ADVANCING
 from aura.db.source_guard import actor_tag, prior_action
@@ -436,7 +437,11 @@ async def _finish(conn: aiosqlite.Connection, *, dry_run: bool, changed: bool) -
     # No identifiers from the transaction should outlive the caller's lock.
     for table in ("doomed_candidates", "doomed_facts", "doomed_runs"):
         await conn.execute(f"DROP TABLE IF EXISTS temp.{table}")
+    retired = await fact_work.detached_locked(conn) if changed else ()
     await conn.commit()
+    for task in retired:
+        if not task.cancelling():
+            task.cancel()
     if changed:
         await checkpoint_erasure(conn)
 

@@ -45,6 +45,7 @@ from aura.commands import (
 from aura.commands.setup import OPEN_GATE
 from aura.commands.welcome import WelcomedGuilds, WelcomeSetupView, post_welcome
 from aura.config import ConfigurationError, ModelComponent, Settings, load_settings
+from aura.db import fact_work
 from aura.db.bootstrap import migrate
 from aura.db.connection import utc_now
 from aura.db.deletion import guilds_with_data
@@ -634,6 +635,7 @@ class AuraClient(discord.Client):
             await self._finish(self.readiness.close())
             self.readiness = None
         if self.db is not None:
+            await self._finish(fact_work.stop(self.db))
             await self._finish(self.proactive_intake.flush(self.db, now=utc_now()))
         if self.deletion_ledger is not None:
             await self._finish(self.deletion_ledger.close())

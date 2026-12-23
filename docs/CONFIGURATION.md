@@ -338,7 +338,11 @@ Keep the latest matching ledger when restoring an older main snapshot.
   the current knowledge base and the independent deletion ledger are durable.
   Keep these under operator review. Report mode alone cannot bound disk use.
 - Runtime guards are independent of plan quotas. The bot admits up to 2,048
-  concurrent message dispatches. Its temporary capture window holds at most
+  concurrent message dispatches. Each database admits up to 64 concurrent
+  optional variant jobs. At capacity the bot keeps the canonical fact,
+  skips enrichment and raises a deduplicated alarm. Deletion cancels
+  detached jobs. Shutdown joins jobs before closing the database.
+  The temporary capture window holds at most
   2,048 bodies of up to 8,192 characters for the batch window plus a 60-second
   margin, pruned by the worker. Cold reads use at most 20 fetches per channel
   per sweep. At 65,536 queued references or 1,000,000 signals per server the

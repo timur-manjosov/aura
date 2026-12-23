@@ -12,6 +12,7 @@ if __name__ == "__main__":
     raise SystemExit(
         run_checks(
             bot=(
+                "fact_lifecycle",
                 "privacy_actions",
                 "privacy_capture",
                 "privacy_lifecycle",

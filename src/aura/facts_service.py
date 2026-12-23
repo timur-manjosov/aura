@@ -19,14 +19,13 @@ fire-and-forget mechanics and why they are safe.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 import aiosqlite
 from fastembed import TextEmbedding
 
 from aura.care.wake import wake_care_scan
-from aura.db.fact_variants import FactVariant
+from aura.db import fact_work
 from aura.db.models import Fact
 from aura.db.pending_facts import confirm_pending_fact
 from aura.db.repository import create_fact
@@ -35,54 +34,19 @@ from aura.variants_service import generate_variants_for_fact
 
 logger = logging.getLogger(__name__)
 
-# Holds a strong reference to every in-flight variant-generation task so the
-# event loop cannot garbage-collect it mid-run -- a well-known asyncio trap:
-# asyncio.create_task's return value is the ONLY strong reference by default,
-# and nothing else in this module keeps one, so a task with nothing else
-# referencing it can be collected before it finishes, silently cancelling it
-# partway through. Each task removes itself via add_done_callback the moment
-# it completes, so this set's steady-state size is the number of variant
-# generations genuinely in flight, not an ever-growing leak.
-_background_tasks: set[asyncio.Task[list[FactVariant]]] = set()
-
 
 def _schedule_variant_generation(
     conn: aiosqlite.Connection, model: TextEmbedding, fact: Fact
 ) -> None:
-    """Fire-and-forget variant generation for one newly active fact.
-
-    Parameters
-    ----------
-    conn
-        Open database connection, handed to the background task.
-    model
-        The loaded embedding model.
-    fact
-        The fact to enrich. Already committed and fully citable without a
-        single variant.
-
-    Returns
-    -------
-    None
-        Returns as soon as the task is scheduled; the work happens later.
+    """Start optional enrichment without delaying acknowledgement.
 
     Notes
     -----
-    Deliberately not awaited: both callers below (add_fact, confirm_fact) are
-    invoked from a Discord interaction that is about to send its own response
-    (a modal's on_submit, a button's callback), and generation costs two
-    sequential LLM round trips nothing on that path should wait on -- the fact
-    itself is already committed and fully citable without a single variant.
-    generate_variants_for_fact never raises (see its own docstring), so
-    nothing here needs a done-callback beyond the GC-safety one above; a
-    genuinely unexpected exception would still be logged by asyncio's default
-    unhandled-task-exception handler rather than disappearing silently.
+    Both entry points commit the canonical fact first. The connection
+    owns background jobs until completion, erasure or shutdown. Care
+    always wakes, including when optional enrichment is at capacity.
     """
-    task = asyncio.create_task(generate_variants_for_fact(conn, model, fact))
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
-    # Stufe 6h: the same moment is when the care scan should compare the new
-    # fact with the server's others; it only wakes the sweeper.
+    fact_work.start(conn, fact.id, lambda: generate_variants_for_fact(conn, model, fact))
     wake_care_scan()
 
 

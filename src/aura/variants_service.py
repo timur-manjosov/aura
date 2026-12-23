@@ -36,6 +36,7 @@ module neither knows nor depends on how they are read.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 import aiosqlite
@@ -44,11 +45,12 @@ from fastembed import TextEmbedding
 from litellm.types.utils import ModelResponse
 from pydantic import BaseModel, ValidationError
 
-from aura.config import ModelComponent, load_settings
+from aura.config import ModelComponent, Settings, load_settings
 from aura.db.connection import utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.fact_variants import FactVariant, store_fact_variants
 from aura.db.models import Fact
+from aura.db.repository import facts_still_current
 from aura.db.variant_state import try_acquire_variant_call_slot
 from aura.embeddings import EMBEDDING_DTYPE, embed_texts
 from aura.llm_failures import describe_call_failure, record_call_failure
@@ -274,7 +276,9 @@ def _validate_generated_variants(raw_variants: list[str]) -> list[str]:
     return validated
 
 
-async def _generate_variants(canonical: str, *, count: int, model: str) -> list[str] | None:
+async def _generate_variants(
+    canonical: str, *, count: int, model: str, settings: Settings | None = None
+) -> list[str] | None:
     """Ask the generation model for up to `count` differently-worded, faithful variants.
 
     Returns None on any failure -- malformed JSON, a blank or oversized entry,
@@ -283,7 +287,7 @@ async def _generate_variants(canonical: str, *, count: int, model: str) -> list[
     possible) from None (no usable answer was obtained at all), the same
     distinction aura.extraction.distiller draws for its own empty-list case.
     """
-    settings = load_settings()
+    settings = settings or await asyncio.to_thread(load_settings)
     if settings.llm_api_key is None or not model:
         logger.error("_generate_variants called without an API key or a model")
         return None
@@ -383,7 +387,7 @@ def _apply_audit_verdicts(
 
 
 async def _audit_variants(
-    *, canonical: str, variants: list[str], model: str
+    *, canonical: str, variants: list[str], model: str, settings: Settings | None = None
 ) -> list[_RawAuditVerdict] | None:
     """Judge every variant's fidelity to canonical in one call. Returns None on any failure.
 
@@ -393,7 +397,7 @@ async def _audit_variants(
     clean None -- which the caller treats as "the audit did not run", storing
     nothing rather than treating an unaudited variant as though it passed.
     """
-    settings = load_settings()
+    settings = settings or await asyncio.to_thread(load_settings)
     if settings.llm_api_key is None or not model:
         logger.error("_audit_variants called without an API key or a model")
         return None
@@ -479,7 +483,7 @@ async def generate_variants_for_fact(
     shutdown cancelling this task is not swallowed as "generation failed".
     """
     try:
-        settings = load_settings()
+        settings = await asyncio.to_thread(load_settings)
         generation_model = settings.resolve_model(ModelComponent.VARIANT)
         if generation_model is None or not settings.is_llm_configured(ModelComponent.VARIANT):
             return []
@@ -526,15 +530,24 @@ async def generate_variants_for_fact(
             )
             return []
 
-        raw_variants = await _generate_variants(
-            fact.content, count=settings.variant_count, model=generation_model
-        )
+        if not await facts_still_current(conn, guild_id=fact.guild_id, facts=(fact,)):
+            return []
+        async with asyncio.timeout(_GENERATION_TIMEOUT_SECONDS):
+            raw_variants = await _generate_variants(
+                fact.content,
+                count=settings.variant_count,
+                model=generation_model,
+                settings=settings,
+            )
         if not raw_variants:
             return []
 
-        verdicts = await _audit_variants(
-            canonical=fact.content, variants=raw_variants, model=audit_model
-        )
+        if not await facts_still_current(conn, guild_id=fact.guild_id, facts=(fact,)):
+            return []
+        async with asyncio.timeout(_AUDIT_TIMEOUT_SECONDS):
+            verdicts = await _audit_variants(
+                canonical=fact.content, variants=raw_variants, model=audit_model, settings=settings
+            )
         if verdicts is None:
             logger.warning(
                 "Variant fidelity audit failed for fact %s; discarding all %d "

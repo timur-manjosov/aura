@@ -30,6 +30,7 @@ class Incident(StrEnum):
     INTERNAL = "Internal API failed. Check bot readiness and database health."
     SHUTDOWN = "Shutdown incomplete. Verify the pair before restarting."
     FREE = "Free daily cost ceiling reached. Check the operator budget before the UTC reset."
+    VARIANTS = "Optional fact enrichment at capacity. Check model response time and task counts."
     DISPATCH = "Gateway processing at capacity. Check event loop lag and upstream latency."
 
 

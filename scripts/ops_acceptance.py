@@ -15,6 +15,7 @@ if __name__ == "__main__":
                 "ops_backup",
                 "ops_bootstrap",
                 "ops_shutdown",
+                "fact_lifecycle",
                 "ops_health",
                 "ops_alerts",
                 "ops_resources",
