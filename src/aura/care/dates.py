@@ -820,9 +820,24 @@ def last_event_date(text: str, *, written_at: datetime) -> date | None:
     return max(reading.event_dates)
 
 
-# All supported numeric forms contain a date separator, a named month or
-# an East Asian month suffix. A clock like 17:00 alone needs none of them.
-_DATE_SHAPE: Final = re.compile(rf"\d[-./]\d|[月월]|(?:{MONTH_ALTERNATION})\b")
+_DIGIT: Final = re.compile(r"\d")
+_NUMERIC_SHAPE: Final = re.compile(r"\d[-./]\d|\d\s*[月월]")
+
+
+def _could_name_date(text: str) -> bool:
+    """Check necessary conditions before parsing an entire welcome archive.
+
+    Notes
+    -----
+    Every supported absolute date includes a digit. Numeric forms use
+    a separator or month suffix. The other two forms use the parser's
+    own anchored patterns, avoiding a month dictionary scan at every
+    character and preserving compact dates such as 1erjanvier.
+    """
+    return bool(
+        _DIGIT.search(text)
+        and (_NUMERIC_SHAPE.search(text) or _DAY_MONTH.search(text) or _MONTH_DAY.search(text))
+    )
 
 
 # Polish "do" denotes a cutoff before a weekday. English "do" by
@@ -857,7 +872,7 @@ def added_calendar_date(source: str, candidate: str, *, written_at: datetime) ->
     other temporal arithmetic to the independent verifier.
     """
     proposal = fold_calendar_text(candidate[:MAX_SCANNED_CHARS])
-    if not _DATE_SHAPE.search(proposal) or not _numeric_dates(proposal, written_at.date()):
+    if not _could_name_date(proposal) or not _numeric_dates(proposal, written_at.date()):
         return False
     original = fold_calendar_text(source[:MAX_SCANNED_CHARS])
     if not _NAMED_WEEKDAY.search(original):
@@ -890,7 +905,7 @@ def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool
         for marker in _NAMED_WEEK.finditer(" ".join(folded.split())):
             if marker["following"] is None or monday(anchor) != monday(today):
                 return False
-    if not _DATE_SHAPE.search(folded):
+    if not _could_name_date(folded):
         return True
     numeric = sorted(_numeric_dates(folded, anchor))
     if not numeric:
