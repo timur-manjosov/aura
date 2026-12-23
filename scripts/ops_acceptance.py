@@ -39,6 +39,7 @@ if __name__ == "__main__":
             web=(
                 "ops_health",
                 "ops_startup",
+                "ops_lifetime",
                 "frontend_events",
                 "upstream_bounds",
                 "billing_sync",

@@ -45,7 +45,8 @@
   before replacing an older image.
 - Bot readiness checks the gateway, long-running workers, write capacity
   and journal checkpoint. Web liveness stays local. Readiness also reflects
-  the last Stripe reconciliation pass. Repeated errors coalesce. Low disk
+  web worker liveness, local cleanup and the last Stripe reconciliation pass.
+  Repeated errors coalesce. Low disk
   space and capacity limits raise operator events. SIGTERM stops intake
   and joins tracked work before closing storage.
 - Exercise both tracks with `python scripts/privacy_acceptance.py` and

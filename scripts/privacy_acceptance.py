@@ -38,6 +38,7 @@ if __name__ == "__main__":
             ),
             web=(
                 "privacy_output",
+                "ops_lifetime",
                 "session_lifecycle",
                 "access_log",
                 "knowledge_routes",

@@ -143,13 +143,33 @@ async def check_stripe_key(stripe_client: StripeClient) -> None:
 _SESSION_SWEEP_SECONDS = 60
 
 
-async def _expire_sessions(context: ServiceContext) -> None:
-    """Bound credential and snapshot lifetime even on an idle process."""
+async def _expire_sessions(context: ServiceContext, limiter: RateLimiter) -> None:
+    """Bound credentials, idle snapshots and request state on a quiet service.
+
+    Notes
+    -----
+    A failure is visible until the next complete pass. Keep the cleanup
+    loop alive and use its ordinary cadence even during an outage.
+    """
     while True:
         await asyncio.sleep(_SESSION_SWEEP_SECONDS)
-        context.sessions.expire()
-        context.oauth_states.expire()
-        context.user_guilds.expire()
+        await _expire_once(context, limiter)
+
+
+async def _expire_once(context: ServiceContext, limiter: RateLimiter) -> None:
+    """Check all independent stores even when one cleanup step fails."""
+    healthy = True
+    for cache in (context.sessions, context.oauth_states, context.user_guilds):
+        try:
+            cache.expire()
+        except Exception:
+            healthy = False
+    for group in (limiter, context.setup_limiter, context.knowledge_limiter, context.plan_limiter):
+        try:
+            await group.expire()
+        except Exception:
+            healthy = False
+    context.health.maintained(healthy)
 
 
 def create_app(
@@ -444,17 +464,32 @@ def create_app(
                 else None
             )
             app.state.stripe_key_check = key_check
-            expiry = asyncio.create_task(_expire_sessions(app.state.context))
+            context: ServiceContext = app.state.context
+            expiry = asyncio.create_task(_expire_sessions(context, limiter))
+            context.health.supervise(reconciler, expiry)
             try:
                 yield
             finally:
+                context.health.stopping()
                 background = [reconciler, expiry]
                 if key_check is not None:
                     background.append(key_check)
                 for task in background:
                     task.cancel()
                 await asyncio.gather(*background, return_exceptions=True)
-                await user_guilds.close()
+                try:
+                    await user_guilds.close()
+                finally:
+                    context.sessions.clear()
+                    context.oauth_states.clear()
+                    context.bot_guilds.invalidate()
+                    for group in (
+                        limiter,
+                        context.setup_limiter,
+                        context.knowledge_limiter,
+                        context.plan_limiter,
+                    ):
+                        group.clear()
 
     app = FastAPI(
         title="Aura Web Backend",

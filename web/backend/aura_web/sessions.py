@@ -278,6 +278,12 @@ class SessionStore:
         """Release idle sessions and their guild snapshots on a quiet service."""
         self._purge_expired(self._clock())
 
+    def clear(self) -> None:
+        """Release local credentials without sending requests during shutdown."""
+        while self._sessions:
+            _, session = self._sessions.popitem(last=False)
+            self._discard(session)
+
     def _drop(self, key: str) -> Session | None:
         session = self._sessions.pop(key, None)
         if session is not None:
@@ -392,6 +398,10 @@ class OAuthStateStore:
     def expire(self) -> None:
         """Remove unused OAuth handshakes even when nobody signs in."""
         self._purge_expired(self._clock())
+
+    def clear(self) -> None:
+        """Discard incomplete handshakes at shutdown."""
+        self._states.clear()
 
     def __len__(self) -> int:
         return len(self._states)

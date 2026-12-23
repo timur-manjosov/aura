@@ -438,6 +438,13 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 
 ### Client address and rate limits
 
+The web process uses different temporary keyed identifiers for each
+allowance map. It sweeps inactive entries every minute after both a
+full refill period and one quiet minute. Neither login nor logout
+replenishes a limit. The configured ceilings and least-recently-used
+eviction still apply. The same worker expires sessions, unfinished sign-ins
+and user guild lists. Readiness reports cleanup failures and stopped jobs.
+
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
 | `AURA_WEB_TRUSTED_PROXY_ADDRESSES` | string | empty | — | commented out | Peer addresses whose `X-Forwarded-For` is believed (single IPs). `web/docker-compose.yml` sets it. |

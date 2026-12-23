@@ -108,6 +108,7 @@ class UserGuildCache:
         self._monotonic = monotonic
         self._entries: OrderedDict[str, _Entry] = OrderedDict()
         self._in_flight: dict[str, asyncio.Task[tuple[PartialGuild, ...]]] = {}
+        self._retiring: set[asyncio.Task[tuple[PartialGuild, ...]]] = set()
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -159,7 +160,7 @@ class UserGuildCache:
         # A completed task may still await its done callback. Joining it
         # would give a new request the very entry it must refresh.
         if task is None or task.done():
-            if task is None and len(self._in_flight) >= self._max_entries:
+            if task is None and len(self._in_flight) + len(self._retiring) >= self._max_entries:
                 raise DiscordUnavailableError("Guild refresh capacity reached")
             task = asyncio.ensure_future(self._refresh(key, access_token))
             self._in_flight[key] = task
@@ -199,7 +200,9 @@ class UserGuildCache:
         key = _cache_key(access_token)
         self._entries.pop(key, None)
         task = self._in_flight.pop(key, None)
-        if task is not None:
+        if task is not None and not task.done():
+            # A transport still unwinding counts against the same hard cap.
+            self._retiring.add(task)
             task.cancel()
 
     def expire(self) -> None:
@@ -211,8 +214,9 @@ class UserGuildCache:
 
     async def close(self) -> None:
         """Join outstanding reads before closing the shared HTTP client."""
-        tasks = list(self._in_flight.values())
+        tasks = [*self._in_flight.values(), *self._retiring]
         self._in_flight.clear()
+        self._retiring.clear()
         self._entries.clear()
         for task in tasks:
             task.cancel()
@@ -240,6 +244,7 @@ class UserGuildCache:
         return guilds
 
     def _finish(self, key: str, task: asyncio.Task[tuple[PartialGuild, ...]]) -> None:
+        self._retiring.discard(task)
         if self._in_flight.get(key) is task:
             del self._in_flight[key]
         # Marks a failure as retrieved even when every waiter was cancelled

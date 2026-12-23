@@ -48,8 +48,11 @@ and aura_web.errors from this package, and nothing that reaches the network.
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import math
+import secrets
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -169,7 +172,7 @@ class RateLimitDecision:
     unlogged_refusals: int = 0
 
 
-@dataclass
+@dataclass(slots=True)
 class _Allowance:
     tokens: float
     updated_at: float
@@ -177,6 +180,89 @@ class _Allowance:
     last_refusal_at: float | None = None
     last_warning_at: float | None = None
     unlogged_refusals: int = 0
+
+
+_TAG_BYTES: Final = 16
+_SWEEP_BATCH: Final = 256
+
+
+class TokenBuckets:
+    """Bounded, process-local allowances for one request class.
+
+    Notes
+    -----
+    Keep only keyed, fixed-size pseudonyms. A fresh key per group prevents
+    reuse across services or restarts. Lookup, refill and LRU updates are
+    synchronous O(1). No user IDs, addresses or credentials enter the map.
+    """
+
+    def __init__(self, policy: BucketPolicy, *, max_tracked_keys: int) -> None:
+        self.policy = policy
+        self._max = max_tracked_keys
+        self._salt = secrets.token_bytes()
+        self._entries: OrderedDict[bytes, _Allowance] = OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def _tag(self, identity: str) -> bytes:
+        return hashlib.blake2b(
+            identity.encode("utf-8", "surrogatepass"), key=self._salt, digest_size=_TAG_BYTES
+        ).digest()
+
+    def refilled(self, identity: str, now: float) -> _Allowance:
+        """Refill without awarding credit for a backwards clock step."""
+        key = self._tag(identity)
+        current = self._entries.get(key)
+        if current is None:
+            current = _Allowance(tokens=float(self.policy.burst), updated_at=now)
+            self._entries[key] = current
+            if len(self._entries) > self._max:
+                self._entries.popitem(last=False)
+        else:
+            elapsed = max(0.0, now - current.updated_at)
+            current.tokens = min(
+                float(self.policy.burst), current.tokens + elapsed * self.policy.refill_per_second
+            )
+            current.updated_at = max(current.updated_at, now)
+            self._entries.move_to_end(key)
+        return current
+
+    def retry_after(self, allowance: _Allowance) -> int:
+        """Return at least one full second after a denied request."""
+        return max(1, math.ceil((1.0 - allowance.tokens) / self.policy.refill_per_second))
+
+    def refund(self, identity: str) -> None:
+        """Refund a verified request without reviving an evicted entry."""
+        current = self._entries.get(self._tag(identity))
+        if current is not None:
+            current.tokens = min(float(self.policy.burst), current.tokens + 1.0)
+
+    async def expire(self, now: float) -> None:
+        """Retire the idle prefix in bounded event-loop slices.
+
+        Notes
+        -----
+        A full refill from zero and a quiet warning interval must both
+        have elapsed. Activity between slices moves a key out of the
+        prefix. The original size bounds work even during sustained traffic.
+        """
+        horizon = max(
+            self.policy.burst / self.policy.refill_per_second, REFUSAL_LOG_INTERVAL_SECONDS
+        )
+        for index in range(len(self._entries)):
+            if not self._entries:
+                break
+            oldest = next(iter(self._entries.values()))
+            if now - oldest.updated_at < horizon:
+                break
+            self._entries.popitem(last=False)
+            if (index + 1) % _SWEEP_BATCH == 0:
+                await asyncio.sleep(0)
+
+    def clear(self) -> None:
+        """Discard all allowances after service shutdown."""
+        self._entries.clear()
 
 
 def classify_path(path: str) -> RateLimitBucket:
@@ -276,11 +362,10 @@ class RateLimiter:
                 raise ValueError(f"the {bucket} rate-limit policy must be positive")
         if max_tracked_clients < 1:
             raise ValueError("max_tracked_clients must be at least 1")
-        self._policies = dict(policies)
-        self._max_tracked_clients = max_tracked_clients
         self._clock = clock
-        self._allowances: dict[RateLimitBucket, OrderedDict[str, _Allowance]] = {
-            bucket: OrderedDict() for bucket in RateLimitBucket
+        self._groups = {
+            bucket: TokenBuckets(policies[bucket], max_tracked_keys=max_tracked_clients)
+            for bucket in RateLimitBucket
         }
 
     def policy(self, bucket: RateLimitBucket) -> BucketPolicy:
@@ -296,7 +381,7 @@ class RateLimiter:
         BucketPolicy
             Its burst and refill rate.
         """
-        return self._policies[bucket]
+        return self._groups[bucket].policy
 
     def tracked_clients(self, bucket: RateLimitBucket) -> int:
         """Return how many clients a bucket currently remembers.
@@ -311,33 +396,18 @@ class RateLimiter:
         int
             Never more than `max_tracked_clients`.
         """
-        return len(self._allowances[bucket])
+        return len(self._groups[bucket])
 
-    def _refilled(self, bucket: RateLimitBucket, key: str) -> _Allowance:
-        """Return the client's allowance, refilled up to now, as most recently used.
-
-        Its `updated_at` is then the client's own "now": the clock reading, or
-        the latest one this client has seen if the clock has stepped backwards.
-        """
-        policy = self._policies[bucket]
-        allowances = self._allowances[bucket]
+    async def expire(self) -> None:
+        """Sweep idle buckets after refill and the warning cooldown."""
         now = self._clock()
-        allowance = allowances.get(key)
-        if allowance is None:
-            allowance = _Allowance(tokens=float(policy.burst), updated_at=now)
-            allowances[key] = allowance
-            while len(allowances) > self._max_tracked_clients:
-                allowances.popitem(last=False)
-        else:
-            # A clock that steps backwards refills nothing rather than
-            # draining a bucket below what it held.
-            elapsed = max(0.0, now - allowance.updated_at)
-            allowance.tokens = min(
-                float(policy.burst), allowance.tokens + elapsed * policy.refill_per_second
-            )
-            allowance.updated_at = max(allowance.updated_at, now)
-            allowances.move_to_end(key)
-        return allowance
+        for group in self._groups.values():
+            await group.expire(now)
+
+    def clear(self) -> None:
+        """Discard process-local allowances after ASGI shutdown."""
+        for group in self._groups.values():
+            group.clear()
 
     def acquire(self, bucket: RateLimitBucket, key: str) -> RateLimitDecision:
         """Take one token for a request, or refuse it.
@@ -366,8 +436,8 @@ class RateLimiter:
         forgotten under memory pressure, takes its last uncounted refusals
         with it -- at most one interval's worth after its last WARNING.
         """
-        policy = self._policies[bucket]
-        allowance = self._refilled(bucket, key)
+        group = self._groups[bucket]
+        allowance = group.refilled(key, self._clock())
         now = allowance.updated_at
         if allowance.tokens >= 1.0:
             allowance.tokens -= 1.0
@@ -385,7 +455,7 @@ class RateLimiter:
                 limit_lifted=True,
                 unlogged_refusals=unlogged,
             )
-        retry_after = max(1, math.ceil((1.0 - allowance.tokens) / policy.refill_per_second))
+        retry_after = group.retry_after(allowance)
         allowance.last_refusal_at = now
         if (
             allowance.last_warning_at is not None
@@ -418,10 +488,7 @@ class RateLimiter:
         A client forgotten in between (evicted under memory pressure) is not
         re-created: it already starts from a full bucket next time.
         """
-        allowance = self._allowances[bucket].get(key)
-        if allowance is None:
-            return
-        allowance.tokens = min(float(self._policies[bucket].burst), allowance.tokens + 1.0)
+        self._groups[bucket].refund(key)
 
 
 def refund_webhook_allowance(request: Request) -> None:

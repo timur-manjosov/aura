@@ -961,7 +961,7 @@ data, journals, snapshots and keys under the approved policy.
 | Signal | Operator action |
 | --- | --- |
 | `GET /api/health` | Check local web liveness. Docker uses this route. It does not depend on Discord, the bot, the database or Stripe. |
-| `GET /api/health?ready=1` | Require 200 through the frontend. A 503 indicates the internal bot probe or last reconciliation failed. Inspect both services. The first probe does not contact Stripe. |
+| `GET /api/health?ready=1` | Require 200 through the frontend. A 503 can indicate a failed bot probe, stopped web worker, incomplete cleanup or failed reconciliation. Inspect both services. The first probe does not contact Stripe. |
 | Private `POST /internal/v1/ready` | Authenticated bot probe with an empty JSON object. Checks the gateway, workers, both writer reservations and the applied ledger head. Use the web check instead of handling credentials in a shell. |
 | `OPERATOR ALARM`, budget warnings, `Monthly cost brake` | Route restricted logs to a monitored destination. Check the named dependency, quotas, metadata or storage. Look for an explicit recovery or repeat the failed check. |
 | Storage pressure | Check both volumes, WAL readers, retained diagnostics, the current verified ledger and off-host copies. Never reclaim space by deleting live WALs, billing history or the ledger. |

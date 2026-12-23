@@ -61,10 +61,50 @@ class WebHealth:
         self._expires = float("-inf")
         self._bot_ok = False
         self._sync_ok = True
+        self._maintenance_ok = True
+        self._running = True
+        self._workers: tuple[asyncio.Task[None], ...] = ()
+        self._jobs = _Signal(
+            "A service task stopped. Check cleanup and reconciliation, then restart safely."
+        )
+        self._maintenance = _Signal(
+            "Web memory cleanup failed. Check service health and memory usage."
+        )
         self._bot = _Signal("Check bot readiness and the private API connection.")
         self._sync = _Signal(
             "Check Stripe reconciliation, restricted permissions and bot connectivity."
         )
+
+    def supervise(self, *workers: asyncio.Task[None]) -> None:
+        """Track long-running jobs only. Startup key validation is a one-off."""
+        self._workers = workers
+        for worker in workers:
+            worker.add_done_callback(self._stopped)
+
+    def _stopped(self, task: asyncio.Task[None]) -> None:
+        if not task.cancelled():
+            task.exception()
+        self._active()
+
+    def stopping(self) -> None:
+        """Expected shutdown is unavailable but never a worker incident."""
+        # A task may have finished before its done callback gets scheduled.
+        self._active()
+        self._running = False
+        self._workers = ()
+
+    def maintained(self, ok: bool) -> None:
+        """Report cleanup recovery separately from a permanently stopped job."""
+        self._maintenance_ok = ok
+        self._maintenance.observe(ok, self.monotonic())
+
+    def _active(self) -> bool:
+        if not self._running:
+            return False
+        if any(job.done() for job in self._workers):
+            self._jobs.observe(False, self.monotonic())
+            return False
+        return self._maintenance_ok
 
     def reconciled(self, ok: bool) -> None:
         """Register a whole sync pass. Even one failed subscription needs attention."""
@@ -74,6 +114,8 @@ class WebHealth:
     async def ready(self, bot: BotBillingClient) -> bool:
         """Use a short shared cache, including on failure."""
         async with self._lock:
+            if not self._active():
+                return False
             if self.monotonic() >= self._expires:
                 try:
                     async with asyncio.timeout(self.deadline):
@@ -82,4 +124,4 @@ class WebHealth:
                     self._bot_ok = False
                 self._expires = self.monotonic() + self.ttl
                 self._bot.observe(self._bot_ok, self.monotonic())
-            return self._bot_ok and self._sync_ok
+            return self._bot_ok and self._sync_ok and self._active()
