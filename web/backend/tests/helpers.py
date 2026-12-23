@@ -7,6 +7,9 @@ moment the suite is run from a different rootdir.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
+from unittest.mock import patch
+
 import httpx
 
 from aura_web.app import create_app
@@ -14,6 +17,7 @@ from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
 from aura_web.config import WebSettings
+from aura_web.context import ServiceContext
 from aura_web.discord_api import DiscordClient
 from aura_web.rate_limit import RateLimiter
 from aura_web.stripe_api import StripeClient
@@ -154,3 +158,35 @@ def set_cookie_header(response: httpx.Response, name: str) -> str:
         if header_value.split("=", 1)[0].strip() == name:
             return header_value
     raise AssertionError(f"no Set-Cookie for {name!r} in {response.headers.get_list('set-cookie')}")
+
+
+async def logout_after_read(
+    client: httpx.AsyncClient, read: str, operation: Awaitable[httpx.Response]
+) -> None:
+    """Finish one independent logout between a completed read and its consumer.
+
+    Notes
+    -----
+    Both requests use the production ASGI application. Pausing the read
+    inline selects the ordering without scheduler or timer assumptions.
+    """
+    context: ServiceContext = client._transport.app.state.context
+    service, method = read.split(".")
+    target = getattr(context, service)
+    original = getattr(target, method)
+    retired = False
+
+    async def pause(*args: object, **kwargs: object) -> object:
+        nonlocal retired
+        result: object = await original(*args, **kwargs)
+        assert not retired
+        assert (await client.post("/api/auth/logout")).status_code == 204
+        retired = True
+        return result
+
+    with patch.object(target, method, pause):
+        reply = await operation
+    assert retired
+    assert reply.status_code == 401
+    assert set(reply.json()) == {"error"}
+    assert not context.sessions

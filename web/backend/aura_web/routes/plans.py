@@ -58,7 +58,13 @@ from aura_web.billing_sync import (
     sync_subscription,
 )
 from aura_web.bot_billing import BotBillingError, GuildPlanView, SubscriptionView
-from aura_web.context import ServiceContext, get_context, resolve_active_session
+from aura_web.context import (
+    ServiceContext,
+    get_context,
+    resolve_active_session,
+    session_json,
+    session_refusal,
+)
 from aura_web.cross_site import refuse_cross_site_write
 from aura_web.discord_api import DiscordAPIError
 from aura_web.errors import ErrorCode, error_response
@@ -383,7 +389,8 @@ async def guild_plan_page(
         }
 
     browser = browser_plan(plan, user_id=user_id)
-    return JSONResponse(
+    return session_json(
+        request,
         {
             "plan": browser,
             "usage": None
@@ -420,7 +427,7 @@ async def guild_plan_page(
                 "cancel_downgrade": can_cancel_downgrade,
                 "cancel": plan.plan != "free" and bool(owned),
             },
-        }
+        },
     )
 
 
@@ -595,6 +602,8 @@ async def upgrade_plan(
     prices = await context.price_book.current()
     if prices is None or target not in prices:
         return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         applied = await context.stripe.change_subscription_price(
             subscription_id=snapshot.subscription_id,
@@ -701,6 +710,8 @@ async def downgrade_plan(
             + step
         )
 
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         if schedule is None:
             created = await context.stripe.create_schedule_from_subscription(
@@ -778,6 +789,8 @@ async def cancel_planned_downgrade(
         own.snapshot, schedule, context.stripe.catalog, int(time.time())
     ) not in {_Switch.PREPARED, _Switch.PLANNED}:
         return error_response(ErrorCode.NO_PLANNED_CHANGE, status_code=409)
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         await context.stripe.release_schedule(
             schedule_id=schedule.schedule_id,

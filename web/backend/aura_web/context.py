@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from fastapi import Request
+from fastapi.responses import JSONResponse
 
 from aura_web.bot_billing import BotBillingClient
 from aura_web.bot_guilds import BotGuildCache
@@ -23,6 +24,7 @@ from aura_web.bot_knowledge import BotKnowledgeClient
 from aura_web.bot_setup import BotSetupClient
 from aura_web.config import WebSettings
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError, DiscordClient
+from aura_web.errors import ErrorCode, error_response
 from aura_web.health import WebHealth
 from aura_web.price_book import PriceBook
 from aura_web.sessions import (
@@ -102,6 +104,31 @@ def read_session_cookie(request: Request, settings: WebSettings) -> str | None:
     name and quietly misses a configured rename.
     """
     return request.cookies.get(settings.session_cookie_name)
+
+
+def session_refusal(request: Request) -> JSONResponse | None:
+    """Check that the original session still exists at the point of use.
+
+    Notes
+    -----
+    A request keeps its original cookie after logout in another tab. Look
+    it up synchronously after the last awaited read and before dispatch.
+    A token refresh stays in the same session. Once a multi-step write
+    starts, finish its reconciliation even if the browser leaves.
+    """
+    context = get_context(request)
+    if context.sessions.get(read_session_cookie(request, context.settings)) is not None:
+        return None
+    response = error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def session_json(request: Request, payload: object) -> JSONResponse:
+    """Publish a private view only within the session that requested it."""
+    if (refusal := session_refusal(request)) is not None:
+        return refusal
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
 
 
 async def resolve_active_session(

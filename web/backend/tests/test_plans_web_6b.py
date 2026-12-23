@@ -29,7 +29,14 @@ from aura_web.routes.billing import (
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import PERMISSION_MANAGE_GUILD, FakeDiscordState, FakeUser, create_fake_discord
 from fake_stripe import FakeStripeState, FakeSubscription, create_fake_stripe
-from helpers import FAKE_BOT_BASE, FAKE_DISCORD_BASE, FAKE_STRIPE_BASE, FRONTEND_BASE, build_app
+from helpers import (
+    FAKE_BOT_BASE,
+    FAKE_DISCORD_BASE,
+    FAKE_STRIPE_BASE,
+    FRONTEND_BASE,
+    build_app,
+    logout_after_read,
+)
 from helpers import complete_login as login
 
 CHECKOUT = "/api/billing/checkout"
@@ -1306,3 +1313,52 @@ async def test_two_downgrades_share_the_confirmed_period(make_stack: StackFactor
     assert len(stack.stripe.schedules) == 1
     assert len(stack.stripe.idempotency) == 2
     assert sub.price_id == PLUS_MONTH
+
+
+@pytest.mark.parametrize(
+    ("path", "read"),
+    [
+        (CHECKOUT, "price_book.current"),
+        (CHECKOUT, "bot_billing.reserve_checkout"),
+        ("/api/billing/portal", "bot_billing.get_guild_plans"),
+        (UPGRADE, "price_book.current"),
+        (DOWNGRADE, "price_book.current"),
+        (CANCEL_DOWNGRADE, "stripe.retrieve_schedule"),
+    ],
+)
+async def test_logout_overlaps_the_last_billing_read(
+    make_stack: StackFactory, path: str, read: str
+) -> None:
+    stack = await make_stack()
+    client = await stack.browser("5000")
+    if path != CHECKOUT:
+        stack.subscribe(PLUS_MONTH if path in {DOWNGRADE, CANCEL_DOWNGRADE} else PRO_MONTH)
+    if path == CANCEL_DOWNGRADE:
+        assert (await change(client, DOWNGRADE)).status_code == 200
+        stack.stripe.request_log.clear()
+    await logout_after_read(client, read, change(client, path))
+    assert not stripe_writes(stack.stripe)
+
+
+async def test_an_accepted_upgrade_reconciles_even_when_the_browser_leaves(
+    make_stack: StackFactory,
+) -> None:
+    stack = await make_stack()
+    subscription = stack.subscribe(PRO_MONTH)
+    client = await stack.browser("5000")
+    stripe = stack.app.state.context.stripe
+    original = stripe.change_subscription_price
+
+    async def leave(**kwargs: object) -> object:
+        result: object = await original(**kwargs)
+        assert (await client.post("/api/auth/logout")).status_code == 204
+        return result
+
+    with patch.object(stripe, "change_subscription_price", leave):
+        response = await change(client, UPGRADE)
+    assert response.status_code == 200
+    assert subscription.price_id == PLUS_MONTH
+    assert len(stripe_writes(stack.stripe)) == 1
+    [update] = stack.bot.applied_snapshots
+    assert update["snapshot"]["plan"] == "pro_plus"
+    assert (await client.get(PLAN_PAGE)).status_code == 401

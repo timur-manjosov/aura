@@ -41,7 +41,6 @@ from collections.abc import Mapping
 from typing import Final, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, StrictBool, ValidationError
 
 from aura_web.bot_knowledge import (
@@ -56,7 +55,13 @@ from aura_web.bot_knowledge import (
     FactDetailView,
     FactView,
 )
-from aura_web.context import ServiceContext, get_context, resolve_active_session
+from aura_web.context import (
+    ServiceContext,
+    get_context,
+    resolve_active_session,
+    session_json,
+    session_refusal,
+)
 from aura_web.cross_site import refuse_cross_site_write
 from aura_web.discord_api import DiscordAPIError, PartialGuild
 from aura_web.errors import ErrorCode, error_response
@@ -124,10 +129,6 @@ def _bot_refusal(error: BotKnowledgeError) -> Response:
     code, status = _BOT_ERRORS[error.code]
     logger.info("A knowledge request ended with the bot's answer: %s", error.code.value)
     return _refusal(code, status)
-
-
-def _answer(payload: object) -> Response:
-    return JSONResponse(payload, headers=_NO_STORE)
 
 
 def _no_store(response: Response) -> Response:
@@ -388,12 +389,13 @@ async def knowledge_facts(
         )
     except BotKnowledgeError as exc:
         return _bot_refusal(exc)
-    return _answer(
+    return session_json(
+        request,
         {
             "guild": guild_payload(guild),
             "facts": [fact_payload(fact) for fact in view.facts],
             "next_cursor": view.next_cursor,
-        }
+        },
     )
 
 
@@ -433,7 +435,7 @@ async def knowledge_fact(
         )
     except BotKnowledgeError as exc:
         return _bot_refusal(exc)
-    return _answer(detail_payload(view))
+    return session_json(request, detail_payload(view))
 
 
 @router.get("/guilds/{guild_id}/candidates")
@@ -471,7 +473,7 @@ async def review_candidates(
         )
     except BotKnowledgeError as exc:
         return _bot_refusal(exc)
-    return _answer(candidates_payload(guild, view))
+    return session_json(request, candidates_payload(guild, view))
 
 
 @router.get("/guilds/{guild_id}/digest-preview")
@@ -489,7 +491,7 @@ async def digest_preview(
         view = await context.bot_knowledge.digest_preview(guild_id=canonical, actor_user_id=actor)
     except BotKnowledgeError as exc:
         return _bot_refusal(exc)
-    return _answer(view)
+    return session_json(request, view)
 
 
 @router.get("/guilds/{guild_id}/data")
@@ -522,7 +524,7 @@ async def knowledge_data(
         view = await context.bot_knowledge.data(guild_id=canonical, actor_user_id=actor)
     except BotKnowledgeError as exc:
         return _bot_refusal(exc)
-    return _answer(data_payload(guild, view))
+    return session_json(request, data_payload(guild, view))
 
 
 class ConfirmBody(BaseModel):
@@ -596,6 +598,8 @@ async def _decide(
     if wait is not None:
         logger.info("Refused a review decision: over the server's limit")
         return _no_store(rate_limited_response(wait))
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         if body is not None:
             view = await context.bot_knowledge.confirm(
@@ -613,7 +617,7 @@ async def _decide(
     except BotKnowledgeError as exc:
         return _bot_refusal(exc)
     logger.info("A candidate was decided through the dashboard: %s", decision)
-    return _answer({"pending_count": view.pending_count, "fact_id": view.fact_id})
+    return session_json(request, {"pending_count": view.pending_count, "fact_id": view.fact_id})
 
 
 @router.post("/guilds/{guild_id}/candidates/{pending_id}/confirm")

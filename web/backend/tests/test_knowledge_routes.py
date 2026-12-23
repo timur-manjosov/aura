@@ -38,7 +38,7 @@ from fake_bot_knowledge import (
     fact,
 )
 from fake_discord import FakeDiscordState, create_fake_discord
-from helpers import FAKE_BOT_BASE, FRONTEND_BASE, build_app, complete_login
+from helpers import FAKE_BOT_BASE, FRONTEND_BASE, build_app, complete_login, logout_after_read
 
 GUILD = "1000"
 MODERATOR = "5000"
@@ -732,3 +732,20 @@ async def test_digest_preview_uses_the_knowledge_read_path(
     }
     bot_knowledge_state.guilds[GUILD].admins.clear()
     assert (await moderator.get(path)).status_code == 403
+
+
+@pytest.mark.parametrize("confirm", [True, False])
+async def test_logout_overlaps_review_preparation(
+    moderator: httpx.AsyncClient, bot_knowledge_state: FakeBotKnowledgeState, confirm: bool
+) -> None:
+    decision = (
+        post(moderator, confirm_path(10), {"acknowledge_contradiction": False})
+        if confirm
+        else post(moderator, discard_path(10), {})
+    )
+    await logout_after_read(moderator, "bot_guilds.get", decision)
+    assert not bot_knowledge_state.requests
+
+
+async def test_logout_overlaps_the_return_of_a_fact_page(moderator: httpx.AsyncClient) -> None:
+    await logout_after_read(moderator, "bot_knowledge.fact_page", moderator.get(FACTS))
