@@ -800,8 +800,9 @@ aura_maintenance verify "/vault/ledger-$stamp.db"
    checkpoint binds the supplied history. Run
    `docker compose up -d --force-recreate --no-deps aura` with the reviewed
    image. The bot upgrades the old journal in a transaction, installs the
-   schema and indexes, clears legacy queued bodies, replays pending requests
-   and records a matching checkpoint. Confirm a clean gateway start.
+   schema and indexes, clears legacy queued bodies and enforces reference-only
+   queue writes with two triggers. It replays pending requests and records a
+   matching checkpoint. Confirm a clean gateway start.
    Early incompatible diagnostic layouts require manual review. Preserve
    the source and use the supported migration path, never drop the table.
 4. Verify the live pair and take a new paired backup as described below.

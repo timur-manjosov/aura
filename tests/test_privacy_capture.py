@@ -12,7 +12,8 @@ import discord
 import pytest
 
 from aura.billing import PlanGate
-from aura.db.connection import utc_iso
+from aura.db.connection import utc_iso, write_transaction
+from aura.db.encryption import connect_database, create_encrypted_database, is_integrity_error
 from aura.db.extraction_channel_config import set_extraction_enabled
 from aura.db.extraction_queue import (
     QueuedMessage,
@@ -83,8 +84,18 @@ async def test_live_text_never_enters_a_database_image(store: LocalStore) -> Non
         assert row.content == row.channel_name == ""
 
 
-async def test_legacy_batch_loses_body_but_keeps_reference(store: LocalStore) -> None:
-    async with store.open() as db:
+async def _legacy_batch(store: LocalStore) -> None:
+    """Seed the previous queue layout before any current schema code runs."""
+    if store.key:
+        await asyncio.to_thread(create_encrypted_database, store.main, store.key)
+    async with connect_database(str(store.main), store.key) as db:
+        await db.execute("""
+            CREATE TABLE extraction_queue (
+                channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL, guild_id INTEGER NOT NULL,
+                channel_name TEXT NOT NULL, content TEXT NOT NULL, message_created_at TEXT NOT NULL,
+                enqueued_at TEXT NOT NULL, author_id INTEGER, PRIMARY KEY (channel_id,message_id)
+            )
+        """)
         await db.execute(
             "INSERT INTO extraction_queue VALUES (?,?,?,?,?,?,?,?)",
             (
@@ -99,12 +110,47 @@ async def test_legacy_batch_loses_body_but_keeps_reference(store: LocalStore) ->
             ),
         )
         await db.commit()
+
+
+async def test_legacy_batch_loses_body_but_keeps_reference(store: LocalStore) -> None:
+    await _legacy_batch(store)
     async with store.open() as db:
         [row] = await read_batch(db, channel_id=CHANNEL_A, limit=1)
         assert row.content == row.channel_name == ""
         assert await db.execute_fetchall("SELECT content,channel_name FROM extraction_queue") == [
             ("", "")
         ]
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["fresh", "upgraded"])
+@pytest.mark.parametrize(("name", "body"), [(_NAME, ""), ("", _RAW)], ids=["name", "body"])
+async def test_durable_queue_accepts_references_only(
+    store: LocalStore, legacy: bool, name: str, body: str
+) -> None:
+    """Check both writes on a reopened connection with no process-local guards."""
+    if legacy:
+        await _legacy_batch(store)
+    async with store.open() as db:
+        if not legacy:
+            assert await queue(db, snowflake(BEFORE))
+    async with connect_database(str(store.main), store.key) as db:
+        for statement, values in (
+            (
+                "INSERT INTO extraction_queue "
+                "SELECT channel_id,?,guild_id,?,?,message_created_at,enqueued_at,author_id "
+                "FROM extraction_queue",
+                (snowflake(AFTER), name, body),
+            ),
+            ("UPDATE extraction_queue SET channel_name=?,content=?", (name, body)),
+        ):
+            with pytest.raises(Exception) as failed:
+                async with write_transaction(db):
+                    await db.execute(statement, values)
+            assert is_integrity_error(failed.value)
+            assert not db.in_transaction
+            assert await db.execute_fetchall(
+                "SELECT content,channel_name FROM extraction_queue"
+            ) == [("", "")]
 
 
 async def test_pause_resume_and_never_import_the_gap(store: LocalStore) -> None:

@@ -11,10 +11,11 @@
   The private summary separates retained payer records and applicable
   recovery entries from ordinary records. It gives counts, without reading
   message bodies or exposing billing identifiers.
-- Live capture uses bounded memory and durable source references. Cold reads
-  require access to the unchanged message. The bot checks withdrawal before
-  admission and staging, retires derived indexes, cancels affected work and
-  rechecks snapshots before handoff. An already accepted Discord post, a
+- Live capture uses bounded memory and durable source references. Database
+  triggers keep the two legacy text fields empty on both new and upgraded
+  stores. Cold reads require access to the unchanged message. The bot checks
+  withdrawal before admission and staging, retires derived indexes, cancels
+  affected work and rechecks snapshots before handoff. An accepted Discord post, a
   downloaded file or a request already sent to a provider cannot be recalled.
 - Explicit erasures commit an intent in the separate ledger, update the main
   store, verify the WAL checkpoint and advance the applied prefix. Startup

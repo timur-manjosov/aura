@@ -318,6 +318,22 @@ CREATE TABLE IF NOT EXISTS extraction_queue (
     PRIMARY KEY (channel_id, message_id)
 );
 
+-- Enforce the same invariant on a new database and on the previous table
+-- layout. A migration may clear old text without rebuilding the queue.
+CREATE TRIGGER IF NOT EXISTS require_capture_reference_insert
+BEFORE INSERT ON extraction_queue
+WHEN NEW.channel_name IS NOT '' OR NEW.content IS NOT ''
+BEGIN
+    SELECT RAISE(ABORT, 'The capture queue only stores references.');
+END;
+
+CREATE TRIGGER IF NOT EXISTS require_capture_reference_update
+BEFORE UPDATE OF channel_name, content ON extraction_queue
+WHEN NEW.channel_name IS NOT '' OR NEW.content IS NOT ''
+BEGIN
+    SELECT RAISE(ABORT, 'The capture queue only stores references.');
+END;
+
 CREATE INDEX IF NOT EXISTS idx_extraction_queue_enqueued
     ON extraction_queue(enqueued_at);
 
