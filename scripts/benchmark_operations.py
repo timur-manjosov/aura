@@ -8,8 +8,9 @@ Notes
 -----
 Each pair starts fresh. Time an encrypted or plain paired snapshot with a
 live writer, an uncached health probe, a deletion that invalidates both
-search indexes, and retention. Record elapsed time and the maximum lateness
-of a periodic timer per sample. No wall-clock observation is a pass criterion.
+search indexes, and retention. Also time an idle sweep, a wave of expired departures and
+two kinds of log traffic. Record elapsed time and the maximum lateness of
+a periodic timer per sample. No wall-clock observation is a pass criterion.
 """
 
 from __future__ import annotations
@@ -37,12 +38,16 @@ from tests.privacy_data import (
     CHANNEL_A,
     EMBEDDING,
     GUILD_A,
+    GUILD_B,
     MEMBER,
     OTHER,
     REQUEST,
+    add_fact,
     snowflake,
 )
+from tests.test_deletion_ledger import FakePresence
 
+from aura.config import DataPurgeMode, Settings
 from aura.db.connection import utc_day, utc_iso
 from aura.db.deletion import (
     OPERATION_HISTORY_DAYS,
@@ -50,17 +55,20 @@ from aura.db.deletion import (
     RetentionPolicy,
     apply_retention,
 )
+from aura.db.guild_departures import reconcile_departures
 from aura.db.recovery import backup_pair
 from aura.logging_config import EventFilter
 from aura.operations import Alarms, Incident
-from aura.privacy.ledger import DeletionReason
+from aura.privacy.ledger import DeletionLedger, DeletionReason
 from aura.privacy.requests import execute_member_deletion, reapply_ledger
+from aura.privacy.sweeper import run_purge_cycle
 from aura.readiness import Readiness
 from aura.retrieval.index_cache import LexicalIndexCache
 from aura.vector_index import active_index
 
 _ROWS: Final = 2_000
 _BURST: Final = 100
+_DEPARTURES: Final = 20
 _SAMPLES: Final = 11
 _TICK: Final = 0.001
 _MS: Final = 1_000
@@ -137,6 +145,58 @@ async def _events() -> None:
     alarms.healthy(Incident.INTERNAL)
 
 
+async def _distinct_events() -> None:
+    """Exercise all formatting paths without coalescing distinct call sites."""
+    events = EventFilter(monotonic=lambda: 0.0)
+    for site in range(_BURST):
+        record = logging.LogRecord(
+            "aura.service", logging.WARNING, __file__, site, "server %d", (GUILD_B + site,), None
+        )
+        allowed = events.filter(record)
+        assert allowed and record.getMessage().startswith("server ref-")
+
+
+async def _sweeps(db: aiosqlite.Connection, ledger: DeletionLedger) -> dict[str, Timing]:
+    """Compare the same departure set before and at the grace deadline.
+
+    Notes
+    -----
+    Each absent server has one fact and one warm vector index. The larger
+    server stays. Construct defaults directly to ignore operator settings.
+    """
+    settings = Settings.model_construct(data_purge_mode=DataPurgeMode.DELETE)
+    presence = FakePresence(members_of={GUILD_A})
+    departed = range(GUILD_B, GUILD_B + _DEPARTURES)
+    for guild in departed:
+        await add_fact(db, guild_id=guild, author=OTHER, when=BEFORE)
+        warm = await active_index(db, guild, _DIMENSION)
+        assert len(warm.facts) == 1
+    grace = settings.guild_purge_grace_days
+    changes = await reconcile_departures(
+        db,
+        guilds_with_data=departed,
+        present_guild_ids=presence.members_of,
+        now=REQUEST,
+        grace_days=grace,
+    )
+    assert changes == (_DEPARTURES, 0)
+    due = REQUEST + timedelta(days=grace)
+
+    async def idle() -> None:
+        report = await run_purge_cycle(db, ledger, presence, settings=settings, now=REQUEST)
+        assert not report.purged
+
+    async def expire() -> None:
+        report = await run_purge_cycle(db, ledger, presence, settings=settings, now=due)
+        assert set(report.purged) == set(departed)
+
+    timings = {"sweep_idle": await _time(idle), "sweep_departures": await _time(expire)}
+    for guild in departed:
+        refreshed = await active_index(db, guild, _DIMENSION)
+        assert not refreshed.facts
+    return timings
+
+
 async def _sample(store: LocalStore) -> dict[str, Timing]:
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
@@ -154,7 +214,8 @@ async def _sample(store: LocalStore) -> dict[str, Timing]:
             assert head.sequence == 0
 
         async def probe() -> None:
-            assert await ready.check()
+            healthy = await ready.check()
+            assert healthy
 
         async def remove() -> None:
             await execute_member_deletion(
@@ -177,9 +238,11 @@ async def _sample(store: LocalStore) -> dict[str, Timing]:
             "member_erasure": await _time(remove),
             "retention": await _time(retain),
             "warning_burst": await _time(_events),
+            "filter_burst": await _time(_distinct_events),
         }
         await ready.close()
         assert cache.statistics().guilds == 0
+        timings.update(await _sweeps(db, ledger))
         assert len((await active_index(db, GUILD_A, _DIMENSION)).facts) == _ROWS // 2
         return timings
 
@@ -205,6 +268,8 @@ async def main() -> None:
                         "path": name,
                         "samples": len(points),
                         "facts": _ROWS,
+                        "departures": _DEPARTURES,
+                        "events": _BURST,
                         "median_ms": round(statistics.median(elapsed), 3),
                         "median_max_lag_ms": round(statistics.median(lag), 3),
                         "max_lag_ms": round(max(lag), 3),
