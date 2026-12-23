@@ -131,7 +131,12 @@ async def digest_snapshot(
 ) -> DigestSnapshot:
     """Read (since, until] and the optional care count in one statement."""
     async with connection_lock(conn):
-        snapshot, _ = await _snapshot_locked(
-            conn, guild_id, since, until, include_care_count, validate=False
-        )
+        return await digest_snapshot_locked(conn, guild_id, since, until, include_care_count)
+
+
+async def digest_snapshot_locked(
+    conn: aiosqlite.Connection, guild_id: int, since: str, until: str, care: bool
+) -> DigestSnapshot:
+    """Read the window under an existing schedule or source lock."""
+    snapshot, _ = await _snapshot_locked(conn, guild_id, since, until, care, validate=False)
     return snapshot

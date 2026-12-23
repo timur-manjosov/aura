@@ -1,4 +1,4 @@
-"""Vector-free projections for the two model-free summaries."""
+"""Vector-free projections for summaries and the dashboard."""
 
 from __future__ import annotations
 
@@ -14,14 +14,14 @@ from aura.db.models import Fact
 # Owner, status and source are read with the category in one snapshot. The
 # partial index on confirmed candidates also covers manually entered facts
 # (no category). Time and ID form a total order even on a coarse clock.
-_ACTIVE: Final = """
+DISPLAY_FACT_SQL: Final = """
 SELECT f.id, f.guild_id, f.channel_id, f.message_id, f.content, f.status,
        f.superseded_by_id, f.created_at, f.superseded_at,
        (SELECT p.category FROM pending_facts AS p
         WHERE p.guild_id=f.guild_id AND p.confirmed_fact_id=f.id
           AND p.status='confirmed' ORDER BY p.id DESC LIMIT 1)
-FROM facts AS f WHERE f.guild_id=? AND f.status='active'
 """
+_ACTIVE: Final = DISPLAY_FACT_SQL + " FROM facts AS f WHERE f.guild_id=? AND f.status='active'"
 _NEWEST: Final = " ORDER BY f.created_at DESC, f.id DESC"
 
 

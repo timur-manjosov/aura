@@ -43,12 +43,13 @@ _FIELDS: Final = (
 )
 _TABLES: Final = "FROM digest_config AS config LEFT JOIN guild_locale USING (guild_id)"
 DIGEST_SETTINGS_SQL: Final = _FIELDS + _TABLES
-_SCHEDULES: Final = f"""
+_SCHEDULE_SQL: Final = f"""
     {_FIELDS}, (
         SELECT MAX(covered_until) FROM digest_runs
         WHERE guild_id = config.guild_id AND {ADVANCING}
-    ) {_TABLES} WHERE digest_enabled = 1 ORDER BY guild_id
+    ) {_TABLES} WHERE digest_enabled = 1
 """
+_SCHEDULES: Final = _SCHEDULE_SQL + " ORDER BY guild_id"
 
 # A stored interval outside this range cannot have come from the slash command,
 # whose choices are a fixed set (see aura.digest.intervals). It can only come
@@ -301,6 +302,14 @@ def _schedules(
             continue
         schedules.append((config, last))
     return schedules
+
+
+async def digest_schedule_locked(
+    conn: aiosqlite.Connection, guild_id: int
+) -> tuple[DigestConfig, str | None] | None:
+    """Read one enabled schedule and its watermark in the same statement."""
+    rows = await conn.execute_fetchall(_SCHEDULE_SQL + " AND config.guild_id=?", (guild_id,))
+    return next(iter(_schedules(rows, None)), None)
 
 
 async def digest_schedules(

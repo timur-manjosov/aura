@@ -1085,3 +1085,37 @@ async def test_digest_preview_is_a_gated_read_of_the_saved_window(harness: Harne
     assert "Play at six." in str(result["blocks"]) and "Separate." not in str(result["blocks"])
     assert await get_digest_runs(harness.conn, guild_id=GUILD, limit=1) == []
     assert (await harness.post(path, dict(body, actor_user_id=str(MEMBER)))).status == 403
+
+
+async def test_fact_page_is_one_vector_free_snapshot(harness: Harness) -> None:
+    """The dashboard must not fetch every category or wait three times per page."""
+    from unittest.mock import patch
+
+    from aura.db.connection import connection_lock
+    from aura.knowledge_api import MAX_PREDECESSOR_IDS
+
+    target = await add_fact(harness.conn, "Current auditorium.", msg=1000)
+    predecessors: list[int] = []
+    for i in range(MAX_PREDECESSOR_IDS + 3):
+        old = await add_fact(harness.conn, f"Room {i}.", msg=i + 1)
+        await supersede_fact_with_existing_successor(
+            harness.conn, guild_id=GUILD, old_fact_id=old.id, new_fact_id=target.id
+        )
+        predecessors.append(old.id)
+    lock = connection_lock(harness.conn)
+    selects: list[str] = []
+    await harness.conn.set_trace_callback(
+        lambda s: selects.append(s.lower()) if s.lstrip().lower().startswith("select") else None
+    )
+    try:
+        with patch.object(lock, "acquire", wraps=lock.acquire) as queued:
+            data = await harness.ok(KNOWLEDGE_FACTS_PATH, page(status="active"))
+    finally:
+        await harness.conn.set_trace_callback(None)
+    (record,) = data["facts"]
+    assert record["predecessor_ids"] == predecessors[:MAX_PREDECESSOR_IDS]
+    assert queued.await_count == 1
+    assert len(selects) == 1 and "embedding" not in selects[0]
+    plan = await harness.conn.execute_fetchall("EXPLAIN QUERY PLAN " + selects[0])
+    details = " ".join(row[-1] for row in plan)
+    assert "idx_pending_confirmed_category" in details and "idx_successor" in details

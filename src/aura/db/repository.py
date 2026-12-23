@@ -26,6 +26,7 @@ import asyncio
 import logging
 import sqlite3
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -44,6 +45,7 @@ from aura.db.models import Fact, FactStatus
 from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
 from aura.db.source_guard import SourceWithdrawn, source_allowed
+from aura.db.summary_facts import DISPLAY_FACT_SQL, summary_fact
 from aura.db.vector_sources import install_vector_triggers
 from aura.db.volatile import install_window
 
@@ -1499,6 +1501,15 @@ def escape_like(text: str) -> str:
     return f"%{escaped}%"
 
 
+@dataclass(frozen=True, slots=True)
+class FactPageItem:
+    """A display-only fact, category and bounded incoming links from one snapshot."""
+
+    fact: Fact
+    category: str | None
+    predecessor_ids: list[int]
+
+
 async def get_fact_page(
     conn: aiosqlite.Connection,
     *,
@@ -1507,7 +1518,8 @@ async def get_fact_page(
     contains: str | None,
     before_id: int | None,
     limit: int,
-) -> list[Fact]:
+    predecessor_limit: int,
+) -> list[FactPageItem]:
     """Return one page of a guild's facts, newest ID first, by keyset.
 
     Parameters
@@ -1527,48 +1539,59 @@ async def get_fact_page(
         None for the first page.
     limit
         At most this many facts.
+    predecessor_limit
+        Maximum number of incoming links displayed per row.
 
     Returns
     -------
-    list[Fact]
-        Up to `limit` facts, highest ID first.
+    list[FactPageItem]
+        Up to `limit` display rows, highest ID first. Vectors are omitted.
 
     Raises
     ------
     ValueError
-        If `limit` is below one (SQLite reads LIMIT -1 as "no limit").
+        If either limit is below one (SQLite treats negative limits as unbounded).
 
     Notes
     -----
-    Keyset pagination by ID rather than an OFFSET: a page costs the same
-    however deep it is, and a fact added or retired between two pages neither
-    repeats nor skips one. For the web dashboard's read-only knowledge view
-    (aura.knowledge_api).
+    Reading all fields at once avoids a second writer-queue wait and a
+    mixed revision. The two indexed lookups touch only the requested
+    facts. Stop the predecessor scan before aggregating integer IDs.
     """
-    if limit < 1:
-        raise ValueError(f"limit must be at least 1, got {limit}")
-    clauses = ["guild_id = ?"]
-    parameters: list[object] = [guild_id]
+    if limit < 1 or predecessor_limit < 1:
+        raise ValueError("Both page limits must be positive")
+    clauses = ["f.guild_id = ?"]
+    parameters: list[object] = [predecessor_limit, guild_id]
     if status is not None:
-        clauses.append("status = ?")
+        clauses.append("f.status = ?")
         parameters.append(status)
     if before_id is not None:
-        clauses.append("id < ?")
+        clauses.append("f.id < ?")
         parameters.append(before_id)
     if contains:
-        clauses.append(f"content LIKE ? ESCAPE '{_LIKE_ESCAPE}'")
+        clauses.append(f"f.content LIKE ? ESCAPE '{_LIKE_ESCAPE}'")
         parameters.append(escape_like(contains))
     parameters.append(limit)
-    async with (
-        connection_lock(conn),
-        conn.execute(
-            f"SELECT {_FACT_COLUMNS} FROM facts WHERE {' AND '.join(clauses)} "
-            "ORDER BY id DESC LIMIT ?",
+    async with connection_lock(conn):
+        rows = await conn.execute_fetchall(
+            f"""
+            {DISPLAY_FACT_SQL},
+            (SELECT group_concat(id) FROM (
+                SELECT prior.id FROM facts AS prior
+                WHERE prior.guild_id=f.guild_id AND prior.superseded_by_id=f.id
+                ORDER BY prior.id LIMIT ?
+            ))
+            FROM facts AS f WHERE {" AND ".join(clauses)}
+            ORDER BY f.id DESC LIMIT ?
+            """,
             parameters,
-        ) as cursor,
-    ):
-        rows = await cursor.fetchall()
-    return [_row_to_fact(row) for row in rows]
+        )
+    return [
+        FactPageItem(
+            summary_fact(row), row[9], [int(i) for i in row[10].split(",")] if row[10] else []
+        )
+        for row in rows
+    ]
 
 
 async def get_predecessor_ids(

@@ -598,11 +598,15 @@ class KnowledgeApi:
                 contains=request.query,
                 before_id=request.cursor,
                 limit=request.limit + 1,
+                predecessor_limit=MAX_PREDECESSOR_IDS,
             )
             page = facts[: request.limit]
-            payloads = await self._fact_payloads(guild_id, page)
+            payloads = [
+                fact_payload(row.fact, category=row.category, predecessor_ids=row.predecessor_ids)
+                for row in page
+            ]
         has_more = len(facts) > request.limit
-        return {"facts": payloads, "next_cursor": page[-1].id if has_more and page else None}
+        return {"facts": payloads, "next_cursor": page[-1].fact.id if has_more and page else None}
 
     async def fact_detail(self, guild_id: int, fact_id: int) -> dict[str, Any] | None:
         """Read one fact with its replacement history and its linked facts.

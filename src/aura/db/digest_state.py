@@ -148,10 +148,15 @@ def due_cutoff(now: datetime, interval_seconds: int) -> str:
 async def last_covered_until(conn: aiosqlite.Connection, *, guild_id: int) -> str | None:
     """Read the latest consumed boundary, including uncertain handoffs."""
     async with connection_lock(conn):
-        rows = await conn.execute_fetchall(
-            f"SELECT MAX(covered_until) FROM digest_runs WHERE guild_id = ? AND {ADVANCING}",
-            (guild_id,),
-        )
+        return await last_covered_until_locked(conn, guild_id=guild_id)
+
+
+async def last_covered_until_locked(conn: aiosqlite.Connection, *, guild_id: int) -> str | None:
+    """Keep the caller's lock through both source and boundary validation."""
+    rows = await conn.execute_fetchall(
+        f"SELECT MAX(covered_until) FROM digest_runs WHERE guild_id = ? AND {ADVANCING}",
+        (guild_id,),
+    )
     return next((row[0] for row in rows), None)
 
 

@@ -18,18 +18,19 @@ from aura.card_delivery import PreparedMessage, summary_refused
 from aura.cards import build_digest_card, digest_source_channels
 from aura.config import CardStyle, MessageLook, Settings
 from aura.db.connection import connection_lock, utc_iso, utc_now
-from aura.db.digest_config import DigestConfig, digest_schedules, get_digest_config
+from aura.db.digest_config import DigestConfig, digest_schedule_locked, digest_schedules
+from aura.db.digest_source import digest_snapshot_locked
 from aura.db.digest_state import (
     DigestRunOutcome,
     confirm_digest_run,
     due_cutoff,
-    last_covered_until,
+    last_covered_until_locked,
     mark_digest_run_failed,
     try_claim_digest_run,
 )
 from aura.db.guild_locale import effective_locale
 from aura.db.source_guard import observe
-from aura.digest.builder import DigestContent, prepare_digest
+from aura.digest.builder import DigestContent, prepare_digest, summarize
 from aura.digest.formatter import build_digest_embed, digest_locale
 from aura.digest.gateway import ClientDigestGateway, DigestGateway
 from aura.digest.intervals import describe_interval
@@ -328,20 +329,20 @@ async def preview_digest(
     """
     if not gate_permits(plan_gate, guild.id, Capability.DIGEST):
         return DigestPreview("plan")
-    config = await get_digest_config(db, guild_id=guild.id)
-    if config is None or not config.digest_enabled:
-        return DigestPreview("off")
-    last = await last_covered_until(db, guild_id=guild.id)
-    since, until = window_start(config, last), utc_iso(now)
-    if since >= until:
-        return DigestPreview("empty")
-    snapshot, content = await prepare_digest(
-        db,
-        guild_id=guild.id,
-        since=since,
-        until=until,
-        include_care_count=settings.digest_care_line,
-    )
+    # A busy guild should take one turn before rendering, one after.
+    # No Discord lookup or formatting while we own the writer.
+    async with connection_lock(db):
+        schedule = await digest_schedule_locked(db, guild.id)
+        if schedule is None:
+            return DigestPreview("off")
+        config, last = schedule
+        since, until = window_start(config, last), utc_iso(now)
+        if since >= until:
+            return DigestPreview("empty")
+        snapshot = await digest_snapshot_locked(
+            db, guild.id, since, until, settings.digest_care_line
+        )
+    content = await asyncio.to_thread(summarize, snapshot)
     if content.is_empty:
         return DigestPreview("empty")
     message = await _render(
@@ -352,8 +353,8 @@ async def preview_digest(
         async with connection_lock(db):
             if not await snapshot.current_locked(db, config):
                 return DigestPreview("changed")
-        if last != await last_covered_until(db, guild_id=guild.id) or selection.expired:
-            return DigestPreview("changed")
+            if last != await last_covered_until_locked(db, guild_id=guild.id) or selection.expired:
+                return DigestPreview("changed")
     if not gate_permits(plan_gate, guild.id, Capability.DIGEST):
         return DigestPreview("plan")
     return DigestPreview("ready", message)
