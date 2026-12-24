@@ -718,7 +718,6 @@ class AuraClient(discord.Client):
                     message_id=message.id,
                 )
             return
-        self.alarms.healthy(Incident.DISPATCH)
         self._dispatches[key] = withdrawn = asyncio.Event()
         try:
             with (
@@ -754,6 +753,10 @@ class AuraClient(discord.Client):
                     )
         finally:
             del self._dispatches[key]
+            # One admission may refill the last slot. Report recovery once
+            # half the capacity is free, even if traffic stops altogether.
+            if not self.stopping and len(self._dispatches) == MAX_PENDING_MESSAGES // 2:
+                self.alarms.healthy(Incident.DISPATCH)
 
     def _mark_withdrawn(self, channel_id: int, message_id: int) -> None:
         """Stop both dispatch paths before yielding to the database."""

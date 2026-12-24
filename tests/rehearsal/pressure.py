@@ -109,8 +109,14 @@ async def _messages(work: Work, offered: int, serial: int) -> dict[str, float | 
             by_channel[message.channel.id].append(message_id)
         await client.on_message(replace(message, id=message_id))  # type: ignore[arg-type]
 
+    def blocked() -> int:
+        if offered > accepted:
+            alarm = client.alarms._seen[Incident.DISPATCH]
+            assert alarm.open and alarm.suppressed == offered - accepted - 1
+        return len(client._dispatches)
+
     start = time.monotonic()
-    size = await _blocked_wave(run, offer, offered, lambda: len(client._dispatches))
+    size = await _blocked_wave(run, offer, offered, blocked)
     duration = time.monotonic() - start
     assert size == accepted == sum(map(len, by_channel.values()))
     await reconcile(work, by_channel, cold=False)
@@ -165,8 +171,7 @@ async def ramp(run: Fleet) -> dict[str, object]:
                 step = await _messages(work, size, n * max(_STEPS))
                 steps.append(step)
                 if step["shed"]:
-                    alarm = work.client.alarms._seen[Incident.DISPATCH]
-                    assert alarm.open and alarm.suppressed == step["shed"] - 1
+                    assert not work.client.alarms._seen[Incident.DISPATCH].open
             assert not work.client.alarms._seen[Incident.DISPATCH].open
             single = await _joins(work, single=True)
             await run.advance(1)
