@@ -295,7 +295,7 @@ class AskRetrieval:
 
 def _rank_snapshot(
     field: SimilarityScores,
-    coverage: Mapping[int, float],
+    words: np.ndarray,
     config: HybridRetrievalConfig,
     *,
     lexical_available: bool,
@@ -310,9 +310,6 @@ def _rank_snapshot(
     implementation is the reference for callers with pre-scored pairs.
     """
     similarities = field.values
-    words = np.fromiter(
-        (coverage.get(fid, 0.0) for fid, _ in field.texts.pairs), dtype=np.float64, count=len(field)
-    )
     finite = np.isfinite(similarities)
     above_floor = finite & (similarities >= config.similarity_floor)
     by_similarity = finite & (similarities >= config.similarity_threshold)
@@ -370,8 +367,13 @@ def assemble_retrieval(
         The selection, and the related facts when nothing was selected.
     """
     if isinstance(similarity_results, SimilarityScores):
+        words = np.fromiter(
+            (coverage.get(fid, 0.0) for fid, _ in similarity_results.texts.pairs),
+            dtype=np.float64,
+            count=len(similarity_results),
+        )
         return _rank_snapshot(
-            similarity_results, coverage, config, lexical_available=lexical_available
+            similarity_results, words, config, lexical_available=lexical_available
         )
     scored = [
         ScoredFact(fact=fact, similarity=similarity, coverage=coverage.get(fact.id, 0.0))
@@ -428,13 +430,18 @@ def _question_parts(question: str) -> tuple[str, ...]:
 
 def question_coverage(index: LexicalIndex, question: str) -> dict[int, float]:
     """Score each independent request the same way in production and evaluations."""
+    values = _question_values(index, question)
+    return dict(zip(index.fact_ids, values.tolist(), strict=True))
+
+
+def _question_values(index: LexicalIndex, question: str) -> np.ndarray:
+    """Reduce up to two independently scored parts on the same numeric axis."""
     stopwords = shipped_stopwords()
     first, *rest = _question_parts(question)
-    coverage = index.coverage(first, stopwords)
+    values = index.coverage_values(first, stopwords)
     for part in rest:
-        other = index.coverage(part, stopwords)
-        coverage = {key: max(value, other[key]) for key, value in coverage.items()}
-    return coverage
+        np.maximum(values, index.coverage_values(part, stopwords), out=values)
+    return values
 
 
 def _retrieve_blocking(
@@ -445,20 +452,36 @@ def _retrieve_blocking(
     cache: LexicalIndexCache,
     index: LexicalIndex | None,
 ) -> AskRetrieval:
-    """Score this question independently, also when the build was shared."""
+    """Score this question independently, also when the build was shared.
+
+    Notes
+    -----
+    A reordered snapshot or an independent caller needs the ID join.
+    Only skip it after checking every ID, including order and length.
+    """
+    values = None
+    coverage: dict[int, float] = {}
     try:
         if not isinstance(similarity_results, SimilarityScores):
             index = cache.index_for(
                 guild_id, [(fact.id, fact.content) for fact, _ in similarity_results]
             )
-        coverage = {} if index is None else question_coverage(index, question)
+        if index is not None:
+            if isinstance(similarity_results, SimilarityScores) and np.array_equal(
+                similarity_results.ids, index.fact_ids
+            ):
+                values = _question_values(index, question)
+            else:
+                coverage = question_coverage(index, question)
     except Exception as error:
         logger.warning(
             "/aura-ask word matching failed (%s); answering from embedding similarity only",
             type(error).__name__,
             exc_info=True,
         )
-        index, coverage = None, {}
+        index = None
+    if isinstance(similarity_results, SimilarityScores) and values is not None:
+        return _rank_snapshot(similarity_results, values, config, lexical_available=True)
     return assemble_retrieval(
         similarity_results, coverage, config, lexical_available=index is not None
     )

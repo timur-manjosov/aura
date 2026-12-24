@@ -153,3 +153,38 @@ async def test_warm_snapshot_needs_one_worker_turn_and_keeps_no_reference() -> N
     del changed
     assert handle() is None
     assert cache.statistics().guilds == 1
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_numeric_coverage_uses_the_same_fact_ids_as_the_scores(reverse: bool) -> None:
+    """Compare tied scores on sorted and independently permuted snapshots.
+
+    Notes
+    -----
+    A normal active index already shares the word index's ID order. Keep
+    these numbers in arrays. An independent caller can supply a different
+    order, so its coverage must still be aligned by ID.
+    """
+    from aura.retrieval import hybrid
+
+    facts = tuple(make_fact(i, text) for i, text in ((2, "Chess"), (5, "Music"), (7, "Music")))
+    if reverse:
+        facts = tuple(reversed(facts))
+    texts = FactTexts(tuple((row.id, row.content) for row in facts))
+    data = SimilarityScores(
+        texts, np.array([f.id for f in facts]), np.full(len(facts), 0.24), facts
+    )
+    cache = LexicalIndexCache()
+    for question in ("Music", "When is chess and where is music?", "", "日時は？ 장소는 어디？"):
+        expected = await retrieve_for_question(
+            [(fact, 0.24) for fact in facts],
+            guild_id=GUILD,
+            question=question,
+            config=CONFIG,
+            cache=cache,
+        )
+        with patch.object(hybrid, "question_coverage", wraps=hybrid.question_coverage) as mapping:
+            found = await _lookup(cache, data, question)
+        assert found == expected and found.lexical_available
+        if not reverse:
+            assert not mapping.called
