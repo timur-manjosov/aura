@@ -125,7 +125,13 @@ def session_refusal(request: Request) -> JSONResponse | None:
 
 
 def session_json(request: Request, payload: object) -> JSONResponse:
-    """Publish a private view only within the session that requested it."""
+    """Publish a private view only within the session that requested it.
+
+    Notes
+    -----
+    A request can complete after the session is retired. Check again
+    after the last await and keep private responses out of caches.
+    """
     if (refusal := session_refusal(request)) is not None:
         return refusal
     return JSONResponse(payload, headers={"Cache-Control": "no-store"})

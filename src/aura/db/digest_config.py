@@ -307,7 +307,13 @@ def _schedules(
 async def digest_schedule_locked(
     conn: aiosqlite.Connection, guild_id: int
 ) -> tuple[DigestConfig, str | None] | None:
-    """Read one enabled schedule and its watermark in the same statement."""
+    """Read one enabled schedule and its watermark in the same statement.
+
+    Notes
+    -----
+    A preview must apply the watermark that belongs to the schedule
+    it observed. The caller keeps the lock through source selection.
+    """
     rows = await conn.execute_fetchall(_SCHEDULE_SQL + " AND config.guild_id=?", (guild_id,))
     return next(iter(_schedules(rows, None)), None)
 

@@ -65,6 +65,11 @@ def ledger_calls_expression(ledger: Ledger) -> str:
     str
         A fixed aggregate expression from this module: "COUNT(*)" for every
         ledger except PROACTIVE, which adds its rows' extra answer calls.
+
+    Notes
+    -----
+    An extra answer attempt consumes budget without consuming another
+    proactive admission. Keep both counters on the original receipt.
     """
     extra = _EXTRA.get(ledger)
     return f"COUNT(*) + COALESCE(SUM({extra}), 0)" if extra else "COUNT(*)"
@@ -82,6 +87,11 @@ def ledger_table(ledger: Ledger) -> tuple[str, str]:
     -------
     tuple[str, str]
         (table name, day column), both fixed names from this module.
+
+    Notes
+    -----
+    Daily summaries and independent recounts need identical partitions.
+    All names come from a fixed mapping.
     """
     return _LEDGER_TABLES[ledger]
 

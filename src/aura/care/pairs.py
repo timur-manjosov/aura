@@ -262,7 +262,13 @@ class _Subjects:
         self.hits = [[postings[k] for k in terms if k in postings] for terms in keys]
 
     def overlap(self, row: int) -> np.ndarray:
-        """Calculate just one row in the same key order on every hash seed."""
+        """Calculate just one row in the same key order on every hash seed.
+
+        Notes
+        -----
+        A dense vocabulary can connect every pair. Keep one O(n) accumulator
+        and reuse the postings instead of storing all intersections.
+        """
         shared = np.zeros_like(self.weight)
         if self.hits[row]:
             for indices, value in self.hits[row]:
@@ -297,7 +303,13 @@ class _Scores:
     floor: float
 
     def duplicate_text(self, row: int) -> np.ndarray:
-        """Use exact string interning, including the scalar test's length and label gates."""
+        """Use exact string interning, including the scalar test's length and label gates.
+
+        Notes
+        -----
+        Integer equality is exact for interned strings. Zero denotes an
+        ineligible key and must never establish a match.
+        """
         return (
             (self.full[row] != 0)
             & (self.full != 0)
@@ -402,7 +414,13 @@ class _Ranking:
                 return
 
     def select(self, budget: int | None = None) -> tuple[FactPair, ...]:
-        """Admit an edge at the heap head only if both endpoints still have room."""
+        """Admit an edge at the heap head only if both endpoints still have room.
+
+        Notes
+        -----
+        A row may lose all its best neighbours to earlier decisions. Refill
+        it lazily to preserve global order without keeping the dense graph.
+        """
         if (budget is not None and budget <= 0) or (
             self.duplicates and not self.scores.repeated.any()
         ):

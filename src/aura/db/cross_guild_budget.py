@@ -340,7 +340,13 @@ async def blocked_ledgers(
 async def blocked_ledgers_locked(
     conn: aiosqlite.Connection, *, day: str, budget: BudgetPolicy
 ) -> frozenset[Ledger]:
-    """Read the projected refusals under the caller's operation lock."""
+    """Read the projected refusals under the caller's operation lock.
+
+    Notes
+    -----
+    This read-only health estimate grants no capacity. The reservation
+    must price its own next call again inside the write transaction.
+    """
     if budget.cross_guild_budget_mode is not CrossGuildBudgetMode.HARD:
         return frozenset()
     _, spent = await _snapshot(conn, day, read_only=True)

@@ -94,7 +94,13 @@ class IndexSource(NamedTuple):
     superseded_at: str | None
 
     def to_fact(self) -> Fact:
-        """Validate one search result just as an ordinary repository read would."""
+        """Validate one search result just as an ordinary repository read would.
+
+        Notes
+        -----
+        Only selected rows cross the mutable model boundary. Returning a
+        cached mutable fact would let one reader change a later result.
+        """
         return _row_to_fact(self)
 
 
@@ -1122,7 +1128,13 @@ async def active_index_page(
     newest: int | None = None,
     before_id: int | None = None,
 ) -> list[IndexSource]:
-    """Read the semantic index in the same order as get_active_facts."""
+    """Read the semantic index in the same order as get_active_facts.
+
+    Notes
+    -----
+    The upper ID is exclusive. Page boundaries give other callers a
+    turn. Each build rechecks its revision before publication.
+    """
     return await _active_rows(conn, guild_id, newest, before_id, IndexSource._make)
 
 

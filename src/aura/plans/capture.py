@@ -186,7 +186,13 @@ async def review_pause_active(
 async def review_pause_locked(
     conn: aiosqlite.Connection, *, guild_id: int, now: datetime, days: int
 ) -> bool:
-    """Evaluate the same cutoff inside a larger read of this guild's state."""
+    """Evaluate the same cutoff inside a larger read of this guild's state.
+
+    Notes
+    -----
+    Take the observation time from the caller to keep UTC boundaries
+    consistent across all health checks.
+    """
     return await paused_locked(conn, guild_id, now - timedelta(days=days))
 
 

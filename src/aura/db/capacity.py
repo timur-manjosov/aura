@@ -103,7 +103,13 @@ def _admitted(conn: sqlite3.Connection, guild_id: int, *, capture: bool) -> bool
 
 
 def volume_locked(conn: sqlite3.Connection, guild_id: int, *, capture: bool) -> int:
-    """Read the exact transaction-local count, refreshing only after external writes."""
+    """Read the exact transaction-local count, refreshing only after external writes.
+
+    Notes
+    -----
+    Warm reads are indexed. Local mutations change the count in the same
+    transaction. A different writer invalidates it through data_version.
+    """
     table = _TABLES[int(capture)]
     version, volume = conn.execute(
         "SELECT data_version,(SELECT volume FROM activity_counts WHERE kind=? AND guild_id=? AND version=data_version) FROM pragma_data_version",

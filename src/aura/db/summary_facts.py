@@ -174,7 +174,13 @@ class FactPageItem:
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> FactPageItem:
-        """Decode only the selected fields. Never expose a vector in a view."""
+        """Decode only the selected fields. Never expose a vector in a view.
+
+        Notes
+        -----
+        The SQL projection omits embeddings before transfer so a narrow
+        page stays independent of vector width.
+        """
         return cls(
             summary_fact(row), row[9], [int(i) for i in row[10].split(",")] if row[10] else []
         )

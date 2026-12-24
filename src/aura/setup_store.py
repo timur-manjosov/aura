@@ -52,7 +52,13 @@ _SNAPSHOT: Final = """
 async def load_current_setup_locked(
     conn: aiosqlite.Connection, guild_id: int, restrict: frozenset[int] | None = None
 ) -> SetupState:
-    """Read all switches at the same instant under the caller's lock."""
+    """Read all switches at the same instant under the caller's lock.
+
+    Notes
+    -----
+    Keep setup and its health checks in one writer turn. Release it
+    before inspecting channel permissions.
+    """
     extraction: set[int] = set()
     proactive: set[int] = set()
     digest = onboarding = locale = None

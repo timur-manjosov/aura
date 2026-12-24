@@ -253,7 +253,13 @@ async def count_escalations_on(conn: aiosqlite.Connection, *, guild_id: int, day
 
 
 async def count_escalations_locked(conn: aiosqlite.Connection, *, guild_id: int, day: str) -> int:
-    """Count admissions for the daily cap, excluding extra calls charged to cost only."""
+    """Count admissions for the daily cap, excluding extra calls charged to cost only.
+
+    Notes
+    -----
+    The health view needs the same count as the daily gate. Pricing a
+    retry is an independent decision.
+    """
     [(count,)] = await conn.execute_fetchall(DAY_COUNT_SQL, (guild_id, day))
     return int(count)
 

@@ -147,6 +147,11 @@ def strip_invisible(text: str) -> str:
         tabs turned into spaces) and Cf (format characters, except the
         zero-width joiner and non-joiner) removed. Replace lone surrogates
         before passing a string to Discord's UTF-8 encoder.
+
+    Notes
+    -----
+    Keep joiners required by scripts and emoji. Replacing controls with
+    spaces preserves word boundaries on a single line.
     """
     kept: list[str] = []
     for character in text:

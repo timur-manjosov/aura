@@ -456,7 +456,13 @@ class _Scope:
 
     @property
     def bare_weekday(self) -> bool:
-        """A single weekday with no occurrence, interval, frequency or exception."""
+        """A single weekday with no occurrence, interval, frequency or exception.
+
+        Notes
+        -----
+        Only this narrow shape can describe a signup cutoff on a different
+        weekday without implying a particular event occurrence.
+        """
         return len(self.week.days) == 1 and not (
             self.ambiguous
             or self.days

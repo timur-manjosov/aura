@@ -222,7 +222,13 @@ async def try_claim_onboarding_send(
 
 
 async def count_welcome_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> int:
-    """Count all dispatch attempts, even if the outcome is uncertain."""
+    """Count all dispatch attempts, even if the outcome is uncertain.
+
+    Notes
+    -----
+    A missing acknowledgement cannot free a slot. Health must count
+    the same UTC receipts as admission.
+    """
     [row] = await conn.execute_fetchall(_USED, {"guild": guild_id, "day": day})
     return int(row[0])
 

@@ -39,7 +39,13 @@ _CHANNEL: Final = f"""
 
 
 async def paused_locked(conn: aiosqlite.Connection, guild_id: int, cutoff: datetime) -> bool:
-    """Share the exact review boundary with health, flush and intake."""
+    """Share the exact review boundary with health, flush and intake.
+
+    Notes
+    -----
+    Use the caller's lock. A second admission to the same queue could
+    observe a different review state.
+    """
     [(paused,)] = await conn.execute_fetchall(
         f"SELECT {_PAUSED}", {"guild": guild_id, "cutoff": utc_iso(cutoff)}
     )
@@ -55,7 +61,13 @@ class CapturePolicy:
     retention: tuple[int, datetime] | None = None
 
     def bindings(self, guild_id: int, channel_id: int) -> dict[str, int | str | None]:
-        """Bind explicit IDs on both sides of inference."""
+        """Bind explicit IDs on both sides of inference.
+
+        Notes
+        -----
+        Preflight and final admission must apply the same UTC cutoff and
+        channel ordering to the same guild.
+        """
         return {
             "guild": guild_id,
             "channel": channel_id,
@@ -66,7 +78,13 @@ class CapturePolicy:
     def current(
         self, db: sqlite3.Connection, guild_id: int, channel_id: int, revision: _Revision
     ) -> bool:
-        """Check consent and rank in the same transaction that stores the reference."""
+        """Check consent and rank in the same transaction that stores the reference.
+
+        Notes
+        -----
+        The original window can end even if the channel is enabled again
+        at the same clock reading. Compare its revision as well as policy.
+        """
         row = db.execute(_CHANNEL, self.bindings(guild_id, channel_id)).fetchone()
         return row is not None and tuple(row) == revision
 

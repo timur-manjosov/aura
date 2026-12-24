@@ -237,7 +237,13 @@ class _Suggester:
         self.facts_in_open_suggestion: set[int] = set()
 
     def duplicate_window(self, by_id: dict[int, Fact]) -> DuplicateWindow:
-        """Apply the same content-specific exclusions as make() before ranking."""
+        """Apply the same content-specific exclusions as make() before ranking.
+
+        Notes
+        -----
+        Filter declined pairs before consuming a slot. The digest permits
+        reconsideration when either source text changes.
+        """
         known = frozenset(
             (a, b)
             for kind, a, b, digest in self._known

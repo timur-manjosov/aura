@@ -202,7 +202,13 @@ async def month_above_line_locked(
     settings: Settings,
     now: datetime,
 ) -> bool:
-    """Compare exact costs without rejoining the queue between related counters."""
+    """Compare exact costs without rejoining the queue between related counters.
+
+    Notes
+    -----
+    Use the same strict threshold as admission. Opening the dashboard
+    must never emit a spending incident.
+    """
     cost = await _month_cost_locked(conn, guild_id=guild_id, settings=settings, now=now)
     return cost > month_threshold_eur(settings, limits)
 

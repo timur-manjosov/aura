@@ -23,7 +23,13 @@ class ListenerState[T]:
         app.on_cleanup.append(self._release)
 
     def require(self) -> T:
-        """Return a mandatory service inside the listener's lifetime."""
+        """Return a mandatory service inside the listener's lifetime.
+
+        Notes
+        -----
+        A retained route can outlive its listener. Cleanup releases the
+        borrowed service even when the route object remains reachable.
+        """
         if self.value is None:
             raise RuntimeError("The internal listener has stopped")
         return self.value

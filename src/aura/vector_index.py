@@ -83,7 +83,13 @@ class VectorIndex:
 
     @property
     def facts(self) -> tuple[Fact, ...]:
-        """Materialize a full copy for inspection. Searches copy only the winners."""
+        """Materialize a full copy for inspection. Searches copy only the winners.
+
+        Notes
+        -----
+        Materializing every fact costs O(n). Keep that work out of ordinary
+        ranking and give inspection callers independent objects.
+        """
         return tuple(_copy(source) for source in self._facts)
 
     @classmethod
@@ -246,7 +252,13 @@ class _Cache:
             self._drop(guild_id)
 
     def version(self, guild_id: int, dimension: int, external: int, arrived: int) -> _Version:
-        """Other connections lack local notifications, so their commits clear all hits."""
+        """Other connections lack local notifications, so their commits clear all hits.
+
+        Notes
+        -----
+        The version is connection-local. Discarding all generations covers
+        edits made without this connection's temporary triggers.
+        """
         with self._mutex:
             if external != self._external:
                 self._external = external
@@ -276,7 +288,13 @@ class _Cache:
             return entry
 
     def building(self, guild_id: int, version: _Version) -> bool:
-        """Avoid loading more pages after the local writer invalidates the first."""
+        """Avoid loading more pages after the local writer invalidates the first.
+
+        Notes
+        -----
+        Early abandonment saves the remaining page reads. Publication still
+        checks the final revision for changes during the last page.
+        """
         with self._mutex:
             return self.builders[guild_id].pending is version
 
