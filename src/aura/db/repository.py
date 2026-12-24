@@ -1736,56 +1736,24 @@ async def get_predecessor_ids(
     return predecessors
 
 
-async def count_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> dict[FactStatus, int]:
-    """Count a guild's facts by status.
+def count_guild_knowledge_on_worker(
+    db: sqlite3.Connection, guild_id: int
+) -> tuple[dict[FactStatus, int], int]:
+    """Count facts and links in the caller's read snapshot.
 
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        The guild.
-
-    Returns
-    -------
-    dict[FactStatus, int]
-        One entry per status, zero included.
+    Notes
+    -----
+    Count every status, including absent ones. Follow only the guild's
+    outgoing edges and check both endpoints as in the export.
     """
     counts = dict.fromkeys(FactStatus, 0)
-    async with (
-        connection_lock(conn),
-        conn.execute(
-            "SELECT status, COUNT(*) FROM facts WHERE guild_id = ? GROUP BY status", (guild_id,)
-        ) as cursor,
+    for status, count in db.execute(
+        "SELECT status, COUNT(*) FROM facts WHERE guild_id = ? GROUP BY status",
+        (guild_id,),
     ):
-        rows = await cursor.fetchall()
-    for status, count in rows:
         counts[FactStatus(status)] = int(count)
-    return counts
-
-
-async def count_guild_links(conn: aiosqlite.Connection, guild_id: int) -> int:
-    """Count the linked pairs of a guild's facts.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        The guild.
-
-    Returns
-    -------
-    int
-        Pairs whose both ends are facts of this guild, as `get_guild_links`
-        returns them.
-    """
-    async with (
-        connection_lock(conn),
-        conn.execute(
-            "SELECT COUNT(*) " + _GUILD_EDGES,
-            (guild_id, guild_id),
-        ) as cursor,
-    ):
-        row = await cursor.fetchone()
-    return int(row[0]) if row else 0
+    (links,) = db.execute(
+        "SELECT COUNT(*) " + _GUILD_EDGES,
+        (guild_id, guild_id),
+    ).fetchone()
+    return counts, int(links)

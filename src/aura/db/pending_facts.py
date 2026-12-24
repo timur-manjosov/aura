@@ -678,31 +678,18 @@ async def count_pending_facts(conn: aiosqlite.Connection, *, guild_id: int) -> i
     return int(row[0]) if row else 0
 
 
-async def count_pending_facts_by_status(
-    conn: aiosqlite.Connection, *, guild_id: int
-) -> dict[PendingFactStatus, int]:
-    """Count a guild's candidates by review status.
+def count_reviews_on_worker(db: sqlite3.Connection, guild_id: int) -> dict[PendingFactStatus, int]:
+    """Count every review state in the caller's read snapshot.
 
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        Guild to count.
-
-    Returns
-    -------
-    dict[PendingFactStatus, int]
-        One entry per status, zero included.
+    Notes
+    -----
+    A confirmed candidate must appear at the same instant as its fact.
     """
     counts = dict.fromkeys(PendingFactStatus, 0)
-    async with connection_lock(conn):
-        async with conn.execute(
-            "SELECT status, COUNT(*) FROM pending_facts WHERE guild_id = ? GROUP BY status",
-            (guild_id,),
-        ) as cursor:
-            rows = await cursor.fetchall()
-    for status, count in rows:
+    for status, count in db.execute(
+        "SELECT status, COUNT(*) FROM pending_facts WHERE guild_id = ? GROUP BY status",
+        (guild_id,),
+    ):
         counts[PendingFactStatus(status)] = int(count)
     return counts
 

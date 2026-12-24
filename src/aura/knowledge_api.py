@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -80,7 +81,7 @@ from pydantic import (
 
 from aura.billing import PlanGate
 from aura.config import DataPurgeMode, Settings
-from aura.db.connection import utc_now
+from aura.db.connection import connection_lock, staged_transaction_locked, utc_now
 from aura.db.models import Fact, FactStatus
 from aura.db.pending_facts import (
     PendingFact,
@@ -89,14 +90,13 @@ from aura.db.pending_facts import (
     PendingFactStatus,
     SupersessionRelationship,
     count_pending_facts,
-    count_pending_facts_by_status,
+    count_reviews_on_worker,
     discard_pending_fact,
     get_pending_fact,
     review_page,
 )
 from aura.db.repository import (
-    count_guild_facts,
-    count_guild_links,
+    count_guild_knowledge_on_worker,
     get_fact_page,
 )
 from aura.db.summary_facts import FactPageItem, fact_history
@@ -117,7 +117,7 @@ from aura.internal_json import (
     snowflake_to_int,
 )
 from aura.internal_lifetime import ListenerState
-from aura.setup_store import load_current_setup
+from aura.setup_store import load_current_setup_locked
 
 logger = logging.getLogger(__name__)
 
@@ -691,16 +691,26 @@ class KnowledgeApi:
             ``capture`` (in how many channels learning and proactive answers
             are on, whether the digest and the welcome are), ``retention`` and
             ``privacy`` (each switch as true or false).
+
+        Notes
+        -----
+        A concurrent confirmation or cleanup must be reflected in all
+        counters and switches together. Take one read-only WAL snapshot.
         """
-        async with self.reading:
-            facts = await count_guild_facts(self.conn, guild.id)
-            links = await count_guild_links(self.conn, guild.id)
-            candidates = await count_pending_facts_by_status(self.conn, guild_id=guild.id)
-            setup = await load_current_setup(
-                self.conn,
-                guild_id=guild.id,
-                channel_ids=[channel.id for channel in guild.text_channels],
-            )
+        owner = guild.id
+
+        def read(
+            db: sqlite3.Connection,
+        ) -> tuple[dict[FactStatus, int], int, dict[PendingFactStatus, int]]:
+            facts, links = count_guild_knowledge_on_worker(db, owner)
+            return facts, links, count_reviews_on_worker(db, owner)
+
+        async with self.reading, connection_lock(self.conn):
+            visible = frozenset(channel.id for channel in guild.text_channels)
+            async with staged_transaction_locked(
+                self.conn, read, immediate=False, dry_run=True
+            ) as (facts, links, candidates):
+                setup = await load_current_setup_locked(self.conn, owner, visible)
         policy = self.policy
         return {
             "counts": {

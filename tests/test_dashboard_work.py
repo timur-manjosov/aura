@@ -135,3 +135,61 @@ async def test_review_neighbours_and_count_share_one_selection(store: LocalStore
                 assert page["candidates"][0]["similar_fact"] is None
             else:
                 assert not page["candidates"] and page["next_cursor"] is None
+
+
+async def test_data_page_counts_one_commit_across_simultaneous_review(store: LocalStore) -> None:
+    """A proposal and its confirmed fact belong to opposite sides of a WAL commit."""
+    from contextlib import closing
+
+    from aura.db.encryption import open_sync
+    from tests.test_knowledge_api import _guild, add_candidate
+
+    guild = _guild(_OWNER)
+    async with store.open() as db:
+        item = await add_candidate(db, "Robotics club meets on Fridays.", guild=_OWNER)
+        await add_candidate(db, "Other room.", guild=_OWNER + 1)
+        api = KnowledgeApi(db, FakeDiscord(guilds={}), lambda: None, True, True, DATA_POLICY)
+        changed = False
+
+        def approve(sql: str) -> None:
+            nonlocal changed
+            if changed or "fact_links" not in sql:
+                return
+            with closing(open_sync(store.main, store.key)) as writer:
+                created = writer.execute(
+                    """INSERT INTO facts(guild_id,channel_id,message_id,content,embedding,created_at)
+                       SELECT guild_id,channel_id,message_id,content,embedding,?
+                       FROM pending_facts WHERE id=?""",
+                    (_STAMP, item.id),
+                )
+                writer.execute(
+                    "UPDATE pending_facts SET status='confirmed', confirmed_fact_id=? WHERE id=?",
+                    (created.lastrowid, item.id),
+                )
+                writer.commit()
+                changed = True
+
+        await db.execute("PRAGMA query_only=ON")
+        async with trace_sql(db, approve):
+            first = (await api.data_overview(guild))["counts"]
+        assert changed
+        second = (await api.data_overview(guild))["counts"]
+        assert [
+            (row["facts_active"], row["candidates_open"], row["candidates_confirmed"])
+            for row in (first, second)
+        ] == [(0, 1, 0), (1, 0, 1)]
+        assert not db.in_transaction
+
+
+async def test_inventory_takes_one_turn_without_reading_member_data(store: LocalStore) -> None:
+    from tests.test_knowledge_api import _guild
+
+    async with store.open() as db:
+        await _archive(db)
+        api = KnowledgeApi(db, FakeDiscord(guilds={}), lambda: None, True, True, DATA_POLICY)
+        with _watch(db) as statements:
+            async with trace_sql(db, statements.append):
+                overview = await api.data_overview(_guild(_OWNER))
+        assert overview["counts"]["links"] == _MIDDLE - 1
+        assert all("embedding" not in sql and "content" not in sql for sql in statements)
+        assert not db.in_transaction
