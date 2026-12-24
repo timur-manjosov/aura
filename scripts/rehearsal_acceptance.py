@@ -143,7 +143,8 @@ _PROFILE: Final = (
     + """
 from tests.rehearsal.profile import profile
 profile(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),reference_gc=sys.argv[4]=='reference',
-        pressure=sys.argv[5]=='pressure',saturate=sys.argv[5]=='saturation')
+        pressure=sys.argv[5]=='pressure',saturate=sys.argv[5]=='saturation',
+        spread=sys.argv[6]=='spread')
 """
 )
 
@@ -176,6 +177,11 @@ def main() -> int:
     )
     parser.add_argument("--days", type=int)
     parser.add_argument("--archive-rows", type=int)
+    parser.add_argument(
+        "--spread",
+        action="store_true",
+        help="Interleave the same archive across all twenty guilds.",
+    )
     parser.add_argument("--engine", choices=(*_ENGINES, "both"), default="both")
     parser.add_argument(
         "--reference-gc",
@@ -192,6 +198,8 @@ def main() -> int:
             return subprocess.run(
                 [sys.executable, "-c", _INFERENCE], cwd=ROOT, env=env, check=False
             ).returncode
+    if args.spread and not (args.saturation or args.profile):
+        parser.error("--spread requires --saturation or --profile")
     if args.pressure and (args.days is not None or args.archive_rows is not None):
         parser.error("Use --profile to choose a timeline or archive")
     if not args.profile and not args.pressure and not args.saturation:
@@ -223,6 +231,7 @@ def main() -> int:
                 str(args.archive_rows),
                 "reference" if args.reference_gc else "standalone",
                 phase,
+                "spread" if args.spread else "single",
             ]
             code = subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
             if code:

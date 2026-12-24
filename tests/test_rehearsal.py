@@ -405,3 +405,26 @@ async def test_boot_reloads_entitlements_before_the_first_request(store: LocalSt
         for g in GUILDS:
             if g.cohort == "trial":
                 assert restarted.gate.plan_for(g.id).tier is PlanTier.FREE
+
+
+@pytest.mark.parametrize("spread", [False, True])
+async def test_archive_rows_are_conserved_and_owned(store: LocalStore, spread: bool) -> None:
+    """Compare concentrated and interleaved histories at exactly the same total volume."""
+    from tests.rehearsal.profile import seed_archive
+    from tests.rehearsal.traffic import vector
+
+    rounds, tail = 2, 3
+    total = rounds * len(GUILDS) + tail
+    async with fleet(store) as run:
+        await seed_archive(run, total, days=1, spread=spread)
+        rows = list(
+            await run.db.execute_fetchall(
+                "SELECT guild_id, channel_id, content, length(embedding) FROM facts ORDER BY id"
+            )
+        )
+        assert len(rows) == total
+        for i, (owner, channel, content, width) in enumerate(rows):
+            guild = GUILDS[i % len(GUILDS)] if spread else GUILDS[-1]
+            assert owner == guild.id and channel == guild.capture
+            guild.assert_local(content)
+            assert width == vector(0).nbytes

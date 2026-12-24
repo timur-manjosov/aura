@@ -36,17 +36,16 @@ _ARCHIVE_AGE: Final = timedelta(days=45)
 _OBSERVE_EVERY: Final = 7
 
 
-async def seed_archive(run: Fleet, rows: int, days: int) -> None:
-    """Add an old, full-width corpus to one active paid guild before warming its index.
+async def seed_archive(run: Fleet, rows: int, days: int, *, spread: bool = False) -> None:
+    """Add an old, full-width corpus before warming any indexes.
 
     Notes
     -----
     Reserve the fixture topics for live events. The random subspace still
     exercises dense reads and full-width comparisons without spurious hints.
     The DB worker consumes a streaming generator under one transaction.
+    Use one large guild or interleave owners at the same total byte width.
     """
-
-    owner = GUILDS[-1]
 
     def archive() -> Iterator[tuple[int, int, int, str, bytes, str]]:
         when = utc_iso(START - _ARCHIVE_AGE)
@@ -58,6 +57,7 @@ async def seed_archive(run: Fleet, rows: int, days: int) -> None:
             matrix[:, : BULLETIN + days] = 0
             matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
             for i, vector in enumerate(matrix, start):
+                owner = GUILDS[i % len(GUILDS)] if spread else GUILDS[-1]
                 yield (
                     owner.id,
                     owner.capture,
@@ -75,7 +75,9 @@ async def seed_archive(run: Fleet, rows: int, days: int) -> None:
         )
 
 
-async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = False) -> None:
+async def simulate(
+    store: LocalStore, days: int, rows: int, *, saturate: bool = False, spread: bool = False
+) -> None:
     """Keep the live connection, clock, clients and caches throughout the run.
 
     Notes
@@ -89,7 +91,7 @@ async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = 
     schedule = range(days)
     async with fleet(store) as run:
         await run.configure()
-        await seed_archive(run, rows, schedule[-1] + 1)
+        await seed_archive(run, rows, days, spread=spread)
 
         async def sample(active: Fleet, day: int) -> None:
             if saturate or (day + 1) % _OBSERVE_EVERY == 0 or day in (0, schedule[-1]):
@@ -136,6 +138,7 @@ async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = 
                     "saturated": saturate,
                     "guilds": len(GUILDS),
                     "seed": rows,
+                    "spread": spread,
                     "counts": run.counts,
                     "flow_ms": timings,
                     "sampling": observations.report(),
@@ -177,6 +180,7 @@ def profile(
     reference_gc: bool,
     pressure: bool = False,
     saturate: bool = False,
+    spread: bool = False,
 ) -> None:
     """Mirror the standalone startup boundary without a gateway or provider connection."""
     logging.disable(logging.CRITICAL)
@@ -194,7 +198,7 @@ def profile(
                 if pressure:
                     asyncio.run(_pressure(store, phase))
                 else:
-                    asyncio.run(simulate(store, days, rows, saturate=saturate))
+                    asyncio.run(simulate(store, days, rows, saturate=saturate, spread=spread))
         reclaimed = gc.collect()
         print(json.dumps({"released": reclaimed, "closed": census()}), flush=True)
 
