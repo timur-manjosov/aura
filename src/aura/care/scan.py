@@ -36,6 +36,7 @@ import logging
 from collections.abc import Awaitable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Final, Protocol
 from weakref import WeakKeyDictionary
 
@@ -80,6 +81,7 @@ from aura.extraction.supersession import RelationshipJudgement, judge_relationsh
 from aura.fact_time import fact_written_at as fact_written_at
 from aura.llm_failures import FailureLabel, capture_call_failure, note_call_timeout
 from aura.plans.limits import Capability
+from aura.worker_slot import Submit, worker_slot
 
 logger = logging.getLogger(__name__)
 
@@ -318,6 +320,20 @@ _CHECKED: Final[WeakKeyDictionary[aiosqlite.Connection, dict[tuple[object, int],
 )
 
 
+# Admit at most two windows per writer, including the archive read.
+# Keep the sweep and explicit scans on the same budget.
+_MAX_WINDOWS: Final = 2
+_WINDOWS: Final[WeakKeyDictionary[aiosqlite.Connection, asyncio.BoundedSemaphore]] = (
+    WeakKeyDictionary()
+)
+
+
+def _ranking_slots(db: aiosqlite.Connection) -> asyncio.BoundedSemaphore:
+    if db not in _WINDOWS:
+        _WINDOWS[db] = asyncio.BoundedSemaphore(_MAX_WINDOWS)
+    return _WINDOWS[db]
+
+
 async def _version(db: aiosqlite.Connection, guild_id: int) -> _Version:
     async with connection_lock(db):
         return await selection_version_locked(db, guild_id)
@@ -362,17 +378,19 @@ async def scan_guild(
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
-    return await _scan(
-        db,
-        guild_id=guild_id,
-        settings=settings,
-        plan_gate=plan_gate,
-        now=now,
-        judge=judge,
-        previous=await read_scan_state(db, guild_id=guild_id),
-        version=await _version(db, guild_id),
-        fingerprint=await active_fingerprint(db, guild_id=guild_id),
-    )
+    async with worker_slot(_ranking_slots(db)) as submit:
+        return await _scan(
+            db,
+            guild_id=guild_id,
+            settings=settings,
+            plan_gate=plan_gate,
+            now=now,
+            judge=judge,
+            submit=submit,
+            previous=await read_scan_state(db, guild_id=guild_id),
+            version=await _version(db, guild_id),
+            fingerprint=await active_fingerprint(db, guild_id=guild_id),
+        )
 
 
 async def _scan(
@@ -383,6 +401,7 @@ async def _scan(
     plan_gate: PlanGate | None,
     now: datetime,
     judge: Judge,
+    submit: Submit,
     previous: ScanState | None,
     version: _Version,
     fingerprint: tuple[int, str],
@@ -478,8 +497,8 @@ async def _scan(
         await suggester.make(kind, older, newer, digest, SuggestionSource.JUDGE)
 
     # 2. Duplicates, by code.
-    analysis = await asyncio.to_thread(
-        _analyse, facts, milestone_ids, settings, now, suggester.duplicate_window(by_id)
+    analysis = await submit(
+        partial(_analyse, facts, milestone_ids, settings, now, suggester.duplicate_window(by_id))
     )
     for pair in analysis.choice.duplicates:
         if not suggester.available(pair.older_id, pair.newer_id):
@@ -740,24 +759,26 @@ async def sweep_once(
             ):
                 scanned_at = state.scanned_at
             else:
-                fingerprint = await active_fingerprint(db, guild_id=guild_id)
-                if state is None or needs_scan(state, fingerprint[1], now):
-                    reports.append(
-                        await _scan(
-                            db,
-                            guild_id=guild_id,
-                            settings=settings,
-                            plan_gate=plan_gate,
-                            now=now,
-                            judge=judge,
-                            previous=state,
-                            version=version,
-                            fingerprint=fingerprint,
+                async with worker_slot(_ranking_slots(db)) as submit:
+                    fingerprint = await active_fingerprint(db, guild_id=guild_id)
+                    if state is None or needs_scan(state, fingerprint[1], now):
+                        reports.append(
+                            await _scan(
+                                db,
+                                guild_id=guild_id,
+                                settings=settings,
+                                plan_gate=plan_gate,
+                                now=now,
+                                judge=judge,
+                                submit=submit,
+                                previous=state,
+                                version=version,
+                                fingerprint=fingerprint,
+                            )
                         )
-                    )
-                    scanned_at = utc_iso(now)
-                else:
-                    scanned_at = state.scanned_at
+                        scanned_at = utc_iso(now)
+                    else:
+                        scanned_at = state.scanned_at
             if version is not None and len(checked) < _MAX_SWEEP_HINTS:
                 checked[version] = scanned_at
         except Exception:

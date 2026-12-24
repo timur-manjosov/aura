@@ -29,7 +29,7 @@ import logging
 import math
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from contextvars import ContextVar, copy_context
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -41,6 +41,7 @@ from aura.db.fact_variants import FactVariant
 from aura.db.models import Fact
 from aura.vector_index import EMBEDDING_DTYPE as EMBEDDING_DTYPE
 from aura.vector_index import SimilarityScores, VectorIndex, active_index
+from aura.worker_slot import worker_slot
 
 logger = logging.getLogger(__name__)
 
@@ -133,19 +134,8 @@ async def _message_inference(
     if workers is None:
         return await asyncio.to_thread(run)
 
-    def release(done: asyncio.Future[np.ndarray]) -> None:
-        workers.release()
-        if not done.cancelled():
-            done.exception()  # Observe failures even after caller cancellation.
-
-    await workers.acquire()
-    try:
-        job = asyncio.get_running_loop().run_in_executor(None, copy_context().run, run)
-    except BaseException:
-        workers.release()
-        raise
-    job.add_done_callback(release)
-    return await asyncio.shield(job)
+    async with worker_slot(workers) as submit:
+        return await submit(run)
 
 
 async def embed_text(model: TextEmbedding, text: str) -> np.ndarray:

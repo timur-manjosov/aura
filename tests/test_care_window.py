@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from datetime import timedelta
 from unittest.mock import patch
 
 import aiosqlite
+import numpy as np
 import pytest
 
 from aura.care import scan
 from aura.db import care
-from aura.db.repository import get_active_facts
+from aura.db.connection import connection_lock
+from aura.db.repository import create_fact, get_active_facts
 from tests.db_observers import fact_reads
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
-from tests.test_care_scan import GUILD, NOW, _judge_by_text, _settings
+from tests.test_care_scan import CANCELLED, GUILD, MOVED, NOW, _judge_by_text, _settings
 from tests.test_vector_cache import _fact
 
 _WINDOW = 10
@@ -139,3 +142,129 @@ async def test_withdrawal_after_fingerprint_cannot_certify_a_changed_window(
         assert report.facts_scanned == 1
         state = await care.read_scan_state(db, guild_id=GUILD)
         assert state and state.facts_digest == care.facts_digest([(kept.id, kept.content)])
+
+
+_RANK_LIMIT = 2
+_TIMEOUT = 10
+
+
+async def _review(
+    db: aiosqlite.Connection, guild_id: int, judge: scan.Judge | None = None
+) -> scan.ScanReport:
+    return await scan.scan_guild(
+        db,
+        guild_id=guild_id,
+        settings=_settings(),
+        plan_gate=None,
+        now=NOW,
+        judge=judge if judge is not None else _judge_by_text({}, []),
+    )
+
+
+async def test_concurrent_scans_wait_before_reading_any_archive(store: LocalStore) -> None:
+    """Bound pressure on the writer before hydration, including the empty-guild path."""
+
+    async with store.open() as db:
+        gateway = connection_lock(db)
+        launched = asyncio.Event()
+        size = 20
+
+        async def submit(index: int) -> scan.ScanReport:
+            if index == size - 1:
+                launched.set()
+            return await _review(db, GUILD + index)
+
+        async with asyncio.timeout(_TIMEOUT), asyncio.TaskGroup() as group:
+            async with gateway:
+                with patch.object(gateway, "acquire", wraps=gateway.acquire) as queued:
+                    tasks = [group.create_task(submit(i)) for i in range(size)]
+                    await launched.wait()
+                    # All have reached their first suspension. The writer is still held.
+                    waiting = queued.await_count
+        assert 0 < waiting <= _RANK_LIMIT
+        assert [t.result().guild_id for t in tasks] == list(range(GUILD, GUILD + size))
+        assert not any(t.result().facts_scanned for t in tasks)
+
+
+async def test_abandoned_scans_do_not_oversubscribe_native_work(store: LocalStore) -> None:
+    """The thread owns its permit after submission, even when its caller goes away."""
+    from typing import Any
+
+    release = threading.Event()
+    started: asyncio.Queue[None] = asyncio.Queue()
+    next_reader = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    analyse = scan._analyse
+
+    def hold(*args: Any, **kwargs: Any) -> scan._Analysis:
+        loop.call_soon_threadsafe(started.put_nowait, None)
+        assert release.wait(_TIMEOUT)
+        return analyse(*args, **kwargs)
+
+    async with store.open() as db:
+        for index in range(_RANK_LIMIT + 1):
+            await _fact(db, GUILD + index)
+
+        async def submit(index: int) -> scan.ScanReport:
+            if index == _RANK_LIMIT:
+                next_reader.set()
+            return await _review(db, GUILD + index)
+
+        gateway = connection_lock(db)
+        async with asyncio.timeout(_TIMEOUT), asyncio.TaskGroup() as group:
+            with patch.object(scan, "_analyse", hold):
+                try:
+                    scans = [group.create_task(submit(i)) for i in range(_RANK_LIMIT)]
+                    for _ in scans:
+                        await started.get()
+                    for task in scans:
+                        task.cancel()
+                    await asyncio.gather(*scans, return_exceptions=True)
+                    assert all(task.cancelled() for task in scans)
+                    async with gateway:
+                        with patch.object(gateway, "acquire", wraps=gateway.acquire) as queued:
+                            remaining = group.create_task(submit(_RANK_LIMIT))
+                            await next_reader.wait()
+                            waiting = queued.await_count
+                finally:
+                    release.set()
+        assert waiting == 0
+        assert remaining.result().facts_scanned == 1
+        for index in range(_RANK_LIMIT):
+            assert await care.read_scan_state(db, guild_id=GUILD + index) is None
+
+
+async def test_slow_judges_do_not_block_later_rankings(store: LocalStore) -> None:
+    """Release CPU capacity before any external wait."""
+
+    ready: asyncio.Queue[None] = asyncio.Queue()
+    release = asyncio.Event()
+
+    async def hold(**_: str) -> None:
+        ready.put_nowait(None)
+        await release.wait()
+
+    async with store.open() as db:
+        for index in range(_RANK_LIMIT):
+            guild_id = GUILD + index
+            for number, content in enumerate((CANCELLED, MOVED)):
+                await create_fact(
+                    db,
+                    guild_id=guild_id,
+                    channel_id=guild_id,
+                    message_id=number + 1,
+                    content=content,
+                    embedding=np.ones(2, dtype=np.float32).tobytes(),
+                )
+        later = GUILD + _RANK_LIMIT
+        await _fact(db, later)
+        async with asyncio.timeout(_TIMEOUT), asyncio.TaskGroup() as group:
+            try:
+                for index in range(_RANK_LIMIT):
+                    group.create_task(_review(db, GUILD + index, hold))
+                for _ in range(_RANK_LIMIT):
+                    await ready.get()
+                result = await _review(db, later)
+                assert result.facts_scanned == 1
+            finally:
+                release.set()
