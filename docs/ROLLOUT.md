@@ -27,6 +27,109 @@ DEPLOYMENT.md has the background of each feature ("The v2 answer format (P4)"
 and "Background functions and message looks (P5)"). This page is the order and
 the checks.
 
+## Run 4 · Integrated rehearsal
+
+### Repeat locally
+
+Use an idle development host with the bot, web test dependencies, SQLCipher,
+Node and a populated FastEmbed cache. Run from the repository root.
+Leave real-provider tests disabled. The rehearsal uses only generated data,
+throwaway keys, temporary databases, loopback HTTP and service doubles.
+Do not point any step at a deployed instance.
+
+```bash
+export HF_HUB_OFFLINE=1
+python scripts/rehearsal_acceptance.py
+python scripts/rehearsal_acceptance.py --pressure
+python scripts/rehearsal_acceptance.py --inference
+python scripts/rehearsal_acceptance.py --saturation --archive-rows 5000
+python scripts/rehearsal_acceptance.py --saturation --archive-rows 50000
+python scripts/rehearsal_acceptance.py --profile --days 120 --archive-rows 5000
+python scripts/rehearsal_acceptance.py --profile --days 2 --archive-rows 50000 --spread
+```
+
+- **Fixed suite.** Both database drivers must pass. Check tenant markers,
+  surviving links, billing and privacy transitions, source freshness,
+  limits, recovery, loss of a service and recovery of readiness. The signal
+  cases stop only the isolated test child at a barrier. The restore uses
+  a fresh target and the newest independently verified erasure history.
+- **Pressure.** Hold the writer while filling admission slots. Above the
+  bound expect explicit shedding and a coalesced alert. Check for recovery
+  when half the gateway slots are free, even without new traffic. All admitted
+  messages must be accounted for. With the writer free, a separate clock
+  offers 100, 200, 400, 800 and 100 messages per second for eight seconds
+  each. Compare completions per period, dispatch lag, peak occupancy,
+  refusals and time to drain. This isolates capture intake and excludes
+  model time. Each of three fresh stores also holds 150, 200 or 250 per
+  second for five ten-second periods and then receives 100 per
+  second for ten seconds. Check each `steady_*` block for growing queue
+  occupancy or rising time from scheduled arrival to completion. The
+  [measurements](REHEARSAL.md) separate admission, service and recovery.
+  A separate cold queue crosses the memory window and daily
+  cap. Rehydrate eligible references, verify the retry delay and drain
+  the rest after UTC rollover. Exercise daily member requests, proactive
+  handoffs and a monthly ceiling independently.
+  A three-day exercise checks exact, warning and mixed load against the
+  global and Free budgets. Verify delivered versus charged counts. The
+  winner of the last available slot can vary.
+- **Inference.** Use the cached model. Check one embedding per message
+  and compare both classifiers with scalar scores in all nine locales.
+  Then offer 40, 100, 200, 400 and 40 messages per second for eight
+  seconds each on each engine. Both policies watch the same channels.
+  Reconcile the accepted sources with capture scores, the plan-eligible
+  subset with question scores and both with the actual inference count.
+  A cancelled caller must leave a running computation in its slot until
+  the worker completes. Compare time to drain and the share admitted.
+  The other fleet exercises use deterministic vectors and fake completions.
+  A paid quality study requires a separate private budget and authorization.
+- **Saturation.** Twenty guilds reach their direct-answer limits together
+  over eighteen consecutive days by default. Attempt two extra requests per
+  guild each day. Compare direct claims plus proactive deliveries against
+  monthly receipts before and after the February 1 UTC reset. Either path
+  can take the final slot. Keep refused requests private and verify that
+  unsolicited help pauses when the allowance runs out. Pass `--days` to
+  repeat a shorter or longer interval.
+  The larger run puts the extra archive in one Pro Plus guild and exceeds
+  the vector cache budget. Report request timeouts and the tail latency of
+  each workflow. Check dashboard reads and saves during the same burst.
+- **Continuous profile.** Keep processes and connections alive across
+  consecutive simulated days. The default puts the extra archive in one
+  guild. Use `--spread` with `--profile` or `--saturation` to interleave it
+  across the fleet. Distribution matters even at the same row count.
+  Compare like workloads with and without `--reference-gc`, under the
+  same Python build. Use `--engine sqlite` or `--engine sqlcipher` for one
+  engine. Read individual member latency separately from the time to drain
+  a whole guild. `lag_ms` measures late 5 ms callbacks. `scheduled_lag_ms`
+  also counts missed intervals. The active clock pauses at quiet boundaries
+  for heap and table counts. `sampling` reports those pauses separately.
+  `total_seconds` includes both clocks. Compare generation 2 in `gc_ms`
+  with the lag, since a long heartbeat gap alone does not identify a GC
+  pause. Linux resident memory includes native allocations. Distinguish
+  the peak from retained objects after cleanup.
+  The workload opts into retention on disposable data. Verify the approved
+  retention mode separately and monitor disk usage including snapshots,
+  in-progress backups and the ledger.
+
+### Before a wider rollout
+
+1. Follow [the upgrade steps](../DEPLOYMENT.md#upgrade-from-37-for-the-integrated-rehearsal)
+   after review and merge. Keep payments in test mode. Verify paired recovery,
+   off-host copies, liveness and readiness, alerts and a rollback drill.
+2. On the test server, verify a private dashboard session, plan transitions,
+   review and a first answer in two distinct test guilds. Check evidence,
+   conflicting schedules, signup deadlines, silent proactive gaps, private
+   fallbacks, summaries and erasure. Compare the bot and web
+   views. Confirm operator-approved flags and native-language review.
+3. Stop expansion on a stale or wrong answer, crossed ownership, unexplained
+   charge, duplicate dispatch, failed replay, unbounded retention or sustained
+   overload. Inspect content-free counters. Repeat the affected scenarios.
+   A responsive health endpoint alone cannot establish delivery capacity.
+4. Repeat before a material runtime, model, quota or storage change and at
+   least quarterly during beta. Repeat on reaching 20 active guilds,
+   50,000 facts in one guild or twice the last measured peak traffic or
+   database size. Keep live payments, the public invite and any clean cutover
+   behind the [stage 7 gates](ROADMAP.md#return-to-the-main-roadmap).
+
 ## Run 3 · Privacy and operations
 
 1. **Verify locally.** Run `python scripts/privacy_acceptance.py` and
@@ -37,7 +140,6 @@ the checks.
    on an idle host with the same dependencies and workload. Separate the
    idle sweep from processing 20 expired departures. Compare 100 distinct
    log sites with 100 reports of a single incident. These are local timings.
-   The integrated load rehearsal is still ahead.
 2. **Preserve both files.** Follow [the runbook](../DEPLOYMENT.md#privacy-and-recovery-6o-6m).
    The first #36 upgrade needs a stopped, matching cold set. Later backups
    use `backup-pair`. Keep a separately verified newest ledger and trusted
@@ -55,7 +157,7 @@ the checks.
    report mode first. A switch rollback cannot undo approved erasures.
    Keep the deletion log current during application rollback. Do not edit
    its rows. Confirm restricted monitoring and off-host backup delivery.
-6. **Next gate.** Run 4 exercises twenty servers under load and outages.
+6. **Integrated check.** Repeat the [fleet rehearsal](#run-4--integrated-rehearsal) after changes.
    Native review and stage 7 legal approval are separate requirements.
 
 ## Run 2 · Digest, onboarding and languages

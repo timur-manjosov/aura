@@ -94,7 +94,9 @@ the portfolio site).
 ## Redeploying after a code change
 
 For the **first** upgrade from #36, follow
-[the migration procedure](#first-upgrade-from-36). For later redeployments
+[the migration procedure](#first-upgrade-from-36). For an installation already
+on #37, follow [the rehearsal upgrade](#upgrade-from-37-for-the-integrated-rehearsal).
+For later redeployments
 verify the current revision, retain the previous image and follow
 [online backup and ledger custody](#online-backup-and-ledger-custody).
 Keep secrets in the operator vault, separate from database backups. Check
@@ -773,6 +775,25 @@ directory. Quarantine it until all jobs are stopped and a complete copy is
 verified. Never promote it. Never separate live database files from their
 `-wal`, `-shm` or `-journal` files.
 
+### Upgrade from #37 for the integrated rehearsal
+
+1. Verify the current pair, take a fresh paired backup and secure the
+   latest ledger and its independently verified head as described in
+   [online backup and ledger custody](#online-backup-and-ledger-custody).
+   Stop the web backend before stopping the bot for the image change.
+   Keep the existing data mount and key. Do not bootstrap over this pair.
+2. Rebuild the bot and start one instance. Leave space and startup time for
+   four additive indexes on facts, links and candidate review. An older
+   reverse-link index may remain. No table rewrite, manual SQL, price,
+   model, quota or environment change is required. Capture generations and
+   daily charge summaries are derived in memory on the bot connection.
+3. Recheck the pair and ledger after startup. Rebuild the backend and
+   frontend from the same revision. Check the browser origin, sign in
+   again, check liveness and readiness, then follow the
+   [staged checks](docs/ROLLOUT.md#run-4--integrated-rehearsal).
+   Keep the current files together if rolling back the application.
+   Restoring an old pair has separate recovery risks.
+
 ### First upgrade from #36
 
 1. Stop web writes and stop the bot cleanly. Record the current revision,
@@ -1007,7 +1028,7 @@ price alone. Check the protected configuration against
 [the settings reference](docs/CONFIGURATION.md) after a startup refusal.
 Never paste settings or webhook events into logs or issue reports.
 
-Follow [First upgrade from #36](#first-upgrade-from-36). The bot installs
+Follow the [upgrade procedure for your revision](#redeploying-after-a-code-change). The bot installs
 the billing columns automatically. Do not run ad hoc SQL to reset grace
 dates or use a legacy image to write to the migrated store. After recovery,
 verify the oldest unpaid period, active checkout leases and plan state
