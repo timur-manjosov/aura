@@ -233,7 +233,7 @@ async def _proactive_wave(
     return posted
 
 
-async def fill_direct(work: Work, g: Community, latency: Distribution, *, expected: int) -> int:
+async def fill_direct(work: Work, g: Community, latency: Distribution) -> tuple[int, int]:
     """Issue a daily allowance plus two requests, with bounded parallelism.
 
     Notes
@@ -258,8 +258,8 @@ async def fill_direct(work: Work, g: Community, latency: Distribution, *, expect
         async with asyncio.timeout(_TIMEOUT), asyncio.TaskGroup() as wave:
             for seq in range(offset, min(offered, offset + _IN_FLIGHT_PER_GUILD)):
                 wave.create_task(hit(seq))
-    assert private == offered - expected, (g.index, work.day, private, expected)
-    return private
+    assert private >= _AFTER_LIMIT, (g.index, work.day, private)
+    return offered - private, private
 
 
 async def busy_day(run: Fleet, guilds: Sequence[Community] = GUILDS) -> dict[str, object]:
@@ -284,7 +284,8 @@ async def busy_day(run: Fleet, guilds: Sequence[Community] = GUILDS) -> dict[str
         await asyncio.gather(*(work.seed(g) for g in guilds))
 
         async def issue(g: Community) -> None:
-            private[g] = await fill_direct(work, g, latency, expected=caps[g])
+            paid, private[g] = await fill_direct(work, g, latency)
+            assert paid == caps[g]
 
         with watch.track():
             async with asyncio.TaskGroup() as wave:

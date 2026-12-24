@@ -11,6 +11,7 @@ from typing import Any
 from unittest.mock import patch
 
 from aura.db.ask_state import count_month_answers
+from aura.db.proactive_state import count_escalations_on
 from aura.plans.calendar import month_window
 from aura.plans.limits import Capability
 from tests.rehearsal.delivery import WAVE_PERIOD, Deliveries
@@ -48,28 +49,25 @@ async def exercise(
 
     usage: Counter[date] = Counter()
     monthly: Counter[tuple[str, Community]] = Counter()
+    delivered: Counter[Community] = Counter()
 
     async def direct(work: Work, g: Community) -> None:
         now = run.now()
         latency = elapsed["member_request"]
         if g in saturate:
-            # At the chosen milestones, the allowance either covers
-            # every expected post or has expired on transition to Free.
-            limits = run.gate.safe_limits_for(g.id)
-            month = month_window(now).first_day
-            left = limits.monthly_answers - monthly[month, g]
-            posts = int(run.gate.allows(g.id, Capability.PROACTIVE))
-            assert (left <= 0 and not posts) or left >= limits.daily_answers + posts
-            calls = max(0, min(left, limits.daily_answers))
-            private = await fill_direct(work, g, latency, expected=calls)
+            calls, private = await fill_direct(work, g, latency)
             run.counts["private"] += private
-            monthly[month, g] += posts + calls
         else:
             start = perf_counter()
             await work.ask(g)
             latency.add(perf_counter() - start)
             calls = 1
         usage[now.date()] += calls
+        delivered[g] += calls
+
+    async def unsolicited(work: Work, g: Community) -> None:
+        if await work.proactive(g, competing=g in saturate):
+            delivered[g] += 1
 
     def submit(wave: asyncio.TaskGroup, name: str, action: Coroutine[Any, Any, object]) -> None:
         started = perf_counter()
@@ -83,6 +81,7 @@ async def exercise(
         await asyncio.gather(*(work.seed(g) for g in GUILDS))
         await asyncio.gather(*(work.seed_care(g) for g in GUILDS))
         for day in days:
+            delivered.clear()
             work.day = day
             await run.advance(day)
             # Overlap the first repeat join burst with deletion in every
@@ -105,7 +104,7 @@ async def exercise(
                 for g in GUILDS:
                     submit(wave, "dashboard", run.check_dashboard(g, edit=True))
                     submit(wave, "ask", direct(work, g))
-                    submit(wave, "proactive", work.proactive(g))
+                    submit(wave, "proactive", unsolicited(work, g))
                     submit(wave, "capture", work.capture(g))
                     submit(wave, "care", work.care(g))
                     sub = run.subscriptions.get(g.index)
@@ -121,6 +120,18 @@ async def exercise(
                 await inspect_exports(run.db, run)
             period = month_window(run.now())
             for g in saturate:
+                # The last slot has no preferred winner. The sum must
+                # fill the allowance exactly, even after a plan change.
+                limits = run.gate.safe_limits_for(g.id)
+                available = max(0, limits.monthly_answers - monthly[period.first_day, g])
+                posts = int(run.gate.allows(g.id, Capability.PROACTIVE))
+                target = min(available, limits.daily_answers + posts)
+                assert delivered[g] == target, (day, g.index, delivered[g], target)
+                monthly[period.first_day, g] += target
+                escalations = await count_escalations_on(
+                    run.db, guild_id=g.id, day=run.now().date().isoformat()
+                )
+                assert escalations <= min(available, posts)
                 spent = await count_month_answers(
                     run.db, guild_id=g.id, first_day=period.first_day, last_day=period.last_day
                 )

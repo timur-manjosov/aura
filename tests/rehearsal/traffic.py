@@ -126,6 +126,8 @@ class Work:
         g.assert_local(prompt)
         self.run.counts[model] += 1
         if model == "test/synthesis":
+            if stage == "proactive":
+                self.run.counts["post_attempts"] += 1
             assert room_text(g) in prompt
             answer = _reply(
                 request_reading=_question(g),
@@ -278,10 +280,20 @@ class Work:
         await self.client.on_message(message)  # type: ignore[arg-type]
         return message
 
-    async def proactive(self, g: Community) -> None:
+    async def proactive(self, g: Community, *, competing: bool = False) -> bool:
+        """Check unsolicited output and report whether it used a monthly slot.
+
+        Notes
+        -----
+        Direct questions can take the last monthly slot concurrently.
+        In that wave the caller reconciles both paths against the ledger.
+        """
         message = await self.dispatch(g)
         posts = message.channel.sent
         if self.run.gate.allows(g.id, Capability.PROACTIVE):
+            if competing and not posts:
+                self.run.counts["monthly_silent"] += 1
+                return False
             assert len(posts) == 1, (g.index, self.day, self.run.counts)
             text = posts[0].visible_text()
             g.assert_local(text)
@@ -290,6 +302,7 @@ class Work:
         else:
             assert not posts
             self.run.counts["free_silent"] += 1
+        return bool(posts)
 
     async def capture(self, g: Community) -> None:
         """Take a real intake through verification and an atomic moderator replacement."""

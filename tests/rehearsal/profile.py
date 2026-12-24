@@ -23,7 +23,7 @@ from aura.db.connection import utc_iso, write_transaction
 from tests.offline_storage import LocalStore
 from tests.rehearsal.backlog import drain_backlog
 from tests.rehearsal.budgets import shared_ceiling
-from tests.rehearsal.fleet import BOUNDARIES, GUILDS, START, Fleet, fleet
+from tests.rehearsal.fleet import GUILDS, START, Fleet, fleet
 from tests.rehearsal.inflow import inflow
 from tests.rehearsal.metrics import Watch, census, sizes
 from tests.rehearsal.pressure import busy_day, ramp
@@ -86,7 +86,7 @@ async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = 
     """
     watch = Watch()
     observations = Watch()
-    schedule = BOUNDARIES if saturate else range(days)
+    schedule = range(days)
     async with fleet(store) as run:
         await run.configure()
         await seed_archive(run, rows, schedule[-1] + 1)
@@ -112,10 +112,15 @@ async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = 
         else:
             assert run.counts["ask"] == run.counts["review"] and not run.counts["private"]
         assert run.counts["capture"] == run.counts["backfill"] + run.counts["import_exhausted"]
+        posts = run.counts["proactive"]
+        assert posts <= run.counts["post_attempts"] <= posts + run.counts["monthly_silent"]
+        assert (
+            posts + run.counts["monthly_silent"] + run.counts["free_silent"] == len(GUILDS) * days
+        )
         assert (
             run.counts["test/synthesis"]
             == run.counts["other/check"]
-            == run.counts["ask"] - run.counts["private"] + run.counts["proactive"]
+            == run.counts["ask"] - run.counts["private"] + run.counts["post_attempts"]
         )
         assert (
             run.counts["test/capture"]

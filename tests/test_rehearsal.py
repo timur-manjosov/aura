@@ -12,7 +12,7 @@ from fastembed import TextEmbedding
 from aura.billing import PlanTier
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.rehearsal.fleet import BOUNDARIES as DAYS
-from tests.rehearsal.fleet import GUILDS, fleet
+from tests.rehearsal.fleet import GUILDS, START, fleet
 
 TIERS: Final = (PlanTier.FREE, PlanTier.PRO, PlanTier.PRO, PlanTier.PRO_PLUS)
 
@@ -42,15 +42,41 @@ async def test_whole_fleet_keeps_independent_entitlements(store: LocalStore) -> 
 
 async def test_joint_traffic_uses_only_current_local_evidence(store: LocalStore) -> None:
     """Every trigger must reach its real storage and dispatch path in the same wave."""
+    from aura.db.ask_state import count_month_answers
+    from aura.plans.calendar import month_window
     from tests.rehearsal.metrics import sizes
     from tests.rehearsal.scenario import exercise
 
     async with fleet(store) as run:
         await run.configure()
-        per_flow = await exercise(run, days=DAYS, saturate=(GUILDS[0],))
+        # A continuing Pro guild has a partial day left, then an empty
+        # allowance on January 31. February must restore both answer paths.
+        days = (*DAYS, 15, 16, 17)
+        free, pro = GUILDS[0], GUILDS[10]
+        per_flow = await exercise(run, days=days, saturate=(free, pro))
+        jan, feb = month_window(START), month_window(run.now())
+        assert jan.last_day == "2031-01-31" and feb.first_day == "2031-02-01"
+        for server, first, second in (
+            (
+                free,
+                (len(days) - 1) * run.settings.plan_free_daily_answers,
+                run.settings.plan_free_daily_answers,
+            ),
+            (pro, run.settings.plan_pro_monthly_answers, run.settings.plan_pro_daily_answers + 1),
+        ):
+            for window, expected in ((jan, first), (feb, second)):
+                assert (
+                    await count_month_answers(
+                        run.db,
+                        guild_id=server.id,
+                        first_day=window.first_day,
+                        last_day=window.last_day,
+                    )
+                    == expected
+                )
 
         assert (await sizes(run))["temp.charge_window"] == 1
-        turns = len(DAYS) * len(GUILDS)
+        turns = len(days) * len(GUILDS)
         for flow in (
             "ask",
             "proactive",
@@ -62,15 +88,17 @@ async def test_joint_traffic_uses_only_current_local_evidence(store: LocalStore)
             "joins",
         ):
             assert per_flow[flow]["n"] == turns
-        assert per_flow["digest"]["n"] == 2 * len(DAYS)
-        assert per_flow["backfill"]["n"] == len(DAYS)
+        assert per_flow["digest"]["n"] == 2 * len(days)
+        assert per_flow["backfill"]["n"] == len(days)
         assert per_flow["erase"]["n"] == len(GUILDS)
-        billed = turns + (run.settings.plan_free_daily_answers - 1) * len(DAYS)
-        assert run.counts["private"] == 2 * len(DAYS)
-        assert run.counts["ask"] == billed + run.counts["private"]
+        assert run.counts["monthly_silent"] in {1, 2}
+        daily = run.settings.plan_free_daily_answers + run.settings.plan_pro_daily_answers
+        other = len(GUILDS) - 2
+        assert run.counts["ask"] == (other + daily + 4) * len(days)
+        billed = run.counts["ask"] - run.counts["private"]
         assert per_flow["member_request"]["n"] == run.counts["ask"]
         assert run.counts["capture"] == turns
-        assert run.counts["proactive"] + run.counts["free_silent"] == turns
+        assert sum(run.counts[k] for k in ("proactive", "free_silent", "monthly_silent")) == turns
         assert run.counts["proactive"] > run.counts["free_silent"] > 0
         assert run.counts["review"] == turns
         assert run.counts["care"] == turns
@@ -78,10 +106,11 @@ async def test_joint_traffic_uses_only_current_local_evidence(store: LocalStore)
         assert run.counts["knowledge"] == turns
         assert run.counts["setup_changes"] == turns
         assert run.counts["backfill"] == turns
-        assert run.counts["retention"] == len(DAYS)
+        assert run.counts["retention"] == len(days)
         assert run.counts["retired_rows"] > 0
         assert per_flow["sync"]["n"] == run.counts["sync"] > 0
-        assert run.counts["test/synthesis"] == billed + run.counts["proactive"]
+        assert run.counts["proactive"] <= run.counts["post_attempts"] <= run.counts["proactive"] + 1
+        assert run.counts["test/synthesis"] == billed + run.counts["post_attempts"]
         assert run.counts["other/check"] == run.counts["test/synthesis"]
         assert run.counts["test/capture"] == 2 * turns
         assert run.counts["other/verify"] == 2 * turns

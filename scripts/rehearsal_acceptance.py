@@ -12,8 +12,8 @@ Notes
 -----
 The fixed acceptance includes both databases. Profiling instead runs
 each requested engine in a clean process for every consecutive UTC day.
-Saturation crosses the daily caps on seven billing milestones within
-fifteen days. Time and memory are observations, never synchronization conditions.
+By default saturation covers January 15 through the first day of February,
+including the monthly reset. Time and memory are observations, never synchronization conditions.
 """
 
 from __future__ import annotations
@@ -30,6 +30,10 @@ _BOT: Final = (
     "rehearsal",
     "care_rank",
     "care_window",
+    "summary_pages",
+    "digest_preview",
+    "onboarding_counts",
+    "onboarding_delivery",
     "link_work",
     "answer_queue_work",
     "successor_work",
@@ -42,6 +46,7 @@ _BOT: Final = (
     "welcome_selection",
     "proactive_contract_variant",
     "ask_hybrid_retrieval",
+    "retrieval_hybrid",
     "care_review",
     "pending_command",
     "setup_command",
@@ -64,6 +69,7 @@ _BOT: Final = (
     "question_detector",
     "fact_worthiness",
     "answer_date_paths",
+    "answer_dates",
     "game_night_cases",
     "retrieval_index_cache",
     "ops_service",
@@ -75,10 +81,13 @@ _BOT: Final = (
     "privacy_recovery",
     "privacy_interruptions",
     "privacy_memory",
+    "privacy_actions",
     "plan_boundaries",
     "plans_capture_import_trial",
     "billing_journey",
+    "billing_gating",
     "setup_journey",
+    "setup_health",
     "knowledge_api",
     "internal_api",
     "internal_lifetime",
@@ -108,6 +117,8 @@ _WEB: Final = (
 )
 _ENGINES: Final = ("sqlite", "sqlcipher")
 _MAX_DAYS: Final = 120
+_DEFAULT_DAYS: Final = 15
+_SATURATION_DAYS: Final = 18
 _MAX_ARCHIVE: Final = 50_000
 _GUARD: Final = """
 import sys
@@ -183,8 +194,6 @@ def main() -> int:
             ).returncode
     if args.pressure and (args.days is not None or args.archive_rows is not None):
         parser.error("Use --profile to choose a timeline or archive")
-    if args.saturation and args.days is not None:
-        parser.error("--saturation uses a fixed schedule of plan transitions")
     if not args.profile and not args.pressure and not args.saturation:
         if len(sys.argv) > 1:
             parser.error(
@@ -192,7 +201,7 @@ def main() -> int:
             )
         return run_checks(bot=_BOT, web=_WEB)
     if args.days is None:
-        args.days = 15
+        args.days = _SATURATION_DAYS if args.saturation else _DEFAULT_DAYS
     if args.archive_rows is None:
         args.archive_rows = 2000
     if not 1 <= args.days <= _MAX_DAYS or not 0 <= args.archive_rows <= _MAX_ARCHIVE:
