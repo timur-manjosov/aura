@@ -52,8 +52,8 @@ async def test_cold_readers_share_only_the_build_even_if_the_leader_leaves(fail:
     """A cancelled first request must not abandon its peers or cache their input."""
     cache = LexicalIndexCache()
     data = _scores()
-    # A vector index larger than its memory budget is passed directly to
-    # waiting requests. It must not be stored by the word index either.
+    # The source expired during handoff. The current waiting readers
+    # may finish, but no derived index may survive their work.
     data.texts.expire(GUILD)
     loop = asyncio.get_running_loop()
     building, ready = asyncio.Event(), threading.Event()

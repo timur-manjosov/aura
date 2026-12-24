@@ -9,10 +9,10 @@ import threading
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterable, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain
 from typing import Final
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 import aiosqlite
 import numpy as np
@@ -21,7 +21,7 @@ from aura.db.connection import connection_lock
 from aura.db.models import Fact
 from aura.db.repository import IndexSource, active_index_page
 from aura.db.vector_sources import active_variant_vectors, idle_version_locked, watch_vectors
-from aura.fact_texts import FactTexts
+from aura.fact_texts import FactTexts, TextLifetime
 
 logger = logging.getLogger(__name__)
 EMBEDDING_DTYPE: Final = np.float32
@@ -202,6 +202,8 @@ class _Cache:
         self._mutex = threading.Lock()
         self._external: int | None = None
         self._entries: OrderedDict[int, _Version] = OrderedDict()
+        # Only a reader or a bounded word index can keep a signal alive.
+        self._signals: WeakValueDictionary[int, TextLifetime] = WeakValueDictionary()
         self._size = 0
 
     @asynccontextmanager
@@ -230,6 +232,9 @@ class _Cache:
         group = self.builders.get(guild_id)
         if group is not None:
             group.pending = None
+        signal = self._signals.pop(guild_id, None)
+        if signal is not None:
+            signal.expire(guild_id)
         entry = self._entries.pop(guild_id, None)
         if entry is not None and entry.index is not None:
             self._size -= entry.index.estimated_bytes
@@ -245,7 +250,7 @@ class _Cache:
         with self._mutex:
             if external != self._external:
                 self._external = external
-                for owner in list(self._entries):
+                for owner in (*self._entries, *self._signals):
                     self._drop(owner)
                 for group in self.builders.values():
                     group.pending = None
@@ -260,8 +265,10 @@ class _Cache:
             ):
                 return handoff
             entry = self._entries.get(guild_id)
-            if entry is None or entry.dimension != dimension:
+            if entry is not None and entry.dimension != dimension:
                 self._drop(guild_id)
+                entry = None
+            if entry is None:
                 # LRU eviction must never masquerade as a write to an in-flight build.
                 group.pending = entry = _Version(dimension)
             else:
@@ -273,23 +280,35 @@ class _Cache:
         with self._mutex:
             return self.builders[guild_id].pending is version
 
-    def publish(self, guild_id: int, version: _Version, index: VectorIndex) -> bool:
-        """Publish only a current build. An oversized handoff never enters either LRU."""
+    def publish(self, guild_id: int, version: _Version, index: VectorIndex) -> VectorIndex | None:
+        """Return a current snapshot, sharing only invalidation across oversized loads.
+
+        Notes
+        -----
+        A vector matrix and a word index have independent sizes and budgets.
+        Let the latter survive only while we can still revoke it. The next
+        vector read reloads all rows and must pass the same digest check.
+        """
         with self._mutex:
             group = self.builders[guild_id]
             if group.pending is not version:
-                return False
-            version.index = index
+                return None
             if index.estimated_bytes > _MAX_BYTES:
-                index.texts.expire(guild_id)
+                signal = self._signals.setdefault(guild_id, index.texts.lifetime)
+                if signal is not index.texts.lifetime:
+                    index = replace(index, texts=FactTexts(index.texts.pairs, signal))
                 group.publications += 1
             else:
+                previous = self._signals.pop(guild_id, None)
+                if previous is not None:
+                    previous.expire(guild_id)
                 group.pending = None
                 self._size += index.estimated_bytes
                 self._entries[guild_id] = version
                 while len(self._entries) > _MAX_GUILDS or self._size > _MAX_BYTES:
                     self._drop(next(iter(self._entries)))
-            return True
+            version.index = index
+            return index
 
 
 _CACHES: Final[WeakKeyDictionary[aiosqlite.Connection, _Cache]] = WeakKeyDictionary()
@@ -374,8 +393,9 @@ async def active_index(conn: aiosqlite.Connection, guild_id: int, dimension: int
             async with connection_lock(conn):
                 if stamp != await idle_version_locked(conn):
                     continue
-                if cache.publish(guild_id, version, index):
-                    return index
+                published = cache.publish(guild_id, version, index)
+                if published is not None:
+                    return published
         else:
             logger.warning(
                 "Knowledge changed throughout vector indexing, withholding stale results"

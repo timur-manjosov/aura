@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
+from aura import vector_index
 from aura.db.connection import utc_day
 from aura.db.proactive_signals import record_signal
 from aura.db.proactive_state import count_escalations_on, try_acquire_escalation_slot
@@ -34,7 +35,12 @@ from tests.test_privacy_recovery import remove_member
 from tests.test_proactive_signals import REJECTED_TRAIL
 
 
-async def test_cached_text_and_vectors_are_revoked_synchronously(store: LocalStore) -> None:
+@pytest.mark.parametrize("oversize", [False, True])
+async def test_cached_text_and_vectors_are_revoked_synchronously(
+    store: LocalStore, monkeypatch: pytest.MonkeyPatch, oversize: bool
+) -> None:
+    if oversize:
+        monkeypatch.setattr(vector_index, "_MAX_BYTES", 1)
     cache = LexicalIndexCache()
     async with store.open() as db, store.ledger() as ledger:
         await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
@@ -48,7 +54,12 @@ async def test_cached_text_and_vectors_are_revoked_synchronously(store: LocalSto
         assert not (await active_index(db, GUILD_A, 384)).facts
 
 
-async def test_lexical_build_cannot_republish_an_expired_snapshot(store: LocalStore) -> None:
+@pytest.mark.parametrize("oversize", [False, True])
+async def test_lexical_build_cannot_republish_an_expired_snapshot(
+    store: LocalStore, monkeypatch: pytest.MonkeyPatch, oversize: bool
+) -> None:
+    if oversize:
+        monkeypatch.setattr(vector_index, "_MAX_BYTES", 1)
     cache = LexicalIndexCache()
     entered, finish = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()

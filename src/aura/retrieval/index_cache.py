@@ -17,7 +17,7 @@ memory are held, least recently used evicted first. A single guild whose index
 alone exceeds the byte budget is still indexed and scored -- its facts are never
 dropped -- but not kept, and that is logged once per guild per process.
 
-Only the lexical index and the content digest outlive the call here.
+Keep the lexical index, its digest and a content-free invalidation signal.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from typing import Final
 from weakref import ReferenceType, ref
 
-from aura.fact_texts import FactTexts
+from aura.fact_texts import FactTexts, TextLifetime
 from aura.fact_texts import fact_set_digest as fact_set_digest
 from aura.retrieval.lexical import LexicalIndex
 
@@ -61,6 +61,7 @@ class _Entry:
     digest: bytes
     index: LexicalIndex
     source: ReferenceType[FactTexts] | None
+    lifetime: TextLifetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,7 +199,9 @@ class LexicalIndexCache:
             if entry is not None and entry.digest == digest:
                 if isinstance(facts, FactTexts) and facts.subscribe(self):
                     # An equivalent replacement still owns its own invalidation.
-                    self._entries[guild_id] = _Entry(digest, entry.index, ref(facts))
+                    self._entries[guild_id] = _Entry(
+                        digest, entry.index, ref(facts), facts.lifetime
+                    )
                 self._entries.move_to_end(guild_id)
                 self._hits += 1
                 return entry.index
@@ -207,14 +210,15 @@ class LexicalIndexCache:
 
         with self._lock:
             self._builds += 1
-            if isinstance(facts, FactTexts) and not facts.subscribe(self):
+            lifetime = facts.lifetime if isinstance(facts, FactTexts) else None
+            if lifetime is not None and not lifetime.subscribe(self):
                 return index
             self._forget(guild_id)
             if index.estimated_bytes > self._max_bytes:
                 self._note_uncached(guild_id, index.estimated_bytes)
                 return index
             source = ref(facts) if isinstance(facts, FactTexts) else None
-            self._entries[guild_id] = _Entry(digest, index, source)
+            self._entries[guild_id] = _Entry(digest, index, source, lifetime)
             self._cached_bytes += index.estimated_bytes
             while len(self._entries) > self._max_guilds or self._cached_bytes > self._max_bytes:
                 self._forget(next(iter(self._entries)))

@@ -44,18 +44,16 @@ class TextConsumer(Protocol):
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class FactTexts:
-    """One generation of immutable (fact ID, text) pairs.
+class TextLifetime:
+    """Revoke derived indexes without keeping their source rows alive.
 
     Notes
     -----
-    A new vector snapshot owns new pairs. Compute the order-independent
-    fingerprint only for word searches and retain it on that snapshot.
-    Two simultaneous first reads may compute the same bytes. Warm access
-    takes constant time. The cache keeps no extra copy of full facts.
+    Several transient vector loads of the same generation can share
+    this signal. It owns neither a connection nor any fact or index.
+    Matching content is checked separately, by the consumer.
     """
 
-    pairs: tuple[tuple[int, str], ...]
     _mutex: threading.Lock = field(default_factory=threading.Lock, init=False)
     _consumers: WeakSet[TextConsumer] = field(default_factory=WeakSet, init=False)
     _expired: threading.Event = field(default_factory=threading.Event, init=False)
@@ -82,6 +80,29 @@ class FactTexts:
             self._consumers.clear()
         for consumer in consumers:
             consumer.invalidate(guild_id)
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class FactTexts:
+    """One immutable snapshot of (fact ID, text) pairs.
+
+    Notes
+    -----
+    Compute the order-independent fingerprint only for word searches.
+    Two simultaneous first reads may compute the same bytes. Warm access
+    takes constant time. Full fact objects are never copied here.
+    """
+
+    pairs: tuple[tuple[int, str], ...]
+    lifetime: TextLifetime = field(default_factory=TextLifetime)
+
+    def subscribe(self, consumer: TextConsumer) -> bool:
+        """Register a derived cache only while this generation is valid."""
+        return self.lifetime.subscribe(consumer)
+
+    def expire(self, guild_id: int) -> None:
+        """Invalidate consumers of this and any equivalent transient snapshot."""
+        self.lifetime.expire(guild_id)
 
     @cached_property
     def digest(self) -> bytes:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from unittest.mock import patch
 
 import aiosqlite
@@ -137,3 +138,70 @@ async def test_overlap_with_different_dimensions_keeps_the_requested_width(
             (1, _WIDTH),
         ]
         assert not vector_index._CACHES[db].builders
+
+
+@pytest.mark.parametrize("external", [False, True])
+async def test_word_index_has_its_own_budget_and_expires_with_oversize_sources(
+    store: LocalStore, monkeypatch: pytest.MonkeyPatch, external: bool
+) -> None:
+    """A full vector handoff may outgrow its LRU while its word index still fits.
+
+    Notes
+    -----
+    Drop the first snapshot entirely. A subsequent build has to reload
+    every vector, but needs no new lexical postings for identical text.
+    A local write revokes the words immediately, an external write on
+    the first version check. Neither previous reader can republish them.
+    """
+    from weakref import ref
+
+    from aura.retrieval.index_cache import LexicalIndexCache
+
+    monkeypatch.setattr(vector_index, "_MAX_BYTES", 1)
+    words = LexicalIndexCache()
+    async with store.open() as db, store.open() as other:
+        fact = await _fact(db, _GUILD)
+        queries = await _record_reads(db)
+        first = await active_index(db, _GUILD, _WIDTH)
+        original = await words.for_snapshot(_GUILD, first.texts)
+        previous = ref(first.texts)
+        del first
+        second = await active_index(db, _GUILD, _WIDTH)
+        # Completed futures may await cyclic collection. Only the signal
+        # should stay reachable through the separate word cache.
+        await asyncio.to_thread(gc.collect)
+        assert previous() is None
+        assert len(queries) == 4
+        assert await words.for_snapshot(_GUILD, second.texts) is original
+        assert words.statistics().builds == 1
+        writer = other if external else db
+        await writer.execute("UPDATE facts SET content='Revised' WHERE id=?", (fact.id,))
+        await writer.commit()
+        if not external:
+            assert words.statistics().guilds == 0
+        third = await active_index(db, _GUILD, _WIDTH)
+        assert words.statistics().guilds == 0
+        await words.for_snapshot(_GUILD, second.texts)
+        assert words.statistics().guilds == 0
+        fresh = await words.for_snapshot(_GUILD, third.texts)
+        assert fresh is not original
+        assert fresh.coverage("Revised", frozenset()) == {fact.id: 1.0}
+        assert not vector_index._CACHES[db]._entries
+
+
+async def test_word_budget_still_applies_to_oversize_sources(
+    store: LocalStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failing both admission checks must retain neither representation."""
+    from aura.retrieval.index_cache import LexicalIndexCache
+
+    monkeypatch.setattr(vector_index, "_MAX_BYTES", 1)
+    words = LexicalIndexCache(max_bytes=1)
+    async with store.open() as db:
+        await _fact(db, _GUILD)
+        for _ in range(2):
+            snapshot = await active_index(db, _GUILD, _WIDTH)
+            await words.for_snapshot(_GUILD, snapshot.texts)
+        assert words.statistics().builds == 2
+        assert words.statistics().cached_bytes == 0
+        assert not vector_index._CACHES[db]._entries
