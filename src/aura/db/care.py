@@ -35,6 +35,7 @@ from aura.db.connection import connection_lock, utc_iso, write_transaction
 from aura.db.cross_guild_budget import BudgetPolicy
 from aura.db.models import FactStatus
 from aura.db.repository import RepositoryError, decision_time_locked, retire_fact_within_transaction
+from aura.db.summary_facts import fingerprint_rows
 from aura.db.supersession_state import reserve_judgement
 from aura.db.vector_sources import selection_version_locked
 
@@ -1005,11 +1006,7 @@ async def active_fingerprint(conn: aiosqlite.Connection, *, guild_id: int) -> tu
     Use the index order rather than sorting again in Python. Never fetch
     vectors here. Hash after releasing the connection, outside the gateway.
     """
-    async with connection_lock(conn):
-        rows = await conn.execute_fetchall(
-            "SELECT id, content FROM facts WHERE guild_id = ? AND status = ? ORDER BY id",
-            (guild_id, FactStatus.ACTIVE),
-        )
+    rows = await fingerprint_rows(conn, guild_id)
     return await asyncio.to_thread(_ordered_digest, ((r[0], r[1]) for r in rows))
 
 

@@ -11,6 +11,7 @@ import aiosqlite
 
 from aura.db.connection import connection_lock
 from aura.db.models import Fact
+from aura.db.vector_sources import selection_version_locked
 
 # Owner, status and source are read with the category in one snapshot. The
 # partial index on confirmed candidates also covers manually entered facts
@@ -29,10 +30,91 @@ _ACTIVE: Final = DISPLAY_FACT_SQL + " FROM facts AS f WHERE f.guild_id=? AND f.s
 _NEWEST: Final = " ORDER BY f.created_at DESC, f.id DESC"
 
 
+# Avoid repeated scans of facts with the same confirmation time. A single
+# row-value inequality can seek the date but scan every tied ID again on
+# SQLite. Merge two disjoint, indexed ranges in the same display order.
+_TIMELINE: Final = (
+    DISPLAY_FACT_SQL
+    + """
+FROM facts AS f INDEXED BY idx_facts_active_created
+WHERE f.guild_id=? AND f.status='active'
+"""
+)
+_EARLIER: Final = (
+    _TIMELINE
+    + " AND f.created_at=? AND f.id<? UNION ALL "
+    + _TIMELINE
+    + " AND f.created_at<? ORDER BY created_at DESC, id DESC"
+)
+_TEXT: Final = "SELECT id, content FROM facts WHERE guild_id=? AND status='active'"
+# Share the connection with other guilds even while scanning an archive.
+_PAGE: Final = 2048
+_ATTEMPTS: Final = 2
+
+
+async def _projection(
+    conn: aiosqlite.Connection, guild_id: int, *, welcome: bool
+) -> Sequence[sqlite3.Row]:
+    """Collect a single revision in short, independent writer turns.
+
+    Notes
+    -----
+    A generation captures local writes and the external commit counter.
+    Discard a partial projection as soon as either changes. An untracked
+    connection or sustained churn falls back to one atomic SELECT. Never
+    keep a cursor open while another coroutine uses the connection.
+    """
+    base = _ACTIVE + _NEWEST if welcome else _TEXT + " ORDER BY id"
+    lock = connection_lock(conn)
+    for _ in range(_ATTEMPTS):
+        rows: list[sqlite3.Row] = []
+        statement = base
+        bindings: tuple[object, ...] = (guild_id,)
+        version = None
+        while True:
+            async with lock:
+                current = await selection_version_locked(conn, guild_id)
+                if current is None:
+                    return tuple(await conn.execute_fetchall(base, (guild_id,)))
+                if version is not None and current != version:
+                    break
+                version = current
+                page = list(await conn.execute_fetchall(statement + " LIMIT ?", (*bindings, _PAGE)))
+                last = len(page) < _PAGE
+                if last and rows and await selection_version_locked(conn, guild_id) != version:
+                    break
+            rows.extend(page)
+            if last:
+                return rows
+            cursor = rows[-1]
+            if welcome:
+                statement = _EARLIER
+                bindings = (guild_id, cursor[7], cursor[0], guild_id, cursor[7])
+            else:
+                statement = _TEXT + " AND id>? ORDER BY id"
+                bindings = (guild_id, cursor[0])
+    async with lock:
+        return tuple(await conn.execute_fetchall(base, (guild_id,)))
+
+
 async def welcome_facts(conn: aiosqlite.Connection, guild_id: int) -> Sequence[sqlite3.Row]:
-    """Read one guild once, in priority order within each category."""
-    async with connection_lock(conn):
-        return tuple(await conn.execute_fetchall(_ACTIVE + _NEWEST, (guild_id,)))
+    """Return one guild in priority order within each category.
+
+    Notes
+    -----
+    Use confirmation time first, then the ID, even across tied pages.
+    """
+    return await _projection(conn, guild_id, welcome=True)
+
+
+async def fingerprint_rows(conn: aiosqlite.Connection, guild_id: int) -> Sequence[sqlite3.Row]:
+    """Read the entire active text set in ascending ID order.
+
+    Notes
+    -----
+    A care sweep must notice edits even outside its recent ranking window.
+    """
+    return await _projection(conn, guild_id, welcome=False)
 
 
 async def unchanged_locked(

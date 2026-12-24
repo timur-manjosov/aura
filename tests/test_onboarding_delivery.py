@@ -91,8 +91,10 @@ async def test_order_and_eligibility_with_no_vectors(pair: DBPair) -> None:
         "New year on 2026-12-31.",
     ]
     assert content.total_eligible == 5
-    assert len(traced) == 1
-    assert "embedding" not in traced[0].lower()
+    # Take the generation before the first page in case another is needed.
+    version, query = traced
+    assert version == "PRAGMA main.data_version"
+    assert "embedding" not in query.lower()
 
 
 async def test_wave_of_one_hundred_joins_is_bounded_and_shared(pair: DBPair) -> None:
@@ -735,7 +737,8 @@ async def test_lookup_seeks_to_the_confirmed_fact_in_both_engines(pair: DBPair) 
         await build_onboarding_content(db, guild_id=GUILD_A, limit=15, today=TODAY.date())
     finally:
         await db.set_trace_callback(None)
-    [query] = statements
+    version, query = statements
+    assert version == "PRAGMA main.data_version"
     plan = await db.execute_fetchall("EXPLAIN QUERY PLAN " + query)
     # A seek on just (guild,status) inside the scalar subquery scans every
     # confirmed candidate for each active fact in the worst case.
