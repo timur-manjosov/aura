@@ -156,3 +156,100 @@ def test_a_deadline_does_not_drop_the_hour_or_require_inflection_to_match() -> N
 def test_a_registration_action_on_a_day_is_not_a_deadline() -> None:
     facts = [_fact("We do register on Monday at noon.")]
     assert not AnswerTime.read("Can I register on Friday?", FRIDAY, facts).select(facts)
+
+
+@pytest.mark.parametrize(
+    ("question", "deadline"),
+    [
+        ("Can I enroll for Saturday?", "Sign up by Thursday at 10:00."),
+        ("Can I register on Saturday?", "Enroll by Thursday at 10:00."),
+        ("How does signing up for Saturday work?", "Enrol by Thursday at 10:00."),
+        ("How do I enrol on Saturday?", "Signing up closes on Thursday at 10:00."),
+    ],
+)
+def test_enrolment_spellings_preserve_the_same_cutoff(question: str, deadline: str) -> None:
+    """Changing the spelling must never switch evidence to the event itself."""
+    cutoff = _fact(deadline)
+    facts = [_fact("Every Saturday at 18:00.", number=2), cutoff]
+    clock = AnswerTime.read(question, FRIDAY, facts)
+    assert clock.select(facts) == [cutoff]
+    assert clock.supports(deadline, [cutoff])
+    assert not clock.supports("Enroll by Saturday at 18:00.", facts)
+
+
+@pytest.mark.parametrize(
+    ("source", "claim"),
+    [
+        ("Sign up by Thursday at 10:00.", "You can still sign up by Thursday at 10:00."),
+        ("Sign up by Thursday at 10:00.", "You can sign up now."),
+        ("Anmeldung bis Donnerstag um 10:00.", "Du kannst dich noch anmelden."),
+        ("Inscripción hasta el jueves a las 10:00.", "Todavía puedes inscribirte."),
+        ("Inscrições até quinta-feira às 10:00.", "Você ainda pode se inscrever."),
+        ("Inscriptions jusqu'au jeudi à 10:00.", "Tu peux encore t'inscrire."),
+        ("Kayıt perşembe saat 10:00'a kadar.", "Hâlâ kayıt olabilirsin."),
+        ("Zapisy do czwartku do 10:00.", "Możesz się jeszcze zapisać."),
+        ("申し込みは木曜日の10時まで。", "まだ申し込み可能です。"),
+        ("신청은 목요일 10시까지.", "아직 신청할 수 있습니다."),
+    ],
+)
+def test_a_standing_deadline_cannot_establish_present_availability(source: str, claim: str) -> None:
+    """The rule still answers the question. The status of registration requires separate evidence."""
+    facts = [_fact(source)]
+    clock = AnswerTime.read("Can I still sign up for Friday?", FRIDAY, facts)
+    assert clock.select(facts) == facts
+    assert clock.supports(source, facts)
+    assert not clock.supports(claim, facts)
+
+
+@pytest.mark.parametrize(
+    ("yes", "no"),
+    [
+        ("Yes,", "No."),
+        ("Sí,", "No."),
+        ("Sim,", "Não."),
+        ("Ja,", "Nein."),
+        ("Oui,", "Non."),
+        ("Evet,", "Hayır."),
+        ("Tak,", "Nie."),
+        ("はい、", "いいえ。"),
+        ("네,", "아니요."),
+    ],
+)
+def test_a_current_status_question_needs_more_than_a_deadline(yes: str, no: str) -> None:
+    """An affirmative preface is itself a claim when the request asks about current places."""
+    facts = [_fact("Registration closes on Thursday at 10:00.")]
+    clock = AnswerTime.read("Can I still register for Friday?", FRIDAY, facts)
+    assert not clock.supports(no, facts)
+    assert not clock.supports(f"{yes} {facts[0].content}", facts)
+    assert clock.supports(facts[0].content, facts)
+
+
+def test_an_explicit_obligation_can_be_confirmed() -> None:
+    """A question about the rule has a different scope than a question about availability."""
+    facts = [_fact("You must register by Thursday at 10:00.")]
+    clock = AnswerTime.read("Do I have to register for Friday?", FRIDAY, facts)
+    assert clock.supports("Yes, you must register by Thursday at 10:00.", facts)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Is registration open?",
+        "¿Están abiertas las inscripciones?",
+        "As inscrições estão fechadas?",
+        "Ist die Anmeldung offen?",
+        "Les inscriptions sont-elles ouvertes ?",
+        "Kayıt açık mı?",
+        "Czy zapisy są otwarte?",
+        "申し込みは受付中ですか？",
+        "참가 신청 가능해요?",
+    ],
+)
+def test_current_registration_status_without_a_relative_adverb(question: str) -> None:
+    """A yes or no about an open registration also needs present evidence."""
+    facts = [_fact("Registration closes on Thursday at 10:00.")]
+    clock = AnswerTime.read(question, FRIDAY, facts)
+    assert clock.select(facts) == facts
+    assert clock.supports(facts[0].content, facts)
+    assert not clock.supports("Yes.", facts)
+    assert not clock.supports("No.", facts)

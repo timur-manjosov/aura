@@ -175,7 +175,8 @@ _CONTACT_REQUEST: Final = re.compile(
 # Distinguish the role of a calendar expression, independent of the UI
 # language. These cues cannot establish availability, a date or an hour.
 _SIGNUP: Final = re.compile(
-    r"\b(?:sign[ -]?ups?|register(?:ed|ing)?|registrations?|enrol(?:l?ment)?|"
+    r"\b(?:sign[ -]?ups?|sign(?:ed|ing|s) up|register(?:ed|ing|s)?|registrations?|"
+    r"enroll?(?:ments?|s)?|enroll(?:ed|ing)|"
     r"anmeld\w*|eintrag\w*|melde\w* (?:ich |wir )?(?:mich|uns)\b.{0,80}\ban|"
     r"inscri\w*|inscrev\w*|apunt\w*|kayit\w*|kayd(?:ol|i)\w*|zapis\w*|rejestr\w*)\b"
     r"|申(?:し)?込|参加登録|신청|참가\s*등록"
@@ -191,6 +192,17 @@ _AVAILABILITY: Final = re.compile(
     r"abert[ao]s?|fechad[ao]s?|offen|geschlossen|noch moglich|geoffnet|"
     r"ouvertes?|fermees?|acik|kapali|otwart[ey]|zamkniet[ey])\b"
     r"|受付中|受付終了|申(?:し)?込めま|신청\s*가능|마감되"
+)
+# "Sign up by Thursday" describes a rule. "You can still sign up"
+# adds a claim about the current occurrence, even without the word "open".
+_PRESENT_REGISTRATION: Final = re.compile(
+    r"\b(?:still|now|currently|noch|jetzt|zurzeit|todavia|aun|ahora|ainda|agora|"
+    r"encore|maintenant|hala|simdi|jeszcze|teraz)\b"
+    r"|まだ|今(?:すぐ|も|なら|から)|現在|아직|지금|현재"
+)
+_STATUS_DECISION: Final = re.compile(
+    r"^(?:yes|no|si|sim|nao|ja|nein|oui|non|evet|hayir|tak|nie|はい|いいえ|네|아니[요오])"
+    r"(?=[,.!:…、。]|$)"
 )
 _REMINDER: Final = re.compile(
     r"\b(?:noch ?mal|noch gleich|again|otra vez|mesmo|deja|tekrar|jeszcze raz)\b|だっけ|였지"
@@ -904,6 +916,7 @@ class AnswerTime:
     _untimed: frozenset[int] = field(default_factory=frozenset, repr=False)
     _cutoffs: frozenset[int] = field(default_factory=frozenset, repr=False)
     _schedule_only: frozenset[int] = field(default_factory=frozenset, repr=False)
+    _asks_availability: bool = field(default=False, repr=False)
 
     @classmethod
     def read(
@@ -1023,6 +1036,8 @@ class AnswerTime:
             frozenset(untimed),
             frozenset(cutoffs),
             frozenset(schedule_only),
+            _asks_availability=registration
+            and bool(_PRESENT_REGISTRATION.search(request) or _AVAILABILITY.search(request)),
         )
 
     def missing_requested_detail(
@@ -1160,10 +1175,15 @@ class AnswerTime:
             if quote.ambiguous:
                 return False
             folded = _phrase(text)
-            if _AVAILABILITY.search(folded):
+            # "Yes" can confirm a requirement. In response to "Can I
+            # still sign up?" it promises more than the date establishes.
+            if self._asks_availability and _STATUS_DECISION.match(folded):
+                return False
+            signup = _SIGNUP.search(folded)
+            if _AVAILABILITY.search(folded) or (signup and _PRESENT_REGISTRATION.search(folded)):
                 return False
             if quote.bounded or quote.hours:
-                if _SIGNUP.search(folded):
+                if signup:
                     return (
                         quote.bare_weekday
                         and (dates.weekday_deadline(folded) or _CLOSING.search(folded) is not None)
