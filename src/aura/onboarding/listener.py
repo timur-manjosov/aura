@@ -30,7 +30,7 @@ from aura.db.onboarding_config import (
 )
 from aura.db.onboarding_state import (
     OnboardingSendOutcome,
-    count_onboarding_sends_on,
+    count_welcome_locked,
     finish_welcome,
     reserve_welcome,
 )
@@ -69,6 +69,7 @@ class _Wave:
     turn: asyncio.Lock = field(default_factory=asyncio.Lock)
     waiting: int = 0
     arrivals: int = 0
+    route_hint: OnboardingConfig | None = field(default=None, repr=False)
     failed_route: OnboardingConfig | None = None
     failed_through: int = 0
     day: date | None = None
@@ -78,6 +79,7 @@ class _Wave:
 
     def forget_selection(self) -> None:
         """Release retained text even while a channel lookup is in flight."""
+        self.route_hint = None
         self.content = None
         self.revision = None
 
@@ -234,11 +236,28 @@ async def _dispatch(
     now = utc_now()
     if wave.capped_on == now.date():
         return WelcomeResult.LIMIT
-    async with connection_lock(db):
-        config = await get_onboarding_config_locked(db, guild_id=guild.id)
-        if config is None or not config.onboarding_enabled:
-            return WelcomeResult.UNAVAILABLE
-        revision = await selection_version_locked(db, guild.id)
+    # Only an adjacent public join can skip the initial queue for the writer.
+    # The reservation still validates the route and ranking in its transaction.
+    hint = wave.route_hint if not private and wave.day == now.date() else None
+    wave.route_hint = None
+    if hint is not None:
+        config = hint
+        revision = wave.revision
+    else:
+        async with connection_lock(db):
+            current = await get_onboarding_config_locked(db, guild_id=guild.id)
+            if current is None or not current.onboarding_enabled:
+                return WelcomeResult.UNAVAILABLE
+            config = current
+            revision = await selection_version_locked(db, guild.id)
+            if wave.day != now.date() or revision is None or revision != wave.revision:
+                wave.forget_selection()
+            if wave.content is None:
+                used = await count_welcome_locked(db, guild.id, utc_day(now))
+                if used >= settings.onboarding_daily_cap:
+                    wave.capped_on = now.date()
+                    logger.warning("Welcome daily cap reached for guild %s", guild.id)
+                    return WelcomeResult.LIMIT
     joined = member.joined_at or now
     if not private and not await source_allowed(
         db, guild.id, latest_snowflake_at(joined), member.id
@@ -247,19 +266,9 @@ async def _dispatch(
     joined_at = utc_iso(joined)
     if ticket <= wave.failed_through and config == wave.failed_route:
         return WelcomeResult.UNAVAILABLE
-    if (
-        wave.content is None
-        or wave.day != now.date()
-        or revision is None
-        or revision != wave.revision
-    ):
-        if (
-            await count_onboarding_sends_on(db, guild_id=guild.id, day=utc_day(now))
-            >= settings.onboarding_daily_cap
-        ):
-            wave.capped_on = now.date()
-            logger.warning("Welcome daily cap reached for guild %s", guild.id)
-            return WelcomeResult.LIMIT
+    if selection.expired:
+        return None
+    if wave.content is None:
         content = await build_onboarding_content(
             db, guild_id=guild.id, limit=settings.onboarding_fact_limit, today=now.date()
         )
@@ -301,6 +310,8 @@ async def _dispatch(
         )
 
     if not permitted():
+        if hint is not None and await get_onboarding_config(db, guild_id=guild.id) != config:
+            return None
         logger.warning("Welcome target permissions unavailable for guild %s", guild.id)
         return WelcomeResult.UNAVAILABLE
     locale = (
@@ -332,7 +343,7 @@ async def _dispatch(
     )
     match reservation.outcome:
         case OnboardingSendOutcome.CHANGED:
-            wave.content = None
+            wave.forget_selection()
             return None
         case OnboardingSendOutcome.DAILY_CAP_REACHED:
             logger.warning("Welcome daily cap reached for guild %s", guild.id)
@@ -343,7 +354,7 @@ async def _dispatch(
         case OnboardingSendOutcome.UNAVAILABLE:
             return WelcomeResult.UNAVAILABLE
         case OnboardingSendOutcome.CLAIMED:
-            return await _send(
+            result = await _send(
                 db,
                 guild.id,
                 reservation.row_id,
@@ -352,6 +363,15 @@ async def _dispatch(
                 permitted,
                 current_locked,
             )
+            if (
+                result is WelcomeResult.SENT
+                and not private
+                and wave.waiting > 1
+                and revision is not None
+                and wave.content is content
+            ):
+                wave.route_hint = config
+            return result
 
 
 async def _welcome(
