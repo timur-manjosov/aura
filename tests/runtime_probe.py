@@ -32,6 +32,16 @@ class OfflineClient(AuraClient):
     """Stop at a deterministic point with an unflushed counter and a worker."""
 
     async def start(self, token: str, *, reconnect: bool = True) -> None:
+        if sys.argv[2] == "busy":
+            from tests.offline_storage import LocalStore
+            from tests.rehearsal.interruption import hold_fleet
+
+            store = LocalStore(Path(sys.argv[1]), self.settings.database_key_hex)
+            try:
+                await hold_fleet(store)
+            finally:
+                print("JOINED", flush=True)
+            return
         self.db = await connect_database(
             self.settings.database_path, self.settings.database_key_hex
         )
@@ -92,7 +102,7 @@ def _run_offline() -> None:
 
     folder = Path(sys.argv[1])
     material = sys.stdin.readline().strip()
-    settings = Settings(
+    settings = Settings(  # type: ignore[call-arg]  # BaseSettings accepts _env_file.
         _env_file=None,
         discord_token=SecretStr("local-only"),
         database_path=str(folder / "live.db"),

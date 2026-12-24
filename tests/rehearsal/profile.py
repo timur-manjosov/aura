@@ -1,0 +1,185 @@
+"""Optional continuous UTC timeline in a dedicated, network-restricted child."""
+
+from __future__ import annotations
+
+import asyncio
+import gc
+import json
+import logging
+import secrets
+import sys
+import tempfile
+from collections.abc import Iterator, Mapping
+from datetime import timedelta
+from pathlib import Path
+from typing import Final
+from unittest.mock import patch
+
+import numpy as np
+
+from aura import main as bot
+from aura.db.connection import utc_iso, write_transaction
+from tests.offline_storage import LocalStore
+from tests.rehearsal.backlog import drain_backlog
+from tests.rehearsal.budgets import shared_ceiling
+from tests.rehearsal.fleet import BOUNDARIES, GUILDS, START, Fleet, fleet
+from tests.rehearsal.inflow import inflow
+from tests.rehearsal.metrics import Watch, census, sizes
+from tests.rehearsal.pressure import busy_day, ramp
+from tests.rehearsal.scenario import exercise
+from tests.rehearsal.traffic import BULLETIN, DIMENSION
+
+_ARCHIVE_BATCH: Final = 256
+_SEED: Final = 202612
+_ARCHIVE_AGE: Final = timedelta(days=45)
+_OBSERVE_EVERY: Final = 7
+
+
+async def seed_archive(run: Fleet, rows: int, days: int) -> None:
+    """Add an old, full-width corpus to one active paid guild before warming its index.
+
+    Notes
+    -----
+    Reserve the fixture topics for live events. The random subspace still
+    exercises dense reads and full-width comparisons without spurious hints.
+    The DB worker consumes a streaming generator under one transaction.
+    """
+
+    owner = GUILDS[-1]
+
+    def archive() -> Iterator[tuple[int, int, int, str, bytes, str]]:
+        when = utc_iso(START - _ARCHIVE_AGE)
+        rng = np.random.default_rng(_SEED)
+        for start in range(0, rows, _ARCHIVE_BATCH):
+            matrix = rng.standard_normal(
+                (min(rows - start, _ARCHIVE_BATCH), DIMENSION), dtype=np.float32
+            )
+            matrix[:, : BULLETIN + days] = 0
+            matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
+            for i, vector in enumerate(matrix, start):
+                yield (
+                    owner.id,
+                    owner.capture,
+                    i + 1,
+                    f"{owner.marker} historical entry {i}",
+                    vector.tobytes(),
+                    when,
+                )
+
+    async with write_transaction(run.db):
+        await run.db.executemany(
+            """INSERT INTO facts (guild_id,channel_id,message_id,content,embedding,created_at)
+                            VALUES (?,?,?,?,?,?)""",
+            archive(),
+        )
+
+
+async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = False) -> None:
+    """Keep the live connection, clock, clients and caches throughout the run."""
+    watch = Watch()
+    schedule = BOUNDARIES if saturate else range(days)
+    async with fleet(store) as run:
+        await run.configure()
+        await seed_archive(run, rows, schedule[-1] + 1)
+
+        async def sample(active: Fleet, day: int) -> None:
+            if saturate or (day + 1) % _OBSERVE_EVERY == 0 or day in (0, schedule[-1]):
+                last = await sizes(active)
+                print(json.dumps({"day": day + 1, "sample": last}), flush=True)
+
+        with watch.track():
+            timings = await exercise(
+                run, days=schedule, saturate=GUILDS if saturate else (), after_day=sample
+            )
+        await run.check_isolation()
+        assert run.counts["review"] == run.counts["capture"] == len(GUILDS) * len(schedule)
+        assert run.counts["ask"] == timings["member_request"]["n"]
+        if saturate:
+            assert run.counts["private"] > 0
+        else:
+            assert run.counts["ask"] == run.counts["review"] and not run.counts["private"]
+        assert run.counts["capture"] == run.counts["backfill"] + run.counts["import_exhausted"]
+        assert (
+            run.counts["test/synthesis"]
+            == run.counts["other/check"]
+            == run.counts["ask"] - run.counts["private"] + run.counts["proactive"]
+        )
+        assert (
+            run.counts["test/capture"]
+            == run.counts["other/verify"]
+            == run.counts["capture"] + run.counts["backfill"]
+        )
+        assert run.counts["test/judge"] == run.counts["care_judged"] + run.counts["capture"]
+        print(
+            json.dumps(
+                {
+                    "days": len(schedule),
+                    "span": schedule[-1] + 1,
+                    "saturated": saturate,
+                    "guilds": len(GUILDS),
+                    "seed": rows,
+                    "counts": run.counts,
+                    "flow_ms": timings,
+                    **watch.report(),
+                }
+            ),
+            flush=True,
+        )
+
+
+async def _pressure(store: LocalStore, phase: str) -> None:
+    """Use the same assertions for measurements and fixed acceptance."""
+    async with fleet(store) as run:
+        await run.configure()
+        result: Mapping[str, object]
+        if phase == "gateway":
+            result = await ramp(run)
+        elif phase == "inflow":
+            result = await inflow(run)
+        elif phase == "budgets":
+            result = await shared_ceiling(run)
+        elif phase == "backlog":
+            watch = Watch()
+            with watch.track():
+                summary = await drain_backlog(run)
+            assert summary["batches"] == run.counts["test/capture"] == run.counts["other/verify"]
+            result = {**summary, **watch.report()}
+        else:
+            result = await busy_day(run)
+        print(json.dumps({phase: result}), flush=True)
+
+
+def profile(
+    engine: str,
+    days: int,
+    rows: int,
+    *,
+    reference_gc: bool,
+    pressure: bool = False,
+    saturate: bool = False,
+) -> None:
+    """Mirror the standalone startup boundary without a gateway or provider connection."""
+    logging.disable(logging.CRITICAL)
+
+    def run() -> None:
+        print(
+            json.dumps({"engine": engine, "python": sys.version.split()[0], "before": census()}),
+            flush=True,
+        )
+        phases = ("gateway", "inflow", "backlog", "budgets", "daily") if pressure else ("timeline",)
+        for phase in phases:
+            with tempfile.TemporaryDirectory(prefix="fleet-") as directory:
+                key = secrets.token_hex(32) if engine == "sqlcipher" else None
+                store = LocalStore(Path(directory), key)
+                if pressure:
+                    asyncio.run(_pressure(store, phase))
+                else:
+                    asyncio.run(simulate(store, days, rows, saturate=saturate))
+        reclaimed = gc.collect()
+        print(json.dumps({"released": reclaimed, "closed": census()}), flush=True)
+
+    if reference_gc:
+        run()
+    else:
+        with patch.object(bot, "main", run):
+            bot.run_standalone()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,6 +10,7 @@ from typing import Any, Final
 
 import aiosqlite
 import httpx
+from fastapi import FastAPI
 from pydantic import SecretStr
 from web.backend.tests.helpers import (
     FAKE_DISCORD_BASE,
@@ -22,6 +23,7 @@ from web.backend.tests.helpers import (
 from aura.billing import PlanGate
 from aura.billing.internal_api import start_internal_api
 from aura.internal_access import InternalDiscord
+from aura.knowledge_api import KnowledgeApi
 from aura.setup_api import SetupApi
 from aura_web.config import WebSettings
 from aura_web.rate_limit import rate_limiter_from_settings
@@ -50,6 +52,7 @@ class Dashboard:
     discord: FakeDiscordState
     browsers: list[httpx.AsyncClient]
     guild_id: int
+    app: FastAPI
 
     async def post(self, path: str, *, user: int = 0, **body: object) -> httpx.Response:
         """Submit one action with a separate session per manager."""
@@ -86,6 +89,9 @@ async def dashboard(
     discord: InternalDiscord,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     setup: SetupApi | None = None,
+    knowledge: KnowledgeApi | None = None,
+    ready: Callable[[], Awaitable[bool]] | None = None,
+    managed: Mapping[int, tuple[int, ...]] | None = None,
 ) -> AsyncIterator[Dashboard]:
     """Start the bot on an ephemeral port with in-process provider fakes.
 
@@ -95,13 +101,16 @@ async def dashboard(
     checkout, prices, gateway events and clocks are all synthetic.
     """
     shared = SecretStr("local-dashboard-" + "x" * 32)
-    guild = str(guild_id)
+    roster = managed if managed is not None else {member: (guild_id,) for member in managers}
+    identifiers = {str(g) for guilds in roster.values() for g in guilds}
     gateway = FakeDiscordState()
-    gateway.guilds = {guild: FakeGuild(id=guild, name="Library")}
-    gateway.bot_guild_ids = {guild}
+    gateway.guilds = {gid: FakeGuild(id=gid, name="Library") for gid in identifiers}
+    gateway.bot_guild_ids = identifiers
     gateway.users = {
         str(member): FakeUser(
-            id=str(member), username="manager", guild_permissions={guild: PERMISSION_MANAGE_GUILD}
+            id=str(member),
+            username="manager",
+            guild_permissions={str(gid): PERMISSION_MANAGE_GUILD for gid in roster[member]},
         )
         for member in managers
     }
@@ -120,9 +129,11 @@ async def dashboard(
             discord=discord,
             clock=clock,
             setup=setup,
+            knowledge=knowledge,
+            ready=ready,
         )
         stack.push_async_callback(bot.stop)
-        settings = WebSettings(
+        settings = WebSettings(  # type: ignore[call-arg]  # BaseSettings accepts _env_file.
             _env_file=None,
             discord_client_id=gateway.client_id,
             discord_client_secret=SecretStr(gateway.client_secret),
@@ -147,16 +158,19 @@ async def dashboard(
             rate_limit_plan_read_burst=24,
         )
 
-        async def local(app: Any) -> httpx.AsyncClient:
+        async def local(app: Any, *, host: str = "127.0.0.1") -> httpx.AsyncClient:
             return await stack.enter_async_context(
                 httpx.AsyncClient(
-                    transport=httpx.ASGITransport(app=app),
+                    transport=httpx.ASGITransport(app=app, client=(host, 0)),
                     base_url="https://testserver",
                     trust_env=False,
                 )
             )
 
-        bot_http = await stack.enter_async_context(httpx.AsyncClient(trust_env=False))
+        # Use the same deadline as the real web-to-bot client.
+        bot_http = await stack.enter_async_context(
+            httpx.AsyncClient(timeout=settings.http_timeout_seconds, trust_env=False)
+        )
         app = build_app(
             settings,
             await local(create_fake_discord(gateway)),
@@ -166,9 +180,11 @@ async def dashboard(
         )
         await stack.enter_async_context(app.router.lifespan_context(app))
         browsers = []
-        for member in managers:
-            browser = await local(app)
+        # Independent in-process browser peers keep their own IP allowance.
+        # A burst from one browser still uses the real shared rate limiter.
+        for n, member in enumerate(managers, 1):
+            browser = await local(app, host=f"127.0.0.{n}")
             login = await complete_login(browser, gateway, str(member))
             assert login.is_redirect
             browsers.append(browser)
-        yield Dashboard(stripe, gateway, browsers, guild_id)
+        yield Dashboard(stripe, gateway, browsers, guild_id, app)

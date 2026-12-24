@@ -40,6 +40,19 @@ def _require_loopback(event: str, args: tuple[object, ...]) -> None:
     raise RuntimeError("The offline acceptance suite attempted a non-local connection")
 
 
+def offline_environment() -> dict[str, str]:
+    """Pass only local fixture settings into a fresh Python process."""
+    env = {name: os.environ[name] for name in _ENV if name in os.environ}
+    env.update(
+        HF_HUB_OFFLINE="1",
+        LITELLM_MODE="PRODUCTION",
+        LITELLM_LOCAL_MODEL_COST_MAP="True",
+        PYTHONDONTWRITEBYTECODE="1",
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+    )
+    return env
+
+
 def run_checks(*, bot: tuple[str, ...], web: tuple[str, ...]) -> int:
     """Run the specified modules under the same Python as the caller.
 
@@ -49,14 +62,7 @@ def run_checks(*, bot: tuple[str, ...], web: tuple[str, ...]) -> int:
     application code. The child installs its network check before pytest
     collection. The test fixtures provide all external services.
     """
-    env = {name: os.environ[name] for name in _ENV if name in os.environ}
-    env.update(
-        HF_HUB_OFFLINE="1",
-        LITELLM_MODE="PRODUCTION",
-        LITELLM_LOCAL_MODEL_COST_MAP="True",
-        PYTHONDONTWRITEBYTECODE="1",
-        PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
-    )
+    env = offline_environment()
     files = [
         f"{folder}/test_{module}.py"
         for folder, modules in (("tests", bot), ("web/backend/tests", web))
