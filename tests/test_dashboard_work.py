@@ -17,6 +17,7 @@ from aura.knowledge_api import (
     MAX_PREDECESSOR_IDS,
     KnowledgeApi,
 )
+from tests.db_observers import trace_sql, watch_progress
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.test_knowledge_api import DATA_POLICY, FakeDiscord
 
@@ -75,9 +76,7 @@ async def test_display_cost_tracks_page_size(store: LocalStore, detail: bool) ->
 
         api = KnowledgeApi(db, FakeDiscord(guilds={}), lambda: None, True, True, DATA_POLICY)
         with _watch(db) as statements:
-            await db.set_trace_callback(statements.append)
-            await db.set_progress_handler(tick, _STEPS)
-            try:
+            async with trace_sql(db, statements.append), watch_progress(db, tick, _STEPS):
                 if detail:
                     view = await api.fact_detail(_OWNER, _MIDDLE)
                     assert view is not None
@@ -106,9 +105,6 @@ async def test_display_cost_tracks_page_size(store: LocalStore, detail: bool) ->
                         range(_MIDDLE, _MIDDLE - _PAGE_SIZE, -1)
                     )
                 assert steps < (_DETAIL_WORK if detail else _PAGE_WORK)
-            finally:
-                await db.set_progress_handler(None, _STEPS)
-                await db.set_trace_callback(None)
         assert len(statements) == 1 and "embedding" not in statements[0].lower()
 
 
@@ -127,11 +123,8 @@ async def test_review_neighbours_and_count_share_one_selection(store: LocalStore
                 guild_id=str(_OWNER), actor_user_id="123", cursor=cursor, limit=1
             )
             with _watch(db) as statements:
-                await db.set_trace_callback(statements.append)
-                try:
+                async with trace_sql(db, statements.append):
                     page = await api.candidate_page(_OWNER, request)
-                finally:
-                    await db.set_trace_callback(None)
             assert page["pending_count"] == 2
             assert len(statements) == 1 and "embedding" not in statements[0].lower()
             if cursor is None:

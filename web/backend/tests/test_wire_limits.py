@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
-from typing import Final
+from collections.abc import AsyncIterator, Iterable
+from typing import Final, SupportsIndex
 
 import httpx
 import pytest
@@ -48,7 +48,8 @@ class _Frames(httpx.AsyncByteStream):
 
 
 class _Buffer(bytearray):
-    def extend(self, chunk: bytes) -> None:
+    def extend(self, chunk: Iterable[SupportsIndex], /) -> None:
+        assert isinstance(chunk, bytes)
         assert len(self) + len(chunk) <= _LIMIT
         super().extend(chunk)
 

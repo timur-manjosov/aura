@@ -15,6 +15,7 @@ from aura.config import Settings
 from aura.db.connection import utc_iso, write_transaction
 from aura.db.extraction_channel_config import set_extraction_channels_locked, set_extraction_enabled
 from aura.extraction.pipeline import handle_extraction_message
+from tests.db_observers import trace_sql
 from tests.offline_storage import LocalStore
 from tests.offline_storage import local_store as local_store
 from tests.test_extraction_pipeline import CHANNEL_A, GUILD_A, NOW, _detector, _message
@@ -131,12 +132,9 @@ async def test_one_commit_per_admission_and_stable_order_under_ties(store: Local
     async with store.open() as db:
         await _switch(db)
         events: list[str] = []
-        await db.set_trace_callback(lambda sql: events.append(sql.split(" ", 1)[0].strip().upper()))
-        try:
+        async with trace_sql(db, lambda sql: events.append(sql.split(" ", 1)[0].strip().upper())):
             with patch("aura.extraction.pipeline.utc_now", return_value=NOW):
                 await asyncio.gather(*(_intake(db, i) for i in [3, 5, 6, 2, 1, 4]))
-        finally:
-            await db.set_trace_callback(None)
         await _assert_rows(db, 6)
         assert events.count("COMMIT") == 6
 

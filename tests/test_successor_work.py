@@ -8,6 +8,7 @@ import aiosqlite
 
 from aura.db import repository
 from aura.links_service import LINKED_FACT_LIMIT, expand_with_linked_facts
+from tests.db_observers import trace_sql
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 
 _ORIGIN = 1
@@ -37,16 +38,13 @@ async def test_hops_stand_alone_on_both_sides_of_the_limit(store: LocalStore) ->
         calls: list[str] = []
         ids = [_ORIGIN, _ORIGIN + 1, _ORIGIN + 2, _TARGET]
         expected = dict.fromkeys(ids[1:], _TARGET)
-        await db.set_trace_callback(calls.append)
-        try:
+        async with trace_sql(db, calls.append):
             with patch.object(
                 repository, "_row_to_fact", wraps=repository._row_to_fact
             ) as materialize:
                 links = await repository.resolve_active_successors(db, guild_id=1, fact_ids=ids)
             assert {k: v.id for k, v in links.items()} == expected
             assert len(calls) == materialize.call_count == 1
-        finally:
-            await db.set_trace_callback(None)
         for start in ids:
             single = await repository.resolve_active_successors(db, guild_id=1, fact_ids=[start])
             assert single.get(start) == links.get(start)

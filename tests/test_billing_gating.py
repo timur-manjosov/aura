@@ -58,6 +58,7 @@ from aura.i18n import SUPPORTED_LOCALES, t
 from aura.onboarding.listener import handle_member_join
 from aura.proactive.grace import GraceRegistry
 from aura.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
+from tests.db_observers import trace_sql
 
 NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
 GUILD = 100000000000000001
@@ -310,13 +311,10 @@ class TestOnboarding:
         member.guild = MagicMock()
         member.guild.id = GUILD
         statements: list[str] = []
-        await db.set_trace_callback(statements.append)
-        try:
+        async with trace_sql(db, statements.append):
             await handle_member_join(
                 member, db=db, gateway=MagicMock(), settings=llm_settings(), plan_gate=gate
             )
-        finally:
-            await db.set_trace_callback(None)
         return statements
 
     async def test_a_free_guild_does_not_even_read_its_configuration(

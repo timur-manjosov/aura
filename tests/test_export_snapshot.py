@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Sequence
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import aiosqlite
 import pytest
@@ -15,9 +15,15 @@ from aura.db import repository
 from aura.db.connection import connection_lock
 from aura.db.models import Fact, FactStatus
 from aura.privacy.export import ExportFile
+from tests.db_observers import fact_reads, trace_sql
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.privacy_data import GUILD_A, GUILD_B, MEMBER
 from tests.test_p7a_commands import _interaction
+
+
+async def _export(call: MagicMock) -> None:
+    """Call the standalone command without a cog instance."""
+    await data_admin.export_command.callback(call)  # type: ignore[call-arg]
 
 
 async def _seed(db: aiosqlite.Connection) -> list[int]:
@@ -82,15 +88,12 @@ async def test_export_takes_one_turn_and_only_reads_display_data(
 
         monkeypatch.setattr(lock, "acquire", watch)
         await db.execute("PRAGMA query_only=ON")
-        await db.set_trace_callback(statements.append)
-        try:
+        async with trace_sql(db, statements.append):
             with (
                 patch.object(data_admin, "_last_export", {}),
                 patch.object(data_admin, "build_export", render),
             ):
-                await data_admin.export_command.callback(call)
-        finally:
-            await db.set_trace_callback(None)
+                await _export(call)
         sent = call.followup.send.await_args
         assert sent.kwargs["ephemeral"] and len(sent.kwargs["files"]) == 2
         assert [f.id for f in rendered] == ids
@@ -109,17 +112,10 @@ async def test_export_takes_one_turn_and_only_reads_display_data(
 async def test_export_decodes_history_off_the_gateway(store: LocalStore) -> None:
     async with store.open() as db, store.ledger() as ledger:
         ids = await _seed(db)
-        observed: list[int] = []
-        validate = Fact.__init__
-
-        def observe(self: Fact, **kwargs: object) -> None:
-            observed.append(threading.get_ident())
-            validate(self, **kwargs)
-
-        with patch.object(data_admin, "_last_export", {}), patch.object(Fact, "__init__", observe):
-            await data_admin.export_command.callback(_interaction(db, ledger))
-        assert len(observed) == len(ids)
-        assert threading.get_ident() not in observed
+        with patch.object(data_admin, "_last_export", {}), fact_reads() as reads:
+            await _export(_interaction(db, ledger))
+        assert [fact_id for fact_id, _ in reads] == ids
+        assert all(worker != threading.get_ident() for _, worker in reads)
 
 
 async def test_export_rejects_excess_before_rendering_history(store: LocalStore) -> None:
@@ -143,7 +139,7 @@ async def test_export_rejects_excess_before_rendering_history(store: LocalStore)
                 data_admin, "build_export", side_effect=AssertionError("oversized render")
             ) as render,
         ):
-            await data_admin.export_command.callback(call)
+            await _export(call)
             render.assert_not_called()
         call.followup.send.assert_awaited_once_with(t("export_too_large", "en-US"), ephemeral=True)
         assert not db.in_transaction
@@ -177,15 +173,12 @@ async def test_references_and_history_survive_a_commit_between_reads(store: Loca
                 writer.commit()
                 added.append(new_id)
 
-        await db.set_trace_callback(intervene)
-        try:
+        async with trace_sql(db, intervene):
             with (
                 patch.object(data_admin, "_last_export", {}),
                 patch.object(data_admin, "build_export", wraps=data_admin.build_export) as render,
             ):
-                await data_admin.export_command.callback(_interaction(db, ledger))
-        finally:
-            await db.set_trace_callback(None)
+                await _export(_interaction(db, ledger))
         assert len(added) == 1
         facts, links = render.call_args.args
         assert [f.id for f in facts] == ids

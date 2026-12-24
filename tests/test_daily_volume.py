@@ -22,6 +22,7 @@ from aura.db.cross_guild_budget import (
 from aura.db.proactive_state import record_extra_answer_call
 from aura.plans.answers import claim_ask_on_plan
 from aura.plans.cost_brake import free_brake_locked, free_daily_spend_usd
+from tests.db_observers import watch_progress
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.test_cross_guild_budget import (
     NOON,
@@ -162,14 +163,11 @@ async def test_same_day_reservations_need_not_walk_every_previous_receipt(
                 ticks += 1
                 return 0
 
-            await db.set_progress_handler(observe, _FREQUENCY)
-            try:
+            async with watch_progress(db, observe, _FREQUENCY):
                 _, attempt = await claim_ask_on_plan(
                     db, gate, guild_id=FREE_A, user_id=member, now=NOON, settings=settings
                 )
                 assert attempt.granted
-            finally:
-                await db.set_progress_handler(None, 0)
             return ticks * _FREQUENCY
 
         await _spend_ask(db, guild_id=FREE_B)
@@ -204,11 +202,8 @@ async def test_global_reservation_work_is_bounded_even_across_many_guilds(
                 ticks += 1
                 return 0
 
-            await db.set_progress_handler(observe, _FREQUENCY)
-            try:
+            async with watch_progress(db, observe, _FREQUENCY):
                 await require_capacity_locked(db, day=_DAY, ledger=Ledger.EXTRACTION, budget=policy)
-            finally:
-                await db.set_progress_handler(None, 0)
             assert ticks * _FREQUENCY < _SAME_DAY_ROWS
         await _check(db)
 

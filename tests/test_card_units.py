@@ -98,10 +98,13 @@ def test_embed_has_room_for_the_entire_displayed_answer_and_its_sources(kind: st
     embed = card_to_embed(card)
     assert discord_units(embed.author.name or "") <= EMBED_AUTHOR_NAME_LIMIT
     assert discord_units(embed.description or "") <= EMBED_DESCRIPTION_LIMIT
-    fields = [part for field in embed.fields for part in (field.name, field.value)]
+    fields: list[str] = []
+    for field in embed.fields:
+        assert field.name is not None and field.value is not None
+        assert discord_units(field.value) <= EMBED_FIELD_VALUE_LIMIT
+        fields.extend((field.name, field.value))
     parts = [embed.author.name, embed.description, embed.footer.text, *fields]
     assert sum(discord_units(part) for part in parts if part) <= EMBED_TOTAL_LIMIT
-    assert all(discord_units(f.value) <= EMBED_FIELD_VALUE_LIMIT for f in embed.fields)
     assert all(any(line in part for part in fields) for line in card.sources)
     if kind in {"list", "v2"}:
         assert embed.description == compose_description(card, notes_as_subtext=False)

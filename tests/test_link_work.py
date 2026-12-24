@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from aura.db import repository
+from tests.db_observers import watch_progress
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 
 _ROWS = 512
@@ -33,8 +34,7 @@ async def test_sparse_graph_work_depends_on_actual_edges(store: LocalStore, look
             steps += _VM_STEP
             return 0
 
-        await db.set_progress_handler(tick, _VM_STEP)
-        try:
+        async with watch_progress(db, tick, _VM_STEP):
             if lookup:
                 result = await repository.get_linked_fact_ids(db, guild_id=1, fact_ids=[1, 4])
                 assert result == {1: [2], 4: [3]}
@@ -42,5 +42,3 @@ async def test_sparse_graph_work_depends_on_actual_edges(store: LocalStore, look
             else:
                 assert await repository.get_guild_links(db, 1) == pairs
                 assert steps < _ROWS * _STEPS_PER_FACT
-        finally:
-            await db.set_progress_handler(None, _VM_STEP)

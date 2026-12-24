@@ -133,7 +133,7 @@ async def test_cold_search_decodes_only_the_results_that_leave_the_index(
             index = await active_index(db, _GUILD, _WIDTH)
             candidates = index.compare_all(query)
             assert list(candidates.ids) == ids
-            assert not hydrate.call_count
+            hydrate.assert_not_called()
             winner, score = index.best(query)
             assert score == 1 and winner == stored[0]
             assert winner is not None

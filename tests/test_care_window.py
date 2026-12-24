@@ -11,8 +11,8 @@ import pytest
 
 from aura.care import scan
 from aura.db import care
-from aura.db.models import Fact
 from aura.db.repository import get_active_facts
+from tests.db_observers import fact_reads
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.test_care_scan import GUILD, NOW, _judge_by_text, _settings
 from tests.test_vector_cache import _fact
@@ -28,17 +28,8 @@ async def _seed(db: aiosqlite.Connection) -> list[tuple[int, str]]:
 async def test_scan_bounds_hydration_but_tracks_the_complete_revision(store: LocalStore) -> None:
     async with store.open() as db:
         rows = await _seed(db)
-        decoded: list[int] = []
-        threads: list[int] = []
-        validate = Fact.__init__
-
-        def observe(self: Fact, **kw: object) -> None:
-            validate(self, **kw)
-            decoded.append(self.id)
-            threads.append(threading.get_ident())
-
         settings = _settings(care_max_facts=_WINDOW)
-        with patch.object(Fact, "__init__", observe):
+        with fact_reads() as reads:
             [report] = await scan.sweep_once(
                 db, settings=settings, plan_gate=None, now=NOW, judge=_judge_by_text({}, [])
             )
@@ -47,11 +38,11 @@ async def test_scan_bounds_hydration_but_tracks_the_complete_revision(store: Loc
         assert state and state.max_fact_id == rows[-1][0]
         assert state.facts_digest == care.facts_digest(rows)
         expected = [i for i, _ in rows[-_WINDOW:]]
-        assert sorted(decoded) == expected
+        assert sorted(fact_id for fact_id, _ in reads) == expected
         assert [f.id for f in await get_active_facts(db, GUILD, newest=_WINDOW)] == expected
         with pytest.raises(ValueError):
             await get_active_facts(db, GUILD, newest=0)
-        assert threading.get_ident() not in threads
+        assert all(worker != threading.get_ident() for _, worker in reads)
 
 
 @pytest.mark.parametrize("outside", [False, True])
