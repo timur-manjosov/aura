@@ -326,11 +326,19 @@ async def test_real_answers_conserve_a_shared_operator_ceiling(store: LocalStore
 async def test_clocked_intake_reconciles_every_accepted_source(store: LocalStore) -> None:
     """The small contract test checks accounting without asserting a wall-clock rate."""
     from tests.rehearsal.inflow import inflow
+    from tests.rehearsal.profile import sustained_steps
 
+    rates = sustained_steps(80)
+    assert rates == (80, 80, 80, 80, 80, 100)
     async with fleet(store) as run:
         await run.configure()
-        observation = await inflow(run, rates=(80, 120), seconds=1)
-        assert observation["offered"] == observation["accepted"] == 200
+        observation = await inflow(run, rates=rates, seconds=1)
+        assert observation["offered"] == observation["accepted"] == sum(rates)
+        periods = observation["steps"]
+        assert isinstance(periods, list) and [p["rate"] for p in periods] == list(rates)
+        drained = observation["drained"]
+        assert isinstance(drained, int)
+        assert sum(p["served_in_period"] for p in periods) + drained == sum(rates)
         assert observation["dropped"] == 0
         assert observation["recovery"] == 1
 

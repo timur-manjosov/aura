@@ -34,6 +34,22 @@ _ARCHIVE_BATCH: Final = 256
 _SEED: Final = 202612
 _ARCHIVE_AGE: Final = timedelta(days=45)
 _OBSERVE_EVERY: Final = 7
+_STEADY_RATES: Final = {f"steady_{rate}": rate for rate in (150, 200, 250)}
+_STEP_SECONDS: Final = 10
+_STEADY_PERIODS: Final = 5
+_RECOVERY_RATE: Final = 100
+
+
+def sustained_steps(rate: int) -> tuple[int, ...]:
+    """Offer the same rate for five periods, then reduce the load.
+
+    Notes
+    -----
+    A short ramp can fill worker slots faster than they drain. Use fresh
+    stores at each rate so a growing backlog is visible before recovery.
+    Even the highest offer fits the twenty guilds' held queues.
+    """
+    return (rate,) * _STEADY_PERIODS + (_RECOVERY_RATE,)
 
 
 async def seed_archive(run: Fleet, rows: int, days: int, *, spread: bool = False) -> None:
@@ -159,6 +175,10 @@ async def _pressure(store: LocalStore, phase: str) -> None:
             result = await ramp(run)
         elif phase == "inflow":
             result = await inflow(run)
+        elif phase in _STEADY_RATES:
+            result = await inflow(
+                run, rates=sustained_steps(_STEADY_RATES[phase]), seconds=_STEP_SECONDS
+            )
         elif phase == "budgets":
             result = await shared_ceiling(run)
         elif phase == "backlog":
@@ -190,7 +210,11 @@ def profile(
             json.dumps({"engine": engine, "python": sys.version.split()[0], "before": census()}),
             flush=True,
         )
-        phases = ("gateway", "inflow", "backlog", "budgets", "daily") if pressure else ("timeline",)
+        phases = (
+            ("gateway", "inflow", *_STEADY_RATES, "backlog", "budgets", "daily")
+            if pressure
+            else ("timeline",)
+        )
         for phase in phases:
             with tempfile.TemporaryDirectory(prefix="fleet-") as directory:
                 key = secrets.token_hex(32) if engine == "sqlcipher" else None
