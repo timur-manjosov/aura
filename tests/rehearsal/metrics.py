@@ -120,12 +120,17 @@ class Watch:
         }
 
 
-def census() -> dict[str, int | float]:
-    """Take a snapshot between waves. Keep Linux resident memory distinct from peak RSS."""
-    result: dict[str, int | float] = {
-        "tracked": len(gc.get_objects()),
-        "frozen": gc.get_freeze_count(),
-    }
+def census(*, include_frozen: bool = True) -> dict[str, int | float]:
+    """Take a snapshot between waves. Keep resident memory distinct from peak RSS.
+
+    Notes
+    -----
+    CPython walks the permanent generation under the GIL to count it.
+    Only do that at startup and after closing the fleet.
+    """
+    result: dict[str, int | float] = {"tracked": len(gc.get_objects())}
+    if include_frozen:
+        result["frozen"] = gc.get_freeze_count()
     status = Path("/proc/self/status")
     if status.exists():
         labels = {"VmRSS": "rss_mib", "VmHWM": "peak_rss_mib"}
@@ -139,7 +144,7 @@ def census() -> dict[str, int | float]:
 async def sizes(run: Fleet) -> dict[str, int | float]:
     """Read counters at a quiescent day boundary. Never count strings or IDs as metrics."""
     cache = vector_index._CACHES[run.db]
-    result = await asyncio.to_thread(census)
+    result = await asyncio.to_thread(census, include_frozen=False)
     words = SHARED_INDEX_CACHE.statistics()
     result["lexical_guilds"] = words.guilds
     result["lexical_bytes"] = words.cached_bytes

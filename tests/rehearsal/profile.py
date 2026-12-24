@@ -10,6 +10,7 @@ import secrets
 import sys
 import tempfile
 from collections.abc import Iterator, Mapping
+from contextlib import ExitStack
 from datetime import timedelta
 from pathlib import Path
 from typing import Final
@@ -75,8 +76,16 @@ async def seed_archive(run: Fleet, rows: int, days: int) -> None:
 
 
 async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = False) -> None:
-    """Keep the live connection, clock, clients and caches throughout the run."""
+    """Keep the live connection, clock, clients and caches throughout the run.
+
+    Notes
+    -----
+    Traversing the heap and counting every table are measurement costs.
+    Close each active interval at a quiescent boundary. Report the full
+    cost of those observations on their own clock, including missed ticks.
+    """
     watch = Watch()
+    observations = Watch()
     schedule = BOUNDARIES if saturate else range(days)
     async with fleet(store) as run:
         await run.configure()
@@ -84,10 +93,14 @@ async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = 
 
         async def sample(active: Fleet, day: int) -> None:
             if saturate or (day + 1) % _OBSERVE_EVERY == 0 or day in (0, schedule[-1]):
-                last = await sizes(active)
-                print(json.dumps({"day": day + 1, "sample": last}), flush=True)
+                interval.close()
+                with observations.track():
+                    last = await sizes(active)
+                    print(json.dumps({"day": day + 1, "sample": last}), flush=True)
+                interval.enter_context(watch.track())
 
-        with watch.track():
+        with ExitStack() as interval:
+            interval.enter_context(watch.track())
             timings = await exercise(
                 run, days=schedule, saturate=GUILDS if saturate else (), after_day=sample
             )
@@ -120,6 +133,8 @@ async def simulate(store: LocalStore, days: int, rows: int, *, saturate: bool = 
                     "seed": rows,
                     "counts": run.counts,
                     "flow_ms": timings,
+                    "sampling": observations.report(),
+                    "total_seconds": round(watch.elapsed + observations.elapsed, 3),
                     **watch.report(),
                 }
             ),

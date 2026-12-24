@@ -252,6 +252,9 @@ async def test_joint_classifiers_share_one_embedding_per_dispatch(
 
 async def test_profile_reports_logical_bytes_as_numbers(store: LocalStore) -> None:
     """Compare the logical file size to a fully checkpointed, idle file."""
+    import gc
+    from unittest.mock import patch
+
     from aura.db.cross_guild_budget import Ledger
     from aura.vector_index import active_index
     from tests.rehearsal.metrics import sizes
@@ -259,7 +262,11 @@ async def test_profile_reports_logical_bytes_as_numbers(store: LocalStore) -> No
 
     async with fleet(store) as run:
         await active_index(run.db, GUILDS[0].id, DIMENSION)
-        readings = await sizes(run)
+        # Traversing the frozen dependency graph can itself delay every timer.
+        with patch.object(gc, "get_freeze_count", wraps=gc.get_freeze_count) as inspect_imports:
+            readings = await sizes(run)
+        inspect_imports.assert_not_called()
+        assert readings["tracked"] > 0
         [(busy, _, _)] = await run.db.execute_fetchall("PRAGMA wal_checkpoint(TRUNCATE)")
         assert not busy
         assert readings["main_bytes"] == (await asyncio.to_thread(store.main.stat)).st_size > 0
