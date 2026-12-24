@@ -6,7 +6,7 @@ import asyncio
 import threading
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Final
 from unittest.mock import patch
@@ -19,13 +19,14 @@ from aura.db import encryption, recovery
 from aura.db.connection import connection_lock, utc_day, utc_iso, write_transaction
 from aura.db.deletion import OPERATION_HISTORY_DAYS, REMOVED_ID
 from aura.db.guild_departures import mark_departed
+from aura.db.models import Fact
 from aura.db.repository import create_fact, get_export_snapshot, get_guild_facts, link_facts
 from aura.i18n import t
 from aura.privacy.export import MAX_EXPORT_FILE_BYTES, build_export
 from aura.privacy.ledger import LedgerEntry
 from aura.privacy.requests import reapply_ledger
 from aura.privacy.sweeper import run_purge_cycle
-from aura.vector_index import active_index
+from aura.vector_index import VectorIndex, active_index
 from discord_fakes import FakeAuthor, FakeGuild
 from tests.offline_storage import LocalStore
 from tests.rehearsal.fleet import GUILDS, Community, Fleet
@@ -65,6 +66,27 @@ async def _prime(run: Fleet) -> None:
     await prepare_retirements(run)
 
 
+def _check_retirement(index: VectorIndex, g: Community, expected: int | None) -> int:
+    """Check both index representations and return a surviving neighbour.
+
+    Notes
+    -----
+    Inspect the immutable rows in one worker pass with constant extra space.
+    Rebuilding every model on the gateway would measure the probe itself.
+    """
+    survivor: int | None = None
+    observed: int | None = None
+    for row, (fact_id, text) in zip(index._facts, index.texts.pairs, strict=True):
+        assert row.guild_id == g.id and row.id == fact_id and row.content == text
+        if ERASE in text:
+            assert observed is None
+            observed = fact_id
+        elif survivor is None:
+            survivor = fact_id
+    assert observed == expected and survivor is not None
+    return survivor
+
+
 async def prepare_retirements(run: Fleet) -> None:
     """Warm the index with a removable item in each active and departing server."""
     now = run.now()
@@ -80,9 +102,8 @@ async def prepare_retirements(run: Fleet) -> None:
             source_author_id=AUTHOR_BASE + g.id,
         )
         index = await active_index(run.db, g.id, DIMENSION)
-        assert any(ERASE in f.content for f in index.facts)
-        neighbour = next(f for f in index.facts if f.id != victim.id)
-        assert await link_facts(run.db, guild_id=g.id, fact_id_1=victim.id, fact_id_2=neighbour.id)
+        neighbour = await asyncio.to_thread(_check_retirement, index, g, victim.id)
+        assert await link_facts(run.db, guild_id=g.id, fact_id_1=victim.id, fact_id_2=neighbour)
     await create_fact(
         run.db,
         guild_id=DEPARTED,
@@ -91,7 +112,7 @@ async def prepare_retirements(run: Fleet) -> None:
         content=ERASE,
         embedding=blob,
     )
-    assert (await active_index(run.db, DEPARTED, DIMENSION)).facts
+    assert (await active_index(run.db, DEPARTED, DIMENSION)).texts.pairs
     days = run.settings.guild_purge_grace_days
     assert await mark_departed(
         run.db, guild_id=DEPARTED, now=now - timedelta(days=days), grace_days=days
@@ -147,7 +168,8 @@ async def erase_member(work: Work, g: Community) -> None:
         "privacy_delete_failed", g.locale, contact=run.settings.privacy_contact
     )
     assert confirm.message is None and confirm.is_finished()
-    assert not any(ERASE in f.content for f in (await active_index(run.db, g.id, DIMENSION)).facts)
+    index = await active_index(run.db, g.id, DIMENSION)
+    await asyncio.to_thread(_check_retirement, index, g, None)
     run.counts["members_deleted"] += 1
     view.stop()
 
@@ -158,8 +180,28 @@ async def purge_departure(run: Fleet) -> None:
         run.db, run.ledger, presence, settings=run.settings, now=run.now()
     )
     assert list(report.purged) == [DEPARTED]
-    assert not (await active_index(run.db, DEPARTED, DIMENSION)).facts
+    assert not (await active_index(run.db, DEPARTED, DIMENSION)).texts.pairs
     run.counts["purged"] += 1
+
+
+def _check_export(
+    g: Community, facts: list[Fact], links: list[tuple[int, int]], now: datetime
+) -> None:
+    """Check every link, rendered source and marker away from the heartbeat.
+
+    Notes
+    -----
+    Both file formats can approach the upload limit. Charge their rendering
+    and inspection to a worker just as the real exporter does.
+    """
+    assert facts and all(f.guild_id == g.id and not f.embedding for f in facts)
+    ids = {f.id for f in facts}
+    ((a, b),) = links
+    assert a in ids and b in ids and a < b
+    for export in build_export(facts, links, locale=g.locale, exported_at=now):
+        text = export.data.decode()
+        g.assert_local(text)
+        assert ERASE not in text
 
 
 async def inspect_exports(db: aiosqlite.Connection, run: Fleet) -> None:
@@ -169,20 +211,8 @@ async def inspect_exports(db: aiosqlite.Connection, run: Fleet) -> None:
     for g in GUILDS:
         snapshot = await get_export_snapshot(db, g.id, max_bytes=MAX_EXPORT_FILE_BYTES)
         assert snapshot is not None
-        facts, links = snapshot
-        assert facts and all(f.guild_id == g.id and not f.embedding for f in facts)
-        ids = {f.id for f in facts}
-        (edge,) = links
-        a, b = edge
-        assert a in ids and b in ids and a < b
+        await asyncio.to_thread(_check_export, g, *snapshot, run.now())
         run.counts["verified_links"] += 1
-        files = await asyncio.to_thread(
-            build_export, facts, links, locale=g.locale, exported_at=run.now()
-        )
-        for export in files:
-            text = export.data.decode()
-            g.assert_local(text)
-            assert ERASE not in text
         run.counts["exports"] += 1
 
 

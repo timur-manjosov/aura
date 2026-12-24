@@ -98,10 +98,17 @@ async def test_joint_traffic_uses_only_current_local_evidence(store: LocalStore)
         assert run.counts["exports"] == run.counts["verified_links"] == len(GUILDS)
 
 
-async def test_live_pair_and_twenty_writers_recover_in_step(store: LocalStore) -> None:
+async def test_live_pair_and_twenty_writers_recover_in_step(
+    store: LocalStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Snapshot an old main and prove a new independent journal retires all victims."""
+    from aura.vector_index import VectorIndex
     from tests.rehearsal.recovery import overlap_and_restore
 
+    def reject_bulk_copy(_: VectorIndex) -> None:
+        raise AssertionError("A live probe must not reconstruct the entire index")
+
+    monkeypatch.setattr(VectorIndex, "facts", property(reject_bulk_copy))
     async with fleet(store) as run:
         await run.configure()
         await overlap_and_restore(store, run)
