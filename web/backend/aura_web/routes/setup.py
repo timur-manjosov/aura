@@ -33,7 +33,6 @@ from collections.abc import Mapping
 from typing import Final
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from aura_web.bot_setup import (
@@ -44,7 +43,13 @@ from aura_web.bot_setup import (
     BotSetupErrorCode,
     SetupStateView,
 )
-from aura_web.context import ServiceContext, get_context, resolve_active_session
+from aura_web.context import (
+    ServiceContext,
+    get_context,
+    resolve_active_session,
+    session_json,
+    session_refusal,
+)
 from aura_web.cross_site import refuse_cross_site_write
 from aura_web.discord_api import DiscordAPIError, PartialGuild
 from aura_web.errors import ErrorCode, error_response
@@ -224,7 +229,8 @@ async def setup_guilds(
         except BotSetupError as exc:
             if exc.code is BotSetupErrorCode.SETUP_DISABLED:
                 fallback = "disabled"
-    return JSONResponse(
+    return session_json(
+        request,
         [
             {
                 "id": guild.id,
@@ -234,7 +240,7 @@ async def setup_guilds(
                 **({"summary": badges.get(guild.id, fallback)} if guild.id in candidates else {}),
             }
             for guild in manageable
-        ]
+        ],
     )
 
 
@@ -279,7 +285,7 @@ async def setup_state(
         )
     except BotSetupError as exc:
         return _bot_refusal(exc)
-    return JSONResponse(state_payload(guild, view))
+    return session_json(request, state_payload(guild, view))
 
 
 @router.post("/guilds/{guild_id}/apply")
@@ -354,6 +360,8 @@ async def apply_setup(
     if wait is not None:
         logger.info("Refused a setup change: over the server's limit")
         return _rate_limited(wait)
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         view = await context.bot_setup.apply(
             guild_id=canonical, actor_user_id=caller.session.user.id, request=body
@@ -363,4 +371,4 @@ async def apply_setup(
     logger.info(
         "Setup changed through the dashboard: %s (%d change(s))", view.outcome, len(view.results)
     )
-    return JSONResponse(apply_payload(view))
+    return session_json(request, apply_payload(view))

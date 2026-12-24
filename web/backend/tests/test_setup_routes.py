@@ -35,7 +35,7 @@ from fake_discord import (
     FakeUser,
     create_fake_discord,
 )
-from helpers import FAKE_BOT_BASE, FRONTEND_BASE, build_app, complete_login
+from helpers import FAKE_BOT_BASE, FRONTEND_BASE, build_app, complete_login, logout_after_read
 
 GUILD = "1000"
 MODERATOR = "5000"
@@ -687,3 +687,14 @@ class TestNothingLeaks:
         assert setup_lines
         for line in setup_lines:
             assert MODERATOR not in line and GUILD not in line and "general" not in line
+
+
+async def test_logout_overlaps_setup_preparation(
+    moderator: httpx.AsyncClient, bot_setup_state: FakeBotSetupState
+) -> None:
+    await logout_after_read(moderator, "bot_guilds.get", apply(moderator, body(locale="de")))
+    assert not bot_setup_state.requests
+
+
+async def test_logout_overlaps_the_return_of_a_setup_view(moderator: httpx.AsyncClient) -> None:
+    await logout_after_read(moderator, "bot_setup.get_state", moderator.get(STATE))

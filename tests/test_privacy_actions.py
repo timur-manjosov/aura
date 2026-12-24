@@ -6,12 +6,14 @@ import asyncio
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
+import aiosqlite
 import discord
 import pytest
 
 from aura.billing import PlanGate
 from aura.commands import data_admin, privacy
 from aura.commands.operator_privacy import parse_discord_id
+from aura.db.models import Fact
 from aura.db.source_guard import source_allowed
 from aura.digest import scheduler
 from aura.i18n import SUPPORTED_LOCALES, t
@@ -109,13 +111,19 @@ async def test_export_is_withdrawn_before_handoff(store: LocalStore) -> None:
         await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE, content="private-marker")
         call = _interaction(db, ledger)
 
-        async def links(*args: object, **kwargs: object) -> list[tuple[int, int]]:
+        read = data_admin.get_export_snapshot
+
+        async def erase_after_read(
+            conn: aiosqlite.Connection, guild_id: int, *, max_bytes: int
+        ) -> tuple[list[Fact], list[tuple[int, int]]]:
+            snapshot = await read(conn, guild_id, max_bytes=max_bytes)
+            assert snapshot and snapshot[0][0].content == "private-marker"
             await remove_member(db, ledger)
-            return []
+            return snapshot
 
         with (
             patch.object(data_admin, "_last_export", {}),
-            patch.object(data_admin, "get_guild_links", side_effect=links),
+            patch.object(data_admin, "get_export_snapshot", side_effect=erase_after_read),
         ):
             await data_admin.export_command.callback(call)
             sent = call.followup.send.await_args
@@ -169,32 +177,39 @@ async def test_digest_preview_invalidated_at_last_read(store: LocalStore) -> Non
         fact = await digest.add_fact(db, created_at=digest.NOW)
         guild = MagicMock(spec=discord.Guild, id=digest.GUILD_A, preferred_locale="de")
         guild.get_channel.return_value = None
-        last = scheduler.last_covered_until
-        calls = 0
+        # A concurrent erasure commits just before the last validation read.
+        # The reader holds its own connection lock throughout this handoff.
+        from typing import Any
 
-        async def check(*args: object, **kwargs: object) -> str | None:
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                await execute_fact_deletion(
+        query = db.execute_fetchall
+        reads = 0
+
+        async def check(sql: str, *args: Any, **kwargs: Any) -> Any:
+            nonlocal reads
+            if "WITH retired AS" in sql:
+                reads += 1
+                if reads == 2:
+                    await execute_fact_deletion(
+                        writer,
+                        ledger,
+                        guild_id=digest.GUILD_A,
+                        fact_id=fact,
+                        fact_created_at=digest.NOW,
+                        reason=DeletionReason.ADMIN_REQUEST,
+                        now=REQUEST,
+                    )
+            return await query(sql, *args, **kwargs)
+
+        async with store.open() as writer:
+            with patch.object(db, "execute_fetchall", side_effect=check):
+                result = await scheduler.preview_digest(
                     db,
-                    ledger,
-                    guild_id=digest.GUILD_A,
-                    fact_id=fact,
-                    fact_created_at=digest.NOW,
-                    reason=DeletionReason.ADMIN_REQUEST,
-                    now=REQUEST,
+                    guild=guild,
+                    settings=_settings(),
+                    plan_gate=PlanGate.unenforced(),
+                    now=digest.NOW,
                 )
-            return await last(db, guild_id=digest.GUILD_A)
-
-        with patch.object(scheduler, "last_covered_until", side_effect=check):
-            result = await scheduler.preview_digest(
-                db,
-                guild=guild,
-                settings=_settings(),
-                plan_gate=PlanGate.unenforced(),
-                now=digest.NOW,
-            )
+        assert reads == 2
         assert result.status == "changed" and result.message is None
 
 

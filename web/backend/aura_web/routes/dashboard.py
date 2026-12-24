@@ -16,7 +16,7 @@ import logging
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
-from aura_web.context import ServiceContext, get_context, resolve_active_session
+from aura_web.context import ServiceContext, get_context, resolve_active_session, session_json
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError
 from aura_web.errors import ErrorCode, error_response
 from aura_web.guild_selection import select_manageable_guilds
@@ -81,13 +81,14 @@ async def me(request: Request, context: ServiceContext = Depends(get_context)) -
         return error_response(ErrorCode.NOT_AUTHENTICATED, status_code=401)
 
     _, session = resolved
-    return JSONResponse(
+    return session_json(
+        request,
         {
             "id": session.user.id,
             "username": session.user.username,
             "global_name": session.user.global_name,
             "avatar": session.user.avatar,
-        }
+        },
     )
 
 
@@ -144,6 +145,6 @@ async def guilds(request: Request, context: ServiceContext = Depends(get_context
         return error_response(ErrorCode.DISCORD_UNAVAILABLE, status_code=503)
 
     manageable = select_manageable_guilds(user_guilds, bot_guild_ids)
-    return JSONResponse(
-        [{"id": guild.id, "name": guild.name, "icon": guild.icon} for guild in manageable]
+    return session_json(
+        request, [{"id": guild.id, "name": guild.name, "icon": guild.icon} for guild in manageable]
     )

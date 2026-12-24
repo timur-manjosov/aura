@@ -24,13 +24,14 @@ LIB = FRONTEND / "lib"
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
-# Replaces fetch with a scripted one and makes every timer fire at once, so a
-# request that never answers is abandoned without a real 20-second wait.
+# Complete ordinary responses in the current turn. Run timeouts on the
+# next turn and any late body after that, without wall-clock sleeps.
 HARNESS = """
 const calls = [];
+let canceled = 0;
 let script = [];
-globalThis.setTimeout = (callback) => { queueMicrotask(callback); return 0; };
-globalThis.clearTimeout = () => {};
+globalThis.setTimeout = (callback) => setImmediate(callback);
+globalThis.clearTimeout = clearImmediate;
 globalThis.fetch = (path, init) => {
   calls.push({ path, method: init.method ?? "GET", headers: init.headers,
                credentials: init.credentials, hasSignal: init.signal instanceof AbortSignal });
@@ -42,7 +43,36 @@ globalThis.fetch = (path, init) => {
     });
   }
   const headers = { "Content-Type": "application/json" };
-  return Promise.resolve(new Response(step.status === 204 ? null : step.body, { status: step.status, headers }));
+  let data = step.status === 204 ? null : step.body;
+  if (step.late || step.errorAfterHeaders) {
+    data = new ReadableStream({
+      start(c) {
+        if (step.errorAfterHeaders) return c.error(new TypeError("disconnected"));
+        c.enqueue(new TextEncoder().encode(step.body));
+        init.signal.addEventListener("abort", () => c.error(new DOMException("late", "AbortError")));
+        setImmediate(() => { if (!init.signal.aborted) c.close(); });
+      },
+    });
+  }
+  if (step.invalidUtf8) {
+    const encoded = new TextEncoder().encode(step.body);
+    encoded[step.body.indexOf("admin")] = 0xff;
+    data = encoded;
+  }
+  if (step.bytes) {
+    const encoded = new TextEncoder().encode(step.body);
+    const padding = new Uint8Array(step.bytes - encoded.length).fill(32);
+    data = new ReadableStream({
+      start(c) {
+        c.enqueue(padding);
+        for (const byte of encoded) c.enqueue(Uint8Array.of(byte));
+        if (step.extraChunk) c.enqueue(new Uint8Array(1));
+        c.close();
+      },
+      cancel() { canceled += 1; },
+    });
+  }
+  return Promise.resolve(new Response(data, { status: step.status, headers }));
 };
 const api = await import("./api.ts");
 """
@@ -65,7 +95,7 @@ def run_client(directory: Path, steps: list[dict[str, object]], call: str) -> di
         HARNESS
         + f"script = {json.dumps(steps)};\n"
         + f"const result = await {call};\n"
-        + "console.log(JSON.stringify({ result, calls }));\n"
+        + "console.log(JSON.stringify({ result, calls, canceled }));\n"
     )
     completed = subprocess.run(
         ["node", "--input-type=module", "-e", script],
@@ -164,8 +194,53 @@ class TestTransport:
             "hasSignal": True,
         }
 
+    @pytest.mark.parametrize("failure", ["late", "errorAfterHeaders"])
+    def test_read_budget_includes_the_body(self, client_dir: Path, failure: str) -> None:
+        stale = {**ok({**USER, "username": "old"}), failure: True}
+        outcome = run_client(client_dir, [stale, ok(USER)], "api.fetchCurrentUser()")
+        assert outcome["result"] == {"kind": "ok", "value": USER}
+        assert len(outcome["calls"]) == 2  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("failure", ["late", "errorAfterHeaders"])
+    def test_writes_are_not_repeated_after_headers(self, client_dir: Path, failure: str) -> None:
+        redirect = ok({"url": "https://checkout.stripe.com/c/pay/cs_test_1"})
+        outcome = run_client(
+            client_dir, [{**redirect, failure: True}, redirect], "api.startCheckout('42')"
+        )
+        assert outcome["result"] == {"kind": "error", "code": "network_unreachable"}
+        assert len(outcome["calls"]) == 1  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("extra", [0, 1])
+    def test_decoded_response_limit_in_bytes_across_chunks(
+        self, client_dir: Path, extra: int
+    ) -> None:
+        from aura_web.upstream_http import MAX_UPSTREAM_RESPONSE_BYTES
+
+        user = {**USER, "global_name": "다람쥐 🌰"}
+        step = {
+            "status": 200,
+            "body": json.dumps(user, ensure_ascii=False),
+            "bytes": MAX_UPSTREAM_RESPONSE_BYTES + extra,
+            "extraChunk": bool(extra),
+        }
+        outcome = run_client(client_dir, [step, ok(USER)], "api.fetchCurrentUser()")
+        expected = (
+            {"kind": "error", "code": "error_generic"} if extra else {"kind": "ok", "value": user}
+        )
+        assert outcome["result"] == expected
+        assert len(outcome["calls"]) == 1  # type: ignore[arg-type]
+        assert outcome["canceled"] == extra
+
 
 class TestMalformedAnswers:
+    def test_incomplete_utf8_is_not_a_name(self, client_dir: Path) -> None:
+        outcome = run_client(
+            client_dir,
+            [{**ok(USER), "invalidUtf8": True}],
+            "api.fetchCurrentUser()",
+        )
+        assert outcome["result"] == {"kind": "error", "code": "error_generic"}
+
     @pytest.mark.parametrize(
         "body",
         [

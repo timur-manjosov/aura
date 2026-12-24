@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -80,7 +81,7 @@ from pydantic import (
 
 from aura.billing import PlanGate
 from aura.config import DataPurgeMode, Settings
-from aura.db.connection import utc_now
+from aura.db.connection import connection_lock, staged_transaction_locked, utc_now
 from aura.db.models import Fact, FactStatus
 from aura.db.pending_facts import (
     PendingFact,
@@ -89,21 +90,16 @@ from aura.db.pending_facts import (
     PendingFactStatus,
     SupersessionRelationship,
     count_pending_facts,
-    count_pending_facts_by_status,
+    count_reviews_on_worker,
     discard_pending_fact,
-    get_confirmed_fact_categories,
     get_pending_fact,
-    get_pending_facts,
+    review_page,
 )
 from aura.db.repository import (
-    count_guild_facts,
-    count_guild_links,
-    get_fact_by_id,
+    count_guild_knowledge_on_worker,
     get_fact_page,
-    get_facts_by_ids,
-    get_linked_facts,
-    get_predecessor_ids,
 )
+from aura.db.summary_facts import FactPageItem, fact_history
 from aura.digest.scheduler import preview_digest
 from aura.facts_service import confirm_fact
 from aura.internal_access import (
@@ -120,7 +116,8 @@ from aura.internal_json import (
     parse_strict_json_object,
     snowflake_to_int,
 )
-from aura.setup_store import load_current_setup
+from aura.internal_lifetime import ListenerState
+from aura.setup_store import load_current_setup_locked
 
 logger = logging.getLogger(__name__)
 
@@ -417,6 +414,10 @@ def fact_payload(fact: Fact, *, category: str | None, predecessor_ids: list[int]
     }
 
 
+def _page_payload(row: FactPageItem) -> FactPayload:
+    return fact_payload(row.fact, category=row.category, predecessor_ids=row.predecessor_ids)
+
+
 class RelationshipPayload(TypedDict):
     """What the supersession judge said about a candidate and an existing fact."""
 
@@ -598,11 +599,12 @@ class KnowledgeApi:
                 contains=request.query,
                 before_id=request.cursor,
                 limit=request.limit + 1,
+                predecessor_limit=MAX_PREDECESSOR_IDS,
             )
             page = facts[: request.limit]
-            payloads = await self._fact_payloads(guild_id, page)
+            payloads = [_page_payload(row) for row in page]
         has_more = len(facts) > request.limit
-        return {"facts": payloads, "next_cursor": page[-1].id if has_more and page else None}
+        return {"facts": payloads, "next_cursor": page[-1].fact.id if has_more and page else None}
 
     async def fact_detail(self, guild_id: int, fact_id: int) -> dict[str, Any] | None:
         """Read one fact with its replacement history and its linked facts.
@@ -623,69 +625,22 @@ class KnowledgeApi:
             when this server has no such fact.
         """
         async with self.reading:
-            fact = await get_fact_by_id(self.conn, guild_id=guild_id, fact_id=fact_id)
-            if fact is None:
+            history, linked = await fact_history(
+                self.conn,
+                guild_id=guild_id,
+                fact_id=fact_id,
+                breadth=MAX_HISTORY_EACH_WAY,
+                links=MAX_LINKED_FACTS,
+                predecessors=MAX_PREDECESSOR_IDS,
+            )
+            if not history:
                 return None
-            history = await self._history(guild_id, fact)
-            linked = (await get_linked_facts(self.conn, guild_id=guild_id, fact_id=fact_id))[
-                :MAX_LINKED_FACTS
-            ]
-            payloads = await self._fact_payloads(guild_id, [fact, *history, *linked])
-        by_id = {payload["id"]: payload for payload in payloads}
-        return {
-            "fact": by_id[fact.id],
-            "history": [by_id[item.id] for item in sorted(history, key=lambda item: item.id)],
-            "linked": [by_id[item.id] for item in linked],
-        }
-
-    async def _history(self, guild_id: int, fact: Fact) -> list[Fact]:
-        """The fact's replacement chain, bounded each way, the fact itself included."""
-        seen: dict[int, Fact] = {fact.id: fact}
-        # Forwards: each fact has at most one successor.
-        current = fact
-        for _ in range(MAX_HISTORY_EACH_WAY):
-            successor_id = current.superseded_by_id
-            if successor_id is None or successor_id in seen:
-                break
-            found = await get_facts_by_ids(self.conn, guild_id=guild_id, fact_ids=[successor_id])
-            successor = found.get(successor_id)
-            if successor is None:
-                break
-            seen[successor.id] = successor
-            current = successor
-        # Backwards: a fact may have replaced several; breadth first, bounded.
-        frontier = [fact.id]
-        added = 0
-        while frontier and added < MAX_HISTORY_EACH_WAY:
-            predecessors = await get_predecessor_ids(
-                self.conn, guild_id=guild_id, fact_ids=frontier
-            )
-            new_ids = [pid for ids in predecessors.values() for pid in ids if pid not in seen][
-                : MAX_HISTORY_EACH_WAY - added
-            ]
-            if not new_ids:
-                break
-            found = await get_facts_by_ids(self.conn, guild_id=guild_id, fact_ids=new_ids)
-            seen.update(found)
-            added += len(found)
-            frontier = list(found)
-        return list(seen.values())
-
-    async def _fact_payloads(self, guild_id: int, facts: list[Fact]) -> list[FactPayload]:
-        if not facts:
-            return []
-        categories = await get_confirmed_fact_categories(self.conn, guild_id=guild_id)
-        predecessors = await get_predecessor_ids(
-            self.conn, guild_id=guild_id, fact_ids=[fact.id for fact in facts]
-        )
-        return [
-            fact_payload(
-                fact,
-                category=(category.value if (category := categories.get(fact.id)) else None),
-                predecessor_ids=predecessors.get(fact.id, []),
-            )
-            for fact in facts
-        ]
+            revisions = [_page_payload(item) for item in history]
+            return {
+                "fact": next(row for row in revisions if row["id"] == fact_id),
+                "history": revisions,
+                "linked": [_page_payload(item) for item in linked],
+            }
 
     async def candidate_page(self, guild_id: int, request: CandidatePageRequest) -> dict[str, Any]:
         """Read one page of a server's open candidates, oldest first.
@@ -704,34 +659,21 @@ class KnowledgeApi:
             ``candidates`` and ``next_cursor``.
         """
         async with self.reading:
-            candidates = await get_pending_facts(
-                self.conn, guild_id=guild_id, limit=request.limit + 1, after_id=request.cursor
+            remaining, items = await review_page(
+                self.conn,
+                guild_id=guild_id,
+                limit=request.limit + 1,
+                after_id=request.cursor,
+                predecessor_limit=MAX_PREDECESSOR_IDS,
             )
-            page = candidates[: request.limit]
-            similar_ids = [c.similar_fact_id for c in page if c.similar_fact_id is not None]
-            similar_facts = await get_facts_by_ids(
-                self.conn, guild_id=guild_id, fact_ids=similar_ids
-            )
-            similar_payloads = {
-                payload["id"]: payload
-                for payload in await self._fact_payloads(guild_id, list(similar_facts.values()))
-            }
-            remaining = await count_pending_facts(self.conn, guild_id=guild_id)
-        has_more = len(candidates) > request.limit
+        page = items[: request.limit]
         return {
             "pending_count": remaining,
             "candidates": [
-                candidate_payload(
-                    candidate,
-                    similar=(
-                        similar_payloads.get(candidate.similar_fact_id)
-                        if candidate.similar_fact_id is not None
-                        else None
-                    ),
-                )
-                for candidate in page
+                candidate_payload(candidate, similar=_page_payload(similar) if similar else None)
+                for candidate, similar in page
             ],
-            "next_cursor": page[-1].id if has_more and page else None,
+            "next_cursor": page[-1][0].id if len(items) > request.limit and page else None,
         }
 
     async def data_overview(self, guild: discord.Guild) -> dict[str, Any]:
@@ -749,16 +691,26 @@ class KnowledgeApi:
             ``capture`` (in how many channels learning and proactive answers
             are on, whether the digest and the welcome are), ``retention`` and
             ``privacy`` (each switch as true or false).
+
+        Notes
+        -----
+        A concurrent confirmation or cleanup must be reflected in all
+        counters and switches together. Take one read-only WAL snapshot.
         """
-        async with self.reading:
-            facts = await count_guild_facts(self.conn, guild.id)
-            links = await count_guild_links(self.conn, guild.id)
-            candidates = await count_pending_facts_by_status(self.conn, guild_id=guild.id)
-            setup = await load_current_setup(
-                self.conn,
-                guild_id=guild.id,
-                channel_ids=[channel.id for channel in guild.text_channels],
-            )
+        owner = guild.id
+
+        def read(
+            db: sqlite3.Connection,
+        ) -> tuple[dict[FactStatus, int], int, dict[PendingFactStatus, int]]:
+            facts, links = count_guild_knowledge_on_worker(db, owner)
+            return facts, links, count_reviews_on_worker(db, owner)
+
+        async with self.reading, connection_lock(self.conn):
+            visible = frozenset(channel.id for channel in guild.text_channels)
+            async with staged_transaction_locked(
+                self.conn, read, immediate=False, dry_run=True
+            ) as (facts, links, candidates):
+                setup = await load_current_setup_locked(self.conn, owner, visible)
         policy = self.policy
         return {
             "counts": {
@@ -795,12 +747,7 @@ class KnowledgeApi:
 # --- the routes --------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _KnowledgeRoutes:
-    api: KnowledgeApi | None
-
-
-_KNOWLEDGE_ROUTES = web.AppKey("knowledge_routes", _KnowledgeRoutes)
+_KNOWLEDGE_ROUTES = web.AppKey[ListenerState[KnowledgeApi]]("knowledge_routes")
 
 
 async def _read_body(request: web.Request) -> dict[str, Any] | KnowledgeApiErrorCode:
@@ -815,7 +762,7 @@ async def _read_body(request: web.Request) -> dict[str, Any] | KnowledgeApiError
 
 
 def _api(request: web.Request, *, write: bool) -> KnowledgeApi | KnowledgeApiErrorCode:
-    api = request.app[_KNOWLEDGE_ROUTES].api
+    api = request.app[_KNOWLEDGE_ROUTES].value
     if api is None or not api.knowledge_enabled:
         return KnowledgeApiErrorCode.KNOWLEDGE_DISABLED
     if write and not api.review_enabled:
@@ -988,7 +935,7 @@ def register_knowledge_routes(app: web.Application, api: KnowledgeApi | None) ->
     -------
     None
     """
-    app[_KNOWLEDGE_ROUTES] = _KnowledgeRoutes(api)
+    app[_KNOWLEDGE_ROUTES] = ListenerState(app, api)
     app.router.add_post(KNOWLEDGE_FACTS_PATH, _handle_facts)
     app.router.add_post(KNOWLEDGE_FACT_PATH, _handle_fact)
     app.router.add_post(KNOWLEDGE_DATA_PATH, _handle_data)

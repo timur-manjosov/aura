@@ -561,6 +561,9 @@ class TestDataSurface:
             "coverage": patch(
                 "aura.retrieval.lexical.LexicalIndex.coverage", side_effect=AssertionError
             ),
+            "coverage_values": patch(
+                "aura.retrieval.lexical.LexicalIndex.coverage_values", side_effect=AssertionError
+            ),
             "build": patch("aura.retrieval.lexical.LexicalIndex.build", side_effect=AssertionError),
         }
         started = {name: cm.start() for name, cm in tripwires.items()}

@@ -121,16 +121,25 @@ async def selection_version_locked(
 
 
 async def active_variant_vectors(
-    conn: aiosqlite.Connection, guild_id: int
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    *,
+    span: tuple[int, int] | None = None,
 ) -> Iterable[tuple[int, bytes]]:
-    """Read only the active variant vectors. No paraphrases or model hydration."""
+    """Read active variant vectors for one guild, optionally one canonical page.
+
+    Notes
+    -----
+    Seek into the guild/status index and then each fact's variants.
+    A global sort of embedding blobs would defeat incremental retrieval.
+    """
+    query = (
+        "SELECT fv.fact_id, fv.embedding FROM facts f "
+        "CROSS JOIN fact_variants fv ON f.id = fv.fact_id "
+        "WHERE f.guild_id = ? AND f.status = 'active'"
+    )
+    if span is not None:
+        query += " AND f.id BETWEEN ? AND ?"
     async with connection_lock(conn):
-        rows = await conn.execute_fetchall(
-            "SELECT fv.fact_id, fv.embedding FROM facts f "
-            "JOIN fact_variants fv ON f.id = fv.fact_id "
-            # The index groups by fact and keeps the best score. Global
-            # variant order would force SQLite to sort all embedding blobs.
-            "WHERE f.guild_id = ? AND f.status = 'active'",
-            (guild_id,),
-        )
+        rows = await conn.execute_fetchall(query, (guild_id, *(span or ())))
     return ((row[0], row[1]) for row in rows)

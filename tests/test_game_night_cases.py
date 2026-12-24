@@ -10,7 +10,9 @@ from __future__ import annotations
 import pytest
 
 from game_night_cases import (
+    QUESTION_TIME,
     SERVERS,
+    GameNightServer,
     all_questions,
     case_key,
     forbidden_hits,
@@ -62,3 +64,20 @@ def test_both_halves_hold_answerable_and_negative_cases() -> None:
     for dev in (True, False):
         assert (dev, "answer") in kinds
         assert (dev, "negative") in kinds
+
+
+@pytest.mark.parametrize("server", SERVERS, ids=lambda server: server.locale)
+def test_colloquial_time_cases_have_a_control_on_the_real_question_day(
+    server: GameNightServer,
+) -> None:
+    """Friday's recurring event gives no start time for Saturday."""
+    assert QUESTION_TIME.date().isoformat() == "2026-12-18"
+    by_key = {question.key: question for question in server.questions}
+    original = by_key["time-slang"]
+    if server.locale == "de":
+        assert original.kind == "answer" and original.needs == ("time",)
+    else:
+        assert original.kind == "negative" and not original.needs
+        positive = by_key["time-slang-today"]
+        assert positive.kind == "answer" and positive.needs == ("time",)
+        assert positive.text != original.text

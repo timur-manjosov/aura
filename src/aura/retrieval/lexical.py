@@ -518,10 +518,22 @@ class LexicalIndex:
         between w and any word of the fact, counted only at or above
         `WORD_MATCH_THRESHOLD`.
         """
+        values = self.coverage_values(question, stopwords)
+        return dict(zip(self.fact_ids, values.tolist(), strict=True))
+
+    def coverage_values(self, question: str, stopwords: frozenset[str]) -> np.ndarray:
+        """Return a fresh array of scores in fact ID order.
+
+        Notes
+        -----
+        The semantic ranker consumes float64 arrays. Preserve that layout
+        through the score reduction without allocating a Python float and
+        a dictionary entry for every active fact.
+        """
         fact_count = len(self.fact_ids)
         tokens = query_tokens(question, stopwords)
         if not tokens or fact_count == 0:
-            return dict.fromkeys(self.fact_ids, 0.0)
+            return np.zeros(fact_count, dtype=np.float64)
 
         weighted = np.zeros(fact_count, dtype=np.float64)
         weight_sum = 0.0
@@ -530,7 +542,8 @@ class LexicalIndex:
             weight = inverse_document_frequency(int(np.count_nonzero(best)), fact_count)
             weighted += weight * best
             weight_sum += weight
-        return dict(zip(self.fact_ids, (weighted / weight_sum).tolist(), strict=True))
+        weighted /= weight_sum
+        return weighted
 
     def _best_match_per_fact(self, token: str) -> np.ndarray:
         """Return each fact's best `word_match` for one question word, zero below the threshold."""

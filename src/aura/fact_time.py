@@ -34,10 +34,21 @@ def fact_written_at(fact: Fact) -> datetime:
     fact confirmed days after its message must not move "tomorrow" by those
     days, so the message's time wins whenever it can be trusted.
     """
-    created = fact.created_at if fact.created_at.tzinfo else fact.created_at.replace(tzinfo=UTC)
-    if fact.message_id >> _SNOWFLAKE_TIME_SHIFT <= 0:
+    return source_written_at(fact.message_id, fact.created_at)
+
+
+def source_written_at(message_id: int, created_at: datetime) -> datetime:
+    """Apply the same clock to full facts and display projections.
+
+    Notes
+    -----
+    Checking the dates of omitted facts must not require constructing
+    the complete knowledge model for every row in a large guild.
+    """
+    created = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
+    if message_id >> _SNOWFLAKE_TIME_SHIFT <= 0:
         return created
-    millis = (fact.message_id >> _SNOWFLAKE_TIME_SHIFT) + _DISCORD_EPOCH_MS
+    millis = (message_id >> _SNOWFLAKE_TIME_SHIFT) + _DISCORD_EPOCH_MS
     try:
         written = datetime.fromtimestamp(millis / 1000, tz=UTC)
     except (OverflowError, OSError, ValueError):

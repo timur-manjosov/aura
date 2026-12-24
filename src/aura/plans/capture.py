@@ -33,9 +33,10 @@ from typing import Final
 import aiosqlite
 
 from aura.billing.entitlement import PlanTier
-from aura.billing.plan_gate import PlanGate
+from aura.billing.plan_gate import PlanGate, tiers_on
 from aura.config import Settings
-from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.capture_policy import CapturePolicy, paused_locked, preflight
+from aura.db.connection import connection_lock, utc_day
 from aura.db.extraction_queue import trim_held_queue
 from aura.db.extraction_state import count_extraction_calls_on
 from aura.plans.limits import Capability, PlanLimits
@@ -178,25 +179,21 @@ async def review_pause_active(
     """
     if now.tzinfo is None:
         raise ValueError(f"now must be a timezone-aware datetime, got {now!r}")
-    cutoff = utc_iso(now - timedelta(days=days))
     async with connection_lock(conn):
-        async with conn.execute(
-            """
-            SELECT
-                (SELECT MIN(created_at) FROM pending_facts
-                 WHERE guild_id = ? AND status = 'pending'),
-                (SELECT MAX(resolved_at) FROM pending_facts
-                 WHERE guild_id = ? AND resolved_at IS NOT NULL)
-            """,
-            (guild_id, guild_id),
-        ) as cursor:
-            row = await cursor.fetchone()
-    if row is None or row[0] is None:
-        return False
-    oldest_open, last_decision = str(row[0]), row[1]
-    if oldest_open > cutoff:
-        return False
-    return last_decision is None or str(last_decision) <= cutoff
+        return await review_pause_locked(conn, guild_id=guild_id, now=now, days=days)
+
+
+async def review_pause_locked(
+    conn: aiosqlite.Connection, *, guild_id: int, now: datetime, days: int
+) -> bool:
+    """Evaluate the same cutoff inside a larger read of this guild's state.
+
+    Notes
+    -----
+    Take the observation time from the caller to keep UTC boundaries
+    consistent across all health checks.
+    """
+    return await paused_locked(conn, guild_id, now - timedelta(days=days))
 
 
 class FlushAction(StrEnum):
@@ -257,17 +254,37 @@ async def capture_admits_message(
         False when the plan has no capture, the channel is beyond the plan's
         channel limit, or (Free only) capture is paused for lack of review.
     """
+    admission = await preflight(
+        conn, guild_id, channel_id, lambda: capture_policy(gate, guild_id, settings, now)
+    )
+    return admission is not None
+
+
+def capture_policy(
+    gate: PlanGate, guild_id: int, settings: Settings, now: datetime
+) -> CapturePolicy | None:
+    """Resolve channel, review and retention limits at one instant.
+
+    Notes
+    -----
+    Read twice, before scoring and after admission to the writer. A plan
+    change during scoring must take effect before retaining a message.
+    """
+    if not tiers_on(gate):
+        return CapturePolicy() if gate.allows_pro(guild_id) else None
     limits = gate.safe_limits_for(guild_id)
     if not limits.includes(Capability.CAPTURE):
-        return False
-    if not await capture_runs_in(conn, guild_id=guild_id, channel_id=channel_id, limits=limits):
-        return False
-    if limits.tier is not PlanTier.FREE:
-        return True
-    paused = await review_pause_active(
-        conn, guild_id=guild_id, now=now, days=settings.plan_free_review_pause_days
+        return None
+    cutoff = (
+        now - timedelta(days=settings.plan_free_review_pause_days)
+        if limits.tier is PlanTier.FREE
+        else None
     )
-    return not paused
+    days = settings.plan_held_queue_days
+    bound = held_queue_bound(
+        limits, batch_messages=settings.extraction_batch_max_messages, days=days
+    )
+    return CapturePolicy(limits.capture_channels, cutoff, (bound, now - timedelta(days=days)))
 
 
 async def bound_held_queue(

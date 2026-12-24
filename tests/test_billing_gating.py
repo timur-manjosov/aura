@@ -58,6 +58,7 @@ from aura.i18n import SUPPORTED_LOCALES, t
 from aura.onboarding.listener import handle_member_join
 from aura.proactive.grace import GraceRegistry
 from aura.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
+from tests.db_observers import trace_sql
 
 NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
 GUILD = 100000000000000001
@@ -303,25 +304,27 @@ class TestDigest:
 
 
 class TestOnboarding:
-    async def _join(self, gate: PlanGate) -> AsyncMock:
+    async def _join(self, db: aiosqlite.Connection, gate: PlanGate) -> list[str]:
         member = MagicMock(spec=discord.Member)
         member.bot = False
         member.id = 42
         member.guild = MagicMock()
         member.guild.id = GUILD
-        with patch(
-            "aura.onboarding.listener.get_onboarding_config", AsyncMock(return_value=None)
-        ) as reader:
+        statements: list[str] = []
+        async with trace_sql(db, statements.append):
             await handle_member_join(
-                member, db=MagicMock(), gateway=MagicMock(), settings=llm_settings(), plan_gate=gate
+                member, db=db, gateway=MagicMock(), settings=llm_settings(), plan_gate=gate
             )
-        return reader
+        return statements
 
-    async def test_a_free_guild_does_not_even_read_its_configuration(self) -> None:
-        (await self._join(free_gate())).assert_not_awaited()
+    async def test_a_free_guild_does_not_even_read_its_configuration(
+        self, conn: aiosqlite.Connection
+    ) -> None:
+        assert not await self._join(conn, free_gate())
 
-    async def test_a_pro_guild_does(self) -> None:
-        (await self._join(pro_gate())).assert_awaited_once()
+    async def test_a_pro_guild_does(self, conn: aiosqlite.Connection) -> None:
+        [query] = await self._join(conn, pro_gate())
+        assert "FROM onboarding_config" in query
 
 
 class TestBackfill:

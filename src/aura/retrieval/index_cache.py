@@ -17,19 +17,21 @@ memory are held, least recently used evicted first. A single guild whose index
 alone exceeds the byte budget is still indexed and scored -- its facts are never
 dropped -- but not kept, and that is logged once per guild per process.
 
-Only the lexical index and the content digest outlive the call here.
+Keep the lexical index, its digest and a content-free invalidation signal.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
+from weakref import ReferenceType, ref
 
-from aura.fact_texts import FactTexts
+from aura.fact_texts import FactTexts, TextLifetime
 from aura.fact_texts import fact_set_digest as fact_set_digest
 from aura.retrieval.lexical import LexicalIndex
 
@@ -58,6 +60,8 @@ _MAX_REMEMBERED_UNCACHED_GUILDS: Final = 1024
 class _Entry:
     digest: bytes
     index: LexicalIndex
+    source: ReferenceType[FactTexts] | None
+    lifetime: TextLifetime | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,12 +107,9 @@ class LexicalIndexCache:
     Notes
     -----
     Safe to call from several threads at once: the bookkeeping is done under a
-    lock, the build outside it. Two concurrent requests for the same new
-    version may both build it; both results are correct and the second simply
-    replaces the first. A request still holding an older version of the facts
-    may store its index after a newer one was stored; the next request with the
-    newer facts then sees a different digest and rebuilds -- one wasted build,
-    never a stale answer.
+    lock, the build outside it. Concurrent bot requests share the work on
+    an identical snapshot. Independent lists or loops may still build in
+    parallel. Only matching digests are served from the persistent LRU.
     """
 
     def __init__(
@@ -125,6 +126,55 @@ class LexicalIndexCache:
         self._evictions = 0
         self._noted_uncached_guilds: set[int] = set()
         self._lock = threading.Lock()
+        self._job_lock = threading.Lock()
+        self._jobs: dict[
+            tuple[asyncio.AbstractEventLoop, int, FactTexts], asyncio.Task[LexicalIndex]
+        ] = {}
+
+    def _warm(self, guild_id: int, facts: FactTexts) -> LexicalIndex | None:
+        """Check immutable identity without waiting for a worker or hashing on the loop."""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            entry = self._entries.get(guild_id)
+            if entry is None or entry.source is None or entry.source() is not facts:
+                return None
+            self._entries.move_to_end(guild_id)
+            self._hits += 1
+            return entry.index
+        finally:
+            self._lock.release()
+
+    async def for_snapshot(self, guild_id: int, facts: FactTexts) -> LexicalIndex:
+        """Share one in-flight index, never a question, ranking or selected fact.
+
+        Notes
+        -----
+        Snapshot identity is narrower than text equality. A changed snapshot
+        starts independently, even during erasure. Waiting readers do not
+        occupy executor threads. Cancellation releases only that waiter.
+        Completed jobs leave no second cache, including on failure or when
+        the usual memory limit forbids retaining the result.
+        """
+        if (cached := self._warm(guild_id, facts)) is not None:
+            return cached
+        key = (asyncio.get_running_loop(), guild_id, facts)
+
+        def release(done: asyncio.Task[LexicalIndex]) -> None:
+            with self._job_lock:
+                if self._jobs.get(key) is done:
+                    del self._jobs[key]
+            if not done.cancelled():
+                # Even the last reader may have gone away during the build.
+                done.exception()
+
+        with self._job_lock:
+            job = self._jobs.get(key)
+            if job is None or job.done():
+                job = asyncio.create_task(asyncio.to_thread(self.index_for, guild_id, facts))
+                self._jobs[key] = job
+                job.add_done_callback(release)
+        return await asyncio.shield(job)
 
     def index_for(
         self, guild_id: int, facts: Sequence[tuple[int, str]] | FactTexts
@@ -147,6 +197,11 @@ class LexicalIndexCache:
         with self._lock:
             entry = self._entries.get(guild_id)
             if entry is not None and entry.digest == digest:
+                if isinstance(facts, FactTexts) and facts.subscribe(self):
+                    # An equivalent replacement still owns its own invalidation.
+                    self._entries[guild_id] = _Entry(
+                        digest, entry.index, ref(facts), facts.lifetime
+                    )
                 self._entries.move_to_end(guild_id)
                 self._hits += 1
                 return entry.index
@@ -155,13 +210,15 @@ class LexicalIndexCache:
 
         with self._lock:
             self._builds += 1
-            if isinstance(facts, FactTexts) and not facts.subscribe(self):
+            lifetime = facts.lifetime if isinstance(facts, FactTexts) else None
+            if lifetime is not None and not lifetime.subscribe(self):
                 return index
             self._forget(guild_id)
             if index.estimated_bytes > self._max_bytes:
                 self._note_uncached(guild_id, index.estimated_bytes)
                 return index
-            self._entries[guild_id] = _Entry(digest, index)
+            source = ref(facts) if isinstance(facts, FactTexts) else None
+            self._entries[guild_id] = _Entry(digest, index, source, lifetime)
             self._cached_bytes += index.estimated_bytes
             while len(self._entries) > self._max_guilds or self._cached_bytes > self._max_bytes:
                 self._forget(next(iter(self._entries)))

@@ -25,16 +25,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import Any, NamedTuple
 
 import aiosqlite
 
-from aura.db import capacity
+from aura.db import capacity, daily_volume
 from aura.db.connection import (
     connection_lock,
     idle_rows_locked,
+    staged_transaction_locked,
     utc_iso,
     utc_now_iso,
     write_transaction,
@@ -44,6 +46,7 @@ from aura.db.models import Fact, FactStatus
 from aura.db.onboarding_state import install_welcome_handoffs
 from aura.db.proactive_posts import install_post_reservations
 from aura.db.source_guard import SourceWithdrawn, source_allowed
+from aura.db.summary_facts import DISPLAY_FIELDS, PAGE_SQL, FactPageItem, summary_fact
 from aura.db.vector_sources import install_vector_triggers
 from aura.db.volatile import install_window
 
@@ -64,19 +67,58 @@ _ID_QUERY_CHUNK_SIZE = 500
 # written as a second literal, so the two cannot drift apart.
 _LINK_QUERY_CHUNK_SIZE = _ID_QUERY_CHUNK_SIZE // 2
 
-# How far resolve_active_successors will follow a supersession chain before
-# giving up on it. Not a limit any real chain can reach: a fact corrected once
-# a week for two years is a chain of ~100, and every real chain observed is 1-2
-# links long. It exists because the walk is driven by data in a table a human
-# with database access can hand-edit, and an unbounded walk over hand-editable
-# data is an unbounded number of queries. A chain that exceeds this resolves to
-# nothing (the link is dropped, loudly) rather than to a guess -- fail closed,
-# the same direction every other refusal in this project takes.
+# Count edges from each origin independently. An active origin needs
+# zero hops. The bound also terminates cycles in a damaged chain.
 _MAX_SUPERSESSION_HOPS = 100
 
-_FACT_COLUMNS = (
-    "id, guild_id, channel_id, message_id, content, embedding, status, "
-    "superseded_by_id, created_at, superseded_at"
+
+class IndexSource(NamedTuple):
+    """One immutable database record, with its original timestamp representation.
+
+    Notes
+    -----
+    An index needs three columns to rank all candidates. Keep the remaining
+    scalar values from that same read for the few selected results, without
+    building mutable models or issuing a second query after ranking.
+    """
+
+    id: int
+    guild_id: int
+    channel_id: int
+    message_id: int
+    content: str
+    embedding: bytes
+    status: str
+    superseded_by_id: int | None
+    created_at: str
+    superseded_at: str | None
+
+    def to_fact(self) -> Fact:
+        """Validate one search result just as an ordinary repository read would.
+
+        Notes
+        -----
+        Only selected rows cross the mutable model boundary. Returning a
+        cached mutable fact would let one reader change a later result.
+        """
+        return _row_to_fact(self)
+
+
+_FACT_COLUMNS = ", ".join(IndexSource._fields)
+
+# CROSS JOIN pins SQLite's loop order. Start with one guild, follow the
+# leading link index, then check the other endpoint by ID. With two free
+# guild scans the ORDER BY can otherwise induce N² probes for a sparse graph.
+_GUILD_EDGES = """
+FROM facts AS first
+CROSS JOIN fact_links AS link ON link.fact_a_id = first.id
+CROSS JOIN facts AS second ON second.id = link.fact_b_id
+WHERE first.guild_id = ? AND second.guild_id = ?
+"""
+_GUILD_LINKS_SQL = (
+    "SELECT link.fact_a_id, link.fact_b_id "
+    + _GUILD_EDGES
+    + " ORDER BY link.fact_a_id, link.fact_b_id"
 )
 
 _INSERT_FACT_SQL = """
@@ -169,7 +211,7 @@ class SuccessorNotActiveError(RepositoryError):
     """
 
 
-def _row_to_fact(row: sqlite3.Row) -> Fact:
+def _row_to_fact(row: sqlite3.Row | tuple[Any, ...]) -> Fact:
     (
         id_,
         guild_id,
@@ -231,6 +273,7 @@ async def init_schema(conn: aiosqlite.Connection) -> None:
     await conn.commit()
     await install_window(conn)
     await capacity.install(conn)
+    await daily_volume.install(conn)
     await install_vector_triggers(conn)
     await install_post_reservations(conn)
     await install_digest_handoffs(conn)
@@ -909,6 +952,54 @@ async def unlink_facts(
     return removed
 
 
+async def get_export_snapshot(
+    conn: aiosqlite.Connection, guild_id: int, *, max_bytes: int
+) -> tuple[list[Fact], list[tuple[int, int]]] | None:
+    """Read a guild's display history and pairs at one database revision.
+
+    Returns
+    -------
+    tuple or None
+        Ordered facts without vectors and their ordered links. None when
+        even a lower bound on the CSV exceeds the attachment budget.
+
+    Notes
+    -----
+    A queued writer could otherwise insert a link to a missing row between
+    reads. Pin a read transaction even if another connection commits. The
+    worker counts mandatory fields only. Formatting checks the exact bytes
+    later, outside the writer turn. Never stage an oversized file on disk.
+    """
+
+    def read(db: sqlite3.Connection) -> tuple[list[sqlite3.Row], list[tuple[int, int]]] | None:
+        remaining = max_bytes
+        history: list[sqlite3.Row] = []
+        pairs: list[tuple[int, int]] = []
+        for row in db.execute(
+            f"SELECT {DISPLAY_FIELDS} FROM facts f WHERE f.guild_id = ? ORDER BY f.id",
+            (guild_id,),
+        ):
+            remaining -= len(str(row[0])) + len(row[4].encode("utf-8")) + len(row[5])
+            if remaining < 0:
+                return None
+            history.append(row)
+        if history:
+            for a, b in db.execute(_GUILD_LINKS_SQL, (guild_id, guild_id)):
+                # Both IDs appear in the linked-facts cells, once in each direction.
+                remaining -= len(str(a)) + len(str(b))
+                if remaining < 0:
+                    return None
+                pairs.append((a, b))
+        return history, pairs
+
+    async with connection_lock(conn):
+        async with staged_transaction_locked(conn, read, immediate=False, dry_run=True) as rows:
+            if rows is None:
+                return None
+    history, pairs = rows
+    return await asyncio.to_thread(lambda: [summary_fact(row) for row in history]), pairs
+
+
 async def get_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fact]:
     """Return every fact of a guild, active and superseded, by ID.
 
@@ -922,8 +1013,8 @@ async def get_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fac
     Returns
     -------
     list[Fact]
-        All of the guild's facts, oldest ID first. For the export (P7a), which
-        hands over the whole knowledge base including its history.
+        The full models, oldest ID first. For a display-only history use
+        get_export_snapshot to omit vectors and pin the corresponding links.
     """
     async with (
         connection_lock(conn),
@@ -932,7 +1023,7 @@ async def get_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fac
         ) as cursor,
     ):
         rows = await cursor.fetchall()
-    return [_row_to_fact(row) for row in rows]
+    return await asyncio.to_thread(lambda: [_row_to_fact(row) for row in rows])
 
 
 async def get_guild_links(conn: aiosqlite.Connection, guild_id: int) -> list[tuple[int, int]]:
@@ -953,14 +1044,7 @@ async def get_guild_links(conn: aiosqlite.Connection, guild_id: int) -> list[tup
     async with (
         connection_lock(conn),
         conn.execute(
-            """
-            SELECT link.fact_a_id, link.fact_b_id
-            FROM fact_links AS link
-            JOIN facts AS first ON first.id = link.fact_a_id
-            JOIN facts AS second ON second.id = link.fact_b_id
-            WHERE first.guild_id = ? AND second.guild_id = ?
-            ORDER BY link.fact_a_id, link.fact_b_id
-            """,
+            _GUILD_LINKS_SQL,
             (guild_id, guild_id),
         ) as cursor,
     ):
@@ -1008,8 +1092,14 @@ async def get_fact_texts(
     return [(int(row[0]), str(row[1]), FactStatus(row[2])) for row in rows]
 
 
-async def get_active_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fact]:
-    """Return every currently-active fact for a guild.
+async def get_active_facts(
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    *,
+    newest: int | None = None,
+    before_id: int | None = None,
+) -> list[Fact]:
+    """Return all active facts or the guild's most recent IDs.
 
     Parameters
     ----------
@@ -1017,20 +1107,65 @@ async def get_active_facts(conn: aiosqlite.Connection, guild_id: int) -> list[Fa
         Open database connection.
     guild_id
         Guild to read.
+    newest
+        Optional positive bound. Return this window in ascending ID order.
+    before_id
+        Exclusive upper bound for a backward page. A paginated reader
+        must independently validate the complete generation.
 
-    Returns
-    -------
-    list[Fact]
-        Every ACTIVE fact of that guild.
+    Notes
+    -----
+    Care ranks a bounded window. Stop the guild/status index walk before
+    transferring vectors. Semantic retrieval still sees the entire set.
     """
+    return await _active_rows(conn, guild_id, newest, before_id, _row_to_fact)
+
+
+async def active_index_page(
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    *,
+    newest: int | None = None,
+    before_id: int | None = None,
+) -> list[IndexSource]:
+    """Read the semantic index in the same order as get_active_facts.
+
+    Notes
+    -----
+    The upper ID is exclusive. Page boundaries give other callers a
+    turn. Each build rechecks its revision before publication.
+    """
+    return await _active_rows(conn, guild_id, newest, before_id, IndexSource._make)
+
+
+async def _active_rows[T](
+    conn: aiosqlite.Connection,
+    guild_id: int,
+    newest: int | None,
+    before_id: int | None,
+    convert: Callable[[sqlite3.Row], T],
+) -> list[T]:
+    """Fetch one ID window and decode it off the event loop and writer."""
+    sql = f"SELECT {_FACT_COLUMNS} FROM facts WHERE guild_id = ? AND status = ?"
+    params: tuple[object, ...] = (guild_id, FactStatus.ACTIVE)
+    if before_id is not None:
+        sql += " AND id < ?"
+        params += (before_id,)
+    if newest is not None:
+        if newest < 1:
+            raise ValueError("The active fact window must be positive")
+        sql += " ORDER BY id DESC LIMIT ?"
+        params += (newest,)
     async with connection_lock(conn):
-        async with conn.execute(
-            f"SELECT {_FACT_COLUMNS} FROM facts WHERE guild_id = ? AND status = ?",
-            (guild_id, FactStatus.ACTIVE),
-        ) as cursor:
-            rows = await cursor.fetchall()
-    # A cold build may validate thousands of rows before the first score.
-    return await asyncio.to_thread(lambda: [_row_to_fact(row) for row in rows])
+        rows = await conn.execute_fetchall(sql, params)
+
+    def decode() -> list[T]:
+        facts = [convert(row) for row in rows]
+        if newest is not None:
+            facts.reverse()
+        return facts
+
+    return await asyncio.to_thread(decode)
 
 
 async def get_facts_created_between(
@@ -1334,39 +1469,36 @@ async def get_linked_fact_ids(
     other's answer.
     """
     unique_ids = list(dict.fromkeys(fact_ids))
-    neighbours: dict[int, set[int]] = {}
+    neighbours: dict[int, list[int]] = {}
 
     for start in range(0, len(unique_ids), _LINK_QUERY_CHUNK_SIZE):
         chunk = unique_ids[start : start + _LINK_QUERY_CHUNK_SIZE]
         placeholders = ", ".join("?" for _ in chunk)
         async with connection_lock(conn):
-            async with conn.execute(
+            rows = await conn.execute_fetchall(
                 f"""
-                SELECT link.fact_a_id, link.fact_b_id
-                FROM fact_links link
-                JOIN facts fact_a ON fact_a.id = link.fact_a_id
-                JOIN facts fact_b ON fact_b.id = link.fact_b_id
-                WHERE fact_a.guild_id = ? AND fact_b.guild_id = ?
-                  AND (
-                    link.fact_a_id IN ({placeholders})
-                    OR link.fact_b_id IN ({placeholders})
-                  )
+                SELECT edge.origin, edge.neighbour
+                FROM (
+                    SELECT fact_a_id AS origin, fact_b_id AS neighbour
+                    FROM fact_links WHERE fact_a_id IN ({placeholders})
+                    UNION ALL
+                    SELECT fact_b_id, fact_a_id
+                    FROM fact_links WHERE fact_b_id IN ({placeholders})
+                ) AS edge
+                CROSS JOIN facts a ON a.id = edge.origin
+                CROSS JOIN facts b ON b.id = edge.neighbour
+                WHERE a.guild_id = ? AND b.guild_id = ?
+                ORDER BY edge.origin, edge.neighbour
                 """,
-                (guild_id, guild_id, *chunk, *chunk),
-            ) as cursor:
-                rows = await cursor.fetchall()
+                (*chunk, *chunk, guild_id, guild_id),
+            )
 
-        requested = set(chunk)
-        for fact_a_id, fact_b_id in rows:
-            # Both directions are checked rather than one: a single row can
-            # match this chunk through either end, or through both at once
-            # when two requested facts are linked to each other.
-            if fact_a_id in requested:
-                neighbours.setdefault(fact_a_id, set()).add(fact_b_id)
-            if fact_b_id in requested:
-                neighbours.setdefault(fact_b_id, set()).add(fact_a_id)
+        # Each origin belongs to exactly one chunk. The two index probes
+        # are disjoint for that origin because fact_a_id < fact_b_id.
+        for origin, neighbour in rows:
+            neighbours.setdefault(origin, []).append(neighbour)
 
-    return {fact_id: sorted(neighbour_ids) for fact_id, neighbour_ids in neighbours.items()}
+    return neighbours
 
 
 async def resolve_active_successors(
@@ -1412,64 +1544,61 @@ async def resolve_active_successors(
     costs an answer some context; resolving it to a fact that is not current
     would cost the answer its correctness.
 
-    Batched breadth-first rather than one walk per ID: several links commonly
-    point into the same chain (or at the same fact), so the chains are walked
-    together, one query per hop for the whole set, and each fact is fetched at
-    most once.
+    Walk up to H edges per origin, in one SQLite snapshot per batch.
+    Depth belongs to the origin, even when two requested IDs share a
+    suffix. Group before fetching text and vectors. At most O(NH) index
+    probes and O(N) returned rows for N requested IDs. A malformed
+    cycle cannot expand beyond the same per-origin bound.
     """
     unique_ids = list(dict.fromkeys(fact_ids))
-    if not unique_ids:
-        return {}
-
-    known: dict[int, Fact] = {}
-    frontier = unique_ids
-    for _ in range(_MAX_SUPERSESSION_HOPS):
-        # Already-known IDs are dropped rather than re-fetched: each fact has
-        # exactly one successor, so a fact reached twice was already expanded
-        # the first time. This is also what makes a cycle terminate here
-        # instead of looping until the hop limit.
-        missing = [fact_id for fact_id in frontier if fact_id not in known]
-        if not missing:
-            break
-        fetched = await get_facts_by_ids(conn, guild_id=guild_id, fact_ids=missing)
-        known.update(fetched)
-        frontier = [
-            fact.superseded_by_id
-            for fact in fetched.values()
-            if fact.status is FactStatus.SUPERSEDED and fact.superseded_by_id is not None
-        ]
-        if not frontier:
-            break
-    else:
+    resolved: dict[int, Fact] = {}
+    exhausted = False
+    for start in range(0, len(unique_ids), _ID_QUERY_CHUNK_SIZE):
+        chunk = unique_ids[start : start + _ID_QUERY_CHUNK_SIZE]
+        marks = ",".join("?" for _ in chunk)
+        async with connection_lock(conn):
+            rows = await conn.execute_fetchall(
+                f"""
+                SELECT {_FACT_COLUMNS}, reached.origins
+                FROM (
+                    WITH RECURSIVE paths(origin, node, state, successor, hops) AS (
+                        SELECT id, id, status, superseded_by_id, 0
+                        FROM facts WHERE guild_id=? AND id IN ({marks})
+                        UNION ALL
+                        SELECT p.origin, f.id, f.status, f.superseded_by_id, p.hops+1
+                        FROM paths p CROSS JOIN facts f ON f.id=p.successor
+                        WHERE p.state='superseded' AND p.hops < ? AND f.guild_id=?
+                    )
+                    SELECT node, group_concat(origin) AS origins
+                    FROM paths
+                    WHERE state='active' OR (hops=? AND successor IS NOT NULL)
+                    GROUP BY node
+                ) reached
+                CROSS JOIN facts ON facts.id=reached.node
+                WHERE facts.guild_id=?
+                """,
+                (
+                    guild_id,
+                    *chunk,
+                    _MAX_SUPERSESSION_HOPS,
+                    guild_id,
+                    _MAX_SUPERSESSION_HOPS,
+                    guild_id,
+                ),
+            )
+        for row in rows:
+            if row[6] != FactStatus.ACTIVE:
+                exhausted = True
+                continue
+            head = _row_to_fact(row[:-1])
+            for origin in row[-1].split(","):
+                resolved[int(origin)] = head
+    if exhausted:
         logger.warning(
-            "Supersession chains in guild %s exceed %d hops; the links pointing into "
-            "them resolve to nothing rather than to an intermediate state",
-            guild_id,
+            "Omitting supersession paths that exceed %d hops or contain cycles",
             _MAX_SUPERSESSION_HOPS,
         )
-
-    resolved: dict[int, Fact] = {}
-    for origin_id in unique_ids:
-        visited: set[int] = set()
-        current = known.get(origin_id)
-        while current is not None and current.status is not FactStatus.ACTIVE:
-            if current.id in visited:
-                logger.warning(
-                    "Supersession chain from fact %s in guild %s cycles at fact %s; "
-                    "resolving it to nothing",
-                    origin_id,
-                    guild_id,
-                    current.id,
-                )
-                current = None
-                break
-            visited.add(current.id)
-            successor_id = current.superseded_by_id
-            current = known.get(successor_id) if successor_id is not None else None
-        if current is not None:
-            resolved[origin_id] = current
-
-    return resolved
+    return {i: resolved[i] for i in unique_ids if i in resolved}
 
 
 # The character that escapes LIKE's two wildcards (and itself) in a search
@@ -1507,7 +1636,8 @@ async def get_fact_page(
     contains: str | None,
     before_id: int | None,
     limit: int,
-) -> list[Fact]:
+    predecessor_limit: int,
+) -> list[FactPageItem]:
     """Return one page of a guild's facts, newest ID first, by keyset.
 
     Parameters
@@ -1527,48 +1657,49 @@ async def get_fact_page(
         None for the first page.
     limit
         At most this many facts.
+    predecessor_limit
+        Maximum number of incoming links displayed per row.
 
     Returns
     -------
-    list[Fact]
-        Up to `limit` facts, highest ID first.
+    list[FactPageItem]
+        Up to `limit` display rows, highest ID first. Vectors are omitted.
 
     Raises
     ------
     ValueError
-        If `limit` is below one (SQLite reads LIMIT -1 as "no limit").
+        If either limit is below one (SQLite treats negative limits as unbounded).
 
     Notes
     -----
-    Keyset pagination by ID rather than an OFFSET: a page costs the same
-    however deep it is, and a fact added or retired between two pages neither
-    repeats nor skips one. For the web dashboard's read-only knowledge view
-    (aura.knowledge_api).
+    Reading all fields at once avoids a second writer-queue wait and a
+    mixed revision. The two indexed lookups touch only the requested
+    facts. Stop the predecessor scan before aggregating integer IDs.
     """
-    if limit < 1:
-        raise ValueError(f"limit must be at least 1, got {limit}")
-    clauses = ["guild_id = ?"]
-    parameters: list[object] = [guild_id]
+    if limit < 1 or predecessor_limit < 1:
+        raise ValueError("Both page limits must be positive")
+    clauses = ["f.guild_id = :guild"]
+    parameters: dict[str, object] = {
+        "guild": guild_id,
+        "limit": limit,
+        "predecessors": predecessor_limit,
+    }
     if status is not None:
-        clauses.append("status = ?")
-        parameters.append(status)
+        clauses.append("f.status = :status")
+        parameters["status"] = status
     if before_id is not None:
-        clauses.append("id < ?")
-        parameters.append(before_id)
+        clauses.append("f.id < :cursor")
+        parameters["cursor"] = before_id
     if contains:
-        clauses.append(f"content LIKE ? ESCAPE '{_LIKE_ESCAPE}'")
-        parameters.append(escape_like(contains))
-    parameters.append(limit)
-    async with (
-        connection_lock(conn),
-        conn.execute(
-            f"SELECT {_FACT_COLUMNS} FROM facts WHERE {' AND '.join(clauses)} "
-            "ORDER BY id DESC LIMIT ?",
+        clauses.append(f"f.content LIKE :term ESCAPE '{_LIKE_ESCAPE}'")
+        parameters["term"] = escape_like(contains)
+    async with connection_lock(conn):
+        rows = await conn.execute_fetchall(
+            f"{PAGE_SQL} FROM facts AS f WHERE {' AND '.join(clauses)} "
+            "ORDER BY f.id DESC LIMIT :limit",
             parameters,
-        ) as cursor,
-    ):
-        rows = await cursor.fetchall()
-    return [_row_to_fact(row) for row in rows]
+        )
+    return [FactPageItem.from_row(row) for row in rows]
 
 
 async def get_predecessor_ids(
@@ -1617,62 +1748,24 @@ async def get_predecessor_ids(
     return predecessors
 
 
-async def count_guild_facts(conn: aiosqlite.Connection, guild_id: int) -> dict[FactStatus, int]:
-    """Count a guild's facts by status.
+def count_guild_knowledge_on_worker(
+    db: sqlite3.Connection, guild_id: int
+) -> tuple[dict[FactStatus, int], int]:
+    """Count facts and links in the caller's read snapshot.
 
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        The guild.
-
-    Returns
-    -------
-    dict[FactStatus, int]
-        One entry per status, zero included.
+    Notes
+    -----
+    Count every status, including absent ones. Follow only the guild's
+    outgoing edges and check both endpoints as in the export.
     """
     counts = dict.fromkeys(FactStatus, 0)
-    async with (
-        connection_lock(conn),
-        conn.execute(
-            "SELECT status, COUNT(*) FROM facts WHERE guild_id = ? GROUP BY status", (guild_id,)
-        ) as cursor,
+    for status, count in db.execute(
+        "SELECT status, COUNT(*) FROM facts WHERE guild_id = ? GROUP BY status",
+        (guild_id,),
     ):
-        rows = await cursor.fetchall()
-    for status, count in rows:
         counts[FactStatus(status)] = int(count)
-    return counts
-
-
-async def count_guild_links(conn: aiosqlite.Connection, guild_id: int) -> int:
-    """Count the linked pairs of a guild's facts.
-
-    Parameters
-    ----------
-    conn
-        Open database connection.
-    guild_id
-        The guild.
-
-    Returns
-    -------
-    int
-        Pairs whose both ends are facts of this guild, as `get_guild_links`
-        returns them.
-    """
-    async with (
-        connection_lock(conn),
-        conn.execute(
-            """
-            SELECT COUNT(*)
-            FROM fact_links AS link
-            JOIN facts AS first ON first.id = link.fact_a_id
-            JOIN facts AS second ON second.id = link.fact_b_id
-            WHERE first.guild_id = ? AND second.guild_id = ?
-            """,
-            (guild_id, guild_id),
-        ) as cursor,
-    ):
-        row = await cursor.fetchone()
-    return int(row[0]) if row else 0
+    (links,) = db.execute(
+        "SELECT COUNT(*) " + _GUILD_EDGES,
+        (guild_id, guild_id),
+    ).fetchone()
+    return counts, int(links)

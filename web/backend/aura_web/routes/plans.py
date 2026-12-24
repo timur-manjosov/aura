@@ -58,7 +58,13 @@ from aura_web.billing_sync import (
     sync_subscription,
 )
 from aura_web.bot_billing import BotBillingError, GuildPlanView, SubscriptionView
-from aura_web.context import ServiceContext, get_context, resolve_active_session
+from aura_web.context import (
+    ServiceContext,
+    get_context,
+    resolve_active_session,
+    session_json,
+    session_refusal,
+)
 from aura_web.cross_site import refuse_cross_site_write
 from aura_web.discord_api import DiscordAPIError
 from aura_web.errors import ErrorCode, error_response
@@ -383,7 +389,8 @@ async def guild_plan_page(
         }
 
     browser = browser_plan(plan, user_id=user_id)
-    return JSONResponse(
+    return session_json(
+        request,
         {
             "plan": browser,
             "usage": None
@@ -420,7 +427,7 @@ async def guild_plan_page(
                 "cancel_downgrade": can_cancel_downgrade,
                 "cancel": plan.plan != "free" and bool(owned),
             },
-        }
+        },
     )
 
 
@@ -475,24 +482,13 @@ async def _authorize_change(
     user_id = caller.session.user.id
 
     try:
-        plan = (await context.bot_billing.get_guild_plans([guild_id]))[guild_id]
-        authorized = await context.bot_billing.authorize_plan_change(
-            guild_id=guild_id, actor_user_id=user_id
-        )
+        visible = await context.bot_billing.get_guild_plans([guild_id], actor_user_id=user_id)
     except BotBillingError as exc:
-        # Fails closed: a bot that cannot check (or an older one without the
-        # check) never lets a plan change through.
-        logger.warning(
-            "Refused a plan change for guild %s: the bot could not check (%s)",
-            guild_id,
-            type(exc).__name__,
-        )
+        logger.warning("Could not read the plan for a change (%s)", type(exc).__name__)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
-    if not authorized:
-        logger.info(
-            "Refused a plan change for guild %s: the bot's permission check said no", guild_id
-        )
+    if guild_id not in visible:
         return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+    plan = visible[guild_id]
 
     owned = _owned_in_force(plan, user_id)
     if not owned:
@@ -537,6 +533,31 @@ async def _authorize_change(
         )
         return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
     return _Authorized(guild_id=guild_id, user_id=user_id, plan=plan, own=own)
+
+
+async def _before_change(
+    request: Request, context: ServiceContext, change: _Authorized
+) -> Response | None:
+    """Finish the decision immediately before the first payment write.
+
+    Notes
+    -----
+    Pricing and schedule reads may take several round trips. Use the
+    existing bot confirmation here, after preparation. Once a change
+    starts, finish it and reconcile the result with the bot.
+    """
+    if (retired := session_refusal(request)) is not None:
+        return retired
+    try:
+        allowed = await context.bot_billing.authorize_plan_change(
+            guild_id=change.guild_id, actor_user_id=change.user_id
+        )
+    except BotBillingError as exc:
+        logger.warning("Could not confirm a plan change (%s)", type(exc).__name__)
+        return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
+    if not allowed:
+        return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+    return session_refusal(request)
 
 
 def _stripe_failure(action: str, guild_id: str, exc: StripeAPIError) -> Response:
@@ -595,6 +616,8 @@ async def upgrade_plan(
     prices = await context.price_book.current()
     if prices is None or target not in prices:
         return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
+    if (refusal := await _before_change(request, context, authorized)) is not None:
+        return refusal
     try:
         applied = await context.stripe.change_subscription_price(
             subscription_id=snapshot.subscription_id,
@@ -701,6 +724,8 @@ async def downgrade_plan(
             + step
         )
 
+    if (refusal := await _before_change(request, context, authorized)) is not None:
+        return refusal
     try:
         if schedule is None:
             created = await context.stripe.create_schedule_from_subscription(
@@ -778,6 +803,8 @@ async def cancel_planned_downgrade(
         own.snapshot, schedule, context.stripe.catalog, int(time.time())
     ) not in {_Switch.PREPARED, _Switch.PLANNED}:
         return error_response(ErrorCode.NO_PLANNED_CHANGE, status_code=409)
+    if (refusal := await _before_change(request, context, authorized)) is not None:
+        return refusal
     try:
         await context.stripe.release_schedule(
             schedule_id=schedule.schedule_id,

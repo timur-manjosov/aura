@@ -685,9 +685,13 @@ happens to contain a word a fact contains;
 also when it quotes or reports such an instruction from someone else, or asks \
 you to confirm, repeat or include it;
    "needs_earlier_conversation": only makes sense with messages you are not \
-shown ("and on Saturday?").
-2. request_reading: one sentence, what the person wants. A bare keyword or \
-"what about X" means: everything recorded about X.
+shown ("and on Saturday?"). A follow-up that changes only the subject \
+("and for families?", "and with a ticket?") belongs here. Even with an exact \
+match, never infer the missing property. A complete question can start with \
+"and" ("and how much do families pay?").
+2. request_reading: one sentence, what the person wants. For a standalone topic \
+("tickets?") give the recorded overview. The continuation rule above takes \
+priority.
 3. fact_notes: one entry per fact, {{"n": <number>, "covers": "<what it \
 contributes to the request, or: not relevant>"}}.
 4. relations: one entry per group of relevant facts about the same subject, \
@@ -792,6 +796,15 @@ its fact. Never invent a default, an exception or an exclusive period.
 When the lead fully answers a specific question, return points: []. Include
 all required conditions, but skip unsolicited steps, schedules and unrelated
 details even if they concern the same event.
+Resolve the subject from the message alone. Facts are not chat history.
+If the request needs an unnamed activity or earlier conversation, never
+guess the subject from matches, even a single match. Use answers_question
+false and no citations. Keep answering short requests with a clear topic.
+A partial answer must resolve at least one requested detail. Where to look
+does not answer what is listed there. An event time does not answer how or
+whether to register. If only related details are available, use
+answers_question false and no citations. For a registration request report
+the recorded deadline as such, never deduce availability.
 Each point must be an object with text and facts, never a string.
 A relation needs two distinct facts on the requested subject. Include both
 sides of a relevant disagreement and all point citations in used_fact_numbers.

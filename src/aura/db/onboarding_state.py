@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -13,6 +14,7 @@ import aiosqlite
 from aura.db.connection import (
     connection_lock,
     settle_delivery,
+    staged_transaction_locked,
     utc_day,
     utc_iso,
     utc_now,
@@ -84,6 +86,10 @@ class WelcomeReservation:
     row_id: int | None = None
 
 
+class _WelcomeChanged(Exception):
+    """Abort both provisional writes when the last local check fails."""
+
+
 async def reserve_welcome(
     conn: aiosqlite.Connection,
     *,
@@ -96,7 +102,7 @@ async def reserve_welcome(
     private: bool = False,
     validate_locked: Callable[[], Awaitable[bool]] | None = None,
 ) -> WelcomeReservation:
-    """Reserve one slot after checking both the evidence and the join.
+    """Commit a slot only after checking both the evidence and the join.
 
     Notes
     -----
@@ -105,6 +111,8 @@ async def reserve_welcome(
     directions so reversed arrivals agree. The cap uses the dispatch UTC
     day. A copy requires the original, acknowledged join and explicit opt-in.
     A timeout spends the slot because Discord might have accepted the send.
+    Stage the provisional grant and receipt together on the worker, then
+    check local evidence under the same lock before publishing either.
     """
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
@@ -114,36 +122,34 @@ async def reserve_welcome(
     canonical = utc_iso(join)
     join = join.astimezone(UTC)
     day = utc_day(now)
-    receipt_id: int | None = None
-    async with write_transaction(conn, immediate=True):
+
+    def stage(db: sqlite3.Connection) -> WelcomeReservation:
+        receipt_id: int | None = None
         if private:
-            rows = await conn.execute_fetchall(
+            previous = db.execute(
                 """SELECT id,dm_day FROM onboarding_sends
                    WHERE guild_id=? AND user_id=? AND joined_at=? AND delivery_state='sent'""",
                 (guild_id, user_id, canonical),
-            )
-            previous = next(iter(rows), None)
+            ).fetchone()
             if previous is None:
                 return WelcomeReservation(OnboardingSendOutcome.UNAVAILABLE)
             if previous[1] is not None:
                 return WelcomeReservation(OnboardingSendOutcome.ALREADY_SENT)
             receipt_id = int(previous[0])
         else:
-            duplicates = await conn.execute_fetchall(
+            duplicate = db.execute(
                 """SELECT 1 FROM onboarding_sends WHERE guild_id=? AND user_id=?
                    AND joined_at > ? AND joined_at < ? LIMIT 1""",
                 (guild_id, user_id, utc_iso(join - _REJOIN_WINDOW), utc_iso(join + _REJOIN_WINDOW)),
-            )
-            if any(duplicates):
+            ).fetchone()
+            if duplicate is not None:
                 return WelcomeReservation(OnboardingSendOutcome.ALREADY_SENT)
-        used = await _used_locked(conn, guild_id, day)
+        (used,) = db.execute(_USED, {"guild": guild_id, "day": day}).fetchone()
         if used >= daily_cap:
             return WelcomeReservation(OnboardingSendOutcome.DAILY_CAP_REACHED)
-        if validate_locked is not None and not await validate_locked():
-            return WelcomeReservation(OnboardingSendOutcome.CHANGED)
         # The receipt and the daily grant either commit together or both
         # roll back. Later deletion of the receipt cannot revoke the grant.
-        await conn.execute(
+        db.execute(
             """INSERT INTO onboarding_daily (guild_id, day, attempts, updated_at)
                VALUES (?, ?, ?, ?)
                ON CONFLICT (guild_id, day) DO UPDATE SET attempts=excluded.attempts,
@@ -151,18 +157,33 @@ async def reserve_welcome(
             (guild_id, day, used + 1, utc_iso(now)),
         )
         if receipt_id is not None:
-            await conn.execute(
+            db.execute(
                 "UPDATE onboarding_sends SET dm_day=? WHERE guild_id=? AND id=?",
                 (day, guild_id, receipt_id),
             )
             return WelcomeReservation(OnboardingSendOutcome.CLAIMED)
-        cursor = await conn.execute(
+        cursor = db.execute(
             """INSERT INTO onboarding_sends
                (guild_id,user_id,joined_at,send_day,fact_count,sent_at,delivery_state)
                VALUES (?,?,?,?,?,?,'unconfirmed')""",
             (guild_id, user_id, canonical, day, fact_count, utc_iso(now)),
         )
         return WelcomeReservation(OnboardingSendOutcome.CLAIMED, cursor.lastrowid)
+
+    try:
+        async with (
+            connection_lock(conn),
+            staged_transaction_locked(conn, stage, immediate=True) as reservation,
+        ):
+            if (
+                reservation.outcome is OnboardingSendOutcome.CLAIMED
+                and validate_locked is not None
+                and not await validate_locked()
+            ):
+                raise _WelcomeChanged
+            return reservation
+    except _WelcomeChanged:
+        return WelcomeReservation(OnboardingSendOutcome.CHANGED)
 
 
 async def finish_welcome(
@@ -200,8 +221,14 @@ async def try_claim_onboarding_send(
     return reservation.outcome
 
 
-async def _used_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> int:
-    """Count all dispatch attempts, even if the outcome is uncertain."""
+async def count_welcome_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> int:
+    """Count all dispatch attempts, even if the outcome is uncertain.
+
+    Notes
+    -----
+    A missing acknowledgement cannot free a slot. Health must count
+    the same UTC receipts as admission.
+    """
     [row] = await conn.execute_fetchall(_USED, {"guild": guild_id, "day": day})
     return int(row[0])
 
@@ -209,4 +236,4 @@ async def _used_locked(conn: aiosqlite.Connection, guild_id: int, day: str) -> i
 async def count_onboarding_sends_on(conn: aiosqlite.Connection, *, guild_id: int, day: str) -> int:
     """Read the combined guild usage for one UTC day."""
     async with connection_lock(conn):
-        return await _used_locked(conn, guild_id, day)
+        return await count_welcome_locked(conn, guild_id, day)

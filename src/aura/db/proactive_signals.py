@@ -504,7 +504,7 @@ async def record_signal(
         message_id=message_id,
         author_id=author_id,
         capture=False,
-        insert=insert,
+        prepare=lambda: insert,
     )
 
 

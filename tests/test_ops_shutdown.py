@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
-import signal
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -13,6 +11,7 @@ import pytest
 
 from aura.privacy.requests import reapply_ledger
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
+from tests.signal_harness import interrupt
 from tests.test_client_wiring import _client, _make_message, _started_client
 
 
@@ -21,56 +20,7 @@ from tests.test_client_wiring import _client, _make_message, _started_client
 async def test_real_signal_at_known_boundary(store: LocalStore, how: str) -> None:
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
-    env = {
-        name: os.environ[name]
-        for name in (
-            "PATH",
-            "TMPDIR",
-            "HOME",
-            "HF_HUB_OFFLINE",
-            "FASTEMBED_CACHE_PATH",
-            "PYTHONPYCACHEPREFIX",
-        )
-        if name in os.environ
-    }
-    env.update(
-        PYTHONPATH="src:scripts",
-        PYTHONDONTWRITEBYTECODE="1",
-        LITELLM_MODE="PRODUCTION",
-        LITELLM_LOCAL_MODEL_COST_MAP="True",
-        OPENBLAS_NUM_THREADS="1",
-    )
-    child = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "tests.runtime_probe",
-        str(store.directory),
-        how,
-        env=env,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    try:
-        assert child.stdin is not None and child.stdout is not None
-        child.stdin.write(((store.key or "") + "\n").encode())
-        await child.stdin.drain()
-        child.stdin.close()
-        async with asyncio.timeout(90):
-            while (line := await child.stdout.readline()) and line.strip() != b"ARMED":
-                pass
-            assert line.strip() == b"ARMED"
-            child.send_signal(signal.SIGTERM if how == "term" else signal.SIGKILL)
-            result = await child.wait()
-            progress = await child.stdout.read()
-            if how == "term":
-                assert result == 0 and b"JOINED\nCLOSED" in progress
-            else:
-                assert result == -signal.SIGKILL
-    finally:
-        if child.returncode is None:
-            child.kill()
-            await child.wait()
+    await interrupt(store, how)
     async with store.open() as db, store.ledger() as ledger:
         removed = await reapply_ledger(db, ledger)
         assert bool(removed.total) is (how == "crash")

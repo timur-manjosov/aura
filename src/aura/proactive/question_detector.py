@@ -38,6 +38,7 @@ threshold at the call site.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 
@@ -154,6 +155,26 @@ _MAX_CLASSIFIED_CHARACTERS = 2000
 _NO_QUESTION_EVIDENCE = -2.0
 
 
+def _unit_rows(vectors: list[np.ndarray]) -> np.ndarray | None:
+    """Prepare fixed exemplars once. Exceptional inputs retain scalar semantics.
+
+    Notes
+    -----
+    One vector at a time gives the same rounding as cosine_similarity.
+    This costs O(rows × dimension) once at startup. Never write into a
+    model-owned buffer shared between exemplars or detectors.
+    """
+    rows = np.stack(vectors, dtype=np.float64)
+    for row in rows:
+        norm = float(np.linalg.norm(row))
+        if not math.isfinite(norm):
+            return None
+        if norm:
+            row /= norm
+    rows.flags.writeable = False
+    return rows
+
+
 class QuestionDetector:
     """Scores text contrastively against fixed multilingual question and statement exemplars.
 
@@ -184,6 +205,7 @@ class QuestionDetector:
         self._model = model
         self._question_embeddings = question_embeddings
         self._statement_embeddings = statement_embeddings
+        self._units = _unit_rows(question_embeddings + statement_embeddings)
 
     @classmethod
     async def create(
@@ -236,7 +258,7 @@ class QuestionDetector:
 
         embeddings = await embed_texts(model, (*question_exemplars, *statement_exemplars))
         split = len(question_exemplars)
-        return cls(model, embeddings[:split], embeddings[split:])
+        return await asyncio.to_thread(cls, model, embeddings[:split], embeddings[split:])
 
     async def question_likeness(self, text: str) -> float:
         """Return how much more question-like than statement-like a text reads.
@@ -286,13 +308,22 @@ class QuestionDetector:
             return _NO_QUESTION_EVIDENCE
 
         embedding = await embed_text(self._model, stripped[:_MAX_CLASSIFIED_CHARACTERS])
-        question_similarity = max(
-            cosine_similarity(exemplar, embedding) for exemplar in self._question_embeddings
-        )
-        statement_similarity = max(
-            cosine_similarity(exemplar, embedding) for exemplar in self._statement_embeddings
-        )
-        score = question_similarity - statement_similarity
+        # A row-wise dot uses the scalar cosine reduction order. A matrix
+        # product can round differently at a configured threshold.
+        vector = np.asarray(embedding, dtype=np.float64)
+        norm = float(np.linalg.norm(vector))
+        if norm == 0.0:
+            return 0.0
+        if self._units is not None and math.isfinite(norm):
+            split = len(self._question_embeddings)
+            values = np.vecdot(self._units, vector / norm)
+            score = float(values[:split].max()) - float(values[split:].max())
+        else:
+            # Preserve the scalar zero and NaN rules, including max's
+            # original ordering for a damaged exemplar.
+            score = max(cosine_similarity(e, embedding) for e in self._question_embeddings) - max(
+                cosine_similarity(e, embedding) for e in self._statement_embeddings
+            )
 
         if not math.isfinite(score):
             logger.warning(

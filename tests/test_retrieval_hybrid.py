@@ -230,15 +230,17 @@ class TestRetrieveForQuestion:
         assert retrieval.active_fact_count == 0
 
     async def test_the_word_scoring_runs_off_the_event_loop_thread(self) -> None:
+        import numpy as np
+
         loop_thread = threading.get_ident()
         seen: list[int] = []
-        original = LexicalIndex.coverage
+        original = LexicalIndex.coverage_values
 
-        def recording(self: LexicalIndex, question: str, stopwords: frozenset[str]):
+        def recording(self: LexicalIndex, question: str, stopwords: frozenset[str]) -> np.ndarray:
             seen.append(threading.get_ident())
             return original(self, question, stopwords)
 
-        with patch.object(LexicalIndex, "coverage", recording):
+        with patch.object(LexicalIndex, "coverage_values", recording):
             await retrieve_for_question(
                 self.results(0.2, 0.2, 0.2),
                 question="Mentoriate",
@@ -481,7 +483,7 @@ async def test_score_view_keeps_stable_related_facts_and_similarity_fallback() -
     )
     assert [f.id for f in uncertain.related_facts] == [1, 2, 4]
     uncertain.related_facts[0].content = "Unrelated"
-    with patch.object(cache, "index_for", side_effect=RuntimeError):
+    with patch.object(cache, "for_snapshot", side_effect=RuntimeError):
         fallback = await retrieve_for_question(
             index.compare_all(np.array([0.0, 1.0])),
             question="Festival",

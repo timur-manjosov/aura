@@ -1,6 +1,72 @@
 # Project status
 
-## Run 3 · Local verification on the branch based on `4354515` (#36)
+## Run 4 · Integrated rehearsal (6p) on the branch based on `9b0bb7c` (#37)
+
+### Reproduced locally
+
+- [The 6p suite](ROLLOUT.md#run-4--integrated-rehearsal) runs twenty synthetic
+  guilds through nine locales and four tiers on SQLite and SQLCipher.
+  Discord, OAuth, Stripe and model calls are doubles. The bot writer, HTTP
+  listener, signed test events, deadlines, calendars and quotas are real.
+  Both v2 answer paths process member questions. The controls compare
+  sources, tenant markers, deliveries, queues and durable receipts.
+- Daily admission checks also compare the writer's transactional temporary
+  charge totals with the authoritative ledgers. Rebuilding the totals has
+  a cold cost. Live capture tracks the enabled channel generation. Durable
+  references can outlast the in-memory text window. Expired, deleted or
+  unreadable source messages cannot be assumed recoverable.
+- The continuous run uses `DATA_PURGE_MODE=delete` on disposable stores.
+  After the history boundary it checks the exact surviving direct calls
+  against the simulated days. The default `report` mode does not perform
+  this cleanup. Facts, review history, event receipts and the deletion
+  ledger need separate capacity planning. The run does not cap total disk
+  use or authorize a retention policy.
+- The pressure run distinguishes refused intake from work already accepted.
+  The fixed suite checks coalesced alerts, daily recovery, locked storage,
+  outages and readiness. Child processes stop on SIGTERM and SIGKILL with
+  work outstanding. Unknown handoffs must not be blindly repeated. This
+  can withhold an uncertain delivery.
+- A paused online copy overlapped capture, member erasure and departure
+  cleanup. Replaying a verified newer ledger over the older main removed
+  synthetic markers on both drivers. A separate local upgrade from #37
+  kept the data across three opens and a subsequent restore drill. Recovery
+  still needs a trusted newest ledger and reconciliation of later changes.
+- The standalone bot collects and freezes preloaded dependencies before
+  it constructs clients. New application cycles remain collectible. Closed
+  HTTP listeners release their services. A single thread runs each local
+  model computation. At most four gateway inferences share the executor,
+  leaving room for direct queries and service work. The embedding model
+  and plan limits stay the same.
+- Vector and summary reads yield between pages. Cold readers share
+  index builds. Aligned searches keep word scores in arrays. A bounded
+  word index can still fit when its vector matrix does not. A write revokes
+  both. Dashboard inventory counts and settings share one revision.
+  Sparse links and bounded pair ranking reduce archive work. Large
+  cold guilds can still delay other requests. Two care readers per bot
+  connection may hold archive work until their ranking workers finish.
+  See the [measurements and operating limits](REHEARSAL.md).
+
+### Answer and release limits
+
+- A separately authorized provider exercise on synthetic messages found
+  that parallel schedules could collapse into one report. Review now
+  distinguishes explicit corrections from equivalent wording at different
+  hours. The check groups matching wording in one channel and UTC day within
+  a capture batch. Different wording and intent still need independent
+  verification and human review.
+- The v2 paths distinguish event times from signup deadlines and availability,
+  recognize additional informal day references and require a clear
+  subject. Focused reruns improved ambiguous cases. A finite sample
+  cannot guarantee zero
+  errors. Some valid details never reach review, and some correct questions
+  still end in abstention or a truncated model response. Do not lower
+  thresholds or approve a model change on this evidence alone.
+- **Still open.** Complete the [operator rollout](ROLLOUT.md), native-language
+  review, controlled beta, independent recovery and billing checks, and
+  [stage 7](ROADMAP.md#return-to-the-main-roadmap). This branch does not
+  enable payments, change plan allowances or authorize launch.
+
+## Run 3 · Merged in #37
 
 ### End-to-end privacy (6o)
 
@@ -182,9 +248,8 @@ Follow [rollout](ROLLOUT.md) and [deployment](../DEPLOYMENT.md) before
 enabling changes. Verify application intents, actual Discord delivery,
 provider configuration, customer support for former managers, billing
 emails and recovery in a test deployment. No live settings or launch
-approval follow from these checks. Run 4 is reserved for the twenty-server
-rehearsal (6p). Targeted fixes and the stage 7
-launch gates follow in the [roadmap](ROADMAP.md).
+approval follow from these checks. Review the [integrated rehearsal](ROLLOUT.md#run-4--integrated-rehearsal)
+and the [stage 7 gates](ROADMAP.md#return-to-the-main-roadmap).
 
 ---
 

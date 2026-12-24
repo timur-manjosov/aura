@@ -57,6 +57,7 @@ from fastembed import TextEmbedding
 from aura.billing import PlanGate
 from aura.billing.plan_gate import tiers_on
 from aura.config import ModelComponent, Settings
+from aura.db.capture_policy import preflight
 from aura.db.connection import utc_now
 from aura.db.cross_guild_budget import BudgetExhausted
 from aura.db.extraction_channel_config import is_extraction_enabled
@@ -90,7 +91,7 @@ from aura.extraction.verify_retry import VERIFICATION_RETRIES, live_key
 from aura.plans.capture import (
     FlushAction,
     bound_held_queue,
-    capture_admits_message,
+    capture_policy,
     flush_decision,
 )
 from aura.proactive.question_detector import QuestionDetector
@@ -293,28 +294,14 @@ async def handle_extraction_message(
         if not settings.is_llm_configured(ModelComponent.EXTRACTION):
             return
 
-        # The cheapest gate that costs a DB read. A channel no moderator has
-        # opted in stops here, before any embedding inference -- and this is a
-        # DIFFERENT switch from the one proactive relief reads.
-        if not await is_extraction_enabled(db, channel_id=message.channel.id):
-            return
-
-        # Phase 4c: automatic extraction is a Pro trigger. After the channel
-        # switch, before embedding or opening a live text window.
-        if not tiers_on(plan_gate):
-            if not plan_gate.allows_pro(message.guild.id):
-                return
-        elif not await capture_admits_message(
+        guild_id = message.guild.id
+        admission = await preflight(
             db,
-            plan_gate,
-            guild_id=message.guild.id,
-            channel_id=message.channel.id,
-            settings=settings,
-            now=utc_now(),
-        ):
-            # Stufe 6a: capture is a Free feature too, but within the plan's
-            # channel limit, and on Free only while candidates are reviewed
-            # (aura.plans.capture). Checked before any raw text is stored.
+            guild_id,
+            message.channel.id,
+            lambda: capture_policy(plan_gate, guild_id, settings, utc_now()),
+        )
+        if admission is None:
             return
 
         if not await source_allowed(db, message.guild.id, message.id, message.author.id):
@@ -335,11 +322,8 @@ async def handle_extraction_message(
             author_id=message.author.id,
             withdrawn=withdrawn,
             window_seconds=settings.extraction_batch_window_seconds,
+            admission=admission,
         )
-        if tiers_on(plan_gate):
-            await bound_held_queue(
-                db, plan_gate, guild_id=message.guild.id, settings=settings, now=utc_now()
-            )
     except Exception:
         logger.exception("Extraction intake failed")
 

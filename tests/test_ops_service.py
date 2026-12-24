@@ -55,7 +55,9 @@ async def test_real_startup_orders_replay_workers_and_gateway_readiness(store: L
         live.mkdir(mode=0o700)
 
     async with _offline(live, store) as client:
-        await client.setup_hook()
+        with patch.object(main, "TextEmbedding") as load:
+            await client.setup_hook()
+        load.assert_called_once_with(client.settings.embedding_model, threads=1)
         db, ledger = client.db, client.deletion_ledger
         assert db is not None and ledger is not None
         assert client.readiness is not None and not await client.readiness.check()

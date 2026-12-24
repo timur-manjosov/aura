@@ -39,6 +39,7 @@ resolves to nothing contributes nothing.
 
 from __future__ import annotations
 
+from itertools import batched
 from typing import Final
 
 import aiosqlite
@@ -66,6 +67,10 @@ from aura.db.repository import get_linked_fact_ids, resolve_active_successors
 # and the realistic case at nowhere near it -- a real fact is one distilled
 # sentence.
 LINKED_FACT_LIMIT: Final = 5
+
+# Bound speculative decoding on a hub without truncating recall. At the
+# standard width, a page carries at most 48 KiB of canonical vectors.
+_RESOLUTION_BATCH: Final = 32
 
 
 async def expand_with_linked_facts(
@@ -132,25 +137,17 @@ async def expand_with_linked_facts(
             seen_neighbour_ids.add(neighbour_id)
             ordered_neighbour_ids.append(neighbour_id)
 
-    if not ordered_neighbour_ids:
-        return list(facts)
-
-    resolved = await resolve_active_successors(
-        conn, guild_id=guild_id, fact_ids=ordered_neighbour_ids
-    )
-
     expanded = list(facts)
-    for neighbour_id in ordered_neighbour_ids:
-        if len(expanded) - len(facts) >= limit:
-            break
-        # Resolution is what decides which row a link means today; an
-        # unresolvable link (superseded into nothing, cross-guild, cyclic)
-        # is simply skipped -- see resolve_active_successors for why that
-        # direction is the safe one.
-        linked_fact = resolved.get(neighbour_id)
-        if linked_fact is None or linked_fact.id in candidate_ids:
-            continue
-        candidate_ids.add(linked_fact.id)
-        expanded.append(linked_fact)
-
+    # Resolve in rank order. Many neighbours can share one successor, so
+    # page until the distinct result is full or the input is exhausted.
+    for batch in batched(ordered_neighbour_ids, _RESOLUTION_BATCH):
+        resolved = await resolve_active_successors(conn, guild_id=guild_id, fact_ids=batch)
+        for neighbour_id in batch:
+            linked_fact = resolved.get(neighbour_id)
+            if linked_fact is None or linked_fact.id in candidate_ids:
+                continue
+            candidate_ids.add(linked_fact.id)
+            expanded.append(linked_fact)
+            if len(expanded) - len(facts) >= limit:
+                return expanded
     return expanded

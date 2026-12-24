@@ -17,7 +17,7 @@ from aura_web.discord_api import DiscordClient, DiscordUnavailableError, Partial
 from aura_web.sessions import DiscordTokens, DiscordUser, OAuthStateStore, SessionStore
 from aura_web.user_guilds import UserGuildCache
 from fake_discord import FakeDiscordState
-from helpers import complete_login
+from helpers import complete_login, logout_after_read
 
 
 def context(client: httpx.AsyncClient) -> ServiceContext:
@@ -197,3 +197,10 @@ async def test_session_removal_retires_guilds(
     assert len(ctx.user_guilds) == 1
     ctx.sessions.delete(app_client.cookies[ctx.settings.session_cookie_name])
     assert len(ctx.user_guilds) == 0
+
+
+async def test_logout_overlaps_the_last_membership_read(
+    app_client: httpx.AsyncClient, discord_state: FakeDiscordState
+) -> None:
+    await complete_login(app_client, discord_state, "5000")
+    await logout_after_read(app_client, "bot_guilds.get", app_client.get("/api/guilds"))

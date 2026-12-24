@@ -101,6 +101,7 @@ async def answer_brake_locked(
     limits: PlanLimits,
     settings: Settings,
     now: datetime,
+    reserving: bool = False,
 ) -> AnswerBrake:
     """Check both lines while holding the reservation transaction.
 
@@ -117,6 +118,7 @@ async def answer_brake_locked(
         limits=limits,
         budget_usd=settings.free_global_daily_budget_usd,
         now=now,
+        reserving=reserving,
     ):
         alarms_for(conn).failed(Incident.FREE)
         return AnswerBrake.FREE_DAILY_BUDGET
@@ -146,7 +148,7 @@ async def claim_ask_on_plan(
     async with write_transaction(db, immediate=True):
         limits = gate.safe_limits_for(guild_id)
         brake = await answer_brake_locked(
-            db, gate, guild_id=guild_id, limits=limits, settings=settings, now=now
+            db, gate, guild_id=guild_id, limits=limits, settings=settings, now=now, reserving=True
         )
         refusal = None
         if brake is AnswerBrake.MONTHLY_COST:

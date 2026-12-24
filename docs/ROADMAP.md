@@ -1,6 +1,6 @@
 # Aura roadmap
 
-## Merged baseline at `4354515`
+## Merged baseline at `9b0bb7c`
 
 These milestones describe merged code. Live flags, deployments, vendor
 settings and launch approval require separate operator verification.
@@ -51,7 +51,7 @@ Native review of changed strings remains open in all nine languages.
 Cross-language recall and model behavior need continued monitoring.
 A passing sample cannot prove zero future errors.
 
-## Run 3 · Implemented and checked on synthetic data
+## Run 3 · Merged in #37
 
 | Stage | What changed | Repeat the check |
 | --- | --- | --- |
@@ -64,15 +64,15 @@ Read [deployment](../DEPLOYMENT.md#privacy-and-recovery-6o-6m) before an
 upgrade. The [status page](STATUS.md) distinguishes local evidence from
 external checks and legal obligations.
 
-## Run 4 · Next quality review
+## Run 4 · Integrated rehearsal (6p)
 
-**6p · Integrated rehearsal only.** Follow the [quality standard](QUALITY_STANDARD.md).
-Exercise twenty synthetic servers through all four triggers, billing and
-administration under sustained load, partial failures and restarts. Measure
-tenant isolation, useful deliveries, cost, recovery, resource growth and
-language quality. Include revocation during load, a verified restore with
-newer erasures and recovery of ordinary delivery state. Document remaining
-release criteria and handle private findings through the existing process.
+Twenty synthetic guilds share a bot writer, four plans and nine locales.
+The [offline rehearsal](ROLLOUT.md#run-4--integrated-rehearsal) covers
+concurrent delivery, administration, accounting, erasure, overload, service
+failures, process interruption and restore on SQLite and SQLCipher.
+[Measurements](REHEARSAL.md) separate queue capacity, service rates and
+model observations. Review the [remaining gates](STATUS.md) and repeat
+the affected scenarios after fixes.
 
 ## Return to the main roadmap
 
@@ -81,15 +81,20 @@ release criteria and handle private findings through the existing process.
    Discord parity, translation review, operator previews and the rollout
    checklist. Keep unrelated features out of the release.
 2. **Stage 7 — legal and business readiness.** The operator settles business
-   registration, tax handling, terms, imprint, privacy, processor obligations,
-   retention and any access or export duties. Publish approved legal pages and
+   registration, taxes, the payment and invoicing model (including whether
+   to use Managed Payments), terms, imprint, privacy, processor obligations,
+   retention and access or export duties. Publish approved legal pages and
    connect their links. Confirm private reporting and support channels.
-3. **Stage 7 — launch gates.** Validate OAuth redirects, bot permissions and
-   intents, test billing end to end, then have the operator enable live Stripe
-   with verified products, portal, webhooks and recovery. Check monitoring,
-   backups and rollback. Validate a limited beta and the selected feature flags.
-   Publish the minimal-permission invite in the site and README. Remove
-   `noindex` from both Next.js and the proxy only at public launch.
+3. **Stage 7 — beta and launch gates.** Validate OAuth redirects, application
+   permissions, intents and the approved flags in a limited beta. Have the
+   operator verify live Stripe products, currencies, portal restrictions,
+   webhook delivery and reconciliation before enabling payments. Confirm
+   backup recovery, monitoring and rollback. For an approved clean start
+   use a separate [new encrypted installation](../DEPLOYMENT.md#new-encrypted-installation)
+   with its own ledger and key. Resolve earlier retention, erasure and
+   subscription obligations before cutover. Publish the minimal-permission
+   invite on the site and in the README. Remove `noindex` from Next.js and
+   the proxy only at public launch.
 
 After launch, review measured usefulness, retention and sustainable cost before
 expanding scope. Revisit Discord verification and intent requirements as usage grows.

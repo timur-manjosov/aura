@@ -3,8 +3,8 @@
     python scripts/benchmark_similarity.py
     OPENBLAS_NUM_THREADS=1 python scripts/benchmark_similarity.py --hot-path
 
-The hot-path mode measures independent cold and warm queries, two bulk
-reads on a cold search, event-loop lag and ten concurrent callers. Use
+The hot-path mode measures independent cold and warm queries, paged
+fact and variant reads, event-loop lag and ten concurrent callers. Use
 `--samples` to pair identical query IDs across revisions.
 
 Invented guilds of 200 to 5,000 facts with 0 or 6 variants each, random 384-

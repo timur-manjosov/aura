@@ -220,6 +220,13 @@ for _index, _words in enumerate(
     for _word in _words:
         WEEKDAYS[_word] = _index
 
+# Genitives used after "do" (by) in Polish deadlines. Keep a single
+# vocabulary for recognizing the cutoff and attributing it to a day.
+for _index, _word in enumerate(
+    ("poniedzialku", "wtorku", "srody", "czwartku", "piatku", "soboty", "niedzieli")
+):
+    WEEKDAYS[_word] = _index
+
 WEEKDAY_ALTERNATION: Final = "|".join(sorted(WEEKDAYS, key=len, reverse=True))
 JA_WEEKDAYS: Final = "月火水木金土日"
 KO_WEEKDAYS: Final = "월화수목금토일"
@@ -312,8 +319,10 @@ _SLASH_DATE: Final = re.compile(
 )
 # A year is optional. Consume each whitespace run once so an absent
 # year never tries all partitions of the same padding around the comma.
+_ORDINALS: Final = ("er", "st", "nd", "rd", "th", "º", "o")
 _DAY_MONTH: Final = re.compile(
-    r"(?<!\d)(?<!\d[:h])(?P<d>\d{1,2})(?:\.|er|st|nd|rd|th|º|o)?\s*(?:de\s+|of\s+)?"
+    r"(?<!\d)(?<!\d[:h])(?P<d>\d{1,2})"
+    rf"(?:\.|{'|'.join(_ORDINALS)})?\s*(?:de\s+|of\s+)?"
     rf"(?P<month>{MONTH_ALTERNATION})\b\.?(?:\s*+(?:de\s++)?,?\s*+(?P<y>\d{{4}})(?!\d))?"
 )
 _MONTH_DAY: Final = re.compile(
@@ -341,7 +350,11 @@ _RELATIVE_DAYS: Final[tuple[tuple[re.Pattern[str], int], ...]] = (
     (
         re.compile(
             r"\b(?:tomorrow|tmrw|tmr|amanha|demain|yarin(?:ki)?|jutro|"
-            r"morgig(?:e[smnr]?)?|jutrzejsz(?:y|a|e|ego|ej|ym|ych))\b|明日|あした|내일"
+            r"morgig(?:e[smnr]?)?|jutrzejsz(?:y|a|e|ego|ej|ym|ych))\b|明日|あした|내일|"
+            # Require a time cue for abbreviated chat spellings. English
+            # yarn and the Korean verb in 돈 낼 사람 are not dates.
+            r"\byarn(?=\s+(?:kacta|saat|ne\s+zaman|sabah|aksam)\b)|"
+            r"(?<!\w)낼(?:은|도)?(?=\s*(?:몇\s*시|언제|오전|오후|아침|저녁|밤|\d{1,2}\s*시))"
         ),
         1,
     ),
@@ -809,14 +822,41 @@ def last_event_date(text: str, *, written_at: datetime) -> date | None:
     return max(reading.event_dates)
 
 
-# All supported numeric forms contain a date separator, a named month or
-# an East Asian month suffix. A clock like 17:00 alone needs none of them.
-_DATE_SHAPE: Final = re.compile(rf"\d[-./]\d|[月월]|(?:{MONTH_ALTERNATION})\b")
+_LETTERS: Final = re.compile("[a-z]+")
+_MONTH_WORDS: Final = frozenset(ordinal + month for ordinal in ("", *_ORDINALS) for month in MONTHS)
+_DIGIT: Final = re.compile(r"\d")
+_NUMERIC_SHAPE: Final = re.compile(r"\d[-./]\d|\d\s*[月월]")
 
 
-_DEADLINE: Final = re.compile(r"\b(?:by|until|bis|hasta|ate|jusqu|kadar|do)\b|まで|까지")
+def _could_name_date(text: str) -> bool:
+    """Check necessary conditions before parsing an entire welcome archive.
+
+    Notes
+    -----
+    Every supported absolute date includes a digit. Numeric forms use
+    a separator or month suffix. A named month must occur as a folded
+    letter run, possibly joined to an ordinal (1erjanvier). Rule out
+    non-members in one pass before trying the two anchored grammars.
+    """
+    return bool(
+        _DIGIT.search(text)
+        and (
+            _NUMERIC_SHAPE.search(text)
+            or (
+                not _MONTH_WORDS.isdisjoint(_LETTERS.findall(text))
+                and (_DAY_MONTH.search(text) or _MONTH_DAY.search(text))
+            )
+        )
+    )
+
+
+# Polish "do" denotes a cutoff before a weekday. English "do" by
+# itself supplies no timing evidence ("we do register on Monday").
+_DEADLINE: Final = re.compile(
+    rf"\b(?:by|until|bis|hasta|ate|jusqu|kadar)\b|\bdo\s+(?=(?:{WEEKDAY_ALTERNATION})\b)|まで|까지"
+)
 _NAMED_WEEKDAY: Final = re.compile(
-    rf"\b(?:{WEEKDAY_ALTERNATION}|poniedzialku|wtorku|srody|czwartku|piatku|soboty|niedzieli)s?\b"
+    rf"\b(?:{WEEKDAY_ALTERNATION})s?\b"
     rf"|[{JA_WEEKDAYS}]曜|[{KO_WEEKDAYS}]요일"
 )
 
@@ -842,13 +882,26 @@ def added_calendar_date(source: str, candidate: str, *, written_at: datetime) ->
     other temporal arithmetic to the independent verifier.
     """
     proposal = fold_calendar_text(candidate[:MAX_SCANNED_CHARS])
-    if not _DATE_SHAPE.search(proposal) or not _numeric_dates(proposal, written_at.date()):
+    if not _could_name_date(proposal) or not _numeric_dates(proposal, written_at.date()):
         return False
     original = fold_calendar_text(source[:MAX_SCANNED_CHARS])
     if not _NAMED_WEEKDAY.search(original):
         return False
     reading = read_dates(source, written_at)
     return not reading.dates and (reading.recurring or bool(_DEADLINE.search(original)))
+
+
+# Welcome cards only need to know whether a day is relative. These are
+# the very same grammars as _relative_dates, without resolving each hit.
+_RELATIVE_MARKERS: Final = (
+    *(pattern for pattern, _ in _RELATIVE_DAYS),
+    _NEXT_WEEKDAY,
+    _THIS_WEEKDAY,
+    _JA_THIS_WEEKDAY,
+    _KO_THIS_WEEKDAY,
+)
+# Each alternative in _NAMED_WEEK names the week explicitly.
+_WEEK: Final = re.compile(r"week|woche|semana|semaine|hafta|tydzien|tygodni|週|주")
 
 
 def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool:
@@ -868,14 +921,20 @@ def current_for_welcome(text: str, *, written_at: datetime, today: date) -> bool
     )
     anchor = written_at.date()
     if anchor != today:
-        if _relative_dates(folded.replace("manana", "mañana"), folded, anchor):
+        if any(pattern.search(folded) for pattern in _RELATIVE_MARKERS):
+            return False
+        # These two words can mean morning. Only those need disambiguation.
+        if ("manana" in folded or "morgen" in folded) and _relative_dates(
+            folded.replace("manana", "mañana"), folded, anchor
+        ):
             return False
         # A following week remains in the future until Monday. A weekday
         # this week may already have passed within the source week.
-        for marker in _NAMED_WEEK.finditer(" ".join(folded.split())):
-            if marker["following"] is None or monday(anchor) != monday(today):
-                return False
-    if not _DATE_SHAPE.search(folded):
+        if _WEEK.search(folded):
+            for marker in _NAMED_WEEK.finditer(" ".join(folded.split())):
+                if marker["following"] is None or monday(anchor) != monday(today):
+                    return False
+    if not _could_name_date(folded):
         return True
     numeric = sorted(_numeric_dates(folded, anchor))
     if not numeric:

@@ -56,14 +56,14 @@ async def append_source(
     message_id: int,
     author_id: int | None,
     capture: bool,
-    insert: Callable[[sqlite3.Connection], bool],
+    prepare: Callable[[], Callable[[sqlite3.Connection], bool] | None],
     withdrawn: asyncio.Event | None = None,
 ) -> bool:
     """Append one signal or capture under the same lock as source withdrawal.
 
     Notes
     -----
-    Check policy on the event loop before reserving a writer. Erasures
+    Resolve the current plan on the event loop before reserving a writer. Erasures
     use the same lock to record intent. Run admission, insertion, optional
     volatile storage and commit in one worker request. A later withdrawal
     waits for the entire transaction, even if its caller is cancelled.
@@ -79,6 +79,10 @@ async def append_source(
             return False
         if withdrawn is not None and withdrawn.is_set():
             return False
+        action = prepare()
+        if action is None:
+            return False
+        insert = action
         result = await write_on_worker_locked(conn, append)
     if result is None:
         alarms_for(conn).failed(Incident.CAPTURE if capture else Incident.DIAGNOSTICS)
@@ -94,8 +98,19 @@ def _admitted(conn: sqlite3.Connection, guild_id: int, *, capture: bool) -> bool
     The ordinary path is one indexed lookup. At capacity refuse *only* the
     new diagnostic or queue entry. Never change a paid quota or a decision.
     """
-    table = _TABLES[int(capture)]
     limit = MAX_REFERENCES if capture else MAX_SIGNALS
+    return volume_locked(conn, guild_id, capture=capture) < limit
+
+
+def volume_locked(conn: sqlite3.Connection, guild_id: int, *, capture: bool) -> int:
+    """Read the exact transaction-local count, refreshing only after external writes.
+
+    Notes
+    -----
+    Warm reads are indexed. Local mutations change the count in the same
+    transaction. A different writer invalidates it through data_version.
+    """
+    table = _TABLES[int(capture)]
     version, volume = conn.execute(
         "SELECT data_version,(SELECT volume FROM activity_counts WHERE kind=? AND guild_id=? AND version=data_version) FROM pragma_data_version",
         (table, guild_id),
@@ -108,4 +123,4 @@ def _admitted(conn: sqlite3.Connection, guild_id: int, *, capture: bool) -> bool
             "INSERT OR REPLACE INTO activity_counts VALUES(?,?,?,?)",
             (table, guild_id, volume, version),
         )
-    return bool(volume < limit)
+    return int(volume)

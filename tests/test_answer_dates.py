@@ -1321,3 +1321,62 @@ def test_a_contact_question_keeps_standing_instructions(question: str) -> None:
 def test_a_contact_without_dates_cannot_witness_a_scheduled_event(question: str) -> None:
     assert not _matches(question, "Notify Jo if you cannot come.")
     assert not _matches(question, "Contact Jo by Tuesday.")
+
+
+@pytest.mark.parametrize(
+    "reminder", ["Wann war nochmal die Bandprobe?", "When was the band rehearsal again?"]
+)
+def test_a_schedule_reminder_does_not_revive_a_past_exception(reminder: str) -> None:
+    facts = [_fact("Every Friday at 19:00."), _fact("Cancelled on December 11, 2026.", number=2)]
+    clock = AnswerTime.read(reminder, FRIDAY, facts)
+    assert clock.select(facts) == facts[:1]
+    assert clock.supports("Every Friday at 19:00.", facts[:1])
+    history = AnswerTime.read("When was the band rehearsal on December 11, 2026?", FRIDAY, facts)
+    assert facts[1] in history.select(facts)
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "겜의밤 낼 몇시에 시작함",
+        "모임 낼몇 시야?",
+        "낼 오전에 출발해?",
+        "수업 낼은 언제 시작하나요?",
+        "ya oyun gecesi yarn kacta basliyo",
+        "ders yarn saat kaçta?",
+        "Prova yarn ne zaman?",
+    ],
+)
+def test_informal_days_follow_the_question_clock(question: str) -> None:
+    assert not _matches(question, "Class every Friday.")
+    assert _matches(question, "Class every Saturday.")
+    assert _matches(question, "Class every Friday.", FRIDAY - timedelta(days=1))
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What time is the yarn club?",
+        "Where do we store the yarn?",
+        "회의 자료 보낼 시간은 몇 시예요?",
+        "돈 낼 사람은 누구야?",
+        "언제 시간 낼 수 있어?",
+    ],
+)
+def test_ambiguous_spelling_alone_does_not_add_a_day(question: str) -> None:
+    assert _matches(question, "Class every Friday.")
+    assert _matches(question, "Class in the lobby.")
+
+
+def test_game_night_phrasings_use_their_own_local_day_word() -> None:
+    """A casual register must not change the question date or the server evidence."""
+    from game_night_cases import QUESTION_TIME, SERVERS
+
+    for server in SERVERS:
+        schedule = next(f.text for f in server.facts if f.key == "time")
+        for question in server.questions:
+            if question.key.startswith("time-slang"):
+                assert _matches(question.text, schedule, QUESTION_TIME) == question.answerable, (
+                    server.locale,
+                    question.key,
+                )

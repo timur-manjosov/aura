@@ -65,7 +65,7 @@ from __future__ import annotations
 import hmac
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Any, Literal
@@ -121,6 +121,7 @@ from aura.internal_json import (
     parse_strict_json_object,
     snowflake_to_int,
 )
+from aura.internal_lifetime import ListenerState
 from aura.knowledge_api import KnowledgeApi, register_knowledge_routes
 from aura.operations import Incident, alarms_for
 from aura.plans.calendar import month_window
@@ -424,6 +425,7 @@ def plan_payload(
 
 @dataclass(frozen=True)
 class _Dependencies:
+    expected: bytes = field(repr=False)
     conn: aiosqlite.Connection
     gate: PlanGate
     clock: Callable[[], datetime]
@@ -431,7 +433,7 @@ class _Dependencies:
     ready: Callable[[], Awaitable[bool]] | None = None
 
 
-_DEPENDENCIES = web.AppKey("billing_dependencies", _Dependencies)
+_DEPENDENCIES = web.AppKey[ListenerState[_Dependencies]]("billing_dependencies")
 
 
 async def _read_json_object(request: web.Request) -> dict[str, Any] | web.Response:
@@ -455,7 +457,7 @@ async def _handle_ready(request: web.Request) -> web.Response:
         return parsed
     if parsed:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    probe = request.app[_DEPENDENCIES].ready
+    probe = request.app[_DEPENDENCIES].require().ready
     ok = probe is not None and await probe()
     return web.json_response(
         {"status": "ok" if ok else "unavailable"},
@@ -472,7 +474,7 @@ async def _handle_sync_state(request: web.Request) -> web.Response:
         body = SyncStateRequest.model_validate(parsed)
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    dependencies = request.app[_DEPENDENCIES]
+    dependencies = request.app[_DEPENDENCIES].require()
     state = await get_sync_state(
         dependencies.conn, subscription_id=body.subscription_id, event_id=body.event_id
     )
@@ -494,7 +496,7 @@ async def _handle_apply(request: web.Request) -> web.Response:
         snapshot = body.snapshot.to_snapshot()
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    dependencies = request.app[_DEPENDENCIES]
+    dependencies = request.app[_DEPENDENCIES].require()
     result = await apply_snapshot(
         dependencies.conn,
         dependencies.gate,
@@ -519,7 +521,7 @@ async def _handle_plans(request: web.Request) -> web.Response:
         body = PlansRequest.model_validate(parsed)
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    deps = request.app[_DEPENDENCIES]
+    deps = request.app[_DEPENDENCIES].require()
     gate = deps.gate
     visible = body.guild_ids
     if body.actor_user_id is not None:
@@ -562,7 +564,7 @@ async def _handle_plan_usage(request: web.Request) -> web.Response:
         body = PlanUsageRequest.model_validate(parsed)
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    dependencies = request.app[_DEPENDENCIES]
+    dependencies = request.app[_DEPENDENCIES].require()
     gate = dependencies.gate
     if not (gate.tiers_enabled and gate.enforced):
         return web.json_response({"usage": None})
@@ -598,7 +600,7 @@ async def _handle_billing_authorize(request: web.Request) -> web.Response:
         body = BillingAuthorizeRequest.model_validate(parsed)
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    refused = await _require_manager(request.app[_DEPENDENCIES], body)
+    refused = await _require_manager(request.app[_DEPENDENCIES].require(), body)
     return refused if refused is not None else web.json_response({"authorized": True})
 
 
@@ -630,7 +632,7 @@ async def _handle_checkout(request: web.Request) -> web.Response:
         body = CheckoutRequest.model_validate(parsed)
     except ValidationError:
         return _error(InternalApiErrorCode.INVALID_REQUEST, 400)
-    deps = request.app[_DEPENDENCIES]
+    deps = request.app[_DEPENDENCIES].require()
     refused = await _require_manager(deps, body)
     if refused is not None:
         return refused
@@ -661,10 +663,7 @@ async def _handle_checkout(request: web.Request) -> web.Response:
     return web.json_response({"minutes": lease.minutes_left}, status=409)
 
 
-def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web.StreamResponse]]:
-    # The one place the secret is unwrapped: into the bytes every request is
-    # compared against. A weak one never gets this far (create_internal_api_app).
-    expected = f"Bearer {secret.get_secret_value()}".encode("ascii")
+def _authentication_middleware() -> Callable[..., Awaitable[web.StreamResponse]]:
 
     # Static route handlers only. A healthy read cannot clear a failed write.
     failed: set[Callable[[web.Request], Awaitable[web.StreamResponse]]] = set()
@@ -696,17 +695,20 @@ def _authentication_middleware(secret: SecretStr) -> Callable[..., Awaitable[web
         that is not valid UTF-8 compares as empty rather than raising. Exactly
         one Authorization header is accepted; zero or several compare as empty.
         """
+        services = request.app[_DEPENDENCIES].value
+        if services is None:
+            return _error(InternalApiErrorCode.INTERNAL_ERROR, 503)
         presented_values = request.headers.getall("Authorization", [])
         presented = presented_values[0] if len(presented_values) == 1 else ""
         try:
             presented_bytes = presented.encode("utf-8")
         except UnicodeEncodeError:
             presented_bytes = b""
-        if not hmac.compare_digest(presented_bytes, expected):
+        if not hmac.compare_digest(presented_bytes, services.expected):
             logger.warning("Internal API authentication declined")
             return _error(InternalApiErrorCode.UNAUTHORIZED, 401)
 
-        alarms = alarms_for(request.app[_DEPENDENCIES].conn)
+        alarms = alarms_for(services.conn)
         try:
             response = await handler(request)
             if response.status < 400 and handler in failed:
@@ -791,12 +793,18 @@ def create_internal_api_app(
         raise TypeError("the internal API secret must be a pydantic SecretStr")
     require_strong_internal_api_secret(secret.get_secret_value())
     app = web.Application(
-        middlewares=[_authentication_middleware(secret)],
+        middlewares=[_authentication_middleware()],
         client_max_size=MAX_REQUEST_BYTES,
     )
-    app[_DEPENDENCIES] = _Dependencies(
-        conn=conn, gate=gate, clock=clock, discord=discord, ready=ready
+    dependencies = _Dependencies(
+        expected=f"Bearer {secret.get_secret_value()}".encode("ascii"),
+        conn=conn,
+        gate=gate,
+        clock=clock,
+        discord=discord,
+        ready=ready,
     )
+    app[_DEPENDENCIES] = ListenerState(app, dependencies)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/ready", _handle_ready)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/sync-state", _handle_sync_state)
     app.router.add_post(f"{INTERNAL_API_PREFIX}/subscriptions/apply", _handle_apply)

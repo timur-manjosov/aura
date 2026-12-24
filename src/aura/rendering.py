@@ -32,6 +32,8 @@ import unicodedata
 from datetime import datetime
 from typing import Final
 
+import regex  # type: ignore[import-untyped]
+
 from aura.db.models import Fact
 from aura.i18n import t
 
@@ -97,8 +99,7 @@ def inline_fact_text(text: str) -> str:
         # but cheap to survive, and an empty markdown label renders as a
         # broken link.
         return "…"
-    if len(collapsed) > ITEM_TEXT_LIMIT:
-        collapsed = collapsed[: ITEM_TEXT_LIMIT - 1] + "…"
+    collapsed = shorten(collapsed, ITEM_TEXT_LIMIT)
     return defuse_links(escape_display_markdown(collapsed, at_line_start=False))
 
 
@@ -125,38 +126,88 @@ def collapse_display_text(text: str) -> str:
     blank label look non-empty. The two joiners are kept because emoji
     sequences and some scripts need them.
     """
-    kept = "".join(
-        character
-        for character in text
-        if unicodedata.category(character) != "Cf" or character in _KEPT_FORMAT_CHARACTERS
-    )
-    return " ".join(kept.split())
+    return " ".join(strip_invisible(text).split())
 
 
-def shorten(text: str, limit: int) -> str:
-    """Return `text` cut to at most `limit` characters, with an ellipsis when cut.
+_KEPT_FORMAT: Final = frozenset({"\u200c", "\u200d"})
+
+
+def strip_invisible(text: str) -> str:
+    """Return `text` without control and format characters, newlines included.
 
     Parameters
     ----------
     text
         Any text.
-    limit
-        The maximum length, at least 1.
 
     Returns
     -------
     str
-        `text` unchanged when it fits; otherwise its first `limit - 1`
-        characters, trailing whitespace removed, and "…".
+        The text with every character of category Cc (controls, newlines and
+        tabs turned into spaces) and Cf (format characters, except the
+        zero-width joiner and non-joiner) removed. Replace lone surrogates
+        before passing a string to Discord's UTF-8 encoder.
+
+    Notes
+    -----
+    Keep joiners required by scripts and emoji. Replacing controls with
+    spaces preserves word boundaries on a single line.
     """
-    if len(text) <= limit:
+    kept: list[str] = []
+    for character in text:
+        category = unicodedata.category(character)
+        if category == "Cc":
+            kept.append(" ")
+        elif category == "Cs":
+            kept.append("\ufffd")
+        elif category == "Cf" and character not in _KEPT_FORMAT:
+            continue
+        else:
+            kept.append(character)
+    return "".join(kept)
+
+
+# One Unicode extended grapheme cluster, including emoji and Hangul Jamo.
+GRAPHEME: Final = regex.compile(r"\X")
+
+
+def whole_prefix(text: str, end: int) -> str:
+    """Return a prefix ending at the last display boundary at or before end.
+
+    Notes
+    -----
+    One extra code point distinguishes a complete last cluster from a
+    prefix of it. Neither truncation nor line wrapping rescans a long run.
+    """
+    if text.isascii():
+        return text[:end].rstrip()
+    cut = 0
+    for cluster in GRAPHEME.finditer(text, 0, end + 1):
+        if cluster.end() > end:
+            break
+        cut = cluster.end()
+    return text[:cut].rstrip()
+
+
+def shorten(text: str, limit: int, *, utf16: bool = True) -> str:
+    """Fit a display string, reserving one unit for the ellipsis on overflow.
+
+    Notes
+    -----
+    Discord wire limits count UTF-16 units. Some pre-escape editorial
+    limits count code points. In both cases cut only between graphemes.
+    Encoding a bounded prefix keeps the extra space O(limit).
+    """
+    if limit <= 0:
+        return ""
+    if len(text) <= limit and (not utf16 or text.isascii() or discord_units(text) <= limit):
         return text
-    return text[: limit - 1].rstrip() + "…"
+    end = limit - 1
+    if utf16 and not text.isascii():
+        budget = text[:end].encode("utf-16-le", errors="replace")[: end * 2]
+        end = len(budget.decode("utf-16-le", errors="ignore"))
+    return whole_prefix(text, end) + "…"
 
-
-# The zero-width non-joiner and joiner: format characters that emoji sequences
-# and several scripts need, and so the only ones collapse_display_text keeps.
-_KEPT_FORMAT_CHARACTERS: Final = frozenset({"\u200c", "\u200d"})
 
 # Every character Discord's markdown gives a meaning to inside a line: emphasis,
 # strikethrough, spoilers, code, link labels, the angle brackets of mention,

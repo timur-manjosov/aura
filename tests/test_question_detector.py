@@ -537,3 +537,42 @@ class TestVectorShape:
         vectors = detector._question_embeddings + detector._statement_embeddings
         assert vectors
         assert all(vector.shape == (_MODEL_DIM,) for vector in vectors)
+
+
+@pytest.mark.parametrize("dimension", [3, _MODEL_DIM, 768])
+async def test_fixed_exemplars_cost_one_norm_per_message(dimension: int) -> None:
+    """Compare with the scalar reference down to the actual threshold bit."""
+    from unittest.mock import patch
+
+    rng = np.random.default_rng(815)
+    model = _FakeEmbeddingModel()
+    questions = [row for row in rng.standard_normal((7, dimension), dtype=np.float32)]
+    statements = [row for row in rng.standard_normal((11, dimension), dtype=np.float32)]
+    questions.append(np.zeros(dimension))
+    detector = QuestionDetector(
+        model,  # type: ignore[arg-type]
+        questions,
+        statements,
+    )
+    for query in rng.standard_normal((16, dimension), dtype=np.float32):
+        expected = max(cosine_similarity(v, query) for v in questions) - max(
+            cosine_similarity(v, query) for v in statements
+        )
+        model.vector = query
+        with patch.object(np.linalg, "norm", wraps=np.linalg.norm) as norms:
+            assert await detector.question_likeness("Where?") == expected
+        assert norms.call_count <= 1
+
+
+async def test_detector_respects_zero_norm_and_non_finite_precedence() -> None:
+    """An exceptional exemplar still follows the reference comparison order."""
+    query = np.array([3, 4], dtype=np.float32)
+    model = _FakeEmbeddingModel(query)
+    zero = np.zeros_like(query)
+    invalid = np.full_like(query, np.nan)
+    for first, last in ((zero, invalid), (invalid, zero), (query, invalid), (invalid, query)):
+        detector = QuestionDetector(model, [first, last], [zero])  # type: ignore[arg-type]
+        with np.errstate(all="raise"):
+            score = await detector.question_likeness("Where?")
+        expected = max(cosine_similarity(v, query) for v in [first, last])
+        assert score == (expected if np.isfinite(expected) else _NO_QUESTION_EVIDENCE)

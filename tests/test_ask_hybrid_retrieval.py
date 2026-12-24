@@ -24,6 +24,7 @@ from ask_retrieval_eval.production_path import QuestionOutcome, run_questions, s
 from aura.billing import PlanGate
 from aura.commands.ask import ask_command
 from aura.config import Settings
+from aura.db import repository
 from aura.db.models import Fact
 from aura.db.repository import create_fact, init_schema, supersede_fact
 from aura.embeddings import EMBEDDING_DTYPE, SYNTHESIS_FACT_LIMIT, embed_text
@@ -478,7 +479,7 @@ async def test_hybrid_materializes_only_the_final_winners(
 
     Notes
     -----
-    Count copies instead of timing a garbage collector. Every similarity
+    Count materializations instead of timing garbage collection. Every similarity
     ties so ordering must come from the word score and the stable ID.
     Mutating a winning object's fields must not change the next search.
     """
@@ -501,13 +502,17 @@ async def test_hybrid_materializes_only_the_final_winners(
         ),
     )
     await conn.commit()
-    original = Fact.model_copy
-    with patch.object(Fact, "model_copy", autospec=True, side_effect=original) as copy:
+    with (
+        patch.object(repository, "_row_to_fact", wraps=repository._row_to_fact) as hydrate,
+        patch.object(Fact, "model_copy", autospec=True, side_effect=Fact.model_copy) as copy,
+    ):
         for _ in range(2):
+            hydrate.reset_mock()
             copy.reset_mock()
             synth = await _ask(_interaction(conn, embedding_model, locale="ja"), query)
             assert _synthesized_ids(synth) == [size, *range(1, SYNTHESIS_FACT_LIMIT)]
-            assert copy.call_count == SYNTHESIS_FACT_LIMIT
+            assert hydrate.call_count == SYNTHESIS_FACT_LIMIT
+            assert not copy.call_count
             assert synth.await_args is not None
             first = synth.await_args.args[0][0]
             assert first.content == "鍵は受付です。"

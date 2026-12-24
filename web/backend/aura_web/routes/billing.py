@@ -45,7 +45,13 @@ from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
 from aura_web.bot_billing import BotBillingError, GuildPlanView
-from aura_web.context import ServiceContext, get_context, resolve_active_session
+from aura_web.context import (
+    ServiceContext,
+    get_context,
+    resolve_active_session,
+    session_json,
+    session_refusal,
+)
 from aura_web.discord_api import DiscordAPIError, DiscordAuthError
 from aura_web.errors import ErrorCode, error_response
 from aura_web.guild_selection import ManageableGuild, select_manageable_guilds
@@ -335,12 +341,13 @@ async def billing_guilds(
     except BotBillingError as exc:
         logger.warning("Could not read plans from the bot: %s", type(exc).__name__)
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
-    return JSONResponse(
+    return session_json(
+        request,
         [
             {"id": guild_id, "plan": browser_plan(plans[guild_id], user_id=caller.session.user.id)}
             for guild_id in guild_ids
             if guild_id in plans
-        ]
+        ],
     )
 
 
@@ -403,7 +410,12 @@ async def create_checkout(
         return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
 
     try:
-        plan = (await context.bot_billing.get_guild_plans([guild_id]))[guild_id]
+        visible = await context.bot_billing.get_guild_plans(
+            [guild_id], actor_user_id=caller.session.user.id
+        )
+        if guild_id not in visible:
+            return error_response(ErrorCode.GUILD_NOT_MANAGEABLE, status_code=403)
+        plan = visible[guild_id]
     except BotBillingError as exc:
         # Fails closed: without the bot's answer there is no way to know whether
         # this guild is already paying, and a second subscription is a real
@@ -437,6 +449,8 @@ async def create_checkout(
     if prices is None or price_id not in prices:
         return error_response(ErrorCode.PRICES_UNAVAILABLE, status_code=503)
 
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         lease = await context.bot_billing.reserve_checkout(
             guild_id=guild_id,
@@ -460,6 +474,8 @@ async def create_checkout(
         return error_response(ErrorCode.ALREADY_SUBSCRIBED, status_code=409)
     if lease.expires_at <= time.time():
         return error_response(ErrorCode.BILLING_UNAVAILABLE, status_code=503)
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         checkout = await context.stripe.create_checkout_session(
             guild_id=guild_id,
@@ -482,7 +498,7 @@ async def create_checkout(
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
 
     logger.info("Checkout ready for guild %s (%s, %s)", guild_id, wanted.plan, wanted.interval)
-    return JSONResponse({"url": checkout.url})
+    return session_json(request, {"url": checkout.url})
 
 
 @router.post("/portal")
@@ -544,6 +560,8 @@ async def open_billing_portal(
         # else's: this route must not reveal which guilds are paying.
         return error_response(ErrorCode.NOT_BILLING_OWNER, status_code=403)
 
+    if (retired := session_refusal(request)) is not None:
+        return retired
     try:
         url = await context.stripe.create_portal_session(customer_id=owned[0].customer_id)
     except StripeRejectedError as exc:
@@ -558,4 +576,4 @@ async def open_billing_portal(
             type(exc).__name__,
         )
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
-    return JSONResponse({"url": url})
+    return session_json(request, {"url": url})

@@ -19,6 +19,7 @@ The caller selects plan limits through the billing plan gate, never here.
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import datetime
 from enum import StrEnum
 from typing import Final
@@ -26,7 +27,7 @@ from typing import Final
 import aiosqlite
 from pydantic import BaseModel
 
-from aura.db.connection import connection_lock, utc_day, utc_iso
+from aura.db.connection import connection_lock, on_worker_locked, utc_day, utc_iso
 from aura.db.cross_guild_budget import BudgetPolicy, Ledger, budgeted_write
 
 # One statement that checks both ceilings and writes the row, so the checks
@@ -134,16 +135,6 @@ class AskCallAttempt(BaseModel):
             True only for a GRANTED outcome.
         """
         return self.outcome is AskCallOutcome.GRANTED
-
-
-async def _read_counts(
-    conn: aiosqlite.Connection, *, guild_id: int, user_id: int, day: str
-) -> tuple[int, int]:
-    """Return (guild count, member count) for one day. The caller holds the lock."""
-    [counts] = await conn.execute_fetchall(
-        f"SELECT ({_COUNT_GUILD_SQL}), ({_COUNT_USER_SQL})", (guild_id, day, guild_id, day, user_id)
-    )
-    return int(counts[0]), int(counts[1])
 
 
 async def count_ask_calls_on(
@@ -390,14 +381,31 @@ async def acquire_ask_locked(
             month_cap,
         )
 
-    month_count: int | None = None
-    granted = False
-    if refusal is None:
-        async with conn.execute(statement, parameters) as cursor:
-            granted = cursor.rowcount == 1
-    guild_count, user_count = await _read_counts(conn, guild_id=guild_id, user_id=user_id, day=day)
-    if month_days is not None and month_cap is not None:
-        month_count = await count_month_locked(conn, guild_id, month_days[0], month_days[1])
+    def claim(db: sqlite3.Connection) -> tuple[bool, int, int, int | None]:
+        """Run the guarded write and its receipt in a single turn on the worker.
+
+        Notes
+        -----
+        A busy guild keeps the writer until the receipt is complete. Avoid
+        queue hops between these statements while retaining the outer
+        transaction's rollback and the same independent INSERT guards.
+        """
+        granted = refusal is None and db.execute(statement, parameters).rowcount == 1
+        query = f"SELECT ({_COUNT_GUILD_SQL}), ({_COUNT_USER_SQL})"
+        keys: tuple[int | str, ...] = (guild_id, day, guild_id, day, user_id)
+        if month_cap is not None and month_days is not None:
+            query += f", ({_COUNT_MONTH_SQL.format(filter_pending='')})"
+            keys = (*keys, guild_id, *month_days, guild_id, *month_days)
+        counts = db.execute(query, keys).fetchone()
+        assert counts is not None  # The outer SELECT always returns one row.
+        return (
+            granted,
+            int(counts[0]),
+            int(counts[1]),
+            (int(counts[2]) if month_cap is not None else None),
+        )
+
+    granted, guild_count, user_count, month_count = await on_worker_locked(conn, claim)
 
     if granted:
         outcome = AskCallOutcome.GRANTED

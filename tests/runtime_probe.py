@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import sys
+import weakref
 from pathlib import Path
+from unittest.mock import patch
 
 from scripts._local_acceptance import _require_loopback
 
@@ -13,6 +16,7 @@ if __name__ == "__main__":
 
 from pydantic import SecretStr
 
+from aura import main
 from aura.config import Settings
 from aura.db.bootstrap import migrate
 from aura.db.deletion import MemberDeletionMode
@@ -28,6 +32,16 @@ class OfflineClient(AuraClient):
     """Stop at a deterministic point with an unflushed counter and a worker."""
 
     async def start(self, token: str, *, reconnect: bool = True) -> None:
+        if sys.argv[2] == "busy":
+            from tests.offline_storage import LocalStore
+            from tests.rehearsal.interruption import hold_fleet
+
+            store = LocalStore(Path(sys.argv[1]), self.settings.database_key_hex)
+            try:
+                await hold_fleet(store)
+            finally:
+                print("JOINED", flush=True)
+            return
         self.db = await connect_database(
             self.settings.database_path, self.settings.database_key_hex
         )
@@ -66,10 +80,29 @@ class OfflineClient(AuraClient):
         await asyncio.Event().wait()
 
 
-if __name__ == "__main__":
+def _run_offline() -> None:
+    """Check that the standalone import boundary precedes service objects.
+
+    Notes
+    -----
+    This disposable process owns the collector. No global collection
+    policy is changed in pytest. An arbitrary new cycle must still die.
+    """
+    assert gc.isenabled() and gc.get_threshold() == thresholds
+    assert not any(item is OfflineClient for item in gc.get_objects())
+
+    class Transient:
+        def __init__(self) -> None:
+            self.link = self
+
+    observation = weakref.ref(Transient())
+    gc.collect()
+    assert observation() is None
+    print("COLLECTIBLE", flush=True)
+
     folder = Path(sys.argv[1])
     material = sys.stdin.readline().strip()
-    settings = Settings(
+    settings = Settings(  # type: ignore[call-arg]  # BaseSettings accepts _env_file.
         _env_file=None,
         discord_token=SecretStr("local-only"),
         database_path=str(folder / "live.db"),
@@ -80,3 +113,9 @@ if __name__ == "__main__":
     asyncio.run(serve(client))
     assert client.db is None and client.deletion_ledger is None and client.is_closed()
     print("CLOSED", flush=True)
+
+
+if __name__ == "__main__":
+    thresholds = gc.get_threshold()
+    with patch.object(main, "main", _run_offline):
+        main.run_standalone()

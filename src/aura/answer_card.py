@@ -72,6 +72,7 @@ from aura.theme import (
     COMPONENTS_V2_TEXT_LIMIT,
     DESCRIPTION_MAX_CHARS,
     EMBED_AUTHOR_NAME_LIMIT,
+    EMBED_DESCRIPTION_LIMIT,
     EMBED_FIELD_COUNT_LIMIT,
     EMBED_FIELD_NAME_LIMIT,
     EMBED_FIELD_VALUE_LIMIT,
@@ -463,7 +464,10 @@ def build_answer_card(
         )
 
     card = _card(shown)
-    while shown and len(compose_description(card, notes_as_subtext=False)) > DESCRIPTION_MAX_CHARS:
+    while (
+        shown
+        and discord_units(compose_description(card, notes_as_subtext=False)) > DESCRIPTION_MAX_CHARS
+    ):
         shown.pop()
         card = _card(shown)
     return card
@@ -586,7 +590,10 @@ def build_fact_list_card(
         )
 
     card = _card(lines)
-    while lines and len(compose_description(card, notes_as_subtext=False)) > DESCRIPTION_MAX_CHARS:
+    while (
+        lines
+        and discord_units(compose_description(card, notes_as_subtext=False)) > DESCRIPTION_MAX_CHARS
+    ):
         lines.pop()
         card = _card(lines)
     return card
@@ -734,6 +741,15 @@ def card_to_embed(card: AnswerCard) -> discord.Embed:
             embed.add_field(name=card.sources_label, value=value, inline=False)
     if card.footer:
         embed.set_footer(text=shorten(card.footer, EMBED_FOOTER_LIMIT))
+    # A legacy answer can use the full description allowance. Reserve
+    # every source and label before fitting that one block of prose.
+    labels = (embed.author.name, embed.footer.text)
+    used = sum(discord_units(label) for label in labels if label)
+    used += sum(discord_units(f.name or "") + discord_units(f.value or "") for f in embed.fields)
+    if embed.description:
+        embed.description = shorten(
+            embed.description, min(EMBED_DESCRIPTION_LIMIT, EMBED_TOTAL_LIMIT - used)
+        )
     return embed
 
 
@@ -852,8 +868,8 @@ def card_to_layout_view(card: AnswerCard, *, caption: str | None = None) -> disc
         One container in the kind's accent colour: the top line as subtext,
         the body, a divider and the sources as subtext, the footer as subtext.
         At most six components and, by the card's own bounds, far fewer than
-        4,000 text characters; a footer that would cross that limit is left
-        out, then the sources, then the top line.
+        4,000 text characters; an optional preview caption yields to
+        the card. Drop the footer, then the top line before any sources.
 
     Notes
     -----
@@ -863,18 +879,19 @@ def card_to_layout_view(card: AnswerCard, *, caption: str | None = None) -> disc
     escaped, so no mention token can form in the first place; the
     allowed-mentions setting is the second lock.
     """
+    if caption and discord_units(caption) + layout_text_length(card) > COMPONENTS_V2_TEXT_LIMIT:
+        caption = None
     if card.sections:
         return _layout_view_with_sections(card, caption=caption)
     top, body, sources, footer = _layout_texts(card)
-    blocks: list[str | None] = [top, body, sources, footer]
-    budget = COMPONENTS_V2_TEXT_LIMIT - (len(caption) if caption else 0)
-    while sum(len(text) for text in blocks if text) > budget:
-        for index in (3, 2, 0):
-            if blocks[index]:
-                blocks[index] = None
-                break
-        else:
-            blocks[1] = shorten(body, max(budget, 1))
+    blocks: list[str | None] = [top, body or "…", sources, footer]
+    budget = COMPONENTS_V2_TEXT_LIMIT - (discord_units(caption) if caption else 0)
+    for index in (3, 0, 2):
+        if sum(discord_units(text) for text in blocks if text) <= budget:
+            break
+        blocks[index] = None
+    else:
+        blocks[1] = shorten(body or "…", budget)
     shown_top, shown_body, shown_sources, shown_footer = blocks
     container: discord.ui.Container[discord.ui.LayoutView] = discord.ui.Container(
         accent_colour=ACCENT_COLORS[card.kind]
@@ -1024,21 +1041,36 @@ def card_to_plain_text(card: AnswerCard) -> str:
     `discord.AllowedMentions.none()`. The top line is escaped here because,
     unlike an embed's author line, plain content renders markdown.
     """
-    parts = [f"**{defuse_links(escape_display_markdown(card.top_line))}**"] if card.top_line else []
-    parts.append(compose_description(card, notes_as_subtext=False))
-    parts.extend(
-        "\n".join(
-            [
-                f"**{escape_display_markdown(section.heading)}**",
-                *section_lines(section, subtext=False),
-            ]
-        )
-        for section in card.sections
-    )
-    with_sources = list(parts)
+    top = [f"**{defuse_links(escape_display_markdown(card.top_line))}**"] if card.top_line else []
+    body = compose_description(card, notes_as_subtext=False)
+    sources = []
     if card.sources and card.sources_label:
-        with_sources.append("\n".join([card.sources_label, *card.sources]))
-    text = "\n\n".join(with_sources)
-    if len(text) <= PLAIN_MESSAGE_LIMIT:
-        return text
-    return shorten("\n\n".join(parts), PLAIN_MESSAGE_LIMIT)
+        sources.append("\n".join([card.sources_label, *card.sources]))
+    while True:
+        sections = [
+            "\n".join(
+                [
+                    f"**{escape_display_markdown(section.heading)}**",
+                    *section_lines(section, subtext=False),
+                ]
+            )
+            for section in card.sections
+        ]
+        parts = [body, *sections]
+        with_sources = "\n\n".join([*top, *parts, *sources])
+        if discord_units(with_sources) <= PLAIN_MESSAGE_LIMIT:
+            return with_sources
+        if sources:
+            without_top = "\n\n".join([*parts, *sources])
+            if discord_units(without_top) <= PLAIN_MESSAGE_LIMIT:
+                return without_top
+            sources = []
+        text = "\n\n".join([*top, *parts])
+        if discord_units(text) <= PLAIN_MESSAGE_LIMIT:
+            return text
+        # A summary can only lose whole entries. Slicing a rendered
+        # section could leave part of a URL and misstate the hidden count.
+        shorter = _without_last_item(card)
+        if shorter is None:
+            return shorten("\n\n".join(parts), PLAIN_MESSAGE_LIMIT)
+        card = shorter

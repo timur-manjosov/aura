@@ -75,7 +75,7 @@ from pydantic import (
 from aura.billing.entitlement import PlanBasis
 from aura.billing.plan_gate import PlanGate
 from aura.config import Settings
-from aura.db.connection import utc_now
+from aura.db.connection import connection_lock, utc_now
 from aura.db.digest_config import MAX_INTERVAL_SECONDS, MIN_INTERVAL_SECONDS
 from aura.db.guild_locale import effective_locale
 from aura.digest.intervals import DigestInterval
@@ -90,6 +90,7 @@ from aura.internal_access import (
     managed_servers,
 )
 from aura.internal_json import SNOWFLAKE_PATTERN, parse_strict_json_object, snowflake_to_int
+from aura.internal_lifetime import ListenerState
 from aura.plans.setup_rules import SetupPlan, plan_for_setup
 from aura.privacy.notices import post_capture_notice_once
 from aura.setup_discord import CHANNEL_BATCH, channel_facts, read_channel_facts
@@ -105,8 +106,13 @@ from aura.setup_flow import (
     channel_problems,
     compute_changes,
 )
-from aura.setup_health import configured_channels, server_health
-from aura.setup_store import active_feature_counts, apply_setup, load_current_setup
+from aura.setup_health import HealthReadings, configured_channels, read_health_locked, server_health
+from aura.setup_store import (
+    active_feature_counts,
+    apply_setup,
+    load_current_setup,
+    load_current_setup_locked,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -126,7 +132,7 @@ MAX_CHANNEL_NAME_LENGTH: Final = 100
 # A revision is a SHA-256 digest in lower-case hex.
 REVISION_PATTERN: Final = r"^[0-9a-f]{64}$"
 
-# Bound concurrent reads and the following channel and readiness checks.
+# Bound permission and channel projections independently of the single DB queue.
 SETUP_API_LOAD_CONCURRENCY: Final = 2
 
 # Unicode categories removed from a channel name before it leaves this
@@ -505,7 +511,7 @@ class SetupApi:
     locks
         The per-server locks.
     loading
-        Bounds concurrent state reads.
+        Bounds concurrent channel projections.
     notice_tasks
         Capture notices still being posted (kept so they are not collected).
     """
@@ -537,8 +543,38 @@ class SetupApi:
         SetupState
             The complete setup, including any channels that no longer exist.
         """
-        async with self.loading:
-            return await load_current_setup(self.conn, guild_id=guild.id)
+        return await load_current_setup(self.conn, guild_id=guild.id)
+
+    async def dashboard_snapshot(
+        self, guild: discord.Guild
+    ) -> tuple[SetupState, SetupPlan, HealthReadings | None]:
+        """Read one revision, plan and optional diagnosis in the same writer turn.
+
+        Notes
+        -----
+        A second wait under the channel semaphore serializes unrelated servers
+        during join bursts and can mix revisions. Keep Discord work outside.
+        """
+        async with connection_lock(self.conn):
+            state = await load_current_setup_locked(self.conn, guild.id)
+            decision = plan_for_setup(
+                self.gate, guild_id=guild.id, enabled=state.extraction_channel_ids
+            )
+            readings = None
+            if self.settings is not None and self.intents is not None:
+                try:
+                    readings = await read_health_locked(
+                        self.conn,
+                        guild_id=guild.id,
+                        gate=self.gate,
+                        state=state,
+                        settings=self.settings,
+                        now=utc_now(),
+                        decision=decision,
+                    )
+                except Exception as exc:
+                    logger.warning("Setup health unavailable (%s)", type(exc).__name__)
+        return state, decision, readings
 
     async def health(
         self,
@@ -546,6 +582,7 @@ class SetupApi:
         state: SetupState,
         facts: Mapping[int, ChannelFacts] | None = None,
         decision: SetupPlan | None = None,
+        readings: HealthReadings | None = None,
     ) -> dict[str, object] | None:
         """Share the Discord diagnosis without making a successful write depend on it."""
         if self.settings is None or self.intents is None:
@@ -561,6 +598,7 @@ class SetupApi:
                 now=utc_now(),
                 channels=facts,
                 decision=decision,
+                readings=readings,
             )
         except Exception as exc:
             logger.warning("Setup health unavailable (%s)", type(exc).__name__)
@@ -609,12 +647,7 @@ class SetupApi:
 # --- the routes --------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _SetupRoutes:
-    api: SetupApi | None
-
-
-_SETUP_ROUTES = web.AppKey("setup_routes", _SetupRoutes)
+_SETUP_ROUTES = web.AppKey[ListenerState[SetupApi]]("setup_routes")
 
 
 async def _read_body(request: web.Request) -> dict[str, Any] | SetupApiErrorCode:
@@ -629,7 +662,7 @@ async def _read_body(request: web.Request) -> dict[str, Any] | SetupApiErrorCode
 
 
 def _enabled_api(request: web.Request) -> SetupApi | None:
-    api = request.app[_SETUP_ROUTES].api
+    api = request.app[_SETUP_ROUTES].value
     return api if api is not None and api.enabled else None
 
 
@@ -685,14 +718,17 @@ async def _handle_state(request: web.Request) -> web.Response:
     )
     if isinstance(guild, SetupApiErrorCode):
         return _refused(guild)
-    state = await api.read_state(guild)
+    state, decision, readings = await api.dashboard_snapshot(guild)
     async with api.loading:
         channels = list(guild.text_channels)[:MAX_SETUP_CHANNELS]
         targets = {channel.id for channel in channels} | configured_channels(state)
         facts = await read_channel_facts(guild, targets)
         options = await channel_payloads(channels, facts)
-        decision = plan_for_setup(api.gate, guild_id=guild_id, enabled=state.extraction_channel_ids)
-        health = await api.health(guild, state, facts, decision)
+        health = (
+            await api.health(guild, state, facts, decision, readings)
+            if readings is not None
+            else None
+        )
     plan, rules = decision.plan, decision.rules
     return web.json_response(
         {
@@ -831,7 +867,7 @@ def register_setup_routes(app: web.Application, api: SetupApi | None) -> None:
     -------
     None
     """
-    app[_SETUP_ROUTES] = _SetupRoutes(api)
+    app[_SETUP_ROUTES] = ListenerState(app, api)
     app.router.add_post(SETUP_OVERVIEW_PATH, _handle_overview)
     app.router.add_post(SETUP_STATE_PATH, _handle_state)
     app.router.add_post(SETUP_APPLY_PATH, _handle_apply)

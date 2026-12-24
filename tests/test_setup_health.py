@@ -334,3 +334,36 @@ async def test_enabled_notices_need_a_working_private_destination(
     await configure_notices(conn, PRO, None, now=NOW)
     assert await issues() == set()
     channel.send.assert_not_awaited()
+
+
+@pytest.mark.parametrize("guild_id", [FREE_A, PRO])
+async def test_health_queues_once_for_all_database_readings(
+    conn: aiosqlite.Connection, guild_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A busy writer must not make every individual counter wait its turn again."""
+    from aura.db.connection import connection_lock
+
+    settings = healthy_settings(cross_guild_budget_mode="hard")
+    await active(conn, guild_id)
+    lock = connection_lock(conn)
+    acquire = lock.acquire
+    admissions = 0
+
+    async def counted() -> bool:
+        nonlocal admissions
+        admissions += 1
+        return await acquire()
+
+    monkeypatch.setattr(lock, "acquire", counted)
+    report = await server_health(
+        conn,
+        gate=_gate(settings),
+        guild=ready_guild(guild_id),
+        state=STATE,
+        settings=settings,
+        intents=discord.Intents.all(),
+        now=NOW,
+    )
+    assert "no_facts" not in report.issues
+    assert admissions == 1
+    assert not lock.locked() and not conn.in_transaction

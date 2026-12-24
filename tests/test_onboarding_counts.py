@@ -128,3 +128,71 @@ async def test_concurrent_final_slot_after_retention(pair: DBPair) -> None:
     assert results.count(OnboardingSendOutcome.CLAIMED) == 1
     assert results.count(OnboardingSendOutcome.DAILY_CAP_REACHED) == 9
     assert await _usage(other, tomorrow) == 2
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_reservation_checkpoints_once_around_live_validation(
+    pair: DBPair, private: bool
+) -> None:
+    """Only stage and commit need a worker handoff around a local check."""
+    db, other = pair
+    if private:
+        assert await _welcome(db, MEMBER, DAY) is OnboardingSendOutcome.CLAIMED
+
+    async def accept() -> bool:
+        assert await _usage(other, DAY) == int(private)
+        return True
+
+    with patch.object(db, "_execute", wraps=db._execute) as work:
+        result = await reserve_welcome(
+            db,
+            guild_id=GUILD,
+            user_id=MEMBER,
+            joined_at=utc_iso(DAY),
+            fact_count=1,
+            daily_cap=2,
+            now=DAY,
+            private=private,
+            validate_locked=accept,
+        )
+    assert result.outcome is OnboardingSendOutcome.CLAIMED
+    assert work.await_count <= 2
+    assert await _usage(other, DAY) == int(private) + 1
+
+
+@pytest.mark.parametrize("failure", ["changed", "cancel", "error"])
+async def test_abandoned_welcome_never_spends_or_creates_a_receipt(
+    pair: DBPair, failure: str
+) -> None:
+    """A failed last check must leave the entire day and the join available."""
+    import asyncio
+
+    db, other = pair
+
+    async def check() -> bool:
+        if failure == "cancel":
+            raise asyncio.CancelledError
+        if failure == "error":
+            raise OSError
+        return False
+
+    async def reserve() -> OnboardingSendOutcome:
+        result = await reserve_welcome(
+            db,
+            guild_id=GUILD,
+            user_id=MEMBER,
+            joined_at=utc_iso(DAY),
+            fact_count=1,
+            daily_cap=1,
+            now=DAY,
+            validate_locked=check,
+        )
+        return result.outcome
+
+    if failure == "changed":
+        assert await reserve() is OnboardingSendOutcome.CHANGED
+    else:
+        with pytest.raises(asyncio.CancelledError if failure == "cancel" else OSError):
+            await reserve()
+    assert await _usage(other, DAY) == 0
+    assert await _welcome(other, MEMBER, DAY) is OnboardingSendOutcome.CLAIMED

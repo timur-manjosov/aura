@@ -103,3 +103,47 @@ async def test_delivery_issue_is_visible_then_clears_after_recovery(
     channel.raises = None
     await send_due_digests(other, gw, now=NOW + timedelta(weeks=1), plan_gate=PlanGate.unenforced())
     assert f"digest_{reason}" not in await issues()
+
+
+async def test_preview_queues_once_to_read_and_once_to_validate(pair: DBPair) -> None:
+    """A later watermark invalidates a prepared display even if its text is unchanged."""
+    from aura.db.connection import connection_lock
+    from aura.digest import scheduler
+
+    db, other = pair
+    gateway = FakeGateway()
+    await ready_guild(db, gateway)
+    guild = MagicMock(spec=discord.Guild, id=GUILD_A, preferred_locale="de")
+    guild.get_channel.return_value = None
+    lock = connection_lock(db)
+
+    async def preview() -> str:
+        value = await scheduler.preview_digest(
+            db, guild=guild, settings=_settings(), plan_gate=PlanGate.unenforced(), now=NOW
+        )
+        return value.status
+
+    render = scheduler._render
+    with (
+        patch.object(lock, "acquire", wraps=lock.acquire) as queued,
+        patch.object(db, "_execute", wraps=db._execute) as work,
+    ):
+        assert await preview() == "ready"
+    assert queued.await_count == 2
+    # The final comparison sees settings, sources and watermark together.
+    assert work.await_count == 3
+
+    from typing import Any
+
+    async def deliver_first(*args: Any, **kwargs: Any) -> Any:
+        assert not lock.locked()
+        message = await render(*args, **kwargs)
+        with patch.object(scheduler, "_render", render):
+            assert (
+                await send_due_digests(other, gateway, now=NOW, plan_gate=PlanGate.unenforced())
+                == 1
+            )
+        return message
+
+    with patch.object(scheduler, "_render", deliver_first):
+        assert await preview() == "changed"

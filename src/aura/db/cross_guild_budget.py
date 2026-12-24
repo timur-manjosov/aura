@@ -1,6 +1,6 @@
 """Price every daily reservation in the transaction that records it.
 
-Both modes serialize writers before reading all seven indexed ledgers.
+Both modes serialize writers before checking all seven charged volumes.
 In HARD a proposed call, including a retry, must fit the estimated UTC budget.
 WARN uses the same snapshot and logging without refusing work. These are
 fixed charges for admission control, independent of provider invoices.
@@ -12,7 +12,6 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from decimal import Decimal
-from enum import StrEnum
 from math import isfinite
 from typing import Final, Protocol
 from weakref import WeakKeyDictionary
@@ -21,51 +20,18 @@ import aiosqlite
 from pydantic import BaseModel
 
 from aura.config import CrossGuildBudgetMode
+from aura.db import daily_volume
 from aura.db.connection import connection_lock, write_transaction
+from aura.db.daily_volume import Ledger as Ledger
+from aura.db.daily_volume import ledger_calls_expression as ledger_calls_expression
+from aura.db.daily_volume import ledger_table as ledger_table
 
 logger = logging.getLogger(__name__)
 
 
-class Ledger(StrEnum):
-    """The per-guild daily-cap ledgers, named the way call sites already do."""
-
-    PROACTIVE = "proactive"
-    EXTRACTION = "extraction"
-    SUPERSESSION = "supersession"
-    VARIANT = "variant"
-    BACKFILL = "backfill"
-    # Added after Phase 4a-2, when /aura-ask got a ledger of its own (see
-    # aura.db.ask_state). The brake's design did not change; it simply has one
-    # more table to count.
-    ASK = "ask"
-    # Stufe 6h: the knowledge-care scan's judge calls (aura.care.scan). The
-    # same call as SUPERSESSION, sharing its per-guild daily number, but its
-    # own table, so an operator can see which of the two spent it.
-    CARE = "care"
-
-
-# (table, UTC-day column) for each ledger. Copied from the INSERT statements in
-# aura.db.{proactive,extraction,supersession,variant,backfill}_state rather
-# than imported from them, because those modules expose typed acquire/count
-# functions, not their raw table names -- and a raw table name is all a
-# cross-guild COUNT needs.
-_LEDGER_TABLES: dict[Ledger, tuple[str, str]] = {
-    Ledger.PROACTIVE: ("proactive_escalations", "escalation_day"),
-    Ledger.EXTRACTION: ("extraction_calls", "call_day"),
-    Ledger.SUPERSESSION: ("supersession_calls", "call_day"),
-    Ledger.VARIANT: ("variant_calls", "call_day"),
-    Ledger.BACKFILL: ("backfill_calls", "call_day"),
-    Ledger.ASK: ("ask_calls", "call_day"),
-    Ledger.CARE: ("care_calls", "call_day"),
-}
-
 # Rough, conservative worst-case USD cost per row -- copied as numbers from the
 # reasoning already written out beside each ledger's own daily-cap field in
-# config.py, not re-measured here. Kept in this one dict, beside the table
-# mapping above, specifically so the two age together rather than drifting the
-# way EXTRACTION_DEDUP_SIMILARITY_THRESHOLD's comment once silently did (it
-# hardcoded "0.70" and went stale when the field was recalibrated to 0.60
-# elsewhere -- see that field's own comment in config.py for the incident).
+# config.py, not re-measured here. The row definitions live in daily_volume.
 _COST_PER_CALL_USD: dict[Ledger, float] = {
     # Stufe 6a: every figure below except VARIANT is the CEILING of one call of
     # that kind with the models in use today, at list price and with the
@@ -115,48 +81,6 @@ def cost_per_call_usd(ledger: Ledger) -> float:
         USD; see `_COST_PER_CALL_USD` for where each figure comes from.
     """
     return _COST_PER_CALL_USD[ledger]
-
-
-# What one ledger row counts as, in calls. A row is one call everywhere except
-# proactive relief since Stufe 6g, whose slot may carry one more answer call
-# (the bounded retry, proactive_escalations.extra_answer_calls) -- priced at a
-# whole row, which overstates the retry (no second check) on purpose.
-_CALLS_EXPRESSION: dict[Ledger, str] = {
-    Ledger.PROACTIVE: "COUNT(*) + COALESCE(SUM(extra_answer_calls), 0)",
-}
-
-
-def ledger_calls_expression(ledger: Ledger) -> str:
-    """Return the SQL aggregate that counts a ledger's calls over its matching rows.
-
-    Parameters
-    ----------
-    ledger
-        Which ledger.
-
-    Returns
-    -------
-    str
-        A fixed aggregate expression from this module: "COUNT(*)" for every
-        ledger except PROACTIVE, which adds its rows' extra answer calls.
-    """
-    return _CALLS_EXPRESSION.get(ledger, "COUNT(*)")
-
-
-def ledger_table(ledger: Ledger) -> tuple[str, str]:
-    """Return a ledger's table and its UTC-day column.
-
-    Parameters
-    ----------
-    ledger
-        Which ledger.
-
-    Returns
-    -------
-    tuple[str, str]
-        (table name, day column), both fixed names from this module.
-    """
-    return _LEDGER_TABLES[ledger]
 
 
 def ledger_count(ledger: Ledger, *, guild: bool = True, month: bool = False) -> str:
@@ -279,7 +203,7 @@ async def get_cross_guild_status(
         raise ValueError(f"budget_usd must be a finite number >= 0, got {budget_usd!r}")
 
     async with connection_lock(conn):
-        counts, total = await _snapshot(conn, day)
+        counts, total = await _snapshot(conn, day, read_only=True)
     return CrossGuildBudgetStatus(
         day=day,
         ledgers=[
@@ -309,15 +233,17 @@ class BudgetExhausted(Exception):
 
 
 _PRICES: Final = {ledger: Decimal(str(rate)) for ledger, rate in _COST_PER_CALL_USD.items()}
-_COUNTS_SQL: Final = "SELECT " + ", ".join(
-    ledger_count(ledger, guild=False) for ledger in _LEDGER_TABLES
-)
+_COUNTS_SQL: Final = "SELECT " + ", ".join(ledger_count(ledger, guild=False) for ledger in Ledger)
 
 
-async def _snapshot(conn: aiosqlite.Connection, day: str) -> tuple[dict[Ledger, int], Decimal]:
-    """Read all daily ranges in one worker round trip under the connection lock."""
-    [row] = await conn.execute_fetchall(_COUNTS_SQL, {"day": day})
-    counts = dict(zip(_LEDGER_TABLES, map(int, row), strict=True))
+async def _snapshot(
+    conn: aiosqlite.Connection, day: str, *, read_only: bool = False
+) -> tuple[dict[Ledger, int], Decimal]:
+    """Use the same charges for a fast reservation and an independent audit read."""
+    counts = None if read_only else await daily_volume.reserved_counts_locked(conn, day)
+    if counts is None:
+        [row] = await conn.execute_fetchall(_COUNTS_SQL, {"day": day})
+        counts = dict(zip(Ledger, map(int, row), strict=True))
     total = sum((_PRICES[ledger] * n for ledger, n in counts.items()), Decimal(0))
     return counts, total
 
@@ -408,6 +334,21 @@ async def blocked_ledgers(
     if budget.cross_guild_budget_mode is not CrossGuildBudgetMode.HARD:
         return frozenset()
     async with connection_lock(conn):
-        _, spent = await _snapshot(conn, day)
+        return await blocked_ledgers_locked(conn, day=day, budget=budget)
+
+
+async def blocked_ledgers_locked(
+    conn: aiosqlite.Connection, *, day: str, budget: BudgetPolicy
+) -> frozenset[Ledger]:
+    """Read the projected refusals under the caller's operation lock.
+
+    Notes
+    -----
+    This read-only health estimate grants no capacity. The reservation
+    must price its own next call again inside the write transaction.
+    """
+    if budget.cross_guild_budget_mode is not CrossGuildBudgetMode.HARD:
+        return frozenset()
+    _, spent = await _snapshot(conn, day, read_only=True)
     limit = Decimal(str(budget.cross_guild_daily_budget_usd))
     return frozenset(ledger for ledger, price in _PRICES.items() if spent + price > limit)

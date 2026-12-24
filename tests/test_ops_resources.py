@@ -283,3 +283,73 @@ async def test_busy_welcome_queue_bounds_admission_and_releases_capacity(store: 
                     raise asyncio.CancelledError
             assert not listener._WAVES
             assert db not in listener._ACTIVE_JOINS
+
+
+@pytest.mark.parametrize("refill", [True, False])
+async def test_dispatch_recovery_needs_spare_capacity(
+    caplog: pytest.LogCaptureFixture, refill: bool
+) -> None:
+    """Check recovery on drain, with and without another arrival.
+
+    Notes
+    -----
+    A rejected burst can end without a new message. Conversely, the next
+    admission can fill the only free slot while overload continues.
+    """
+    from aura.operations import Incident
+    from tests.test_client_wiring import _make_message, _started_client
+
+    limit = 4
+    client = _started_client()
+    entered: asyncio.Queue[asyncio.Event] = asyncio.Queue()
+    pending: list[tuple[asyncio.Future[None], asyncio.Event]] = []
+    serial = 0
+
+    async def hold(*_: object, **__: object) -> None:
+        release = asyncio.Event()
+        entered.put_nowait(release)
+        await release.wait()
+
+    async def send() -> None:
+        nonlocal serial
+        serial += 1
+        message = _make_message()
+        message.id += serial
+        await client.on_message(message)
+
+    async def admit() -> None:
+        task = asyncio.create_task(send())
+        pending.append((task, await entered.get()))
+
+    async def retire() -> None:
+        task, release = pending.pop()
+        release.set()
+        await task
+
+    caplog.set_level(logging.INFO, logger="aura.operations")
+    async with asyncio.timeout(10):
+        with (
+            patch("aura.main.MAX_PENDING_MESSAGES", limit),
+            patch("aura.main.handle_extraction_message"),
+            patch("aura.main.handle_message", hold),
+        ):
+            try:
+                for _ in range(limit):
+                    await admit()
+                await send()
+                window = client.alarms._seen[Incident.DISPATCH]
+                assert window.open
+                await retire()
+                if refill:
+                    await admit()
+                    await send()
+                    assert window.open and window.suppressed == 1
+                while len(pending) > limit // 2:
+                    assert window.open
+                    await retire()
+                assert not window.open
+            finally:
+                while pending:
+                    await retire()
+    assert caplog.text.count("OPERATOR ALARM [DISPATCH]") == 1
+    assert caplog.text.count("OPERATOR [DISPATCH] recovered") == 1

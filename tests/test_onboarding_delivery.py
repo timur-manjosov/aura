@@ -91,8 +91,10 @@ async def test_order_and_eligibility_with_no_vectors(pair: DBPair) -> None:
         "New year on 2026-12-31.",
     ]
     assert content.total_eligible == 5
-    assert len(traced) == 1
-    assert "embedding" not in traced[0].lower()
+    # Take the generation before the first page in case another is needed.
+    version, query = traced
+    assert version == "PRAGMA main.data_version"
+    assert "embedding" not in query.lower()
 
 
 async def test_wave_of_one_hundred_joins_is_bounded_and_shared(pair: DBPair) -> None:
@@ -735,7 +737,8 @@ async def test_lookup_seeks_to_the_confirmed_fact_in_both_engines(pair: DBPair) 
         await build_onboarding_content(db, guild_id=GUILD_A, limit=15, today=TODAY.date())
     finally:
         await db.set_trace_callback(None)
-    [query] = statements
+    version, query = statements
+    assert version == "PRAGMA main.data_version"
     plan = await db.execute_fetchall("EXPLAIN QUERY PLAN " + query)
     # A seek on just (guild,status) inside the scalar subquery scans every
     # confirmed candidate for each active fact in the worst case.
@@ -951,3 +954,70 @@ async def test_unrenderable_rules_do_not_hide_a_readable_welcome(pair: DBPair) -
         await _deliver(db, gw, _member(), _settings(fact_limit=1))
     assert len(gw.sent) == 1
     assert "목요일 독서 모임." in str(gw.sent[0].embed.to_dict())
+
+
+async def test_busy_welcome_needs_two_writer_turns_per_reused_selection(pair: DBPair) -> None:
+    """Reserve after fresh validation and settle every handoff. Share only the preflight."""
+    from aura.db.connection import connection_lock
+
+    db, _ = pair
+    gateway = FakeGateway()
+    await ready_guild(db, gateway)
+    lock = connection_lock(db)
+    size = 10
+    first_selection_turns = 2  # settings with count, then the small projection
+    with (
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch.object(lock, "acquire", wraps=lock.acquire) as turns,
+    ):
+        await asyncio.gather(*(_deliver(db, gateway, _member(user_id=i + 1)) for i in range(size)))
+    assert len(gateway.sent) == size
+    assert turns.await_count <= 2 * size + first_selection_turns
+
+
+@pytest.mark.parametrize("route", ["disabled", "changed", "removed", "permission", "locale"])
+async def test_waiting_joins_recheck_the_last_successful_route(pair: DBPair, route: str) -> None:
+    """A recent successful handoff is never authority for a queued one."""
+    db, other = pair
+    gateway = FakeGateway()
+    previous = await ready_guild(db, gateway)
+    next_id = CHANNEL_A + 1
+    gateway.add_channel(next_id, GUILD_A)
+    original = previous.send
+    first = asyncio.Event()
+    release = asyncio.Event()
+
+    async def hold(**kwargs: object) -> None:
+        await original(**kwargs)
+        first.set()
+        await release.wait()
+
+    with (
+        patch.object(previous, "send", side_effect=hold),
+        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+    ):
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            group.create_task(_deliver(db, gateway, _member()))
+            group.create_task(_deliver(db, gateway, _member()))
+            await first.wait()
+            try:
+                if route == "disabled":
+                    await configure(other, enabled=False)
+                elif route == "locale":
+                    async with write_transaction(other):
+                        await set_locale_locked(other, guild_id=GUILD_A, locale="ja", actor_id=1)
+                else:
+                    await configure(other, channel_id=next_id)
+                    if route == "removed":
+                        del gateway.channels[CHANNEL_A]
+                    elif route == "permission":
+                        _permissions(previous, send=False)
+            finally:
+                release.set()
+    wanted = [CHANNEL_A]
+    if route != "disabled":
+        wanted.append(CHANNEL_A if route == "locale" else next_id)
+    assert [m.channel_id for m in gateway.sent] == wanted
+    assert await _count(db) == len(wanted)
+    if route == "locale":
+        assert gateway.sent[-1].embed.title == t("onboarding_title", "ja")
