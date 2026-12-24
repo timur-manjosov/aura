@@ -57,7 +57,12 @@ from aura.db.proactive_signals import OutdatedDiagnosticTableError
 from aura.db.source_guard import dispatch_source, watch_purges
 from aura.db.subscriptions import load_subscription_records
 from aura.digest import ClientDigestGateway, run_digest_scheduler
-from aura.embeddings import SYNTHESIS_FACT_LIMIT, message_embeddings
+from aura.embeddings import (
+    INFERENCE_THREADS,
+    MAX_MESSAGE_INFERENCES,
+    SYNTHESIS_FACT_LIMIT,
+    message_embeddings,
+)
 from aura.extraction import (
     create_fact_worthiness_detector,
     handle_extraction_message,
@@ -207,6 +212,7 @@ class AuraClient(discord.Client):
         # a gap.
         self.grace_registry: GraceRegistry = GraceRegistry()
         self._dispatches: dict[tuple[int, int], asyncio.Event] = {}
+        self._message_workers = asyncio.BoundedSemaphore(MAX_MESSAGE_INFERENCES)
         # 6c: counts what happened to each message before the proactive gate,
         # written at most once a minute (aura.proactive.intake).
         self.proactive_intake: IntakeCounter = IntakeCounter()
@@ -353,7 +359,9 @@ class AuraClient(discord.Client):
         # as self.db, and the same lesson Phase 1c's modal redesign already
         # applied (constructor argument over reaching into interaction.client
         # from a generic base-class override).
-        self.embedding_model = await asyncio.to_thread(TextEmbedding, self.settings.embedding_model)
+        self.embedding_model = await asyncio.to_thread(
+            TextEmbedding, self.settings.embedding_model, threads=INFERENCE_THREADS
+        )
         logger.info("Embedding model ready: %s", self.settings.embedding_model)
 
         # Embeds the question exemplars once, here, for the same reason the
@@ -714,7 +722,7 @@ class AuraClient(discord.Client):
         self._dispatches[key] = withdrawn = asyncio.Event()
         try:
             with (
-                message_embeddings(message),
+                message_embeddings(message, workers=self._message_workers),
                 dispatch_source(
                     self.db,
                     message.guild.id if message.guild is not None else None,

@@ -17,7 +17,13 @@ from unittest.mock import patch
 import numpy as np
 from fastembed import TextEmbedding
 
-from aura.embeddings import cosine_similarity, embed_text, message_embeddings
+from aura.embeddings import (
+    INFERENCE_THREADS,
+    MAX_MESSAGE_INFERENCES,
+    cosine_similarity,
+    embed_text,
+    message_embeddings,
+)
 from aura.extraction.fact_worthiness import create_fact_worthiness_detector
 from aura.proactive.question_detector import _MAX_CLASSIFIED_CHARACTERS, QuestionDetector
 from game_night_cases import SERVERS
@@ -105,10 +111,11 @@ async def measure(model: TextEmbedding, messages: Sequence[str]) -> dict[str, ob
     statements = await create_fact_worthiness_detector(model)
     watch = Watch()
     latency = Distribution()
+    workers = asyncio.BoundedSemaphore(MAX_MESSAGE_INFERENCES)
 
     async def dispatch(text: str) -> tuple[np.ndarray, float, float]:
         started = perf_counter()
-        with message_embeddings(object()):
+        with message_embeddings(object(), workers=workers):
             ask, capture = await asyncio.gather(
                 questions.question_likeness(text), statements.question_likeness(text)
             )
@@ -177,7 +184,7 @@ async def run() -> dict[str, object]:
     preparation in the timings. Each engine starts with an empty store.
     """
     model = await asyncio.to_thread(
-        TextEmbedding, _settings().embedding_model, local_files_only=True
+        TextEmbedding, _settings().embedding_model, local_files_only=True, threads=INFERENCE_THREADS
     )
     result = await measure(model, cases())
     for engine in ("sqlite", "sqlcipher"):

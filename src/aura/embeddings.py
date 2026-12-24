@@ -27,9 +27,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from dataclasses import dataclass, field
 from typing import Final
 
@@ -43,6 +43,13 @@ from aura.vector_index import EMBEDDING_DTYPE as EMBEDDING_DTYPE
 from aura.vector_index import SimilarityScores, VectorIndex, active_index
 
 logger = logging.getLogger(__name__)
+
+# Parallelism comes from independent dispatches. Running a full ONNX thread
+# team inside every worker increases contention for the gateway and writer.
+INFERENCE_THREADS: Final = 1
+# Leave capacity in CPython's default pool (at least five workers) for
+# direct questions and service work, even when the gateway queue is full.
+MAX_MESSAGE_INFERENCES: Final = 4
 
 # How many facts either answering trigger may carry into one synthesis call.
 #
@@ -79,6 +86,7 @@ class _MessageVectors:
     """One dispatch only. Never cache retrieval results across the grace period."""
 
     message: object
+    workers: asyncio.BoundedSemaphore | None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     vectors: dict[tuple[int, str], tuple[TextEmbedding, np.ndarray]] = field(default_factory=dict)
 
@@ -87,7 +95,9 @@ _MESSAGE: Final[ContextVar[_MessageVectors | None]] = ContextVar("message_vector
 
 
 @contextmanager
-def message_embeddings(message: object) -> Iterator[None]:
+def message_embeddings(
+    message: object, *, workers: asyncio.BoundedSemaphore | None = None
+) -> Iterator[None]:
     """Share inference across sibling handlers only for identical model inputs.
 
     Notes
@@ -99,7 +109,7 @@ def message_embeddings(message: object) -> Iterator[None]:
     if current is not None and current.message is message:
         yield
         return
-    scope = _MessageVectors(message)
+    scope = _MessageVectors(message, workers)
     token = _MESSAGE.set(scope)
     try:
         yield
@@ -107,6 +117,35 @@ def message_embeddings(message: object) -> Iterator[None]:
         scope.message = None
         scope.vectors.clear()
         _MESSAGE.reset(token)
+
+
+async def _message_inference(
+    run: Callable[[], np.ndarray], workers: asyncio.BoundedSemaphore | None
+) -> np.ndarray:
+    """Hold a gateway slot until the submitted job actually finishes.
+
+    Notes
+    -----
+    Wait on the loop before submitting to the shared executor. Cancelling
+    a caller cannot stop native inference. Shield the submitted future so
+    only completion releases capacity, even if its reader has gone away.
+    """
+    if workers is None:
+        return await asyncio.to_thread(run)
+
+    def release(done: asyncio.Future[np.ndarray]) -> None:
+        workers.release()
+        if not done.cancelled():
+            done.exception()  # Observe failures even after caller cancellation.
+
+    await workers.acquire()
+    try:
+        job = asyncio.get_running_loop().run_in_executor(None, copy_context().run, run)
+    except BaseException:
+        workers.release()
+        raise
+    job.add_done_callback(release)
+    return await asyncio.shield(job)
 
 
 async def embed_text(model: TextEmbedding, text: str) -> np.ndarray:
@@ -130,8 +169,8 @@ async def embed_text(model: TextEmbedding, text: str) -> np.ndarray:
     fastembed's inference is blocking, CPU-bound work (an ONNX Runtime
     session call); running it directly on the event loop would stall every
     other coroutine -- including unrelated Discord events -- for its
-    duration. asyncio.to_thread offloads it to a worker thread instead, per
-    CLAUDE.md's Performance section.
+    duration. Both paths use the default executor. Gateway messages wait
+    for capacity outside its queue so direct queries can still run.
 
     Takes text wrapped in a single-element list rather than passing the bare
     string to model.embed(): TextEmbedding.embed's signature accepts a bare
@@ -152,7 +191,7 @@ async def embed_text(model: TextEmbedding, text: str) -> np.ndarray:
     key = (id(model), text)
     async with scope.lock:
         if key not in scope.vectors:
-            scope.vectors[key] = (model, await asyncio.to_thread(_run))
+            scope.vectors[key] = (model, await _message_inference(_run, scope.workers))
         return scope.vectors[key][1].copy()
 
 
