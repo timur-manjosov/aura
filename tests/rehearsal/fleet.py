@@ -18,19 +18,19 @@ import discord
 import httpx
 from web.backend.tests.helpers import FRONTEND_BASE
 
-from aura.billing import PlanGate
-from aura.config import Settings
-from aura.db.guild_trials import load_trials
-from aura.db.subscriptions import load_subscription_records
-from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
-from aura.main import build_intents
-from aura.plans.trials import start_trial_if_eligible
-from aura.privacy.ledger import DeletionLedger
-from aura.privacy.requests import reapply_ledger
-from aura.privacy.sweeper import prepare_for_service
-from aura.setup_api import SetupApi
-from aura_web.setup_limits import SetupLimiter
 from fake_stripe import FakeSubscription
+from lyvure.billing import PlanGate
+from lyvure.config import Settings
+from lyvure.db.guild_trials import load_trials
+from lyvure.db.subscriptions import load_subscription_records
+from lyvure.knowledge_api import KnowledgeApi, data_policy_from_settings
+from lyvure.main import build_intents
+from lyvure.plans.trials import start_trial_if_eligible
+from lyvure.privacy.ledger import DeletionLedger
+from lyvure.privacy.requests import reapply_ledger
+from lyvure.privacy.sweeper import prepare_for_service
+from lyvure.setup_api import SetupApi
+from lyvure_web.setup_limits import SetupLimiter
 from multilingual_cases import groups
 from tests.local_dashboard import OFFER_IDS, Dashboard, dashboard
 from tests.offline_storage import LocalStore
@@ -124,7 +124,7 @@ class SetupGuild:
     Notes
     -----
     A retained call graph on the synthetic gateway would grow with each
-    simulated day and measure the test double rather than Aura.
+    simulated day and measure the test double rather than Lyvure.
     """
 
     unavailable = False
@@ -242,7 +242,7 @@ class Fleet:
         )
         saved = await browser.post(
             path + "/apply",
-            headers={"Origin": FRONTEND_BASE, "X-Aura-Request": "setup"},
+            headers={"Origin": FRONTEND_BASE, "X-Lyvure-Request": "setup"},
             json={"expected_revision": response.json()["revision"], "desired": wanted},
         )
         assert saved.status_code == 200 and saved.json()["outcome"] == "complete", (
@@ -312,7 +312,7 @@ class Fleet:
         wanted = dict(data["state"], extraction_channel_ids=primary if active else pair)
         saved = await self.browser(g).post(
             f"/api/setup/guilds/{g.id}/apply",
-            headers={"Origin": FRONTEND_BASE, "X-Aura-Request": "setup"},
+            headers={"Origin": FRONTEND_BASE, "X-Lyvure-Request": "setup"},
             json={"expected_revision": data["revision"], "desired": wanted},
         )
         assert saved.status_code == 200, (g.index, saved.status_code)
@@ -409,9 +409,9 @@ async def fleet(
         # Drive per-user and per-guild buckets with the same clock as the IP bucket.
         limits = partial(SetupLimiter, clock=lambda: now().timestamp())
         with (
-            patch("aura_web.app.SetupLimiter", limits),
-            patch("aura.setup_api.utc_now", now),
-            patch("aura.db.connection.utc_now", now),
+            patch("lyvure_web.app.SetupLimiter", limits),
+            patch("lyvure.setup_api.utc_now", now),
+            patch("lyvure.db.connection.utc_now", now),
         ):
             async with dashboard(
                 db,

@@ -23,9 +23,9 @@ import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.apply import DoublePaymentAlarm
-from aura.billing.entitlement import (
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.apply import DoublePaymentAlarm
+from lyvure.billing.entitlement import (
     InvoiceStatus,
     PlanBasis,
     PlanTier,
@@ -34,10 +34,10 @@ from aura.billing.entitlement import (
     decide_plan,
     resolve_standing,
 )
-from aura.billing.internal_api import create_internal_api_app, plan_payload
-from aura.config import BillingMode, Settings
-from aura.db.repository import init_schema
-from aura.db.subscriptions import (
+from lyvure.billing.internal_api import create_internal_api_app, plan_payload
+from lyvure.config import BillingMode, Settings
+from lyvure.db.repository import init_schema
+from lyvure.db.subscriptions import (
     SubscriptionSnapshot,
     apply_subscription_snapshot,
     load_subscription_records,
@@ -167,7 +167,7 @@ class TestPaidTier:
 
 class TestTheDecision:
     def decide(self, records: list[SubscriptionRecord], *, tiers: bool) -> PlanTier:
-        from aura.billing.entitlement import TierInputs
+        from lyvure.billing.entitlement import TierInputs
 
         return decide_plan(
             guild_id=GUILD_INT,
@@ -450,7 +450,7 @@ class TestTheBillingAuthorization:
         assert response.status == 403
         assert set(await response.json()) == {"error"}
 
-    async def test_a_guild_aura_is_not_in_is_refused(self, api) -> None:
+    async def test_a_guild_lyvure_is_not_in_is_refused(self, api) -> None:
         start, _ = api
         client = await start(tiered_gate(), _FakeDiscord(None))
         response = await self.ask(client, MANAGER_ID)
@@ -536,7 +536,7 @@ class TestTheColumn:
             await conn.close()
 
     async def test_the_column_round_trips_under_sqlcipher(self, tmp_path: Path) -> None:
-        from aura.db.encryption import connect_database, create_encrypted_database
+        from lyvure.db.encryption import connect_database, create_encrypted_database
 
         key = "ab" * 32
         path = tmp_path / "enc.db"
@@ -601,11 +601,11 @@ class TestTheDoublePaymentAlarm:
     def test_one_line_per_guild_per_interval(self, caplog: pytest.LogCaptureFixture) -> None:
         alarm = DoublePaymentAlarm(interval=timedelta(hours=6))
         granting = frozenset({"sub_A", "sub_B"})
-        with caplog.at_level(logging.ERROR, logger="aura.billing.apply"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.billing.apply"):
             assert alarm.note(GUILD_INT, granting, now=NOW) is True
             assert alarm.note(GUILD_INT, granting, now=NOW + timedelta(hours=5)) is False
             assert alarm.note(GUILD_INT, granting, now=NOW + timedelta(hours=6)) is True
-        lines = [r for r in caplog.records if r.name == "aura.billing.apply"]
+        lines = [r for r in caplog.records if r.name == "lyvure.billing.apply"]
         assert len(lines) == 2
         assert "OPERATOR ALARM" in lines[0].getMessage()
         assert "5000" not in lines[0].getMessage()

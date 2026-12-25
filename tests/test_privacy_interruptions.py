@@ -8,13 +8,13 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db.connection import connection_lock, write_through, write_transaction
-from aura.db.deletion import DeletionCounts
-from aura.db.repository import get_active_facts
-from aura.privacy.ledger import LedgerEntry
-from aura.privacy.requests import reapply_ledger
-from aura.readiness import Readiness
-from aura.vector_index import active_index
+from lyvure.db.connection import connection_lock, write_through, write_transaction
+from lyvure.db.deletion import DeletionCounts
+from lyvure.db.repository import get_active_facts
+from lyvure.privacy.ledger import LedgerEntry
+from lyvure.privacy.requests import reapply_ledger
+from lyvure.readiness import Readiness
+from lyvure.vector_index import active_index
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import BEFORE, GUILD_A, MEMBER, add_fact
 from tests.test_privacy_recovery import remove_member
@@ -93,7 +93,7 @@ async def test_readers_wait_for_recovery_after_a_durable_request(store: LocalSto
             db, ledger, gateway=lambda: True, workers=lambda: True, monotonic=lambda: 0
         )
         assert await ready.check()
-        with patch("aura.privacy.requests.reapply_entry", side_effect=OSError("interrupted")):
+        with patch("lyvure.privacy.requests.reapply_entry", side_effect=OSError("interrupted")):
             with pytest.raises(OSError):
                 await remove_member(db, ledger)
             assert (await ledger.entries())[0].completed_at is None
@@ -133,13 +133,13 @@ async def test_lock_rechecks_an_existing_waiter_after_replay_failure(store: Loca
 
 
 async def test_local_monitor_recovers_without_gateway_service(store: LocalStore) -> None:
-    from aura import main
+    from lyvure import main
     from tests.test_client_wiring import _client
 
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
         await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)
-        with patch("aura.privacy.requests.reapply_entry", side_effect=OSError("interrupted")):
+        with patch("lyvure.privacy.requests.reapply_entry", side_effect=OSError("interrupted")):
             with pytest.raises(OSError):
                 await remove_member(db, ledger)
         client = _client()
@@ -153,8 +153,8 @@ async def test_local_monitor_recovers_without_gateway_service(store: LocalStore)
                 client.stopping = True
 
         with (
-            patch("aura.main.asyncio.sleep", side_effect=advance),
-            patch("aura.main.check_free_space"),
+            patch("lyvure.main.asyncio.sleep", side_effect=advance),
+            patch("lyvure.main.check_free_space"),
         ):
             await main._watch(client)
         assert ticks == [main.PROBE_INTERVAL] * 2
@@ -168,7 +168,7 @@ async def test_local_monitor_recovers_without_gateway_service(store: LocalStore)
 @pytest.mark.parametrize("fails", [False, True])
 async def test_storage_observers_wait_through_publication(store: LocalStore, fails: bool) -> None:
     """Readers see either final state or explicit unavailability across all replay steps."""
-    from aura.privacy.requests import reapply_entry
+    from lyvure.privacy.requests import reapply_entry
 
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
@@ -190,7 +190,7 @@ async def test_storage_observers_wait_through_publication(store: LocalStore, fai
                 [(count,)] = await db.execute_fetchall("SELECT COUNT(*) FROM facts")
                 return int(count)
 
-        with patch("aura.privacy.requests.reapply_entry", side_effect=hold):
+        with patch("lyvure.privacy.requests.reapply_entry", side_effect=hold):
             job = asyncio.create_task(remove_member(db, ledger))
             await asyncio.wait_for(applying.wait(), timeout=5)
             reader = asyncio.create_task(read())
@@ -213,8 +213,8 @@ async def test_storage_observers_wait_through_publication(store: LocalStore, fai
 
 
 async def test_live_selection_expires_at_acceptance_before_followup_io(store: LocalStore) -> None:
-    from aura.db.source_guard import observe
-    from aura.privacy.history import Head
+    from lyvure.db.source_guard import observe
+    from lyvure.privacy.history import Head
 
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
@@ -286,7 +286,7 @@ async def test_server_erasure_batches_regular_and_dependent_tables(
     store: LocalStore, report: bool
 ) -> None:
     """One unit of work, one commit or rollback and at most one checkpoint."""
-    from aura.db.deletion import purge_guild
+    from lyvure.db.deletion import purge_guild
     from tests.privacy_data import REQUEST, populate, snapshot
 
     async with store.open() as db:
@@ -303,8 +303,8 @@ async def test_server_erasure_batches_regular_and_dependent_tables(
 
 async def test_member_selection_is_one_statement_for_the_entire_set(store: LocalStore) -> None:
     """The driver must never return all affected IDs for individual reinsertion."""
-    from aura.db.connection import utc_iso
-    from aura.db.deletion import MemberDeletionMode, forget_member
+    from lyvure.db.connection import utc_iso
+    from lyvure.db.deletion import MemberDeletionMode, forget_member
     from tests.privacy_data import CHANNEL_A, EMBEDDING, REQUEST, snowflake
 
     async with store.open() as db:
@@ -343,7 +343,7 @@ async def test_member_selection_is_one_statement_for_the_entire_set(store: Local
 
 async def test_erasure_refuses_a_foreign_write_without_ending_it(store: LocalStore) -> None:
     """Reject a non-idle connection before assuming ownership of the transaction."""
-    from aura.db.deletion import purge_guild
+    from lyvure.db.deletion import purge_guild
     from tests.privacy_data import REQUEST
 
     async with store.open() as db:
@@ -360,9 +360,9 @@ async def test_erasure_refuses_a_foreign_write_without_ending_it(store: LocalSto
 
 async def test_last_purge_step_failure_restores_every_table(store: LocalStore) -> None:
     """The last dependency must be able to veto all preceding work on both drivers."""
-    from aura.db.deletion import purge_guild
-    from aura.db.encryption import is_integrity_error
-    from aura.db.guild_departures import mark_departed
+    from lyvure.db.deletion import purge_guild
+    from lyvure.db.encryption import is_integrity_error
+    from lyvure.db.guild_departures import mark_departed
     from tests.privacy_data import REQUEST, populate, snapshot
 
     async with store.open() as db:
@@ -386,7 +386,7 @@ async def test_worker_erasure_finishes_under_repeated_cancellation(store: LocalS
     """Hold the SQL driver and let the loop deliver cancellation before commit."""
     import threading
 
-    from aura.db.deletion import purge_guild
+    from lyvure.db.deletion import purge_guild
     from tests.privacy_data import REQUEST
 
     loop = asyncio.get_running_loop()

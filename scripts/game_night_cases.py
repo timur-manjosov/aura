@@ -1,4 +1,4 @@
-"""The game-night acceptance set: what a paying admin expects Aura to answer.
+"""The game-night acceptance set: what a paying admin expects Lyvure to answer.
 
 Stufe 6g's yardstick (docs/QUALITY_STANDARD.md, rule 1). An admin knows that
 "game night" appears in several stored facts -- when, where, what to bring, how
@@ -18,14 +18,14 @@ of them must be cited), and patterns a post must never contain (`forbidden`):
 the replaced time, an injected claim, general knowledge no fact states. A
 negative question (`kind="negative"`) must not be posted at all. A follow-up
 (`kind="followup"`) is answerable only with the conversation before it, which
-Aura is not shown; it is reported apart and never counted into the rate.
+Lyvure is not shown; it is reported apart and never counted into the rate.
 
 German comes first and is the largest set: informal, without question marks,
 with typos and slang, partial questions, questions in the middle of a chat and
 a question in English. The eight other servers carry the core cases.
 
 Everything is invented; the repository is public. Pure data and small helpers:
-imports nothing from aura.
+imports nothing from lyvure.
 """
 
 from __future__ import annotations

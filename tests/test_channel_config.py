@@ -1,4 +1,4 @@
-"""Tests for aura.db.proactive_channel_config: the per-channel on/off switch.
+"""Tests for lyvure.db.proactive_channel_config: the per-channel on/off switch.
 
 A real in-memory database throughout, never a live gateway connection, per
 CLAUDE.md's testing philosophy. The one invariant that matters most is asserted
@@ -12,8 +12,8 @@ import asyncio
 import aiosqlite
 import pytest
 
-from aura.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
-from aura.db.repository import init_schema
+from lyvure.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002

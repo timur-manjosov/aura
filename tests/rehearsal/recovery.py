@@ -14,20 +14,20 @@ from unittest.mock import patch
 import aiosqlite
 import discord
 
-from aura.commands.privacy import DeletionConfirmView, PrivacyView, privacy_command
-from aura.db import encryption, recovery
-from aura.db.connection import connection_lock, utc_day, utc_iso, write_transaction
-from aura.db.deletion import OPERATION_HISTORY_DAYS, REMOVED_ID
-from aura.db.guild_departures import mark_departed
-from aura.db.models import Fact
-from aura.db.repository import create_fact, get_export_snapshot, get_guild_facts, link_facts
-from aura.i18n import t
-from aura.privacy.export import MAX_EXPORT_FILE_BYTES, build_export
-from aura.privacy.ledger import LedgerEntry
-from aura.privacy.requests import reapply_ledger
-from aura.privacy.sweeper import run_purge_cycle
-from aura.vector_index import VectorIndex, active_index
 from discord_fakes import FakeAuthor, FakeGuild
+from lyvure.commands.privacy import DeletionConfirmView, PrivacyView, privacy_command
+from lyvure.db import encryption, recovery
+from lyvure.db.connection import connection_lock, utc_day, utc_iso, write_transaction
+from lyvure.db.deletion import OPERATION_HISTORY_DAYS, REMOVED_ID
+from lyvure.db.guild_departures import mark_departed
+from lyvure.db.models import Fact
+from lyvure.db.repository import create_fact, get_export_snapshot, get_guild_facts, link_facts
+from lyvure.i18n import t
+from lyvure.privacy.export import MAX_EXPORT_FILE_BYTES, build_export
+from lyvure.privacy.ledger import LedgerEntry
+from lyvure.privacy.requests import reapply_ledger
+from lyvure.privacy.sweeper import run_purge_cycle
+from lyvure.vector_index import VectorIndex, active_index
 from tests.offline_storage import LocalStore
 from tests.rehearsal.fleet import GUILDS, Community, Fleet
 from tests.rehearsal.invocation import Invocation
@@ -276,7 +276,7 @@ async def _overlap(work: Work, store: LocalStore, target: Path) -> None:
 
     with (
         patch.object(run.ledger, "record", record),
-        patch("aura.commands.privacy._last_request", {}),
+        patch("lyvure.commands.privacy._last_request", {}),
     ):
         async with asyncio.TaskGroup() as writing:
             with _hold_copy() as (entered, release):

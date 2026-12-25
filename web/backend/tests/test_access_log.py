@@ -1,6 +1,6 @@
 """uvicorn's access log keeps every request's path and never its query string.
 
-Driven through the real server, configured exactly as aura_web.__main__ does,
+Driven through the real server, configured exactly as lyvure_web.__main__ does,
 because the line in question is written by uvicorn's protocol code, not by the
 application -- the ASGI transport the other tests use never produces it.
 """
@@ -17,15 +17,15 @@ import httpx
 import pytest
 import uvicorn
 
-from aura_web.__main__ import uvicorn_config
-from aura_web.access_log import (
+from fake_discord import FakeDiscordState, create_fake_discord
+from helpers import build_app
+from lyvure_web.__main__ import uvicorn_config
+from lyvure_web.access_log import (
     UVICORN_ACCESS_LOGGER,
     QueryStringRedactingFilter,
     install_access_log_redaction,
 )
-from aura_web.config import WebSettings
-from fake_discord import FakeDiscordState, create_fake_discord
-from helpers import build_app
+from lyvure_web.config import WebSettings
 
 CODE = "SeCrEtOaUtHcOdE0123456789"
 STATE = "StAtEvAlUe-abcdefghijklmnopqrstuvwxyz"

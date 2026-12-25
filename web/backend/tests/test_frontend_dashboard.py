@@ -163,7 +163,7 @@ class TestGuildInitial:
     @pytest.mark.parametrize(
         ("name", "expected"),
         [
-            ("aura", "A"),
+            ("lyvure", "L"),
             ("éclair", "É"),
             ("e\u0301clair", "E\u0301"),
             ("\u0301combining first", "C"),

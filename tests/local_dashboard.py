@@ -20,13 +20,6 @@ from web.backend.tests.helpers import (
     complete_login,
 )
 
-from aura.billing import PlanGate
-from aura.billing.internal_api import start_internal_api
-from aura.internal_access import InternalDiscord
-from aura.knowledge_api import KnowledgeApi
-from aura.setup_api import SetupApi
-from aura_web.config import WebSettings
-from aura_web.rate_limit import rate_limiter_from_settings
 from fake_discord import (
     PERMISSION_MANAGE_GUILD,
     FakeDiscordState,
@@ -35,6 +28,13 @@ from fake_discord import (
     create_fake_discord,
 )
 from fake_stripe import FakeStripeState, create_fake_stripe
+from lyvure.billing import PlanGate
+from lyvure.billing.internal_api import start_internal_api
+from lyvure.internal_access import InternalDiscord
+from lyvure.knowledge_api import KnowledgeApi
+from lyvure.setup_api import SetupApi
+from lyvure_web.config import WebSettings
+from lyvure_web.rate_limit import rate_limiter_from_settings
 
 OFFER_IDS: Final = {
     ("pro", "month"): "price_localProMonth",
@@ -58,7 +58,7 @@ class Dashboard:
         """Submit one action with a separate session per manager."""
         return await self.browsers[user].post(
             "/api/" + path,
-            headers={"Origin": FRONTEND_BASE, "X-Aura-Request": "setup"},
+            headers={"Origin": FRONTEND_BASE, "X-Lyvure-Request": "setup"},
             json={"guild_id": str(self.guild_id), **body},
         )
 

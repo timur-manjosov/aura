@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import aiosqlite
 
-from aura.db.models import Fact
+from lyvure.db.models import Fact
 
 
 @asynccontextmanager

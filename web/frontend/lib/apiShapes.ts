@@ -500,13 +500,13 @@ export function parseSetupGuilds(value: unknown): SetupGuild[] | null {
   const guilds: SetupGuild[] = [];
   for (const entry of value) {
     const guild = parseGuild(entry);
-    if (guild === null || !isRecord(entry) || typeof entry.aura_present !== "boolean") {
+    if (guild === null || !isRecord(entry) || typeof entry.lyvure_present !== "boolean") {
       return null;
     }
-    const card: SetupGuild = { ...guild, aura_present: entry.aura_present };
+    const card: SetupGuild = { ...guild, lyvure_present: entry.lyvure_present };
     const summary = entry.summary;
     if (summary !== undefined) {
-      if (!entry.aura_present) return null;
+      if (!entry.lyvure_present) return null;
       if (summary === "unknown" || summary === "disabled") {
         card.summary = summary;
       } else {

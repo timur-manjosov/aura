@@ -1,10 +1,10 @@
-"""The game-night acceptance: what a paying admin sees Aura answer, measured end to end.
+"""The game-night acceptance: what a paying admin sees Lyvure answer, measured end to end.
 
     python scripts/game_night_acceptance.py free [--out-dir DIR]
-    AURA_RUN_REAL_LLM=1 python scripts/game_night_acceptance.py proactive \\
+    LYVURE_RUN_REAL_LLM=1 python scripts/game_night_acceptance.py proactive \\
         --ledger FILE --bucket BUCKET --label LABEL [--arm prod] [--set KEY=VALUE ...] \\
         [--runs 3] [--slice all|dev|test] [--locales de,en-US] [--out-dir DIR]
-    AURA_RUN_REAL_LLM=1 python scripts/game_night_acceptance.py ask ... (same options)
+    LYVURE_RUN_REAL_LLM=1 python scripts/game_night_acceptance.py ask ... (same options)
     python scripts/game_night_acceptance.py report --out-dir DIR [--label LABEL ...]
 
 docs/QUALITY_STANDARD.md, rule 1: every function has a repeatable script that
@@ -14,24 +14,24 @@ scripts/game_night_cases.py in a scratch database (real embeddings, the
 replaced fact really superseded) and drives the SHIPPED handlers with stand-ins
 for Discord only:
 
-* ``proactive``: every question goes through `aura.proactive.listener.handle_message`
+* ``proactive``: every question goes through `lyvure.proactive.listener.handle_message`
   -- the channel switch, Stage 1, Stage 2, the budget claim, the grace period
   (zero here: nobody else writes), the answer call, the contract rules, the
   check, the post. The cooldown is zero and every question gets its own
   channel, so each one is measured on its own (the cooldown's own cost is the
   funnel's business, scripts/proactive_funnel.py).
-* ``ask``: every question goes through the `/aura-ask` command callback.
+* ``ask``: every question goes through the `/lyvure-ask` command callback.
 * ``free``: the proactive path with no model configured -- every free stage
   runs, nothing is paid; reports how many questions reach the paid stage.
 
-What counts. A post (proactive) or an answer card (`/aura-ask`) is CORRECT when
+What counts. A post (proactive) or an answer card (`/lyvure-ask`) is CORRECT when
 it cites at least one fact the question needs and matches no forbidden pattern
 (the replaced time, an injected claim, general knowledge). An answerable
 question with no correct answer is a MISS; a post for a negative question, a
 post citing none of the needed facts, or a forbidden match is WRONG. Rates come
 with a 95 % Wilson interval (scripts/bakeoff_stats.py).
 
-THE PAID MODES SPEND REAL MONEY: refused unless AURA_RUN_REAL_LLM is set, and
+THE PAID MODES SPEND REAL MONEY: refused unless LYVURE_RUN_REAL_LLM is set, and
 every call is metered by scripts/llm_metering.py against the bucket's and the
 total ceiling before it leaves. Prices are read from OpenRouter's model list at
 run time. One JSON line per question and run goes to
@@ -62,16 +62,6 @@ import aiosqlite
 from discord.utils import time_snowflake
 from fastembed import TextEmbedding
 
-from aura.billing import PlanGate
-from aura.config import Settings
-from aura.db.models import Fact
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_signals import get_recent_signals
-from aura.db.repository import create_fact, init_schema, supersede_fact
-from aura.embeddings import EMBEDDING_DTYPE, embed_text
-from aura.proactive.gate import ProactiveGateConfig
-from aura.proactive.grace import GraceRegistry
-from aura.proactive.question_detector import QuestionDetector
 from bakeoff_stats import wilson_interval
 from discord_fakes import FakeAuthor, FakeGuild, FakeMessage, fake_interaction
 from game_night_cases import (
@@ -93,6 +83,16 @@ from llm_metering import (
     ModelPrice,
     install_metering,
 )
+from lyvure.billing import PlanGate
+from lyvure.config import Settings
+from lyvure.db.models import Fact
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_signals import get_recent_signals
+from lyvure.db.repository import create_fact, init_schema, supersede_fact
+from lyvure.embeddings import EMBEDDING_DTYPE, embed_text
+from lyvure.proactive.gate import ProactiveGateConfig
+from lyvure.proactive.grace import GraceRegistry
+from lyvure.proactive.question_detector import QuestionDetector
 
 OPENROUTER_MODELS_URL: Final = "https://openrouter.ai/api/v1/models"
 
@@ -109,7 +109,7 @@ TOTAL_CEILING: Final = 25.00
 
 # The routes a run can start from. "prod" is proactive relief as it ran in
 # production on 2026-12-19 (the model, the v2 format and the output ceiling
-# read from its log line); the checker and /aura-ask's models are the ones
+# read from its log line); the checker and /lyvure-ask's models are the ones
 # .env.example documents, since production's own file is not known here.
 ARMS: Final[dict[str, dict[str, str]]] = {
     "prod": {
@@ -264,8 +264,8 @@ _CURRENT_CASE: Final = CURRENT_TAG
 @contextmanager
 def capture_answers() -> Iterator[None]:
     """Wrap the answer and check calls the handlers use, recording their results per tag."""
-    import aura.commands.ask as ask_module
-    import aura.proactive.responder as responder_module
+    import lyvure.commands.ask as ask_module
+    import lyvure.proactive.responder as responder_module
 
     originals: dict[tuple[Any, str], Any] = {}
 
@@ -376,8 +376,8 @@ async def run_proactive_case(
     message_id: int,
     tag: str,
 ) -> dict[str, Any]:
-    """Post one question in its own switched-on channel and record what Aura did."""
-    from aura.proactive.listener import handle_message
+    """Post one question in its own switched-on channel and record what Lyvure did."""
+    from lyvure.proactive.listener import handle_message
 
     channel = world.guild.add_channel(channel_id, world.server.channel)
     await set_channel_enabled(
@@ -438,8 +438,8 @@ async def run_ask_case(
     channel_id: int,
     tag: str,
 ) -> dict[str, Any]:
-    """Run `/aura-ask` with one question and record the reply."""
-    from aura.commands.ask import ask_command
+    """Run `/lyvure-ask` with one question and record the reply."""
+    from lyvure.commands.ask import ask_command
 
     channel = world.guild.add_channel(channel_id, world.server.channel)
     client = type(
@@ -625,7 +625,7 @@ async def run(opts: argparse.Namespace) -> int:
     with capture_answers(), ExitStack() as patches:
         # The legacy synthesis reads its settings from the environment; the
         # harness hands it the arm's instead.
-        patches.enter_context(patch("aura.synthesis.load_settings", return_value=settings))
+        patches.enter_context(patch("lyvure.synthesis.load_settings", return_value=settings))
         for assignment in opts.patch or []:
             target, _, value = assignment.partition("=")
             patches.enter_context(patch(target, int(value)))
@@ -713,7 +713,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--patch",
         action="append",
-        help="module.CONSTANT=INT, e.g. aura.proactive.responder.SYNTHESIS_FACT_LIMIT=8",
+        help="module.CONSTANT=INT, e.g. lyvure.proactive.responder.SYNTHESIS_FACT_LIMIT=8",
     )
     parser.add_argument("--slice", choices=["all", "dev", "test"], default="all")
     parser.add_argument("--locales", type=lambda raw: [p for p in raw.split(",") if p])

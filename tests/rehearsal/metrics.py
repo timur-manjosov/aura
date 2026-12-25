@@ -13,11 +13,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
 
-from aura import vector_index
-from aura.db.connection import connection_lock, utc_day
-from aura.db.daily_volume import BY_GUILD, DAILY_COUNTS, Ledger
-from aura.retrieval.hybrid import SHARED_INDEX_CACHE
-from aura.retrieval.index_cache import DEFAULT_MAX_BYTES, DEFAULT_MAX_GUILDS
+from lyvure import vector_index
+from lyvure.db.connection import connection_lock, utc_day
+from lyvure.db.daily_volume import BY_GUILD, DAILY_COUNTS, Ledger
+from lyvure.retrieval.hybrid import SHARED_INDEX_CACHE
+from lyvure.retrieval.index_cache import DEFAULT_MAX_BYTES, DEFAULT_MAX_GUILDS
 from tests.rehearsal.fleet import FLEET_SIZE, Fleet
 
 _HEARTBEAT: Final = 0.005

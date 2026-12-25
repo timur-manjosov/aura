@@ -9,12 +9,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.commands.digest import digest_command
-from aura.config import CardStyle, MessageLook
-from aura.db.digest_state import get_digest_runs
-from aura.digest.scheduler import send_due_digests
-from aura.setup_health import server_health
+from lyvure.billing import PlanGate
+from lyvure.commands.digest import digest_command
+from lyvure.config import CardStyle, MessageLook
+from lyvure.db.digest_state import get_digest_runs
+from lyvure.digest.scheduler import send_due_digests
+from lyvure.setup_health import server_health
 from tests.test_digest_command import _make_interaction
 from tests.test_digest_scheduler import CHANNEL_A, GUILD_A, NOW, FakeGateway, configure, ready_guild
 from tests.test_plan_boundaries import DBPair, database_pair  # noqa: F401
@@ -44,7 +44,7 @@ async def test_preview_matches_dispatch_and_never_consumes_the_window(
     interaction.response.defer = AsyncMock()
     interaction.client.settings = _settings(digest_look=look, answer_card_style=style)
     interaction.client.plan_gate = PlanGate.unenforced()
-    with patch("aura.commands.digest.utc_now", return_value=NOW):
+    with patch("lyvure.commands.digest.utc_now", return_value=NOW):
         await digest_command.callback(interaction, preview=True)
     kwargs = interaction.followup.send.await_args.kwargs
     assert kwargs["ephemeral"] is True
@@ -107,8 +107,8 @@ async def test_delivery_issue_is_visible_then_clears_after_recovery(
 
 async def test_preview_queues_once_to_read_and_once_to_validate(pair: DBPair) -> None:
     """A later watermark invalidates a prepared display even if its text is unchanged."""
-    from aura.db.connection import connection_lock
-    from aura.digest import scheduler
+    from lyvure.db.connection import connection_lock
+    from lyvure.digest import scheduler
 
     db, other = pair
     gateway = FakeGateway()

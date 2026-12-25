@@ -1,4 +1,4 @@
-"""Tests for aura.commands.proactive: /aura-debug-signals.
+"""Tests for lyvure.commands.proactive: /lyvure-debug-signals.
 
 Command callback, permission check and error handler invoked directly against
 mocked discord.Interaction objects and a real in-memory database, matching how
@@ -22,7 +22,7 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.proactive import (
+from lyvure.commands.proactive import (
     _DEFAULT_SIGNAL_LIMIT,
     _EMBED_CHARACTER_BUDGET,
     _GRACE_DISPLAY,
@@ -32,8 +32,8 @@ from aura.commands.proactive import (
     _handle_debug_signals_error,
     debug_signals_command,
 )
-from aura.config import CrossGuildBudgetMode
-from aura.db.proactive_signals import (
+from lyvure.config import CrossGuildBudgetMode
+from lyvure.db.proactive_signals import (
     DecisionTrail,
     GateVerdict,
     GracePeriodOutcome,
@@ -42,10 +42,10 @@ from aura.db.proactive_signals import (
     update_grace_outcome,
     update_synthesis_outcome,
 )
-from aura.db.proactive_state import try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.proactive.gate import ProactiveGateConfig
+from lyvure.db.proactive_state import try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.proactive.gate import ProactiveGateConfig
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -94,7 +94,7 @@ def _make_interaction(
     guild_id: int = GUILD_A,
     gate_config: ProactiveGateConfig | None = CONFIG,
 ) -> MagicMock:
-    """A mock Interaction exposing just what /aura-debug-signals actually touches."""
+    """A mock Interaction exposing just what /lyvure-debug-signals actually touches."""
     interaction = MagicMock(spec=discord.Interaction)
     interaction.locale = locale
     interaction.guild_id = guild_id
@@ -107,7 +107,7 @@ def _make_interaction(
     interaction.followup = MagicMock()
     interaction.followup.send = AsyncMock()
     interaction.command = MagicMock()
-    interaction.command.name = "aura-debug-signals"
+    interaction.command.name = "lyvure-debug-signals"
     return interaction
 
 
@@ -422,7 +422,7 @@ class TestDecisionTrailRendering:
 
 
 class TestSynthesisOutcomeRendering:
-    """Phase 2a-3 deliverable #7: the trail shows what synthesis decided and whether Aura posted."""
+    """Phase 2a-3 deliverable #7: the trail shows what synthesis decided and whether Lyvure posted."""
 
     async def _seed_eligible_with_synthesis(
         self,
@@ -855,7 +855,7 @@ class TestEmbedLimits:
         interaction = _make_interaction(db=conn)
 
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr("aura.commands.proactive._EMBED_CHARACTER_BUDGET", 900)
+            patch.setattr("lyvure.commands.proactive._EMBED_CHARACTER_BUDGET", 900)
             await _invoke(interaction, limit=10)
 
         embed = _sent_embed(interaction)
@@ -873,7 +873,7 @@ class TestEmbedLimits:
         interaction = _make_interaction(db=conn)
 
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr("aura.commands.proactive._EMBED_CHARACTER_BUDGET", 1)
+            patch.setattr("lyvure.commands.proactive._EMBED_CHARACTER_BUDGET", 1)
             await _invoke(interaction, limit=5)
 
         embed = _sent_embed(interaction)
@@ -1030,14 +1030,14 @@ class TestWhyNothingWasPosted:
         import json
         from pathlib import Path
 
-        import aura.i18n
+        import lyvure.i18n
 
-        path = Path(aura.i18n.__file__).parent / "locales" / f"{locale}.json"
+        path = Path(lyvure.i18n.__file__).parent / "locales" / f"{locale}.json"
         keys = json.loads(path.read_text(encoding="utf-8"))
         names = [o.value for o in SynthesisOutcome if o is not SynthesisOutcome.POSTED]
         names += ["key_limit", "key_invalid", "transport", "request", "timeout"]
         names += ["unusable_reply", "cut_off", "call_failed", "facts_changed", "retry_budget"]
-        from aura.db.proactive_signals import WITHHELD_REASONS
+        from lyvure.db.proactive_signals import WITHHELD_REASONS
 
         for name in [*names, *WITHHELD_REASONS]:
             assert keys.get(f"debug_signals_reason_{name}"), name

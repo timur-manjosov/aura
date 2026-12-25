@@ -290,13 +290,13 @@ parts, always in this order; a part that has nothing to say is left out.
 | Footer and actions | footer / subtext, then a row of buttons | one calm line (what Aura is, privacy); link buttons to the sources |
 
 Symbols are monochrome text characters only, never colour emoji (the list and
-its check: `aura.glyphs`): `◯` answer, `◎` proactive answer, `□` possibly
+its check: `lyvure.glyphs`): `◯` answer, `◎` proactive answer, `□` possibly
 related, `◔` limit, `✕` refused, `≡` digest, `→` welcome, `◆` plan, `✓` done;
 `■` / `□` mark a current / superseded fact. The embed strip is a bronze-gold
 for Aura's own voice, grey for replies no model wrote, a muted red for an
 error -- each at least 3:1 against every Discord theme.
 
-Every member-written piece of text passes through `aura.display_safety`
+Every member-written piece of text passes through `lyvure.display_safety`
 exactly once before it is shown: no markup, no mention, no clickable link can
 come out of a fact, a channel name or a server name.
 
@@ -386,6 +386,6 @@ everything off; the static end state is designed, not left over.
 | Overviews (`/`, `/setup`) | A summary row computed from the list already loaded (servers, with Pro features, on Free, billing to check); area links on each card; a filter from 9 servers and pages of 24, so 200+ servers stay usable |
 | Server areas | One frame (way back, glyph, heading, sticky glass tabs); setup with "What applies now" beside the form and a sticky bar to the review step on phones; knowledge as a ledger with segmented filters and counts; skeletons for loading; busy buttons for every decision; the plan's monthly usage as a meter |
 
-All examples (hero record, scene, `/aura-ask` card) carry a visible
+All examples (hero record, scene, `/lyvure-ask` card) carry a visible
 "Example, invented" label; the scenes themselves are `aria-hidden` and
 described by a caption.

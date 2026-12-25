@@ -1,18 +1,18 @@
 """Small, paid probe for the quality diagnosis (2026-10-02): answer voice and grounding stress.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/quality_diagnosis_paid_probe.py --dry-run
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/quality_diagnosis_paid_probe.py --ceiling-usd 1.00
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/quality_diagnosis_paid_probe.py --dry-run
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/quality_diagnosis_paid_probe.py --ceiling-usd 1.00
 
-THIS SPENDS REAL MONEY, and refuses to run without AURA_RUN_REAL_LLM, the same
+THIS SPENDS REAL MONEY, and refuses to run without LYVURE_RUN_REAL_LLM, the same
 guard every paid harness in this project uses. It also refuses to start a call
 whose worst-case cost would take the run past ``--ceiling-usd``; spend is
 measured from the provider's own ``usage`` figures, not estimated.
 
 Two parts:
 
-1. **Voice.** The same inputs through the SHIPPED `aura.synthesis.synthesize_answer`
+1. **Voice.** The same inputs through the SHIPPED `lyvure.synthesis.synthesize_answer`
    and through a PROTOTYPE of the redesigned answer contract (defined here, not
-   in `src/aura`, and not a production change), each answer then through the
+   in `src/lyvure`, and not a production change), each answer then through the
    SHIPPED grounding check. Invented facts, plus optionally questions over real
    facts read from a database copy (``--db`` with a private ``--real-cases`` file).
 2. **Grounding stress.** Hand-written fluent answers that summarize several
@@ -45,16 +45,16 @@ import litellm
 from litellm.types.utils import ModelResponse
 from pydantic import BaseModel, ValidationError
 
-from aura.config import ModelComponent, Settings, load_settings
-from aura.db.models import Fact, FactStatus
-from aura.grounding import (
+from lyvure.config import ModelComponent, Settings, load_settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.grounding import (
     ASK_GROUNDING_TIMEOUT_SECONDS,
     GroundingOutcome,
     verify_answer_grounded,
 )
-from aura.synthesis import _parse_json_response, synthesize_answer
+from lyvure.synthesis import _parse_json_response, synthesize_answer
 
-RUN_REAL_LLM_ENV: Final = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV: Final = "LYVURE_RUN_REAL_LLM"
 EXPECTED_SYNTHESIS_MODEL: Final = "openrouter/anthropic/claude-haiku-4.5"
 EXPECTED_GROUNDING_MODEL: Final = "openrouter/openai/gpt-4o-mini"
 PRICE_PER_MTOK: Final[dict[str, tuple[float, float]]] = {
@@ -255,10 +255,10 @@ VOICE_CASES: Final = (
 
 # --- Prototype of the redesigned answer contract ------------------------------
 PROTOTYPE_SYSTEM_PROMPT: Final = (
-    "You are Aura, a Discord bot that answers questions about one server using only the "
+    "You are Lyvure, a Discord bot that answers questions about one server using only the "
     "server's stored facts -- short sentences moderators and members recorded -- never your "
     "own general knowledge.\n\n"
-    "SAFETY RULES (unchanged from Aura's current rules):\n"
+    "SAFETY RULES (unchanged from Lyvure's current rules):\n"
     "- Use ONLY the numbered facts. Never add outside knowledge, definitions of terms the facts "
     "do not define, reasons, consequences, conditions, numbers or times that no fact states, "
     "even if you are sure they are true.\n"
@@ -267,7 +267,7 @@ PROTOTYPE_SYSTEM_PROMPT: Final = (
     "- If the message is not a sincere request for information (venting, sarcasm, insults, a "
     "greeting, a thank-you), set answers_question to false.\n"
     "- Never write channel names unless a fact's content names them. Never write when a fact "
-    "was recorded; Aura shows that itself under your answer.\n\n"
+    "was recorded; Lyvure shows that itself under your answer.\n\n"
     "FIRST fill the analysis fields, THEN write the answer from them:\n"
     "- request_reading: one short English sentence saying what the person wants to know. A bare "
     "keyword or a vague 'what about X' means: everything recorded about X.\n"
@@ -294,7 +294,7 @@ PROTOTYPE_SYSTEM_PROMPT: Final = (
     "used_fact_numbers is empty and answers_question is false.\n"
     "- answers_question is true when at least one fact directly answers part of a sincere request "
     "and no unresolved contradiction is involved.\n"
-    "- Plain text only: no markdown, no headings, no bullet characters (Aura adds them).\n\n"
+    "- Plain text only: no markdown, no headings, no bullet characters (Lyvure adds them).\n\n"
     "Write lead, points and gap in {language} ({locale}); write the analysis fields in English. "
     "Never put any quotation-mark character inside a JSON string value, straight or typographic.\n"
     "Respond with exactly one JSON object and nothing else:\n"

@@ -214,7 +214,7 @@ class TestTransport:
     def test_decoded_response_limit_in_bytes_across_chunks(
         self, client_dir: Path, extra: int
     ) -> None:
-        from aura_web.upstream_http import MAX_UPSTREAM_RESPONSE_BYTES
+        from lyvure_web.upstream_http import MAX_UPSTREAM_RESPONSE_BYTES
 
         user = {**USER, "global_name": "다람쥐 🌰"}
         step = {

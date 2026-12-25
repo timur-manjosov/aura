@@ -16,16 +16,16 @@ import aiosqlite
 import pytest
 from pydantic import ValidationError
 
-from aura.config import Settings
-from aura.db.proactive_state import (
+from lyvure.config import Settings
+from lyvure.db.proactive_state import (
     EscalationOutcome,
     mark_escalation_stood_down,
     record_extra_answer_call,
     try_acquire_escalation_slot,
     verify_escalation_schema,
 )
-from aura.db.repository import init_schema
-from aura.proactive.gate import ProactiveGateConfig
+from lyvure.db.repository import init_schema
+from lyvure.proactive.gate import ProactiveGateConfig
 
 GUILD = 100000000000000001
 CHANNEL = 5551

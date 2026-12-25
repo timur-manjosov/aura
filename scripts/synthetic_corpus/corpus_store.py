@@ -6,7 +6,7 @@ them back through the real `get_active_facts`. Anything hand-rolled here would
 mean the simulation measured a slightly different system than the one that
 ships, which is the whole failure this phase exists to avoid.
 
-The one deliberate divergence from `aura.facts_service.add_fact` is batching:
+The one deliberate divergence from `lyvure.facts_service.add_fact` is batching:
 this is a backfill of a few hundred facts at once, and CLAUDE.md's Performance
 section asks for batch operations rather than a loop of single calls. So the
 embeddings are computed in one batched inference pass and then written, instead
@@ -22,13 +22,13 @@ from pathlib import Path
 import aiosqlite
 from fastembed import TextEmbedding
 
-from aura.db.connection import connection_lock
-from aura.db.repository import create_fact
-from aura.embeddings import EMBEDDING_DTYPE, embed_texts
+from lyvure.db.connection import connection_lock
+from lyvure.db.repository import create_fact
+from lyvure.embeddings import EMBEDDING_DTYPE, embed_texts
 from synthetic_corpus.corpus_model import SyntheticCorpus, synthetic_message_id
 from synthetic_corpus.scenarios import SCENARIOS
 
-# All synthetic facts for one guild land in a single synthetic channel. Aura's
+# All synthetic facts for one guild land in a single synthetic channel. Lyvure's
 # retrieval is guild-scoped, so the channel only matters for the permalink a
 # real answer would render -- one channel keeps the IDs readable without
 # changing anything the pipeline measures.

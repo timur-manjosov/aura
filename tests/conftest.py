@@ -8,7 +8,7 @@ import os
 # LLM_API_KEY: a developer's .env holds one, and keying "is this a real run?"
 # off it would silently let the suite spend money. This variable is set by
 # nothing but a human who means it.
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 # Before anything imports litellm (V-04). Its import runs load_dotenv() unless
 # LITELLM_MODE says otherwise, and python-dotenv finds the .env by walking up
@@ -29,8 +29,8 @@ from unittest.mock import patch  # noqa: E402
 import pytest  # noqa: E402
 from fastembed import TextEmbedding  # noqa: E402
 
-from aura.config import Settings  # noqa: E402
-from aura_web.config import WebSettings  # noqa: E402
+from lyvure.config import Settings  # noqa: E402
+from lyvure_web.config import WebSettings  # noqa: E402
 
 EMBEDDING_MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
@@ -98,6 +98,10 @@ def hermetic_settings_environment(
     keep = bool(os.environ.get(RUN_REAL_LLM_ENV))
     for name in settings_environment_names(keep_real_llm_settings=keep):
         monkeypatch.delenv(name, raising=False)
+    # Web startup also inspects host/build settings and rejected legacy keys.
+    for name in tuple(os.environ):
+        if name.upper().startswith(("LYVURE_WEB_", "AURA_WEB_")):
+            monkeypatch.delenv(name)
     if keep or request.node.get_closest_marker(READS_DOTENV_FILE_MARKER) is not None:
         return
     monkeypatch.setitem(Settings.model_config, "env_file", None)
@@ -118,7 +122,7 @@ def block_real_llm_calls() -> Iterator[None]:
     which takes precedence within that scope.
 
     The guard steps aside only when a human explicitly opts in by exporting
-    AURA_RUN_REAL_LLM, the signal the opt-in real-provider check also keys off.
+    LYVURE_RUN_REAL_LLM, the signal the opt-in real-provider check also keys off.
     """
     if os.environ.get(RUN_REAL_LLM_ENV):
         yield
@@ -149,11 +153,11 @@ def embedding_model() -> TextEmbedding:
 def fresh_verification_retries() -> Iterator[None]:
     """Give every test an empty extraction-verification retry state.
 
-    aura.extraction.verify_retry keeps one process-wide instance; without this,
+    lyvure.extraction.verify_retry keeps one process-wide instance; without this,
     a test whose verification fails would make a later test's batch in the
     same channel wait for a retry it never asked for.
     """
-    from aura.extraction.verify_retry import VERIFICATION_RETRIES
+    from lyvure.extraction.verify_retry import VERIFICATION_RETRIES
 
     VERIFICATION_RETRIES.reset()
     yield
@@ -162,8 +166,8 @@ def fresh_verification_retries() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def fresh_key_alarm() -> Iterator[None]:
-    """Give every test an empty LLM-key alarm (aura.llm_failures keeps one per process)."""
-    from aura.llm_failures import KEY_ALARM
+    """Give every test an empty LLM-key alarm (lyvure.llm_failures keeps one per process)."""
+    from lyvure.llm_failures import KEY_ALARM
 
     KEY_ALARM.reset()
     yield

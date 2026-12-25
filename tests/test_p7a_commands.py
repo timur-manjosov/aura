@@ -13,9 +13,9 @@ import discord
 import pytest
 from discord import app_commands
 
-import aura.commands.data_admin as data_admin
-import aura.commands.privacy as privacy
-from aura.commands.data_admin import (
+import lyvure.commands.data_admin as data_admin
+import lyvure.commands.privacy as privacy
+from lyvure.commands.data_admin import (
     DeleteServerDataModal,
     ForgetFactView,
     delete_server_data_command,
@@ -24,11 +24,11 @@ from aura.commands.data_admin import (
     names_match,
     register_data_admin_commands,
 )
-from aura.commands.operator_privacy import forget_member_command, parse_discord_id, privacy_group
-from aura.commands.privacy import DeletionConfirmView, PrivacyView, privacy_command, privacy_text
-from aura.config import Settings
-from aura.db.deletion import MemberDeletionMode
-from aura.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason
+from lyvure.commands.operator_privacy import forget_member_command, parse_discord_id, privacy_group
+from lyvure.commands.privacy import DeletionConfirmView, PrivacyView, privacy_command, privacy_text
+from lyvure.config import Settings
+from lyvure.db.deletion import MemberDeletionMode
+from lyvure.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason
 from tests.privacy_data import (
     BEFORE,
     GUILD_A,
@@ -466,4 +466,4 @@ class TestRegistration:
     def test_each_switch_registers_only_its_commands(self) -> None:
         tree = MagicMock()
         register_data_admin_commands(tree, deletion=False, export=True)
-        assert [call.args[0].name for call in tree.add_command.call_args_list] == ["aura-export"]
+        assert [call.args[0].name for call in tree.add_command.call_args_list] == ["lyvure-export"]

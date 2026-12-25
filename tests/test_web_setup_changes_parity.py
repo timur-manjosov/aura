@@ -1,8 +1,8 @@
 """The web page's review list says what the bot's wizard would apply.
 
-web/frontend/lib/setupChanges.ts mirrors `aura.setup_flow.compute_changes`
+web/frontend/lib/setupChanges.ts mirrors `lyvure.setup_flow.compute_changes`
 and `requires_pro` so the list an admin reviews on the web reads exactly like
-the /aura-setup summary. The bot decides either way (it recomputes on apply);
+the /lyvure-setup summary. The bot decides either way (it recomputes on apply);
 this keeps the two from drifting apart. The TypeScript file runs through node
 on the same inputs as the Python functions; skipped where node is absent.
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from aura.setup_flow import (
+from lyvure.setup_flow import (
     Feature,
     SetupPlanRules,
     SetupState,

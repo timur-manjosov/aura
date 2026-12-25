@@ -11,10 +11,10 @@ import aiosqlite
 import numpy as np
 import pytest
 
-from aura import vector_index
-from aura.db.connection import connection_lock
-from aura.db.deletion import forget_fact
-from aura.vector_index import active_index
+from lyvure import vector_index
+from lyvure.db.connection import connection_lock
+from lyvure.db.deletion import forget_fact
+from lyvure.vector_index import active_index
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.test_vector_cache import _fact, _vector
 
@@ -122,7 +122,7 @@ async def test_cold_search_decodes_only_the_results_that_leave_the_index(
     store: LocalStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rank and select from one revision. A returned fact always belongs to its reader."""
-    from aura.db import repository
+    from lyvure.db import repository
 
     monkeypatch.setattr(vector_index, "_PAGE", _WINDOW)
     async with store.open() as db:

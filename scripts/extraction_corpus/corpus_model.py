@@ -4,7 +4,7 @@ Deliberately a much simpler shape than scripts/synthetic_corpus's Stage 1/
 Stage 2/Stage 3 corpus. That corpus exists to simulate proactive relief's
 whole pipeline -- guilds, facts, retrieval, escalation -- and needed guild
 structure and fact/message linkage to do it. This one measures a single,
-free, local, message-only classifier (aura.extraction.fact_worthiness): does
+free, local, message-only classifier (lyvure.extraction.fact_worthiness): does
 this text read as an authoritative, checkable statement about the server, or
 as ordinary chat? There is no retrieval, no guild-scoped fact set, and no
 second stage to simulate, so there is no guild model, no fact model, and no
@@ -100,7 +100,7 @@ NOT_FACT_WORTHY_CATEGORIES: tuple[MessageCategory, ...] = (
 
 
 def is_fact_worthy(category: MessageCategory) -> bool:
-    """The ground-truth label a category implies: is Aura's knowledge model better for having it?"""
+    """The ground-truth label a category implies: is Lyvure's knowledge model better for having it?"""
     return category in FACT_WORTHY_CATEGORIES
 
 

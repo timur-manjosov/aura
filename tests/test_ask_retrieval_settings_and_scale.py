@@ -11,15 +11,15 @@ from pydantic import ValidationError
 from ask_retrieval_eval.cases import compute_metrics
 from ask_retrieval_eval.production_path import QuestionOutcome, run_questions, seed_invented_guild
 from ask_retrieval_eval.scale_corpus import ScaleCorpus, build_scale_corpus
-from aura.config import Settings
-from aura.db.repository import init_schema
-from aura.embeddings import SYNTHESIS_FACT_LIMIT
-from aura.i18n import t
-from aura.i18n.translator import SUPPORTED_LOCALES
-from aura.retrieval.hybrid import HybridRetrievalConfig
-from aura.retrieval.index_cache import LexicalIndexCache
-from aura.retrieval.lexical import LexicalIndex
-from aura.retrieval.stopwords import shipped_stopwords
+from lyvure.config import Settings
+from lyvure.db.repository import init_schema
+from lyvure.embeddings import SYNTHESIS_FACT_LIMIT
+from lyvure.i18n import t
+from lyvure.i18n.translator import SUPPORTED_LOCALES
+from lyvure.retrieval.hybrid import HybridRetrievalConfig
+from lyvure.retrieval.index_cache import LexicalIndexCache
+from lyvure.retrieval.lexical import LexicalIndex
+from lyvure.retrieval.stopwords import shipped_stopwords
 
 SCALE_GUILD = 1
 

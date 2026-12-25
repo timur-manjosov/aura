@@ -18,12 +18,12 @@ this file exists to pin down. Three questions, none of which had a test before:
   * is the number of them actually bounded, or does a guild with a hundred
     facts on one topic quietly send a hundred?
 
-The two real cases from Aura's first live day are replayed here verbatim --
+The two real cases from Lyvure's first live day are replayed here verbatim --
 German fact text and all -- against the real embedding model, since a synthetic
 approximation of the bug is not evidence that the bug is fixed.
 
 No Discord gateway and no real LLM call anywhere in this file: synthesis is
-mocked so that what is under test is which facts Aura chooses to send and what
+mocked so that what is under test is which facts Lyvure chooses to send and what
 it does with the reply, not what a model happens to say about them. The model's
 own judgement on these same cases is measured separately, against the live
 provider, in scripts/simulate_pipeline.py's Stage 3 passes.
@@ -41,16 +41,16 @@ import numpy as np
 import pytest
 from fastembed import TextEmbedding
 
-from aura.config import CrossGuildBudgetMode, Settings
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_signals import GateVerdict
-from aura.db.repository import init_schema
-from aura.embeddings import SYNTHESIS_FACT_LIMIT
-from aura.facts_service import add_fact
-from aura.proactive.gate import ProactiveGateConfig, evaluate_message
-from aura.proactive.question_detector import QuestionDetector
-from aura.proactive.responder import respond_with_synthesis
-from aura.synthesis import SynthesisResult
+from lyvure.config import CrossGuildBudgetMode, Settings
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_signals import GateVerdict
+from lyvure.db.repository import init_schema
+from lyvure.embeddings import SYNTHESIS_FACT_LIMIT
+from lyvure.facts_service import add_fact
+from lyvure.proactive.gate import ProactiveGateConfig, evaluate_message
+from lyvure.proactive.question_detector import QuestionDetector
+from lyvure.proactive.responder import respond_with_synthesis
+from lyvure.synthesis import SynthesisResult
 
 GUILD_A = 100000000000000001
 CHANNEL = 555
@@ -219,7 +219,7 @@ async def _facts_sent_to_synthesis(
     """Run the responder with synthesis mocked and return the facts it was given."""
     await _enable(conn)
     with patch(
-        "aura.proactive.responder.synthesize_answer", AsyncMock(return_value=result)
+        "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=result)
     ) as synth:
         await respond_with_synthesis(
             message,
@@ -364,7 +364,7 @@ class TestTheTopKBoundActuallyBounds:
     ) -> None:
         # The worst case in tokens, not just in count: the entry modal caps a
         # fact at 4000 characters, so this is the largest synthesis context
-        # Aura can be made to build through its own interface.
+        # Lyvure can be made to build through its own interface.
         oversized = "A" * 4000
         model = _ScoredCorpusModel([0.90] * 20)
         for index in range(20):
@@ -441,7 +441,7 @@ class TestTheRealLiveCases:
     async def test_the_complementary_maintenance_pair_reaches_the_model_together(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        # /aura-ask combined these two correctly, twice, in German and in
+        # /lyvure-ask combined these two correctly, twice, in German and in
         # Spanish, while proactive relief refused them three times. Both facts
         # arriving in one call is what closes that gap: an answer that gives the
         # schedule without the caveat is incomplete, and one that gives the
@@ -462,7 +462,7 @@ class TestTheRealLiveCases:
         # The other half of the argument, and the one that makes the change
         # safe rather than merely louder: a genuine contradiction must ALSO
         # reach the model, because refusing it is a judgement only the model
-        # can make. Sending one of the two would let Aura state a side
+        # can make. Sending one of the two would let Lyvure state a side
         # confidently; sending both is what lets it notice the conflict.
         await self._seed_live_facts(conn, embedding_model, [PLANTS_ACTIVITY, PLANTS_INACTIVITY])
 
@@ -488,7 +488,9 @@ class TestTheRealLiveCases:
             answers_question=False,
         )
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=declined)):
+        with patch(
+            "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=declined)
+        ):
             outcome = await respond_with_synthesis(
                 message, db=conn, model=embedding_model, settings=_settings()
             )
@@ -540,7 +542,7 @@ class TestTheBudgetStillBoundsTheLoosenedGate:
     async def test_tied_facts_consume_exactly_one_slot_per_cooldown_window(
         self, conn: aiosqlite.Connection
     ) -> None:
-        from aura.db.proactive_state import count_escalations_on
+        from lyvure.db.proactive_state import count_escalations_on
 
         model = await _seed(conn, [0.90, 0.90, 0.90])
 
@@ -553,7 +555,7 @@ class TestTheBudgetStillBoundsTheLoosenedGate:
     async def test_the_daily_cap_still_stops_a_channel_full_of_tied_facts(
         self, conn: aiosqlite.Connection
     ) -> None:
-        from aura.db.proactive_state import count_escalations_on
+        from lyvure.db.proactive_state import count_escalations_on
 
         # One channel per message so the cooldown never fires, leaving the cap
         # as the only thing standing between a tie-rich guild and unbounded
@@ -602,7 +604,7 @@ class TestTheHardCodeGateWithSeveralFactsInContext:
             answer="Sure, here you go.", used_fact_ids=[], answers_question=True
         )
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=uncited)):
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=uncited)):
             outcome = await respond_with_synthesis(
                 message,
                 db=conn,
@@ -623,7 +625,7 @@ class TestTheHardCodeGateWithSeveralFactsInContext:
         await _enable(conn)
         message = _make_message()
 
-        from aura.db.repository import get_active_facts
+        from lyvure.db.repository import get_active_facts
 
         seeded = sorted(await get_active_facts(conn, GUILD_A), key=lambda f: f.id)
         cited = SynthesisResult(
@@ -632,7 +634,7 @@ class TestTheHardCodeGateWithSeveralFactsInContext:
             answers_question=True,
         )
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=cited)):
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=cited)):
             outcome = await respond_with_synthesis(
                 message,
                 db=conn,
@@ -660,7 +662,7 @@ class TestTheHardCodeGateWithSeveralFactsInContext:
         declined = SynthesisResult(answer="No.", used_fact_ids=[], answers_question=False)
 
         with patch(
-            "aura.proactive.responder.synthesize_answer", AsyncMock(return_value=declined)
+            "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=declined)
         ) as synth:
             outcome = await respond_with_synthesis(
                 message,
@@ -683,7 +685,7 @@ class TestTheHardCodeGateWithSeveralFactsInContext:
         await _enable(conn)
         message = _make_message()
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=None)):
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=None)):
             outcome = await respond_with_synthesis(
                 message,
                 db=conn,

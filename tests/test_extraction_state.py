@@ -1,4 +1,4 @@
-"""Tests for aura.db.extraction_state: the distillation call's daily cap.
+"""Tests for lyvure.db.extraction_state: the distillation call's daily cap.
 
 Deliberately mirrors the cap half of tests/test_proactive_state.py case for
 case. The phase brief asks for this cap to be checked against "the same
@@ -21,14 +21,14 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_day
-from aura.db.extraction_state import (
+from lyvure.db.connection import utc_day
+from lyvure.db.extraction_state import (
     MAX_DAILY_CAP,
     ExtractionCallOutcome,
     count_extraction_calls_on,
     try_acquire_extraction_call_slot,
 )
-from aura.db.repository import init_schema
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -232,7 +232,7 @@ class TestRestartDurability:
         # would hand out unlimited paid calls while the logs still claimed the
         # cap was enforced. A real file and a genuinely new connection are the
         # only way to show this is not what happens.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -254,7 +254,7 @@ class TestRestartDurability:
         # The deliberate conservative direction: a crash between claiming a
         # slot and finishing the batch spends the slot. For a spend limit,
         # erring toward "already spent" is the only safe way to err.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)

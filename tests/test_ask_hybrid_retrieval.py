@@ -1,4 +1,4 @@
-"""/aura-ask with hybrid retrieval, end to end: what it finds now, and everything around it that must not move.
+"""/lyvure-ask with hybrid retrieval, end to end: what it finds now, and everything around it that must not move.
 
 Real embedding model, real in-memory database, the real command callback;
 synthesis and the grounding check are mocked (or armed as tripwires) exactly
@@ -18,20 +18,20 @@ import pytest
 import pytest_asyncio
 from fastembed import TextEmbedding
 
-import aura.retrieval.hybrid as hybrid
+import lyvure.retrieval.hybrid as hybrid
 from ask_retrieval_eval.cases import Metrics, compute_metrics, load_case_file
 from ask_retrieval_eval.production_path import QuestionOutcome, run_questions, seed_invented_guild
-from aura.billing import PlanGate
-from aura.commands.ask import ask_command
-from aura.config import Settings
-from aura.db import repository
-from aura.db.models import Fact
-from aura.db.repository import create_fact, init_schema, supersede_fact
-from aura.embeddings import EMBEDDING_DTYPE, SYNTHESIS_FACT_LIMIT, embed_text
-from aura.grounding import GroundingOutcome
-from aura.retrieval.hybrid import HybridRetrievalConfig
-from aura.retrieval.index_cache import LexicalIndexCache
-from aura.synthesis import SynthesisResult
+from lyvure.billing import PlanGate
+from lyvure.commands.ask import ask_command
+from lyvure.config import Settings
+from lyvure.db import repository
+from lyvure.db.models import Fact
+from lyvure.db.repository import create_fact, init_schema, supersede_fact
+from lyvure.embeddings import EMBEDDING_DTYPE, SYNTHESIS_FACT_LIMIT, embed_text
+from lyvure.grounding import GroundingOutcome
+from lyvure.retrieval.hybrid import HybridRetrievalConfig
+from lyvure.retrieval.index_cache import LexicalIndexCache
+from lyvure.synthesis import SynthesisResult
 from tests.conftest import EMBEDDING_MODEL_NAME
 
 GUILD_A = 100012345678901234
@@ -160,9 +160,9 @@ async def _ask(interaction: MagicMock, question: str, synth: AsyncMock | None = 
     """Ask, with synthesis and grounding mocked; return the synthesis mock."""
     synth = synth or _answer()
     with (
-        patch("aura.commands.ask.synthesize_answer", synth),
+        patch("lyvure.commands.ask.synthesize_answer", synth),
         patch(
-            "aura.commands.ask.verify_answer_grounded",
+            "lyvure.commands.ask.verify_answer_grounded",
             AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ),
     ):
@@ -184,7 +184,7 @@ async def _paid_rows(conn: aiosqlite.Connection) -> int:
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
 async def public_outcomes(embedding_model: TextEmbedding) -> list[QuestionOutcome]:
-    """The invented evaluation set, run once through /aura-ask's own retrieval calls."""
+    """The invented evaluation set, run once through /lyvure-ask's own retrieval calls."""
     connection = await aiosqlite.connect(":memory:")
     try:
         await init_schema(connection)
@@ -285,7 +285,7 @@ class TestTheAnswerPath:
             conn, embedding_model, "Die Serverwartung ist jeden Donnerstag.", message_id=2
         )
         find = AsyncMock(return_value=[(shape_alike, 0.472), (right_topic, 0.445)])
-        with patch("aura.commands.ask.score_active_facts", find):
+        with patch("lyvure.commands.ask.score_active_facts", find):
             synth = await _ask(_interaction(conn, embedding_model), "Wann ist Wartung?")
         assert _synthesized_ids(synth) == [right_topic.id, shape_alike.id]
         assert find.await_args is not None
@@ -386,7 +386,7 @@ class TestNothingQualifies:
         # Every fact just above the floor and below the bar, so only words decide.
         find = AsyncMock(return_value=[(fact, 0.1) for fact in [*facts, hostile]])
         interaction = _interaction(conn, embedding_model)
-        with patch("aura.commands.ask.score_active_facts", find):
+        with patch("lyvure.commands.ask.score_active_facts", find):
             await _ask(
                 interaction, "Wer ist der Owner vom Server?", AsyncMock(side_effect=AssertionError)
             )
@@ -455,11 +455,11 @@ class TestTheRetrievalLogLine:
         await _seed_public_facts(conn, embedding_model)
         await _add(conn, embedding_model, MENTORIAT_FACTS[0], message_id=2002)
         await _add(conn, embedding_model, MENTORIAT_FACTS[1], message_id=2003)
-        with caplog.at_level(logging.DEBUG, logger="aura.commands.ask"):
+        with caplog.at_level(logging.DEBUG, logger="lyvure.commands.ask"):
             await _ask(_interaction(conn, embedding_model), "Was ist mit Mentoriaten?")
         [line] = [r.getMessage() for r in caplog.records if "retrieval in guild" in r.getMessage()]
         assert re.fullmatch(
-            r"/aura-ask retrieval in guild 1000…: 2 of 16 active fact\(s\) selected, "
+            r"/lyvure-ask retrieval in guild 1000…: 2 of 16 active fact\(s\) selected, "
             r"2 by words alone, 0 possibly related",
             line,
         ), line

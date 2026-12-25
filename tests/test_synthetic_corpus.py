@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from fastembed import TextEmbedding
 
-from aura.proactive.question_detector import QUESTION_EXEMPLARS, STATEMENT_EXEMPLARS
+from lyvure.proactive.question_detector import QUESTION_EXEMPLARS, STATEMENT_EXEMPLARS
 from synthetic_corpus.budget import BudgetExceededError, CallBudget, ModelPrice
 from synthetic_corpus.corpus_model import (
     MessageCategory,
@@ -65,10 +65,10 @@ class TestScratchDatabaseGuard:
 
     def test_rejects_the_production_database_path(self) -> None:
         with pytest.raises(ScratchDatabaseSafetyError):
-            assert_safe_scratch_path(Path("data/aura.db"))
+            assert_safe_scratch_path(Path("data/lyvure.db"))
 
     def test_rejects_a_path_reaching_production_through_dot_dot(self, tmp_path: Path) -> None:
-        sneaky = tmp_path / "sub" / ".." / ".." / "data" / "aura.db"
+        sneaky = tmp_path / "sub" / ".." / ".." / "data" / "lyvure.db"
         with pytest.raises(ScratchDatabaseSafetyError):
             assert_safe_scratch_path(sneaky)
 
@@ -87,7 +87,7 @@ class TestScratchDatabaseGuard:
         # The token must be in the FILE name; a directory called "synthetic" is
         # not enough, because the dangerous mistake is the filename.
         with pytest.raises(ScratchDatabaseSafetyError):
-            assert_safe_scratch_path(tmp_path / "synthetic" / "aura.db")
+            assert_safe_scratch_path(tmp_path / "synthetic" / "lyvure.db")
 
     def test_accepts_a_properly_named_scratch_path(self, tmp_path: Path) -> None:
         resolved = assert_safe_scratch_path(tmp_path / "synthetic-corpus.db")
@@ -111,7 +111,7 @@ class TestScratchDatabaseGuard:
         """
         import aiosqlite
 
-        from aura.db.repository import init_schema
+        from lyvure.db.repository import init_schema
 
         impostor = tmp_path / "synthetic-corpus.db"
         async with aiosqlite.connect(impostor) as conn:
@@ -136,7 +136,7 @@ class TestScratchDatabaseGuard:
 
     @pytest.mark.asyncio
     async def test_reset_clears_previous_content_and_wal_sidecars(self, tmp_path: Path) -> None:
-        from aura.db.repository import create_fact
+        from lyvure.db.repository import create_fact
 
         path = tmp_path / "synthetic-corpus.db"
         async with open_scratch_database(path) as conn:
@@ -164,7 +164,7 @@ class TestScratchDatabaseGuard:
         """
         import aiosqlite
 
-        from aura.db.repository import init_schema
+        from lyvure.db.repository import init_schema
 
         impostor = tmp_path / "synthetic-corpus.db"
         async with aiosqlite.connect(impostor) as conn:
@@ -174,7 +174,7 @@ class TestScratchDatabaseGuard:
             await assert_scratch_destination_usable(impostor)
 
         with pytest.raises(ScratchDatabaseSafetyError):
-            await assert_scratch_destination_usable(Path("data/aura.db"))
+            await assert_scratch_destination_usable(Path("data/lyvure.db"))
 
     @pytest.mark.asyncio
     async def test_destination_check_creates_nothing(self, tmp_path: Path) -> None:
@@ -196,7 +196,7 @@ class TestScratchDatabaseGuard:
         """reset=True must never become a way to delete something unexamined."""
         import aiosqlite
 
-        from aura.db.repository import init_schema
+        from lyvure.db.repository import init_schema
 
         impostor = tmp_path / "synthetic-corpus.db"
         async with aiosqlite.connect(impostor) as conn:
@@ -904,7 +904,7 @@ class TestScenarioGrid:
     """The corpus's diversity claims are structural, so they can be asserted."""
 
     def test_covers_all_nine_supported_locales(self) -> None:
-        from aura.i18n import SUPPORTED_LOCALES
+        from lyvure.i18n import SUPPORTED_LOCALES
 
         assert {scenario.locale for scenario in SCENARIOS} == set(SUPPORTED_LOCALES)
 

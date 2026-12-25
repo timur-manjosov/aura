@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 import discord
 
-from aura.billing import PlanTier
-from aura.db.connection import utc_day, write_transaction
-from aura.db.extraction_queue import QueuedMessage, count_queued
-from aura.db.extraction_state import count_extraction_calls_on
-from aura.digest import scheduler
-from aura.extraction.pipeline import _flush_channel
-from aura.extraction.sources import ColdReads
-from aura.privacy.requests import reapply_ledger
+from lyvure.billing import PlanTier
+from lyvure.db.connection import utc_day, write_transaction
+from lyvure.db.extraction_queue import QueuedMessage, count_queued
+from lyvure.db.extraction_state import count_extraction_calls_on
+from lyvure.digest import scheduler
+from lyvure.extraction.pipeline import _flush_channel
+from lyvure.extraction.sources import ColdReads
+from lyvure.privacy.requests import reapply_ledger
 from tests.offline_storage import LocalStore
 from tests.rehearsal.delivery import Arrival, Deliveries, Mailbox
 from tests.rehearsal.fleet import GUILDS, START, Community, Fleet, fleet
@@ -62,7 +62,7 @@ async def hold_fleet(store: LocalStore) -> None:
         with (
             traffic(run) as work,
             patch.object(Mailbox, "send", accept),
-            patch("aura.extraction.pipeline.distill_facts", new=pending),
+            patch("lyvure.extraction.pipeline.distill_facts", new=pending),
         ):
             await asyncio.gather(*(work.seed(g) for g in GUILDS))
             delivery = Deliveries(run, work.client, 0)

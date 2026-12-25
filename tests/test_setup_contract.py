@@ -25,15 +25,6 @@ import pytest_asyncio
 from fastapi import FastAPI
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.internal_api import InternalApiServer, start_internal_api
-from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES
-from aura.setup_api import OVERVIEW_LIMIT, SetupApi
-from aura.setup_health import Issue
-from aura_web import bot_setup
-from aura_web.bot_setup import ApplyBody, BotSetupClient, BotSetupError, BotSetupErrorCode
 from fake_bot_setup import (
     FakeBotSetupState,
     FakeSetupGuild,
@@ -41,6 +32,15 @@ from fake_bot_setup import (
     empty_state,
     text_channel,
 )
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.internal_api import InternalApiServer, start_internal_api
+from lyvure.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES
+from lyvure.setup_api import OVERVIEW_LIMIT, SetupApi
+from lyvure.setup_health import Issue
+from lyvure_web import bot_setup
+from lyvure_web.bot_setup import ApplyBody, BotSetupClient, BotSetupError, BotSetupErrorCode
 from tests.test_setup_api import ADMIN, GUILD, MEMBER, STRANGER, FakeDiscord, _guild
 from tests.test_setup_health import healthy_settings
 
@@ -59,7 +59,7 @@ class Ends:
 
 @pytest_asyncio.fixture
 async def ends(tmp_path: Path) -> AsyncIterator[Ends]:
-    conn = await aiosqlite.connect(tmp_path / "aura.db")
+    conn = await aiosqlite.connect(tmp_path / "lyvure.db")
     await init_schema(conn)
     gate = PlanGate(
         enforced=True, policy=POLICY, complimentary_guild_ids=frozenset({GUILD}), records=[]
@@ -243,12 +243,12 @@ class TestTheEndsAgree:
 
         assert await code_of(call) is BotSetupErrorCode.STALE_REVISION
 
-    async def test_a_server_aura_left_is_reported_as_such(self, ends: Ends) -> None:
+    async def test_a_server_lyvure_left_is_reported_as_such(self, ends: Ends) -> None:
         ends.api.client = FakeDiscord(guilds={})
 
         call = ends.real.get_state(guild_id=str(GUILD), actor_user_id=str(ADMIN))
 
-        assert await code_of(call) is BotSetupErrorCode.AURA_NOT_IN_GUILD
+        assert await code_of(call) is BotSetupErrorCode.LYVURE_NOT_IN_GUILD
 
     async def test_the_bot_refuses_a_wrong_secret_and_the_client_reports_it(
         self, ends: Ends

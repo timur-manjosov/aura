@@ -1,4 +1,4 @@
-"""Tests for aura.proactive.grace: Phase 2b-1's in-memory grace-period tracker.
+"""Tests for lyvure.proactive.grace: Phase 2b-1's in-memory grace-period tracker.
 
 Exercises GraceRegistry directly, independent of the listener and of Discord,
 per CLAUDE.md's testing principle -- what is under test here is the
@@ -16,7 +16,7 @@ import asyncio
 
 import pytest
 
-from aura.proactive.grace import GraceRegistry, GraceWaitOutcome, _PendingGrace
+from lyvure.proactive.grace import GraceRegistry, GraceWaitOutcome, _PendingGrace
 
 CHANNEL_A = 111
 CHANNEL_B = 222

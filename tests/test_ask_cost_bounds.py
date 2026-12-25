@@ -1,4 +1,4 @@
-"""Tests for /aura-ask's cost bounds: the daily caps, the free answer, the operator brake.
+"""Tests for /lyvure-ask's cost bounds: the daily caps, the free answer, the operator brake.
 
 Command callback invoked directly against mocked discord.Interaction objects
 and a real in-memory database, as in test_ask_command.py. synthesize_answer and
@@ -18,17 +18,17 @@ import discord
 import pytest
 from fastembed import TextEmbedding
 
-from aura.billing import PlanGate
-from aura.billing.entitlement import GracePolicy
-from aura.commands.ask import ask_command
-from aura.config import Settings
-from aura.db.connection import utc_day, utc_now
-from aura.db.models import Fact
-from aura.db.proactive_state import try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.facts_service import add_fact
-from aura.grounding import GroundingOutcome
-from aura.synthesis import SynthesisResult
+from lyvure.billing import PlanGate
+from lyvure.billing.entitlement import GracePolicy
+from lyvure.commands.ask import ask_command
+from lyvure.config import Settings
+from lyvure.db.connection import utc_day, utc_now
+from lyvure.db.models import Fact
+from lyvure.db.proactive_state import try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.facts_service import add_fact
+from lyvure.grounding import GroundingOutcome
+from lyvure.synthesis import SynthesisResult
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -139,8 +139,8 @@ def _paid_mocks() -> tuple[AsyncMock, AsyncMock]:
 async def _ask_paid(interaction: MagicMock, question: str = "When?") -> tuple[AsyncMock, AsyncMock]:
     synth, ground = _paid_mocks()
     with (
-        patch("aura.commands.ask.synthesize_answer", synth),
-        patch("aura.commands.ask.verify_answer_grounded", ground),
+        patch("lyvure.commands.ask.synthesize_answer", synth),
+        patch("lyvure.commands.ask.verify_answer_grounded", ground),
     ):
         await _ask(interaction, question)
     return synth, ground
@@ -156,8 +156,8 @@ class _ModelTripwires:
 
     def __enter__(self) -> _ModelTripwires:
         self._patches = [
-            patch("aura.commands.ask.synthesize_answer", self.synth),
-            patch("aura.commands.ask.verify_answer_grounded", self.ground),
+            patch("lyvure.commands.ask.synthesize_answer", self.synth),
+            patch("lyvure.commands.ask.verify_answer_grounded", self.ground),
             patch("litellm.acompletion", self.litellm),
         ]
         for active in self._patches:
@@ -202,9 +202,9 @@ class TestWhenTheSlotIsClaimed:
             return SynthesisResult(answer="Saturday.", used_fact_ids=[], answers_question=True)
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(side_effect=synthesize)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(side_effect=synthesize)),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -257,9 +257,11 @@ class TestWhenTheSlotIsClaimed:
         if synthesis_result is not None:
             synthesis_result = synthesis_result.model_copy(update={"used_fact_ids": [fact.id]})
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=synthesis_result)),
             patch(
-                "aura.commands.ask.verify_answer_grounded", AsyncMock(return_value=grounding)
+                "lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=synthesis_result)
+            ),
+            patch(
+                "lyvure.commands.ask.verify_answer_grounded", AsyncMock(return_value=grounding)
             ) as check,
         ):
             await _ask(_interaction(conn, embedding_model))
@@ -607,7 +609,7 @@ class TestTheFreeAnswer:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         await _add(conn, embedding_model, "The secret event starts on Saturday at 18:00.")
-        with caplog.at_level(logging.DEBUG, logger="aura.commands.ask"):
+        with caplog.at_level(logging.DEBUG, logger="lyvure.commands.ask"):
             await self._capped(conn, embedding_model)
         text = "\n".join(record.getMessage() for record in caplog.records)
         assert "secret" not in text
@@ -656,7 +658,7 @@ class TestOperatorBudget:
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         settings = _settings(cross_guild_budget_mode="warn", cross_guild_daily_budget_usd=0.0)
 
-        with caplog.at_level(logging.WARNING, logger="aura.db.cross_guild_budget"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.db.cross_guild_budget"):
             synth, _ = await _ask_paid(_interaction(conn, embedding_model, settings=settings))
 
         synth.assert_awaited_once()
@@ -705,9 +707,9 @@ class TestQuestionLength:
         find = AsyncMock(return_value=[(fact, 0.9)])
         synth, ground = _paid_mocks()
         with (
-            patch("aura.commands.ask.score_active_facts", find),
-            patch("aura.commands.ask.synthesize_answer", synth),
-            patch("aura.commands.ask.verify_answer_grounded", ground),
+            patch("lyvure.commands.ask.score_active_facts", find),
+            patch("lyvure.commands.ask.synthesize_answer", synth),
+            patch("lyvure.commands.ask.verify_answer_grounded", ground),
         ):
             await _ask(_interaction(conn, embedding_model), question)
 

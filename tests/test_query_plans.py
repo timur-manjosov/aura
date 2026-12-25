@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from aura.db.cross_guild_budget import Ledger, ledger_table
+from lyvure.db.cross_guild_budget import Ledger, ledger_table
 
-SCHEMA = Path(__file__).resolve().parent.parent / "src" / "aura" / "db" / "schema.sql"
+SCHEMA = Path(__file__).resolve().parent.parent / "src" / "lyvure" / "db" / "schema.sql"
 
 
 @pytest.fixture
@@ -52,7 +52,7 @@ def test_per_message_queries_search_an_index(db: sqlite3.Connection, query: str)
 def test_both_pieces_of_spent_usage_are_indexed(
     db: sqlite3.Connection, ledger: Ledger, month: bool
 ) -> None:
-    from aura.db.cross_guild_budget import ledger_count
+    from lyvure.db.cross_guild_budget import ledger_count
 
     params = {"day": "2026-12-18", "guild": 1, "first": "2026-12-01", "last": "2026-12-31"}
     for scope in (True, False):

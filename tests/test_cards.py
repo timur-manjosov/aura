@@ -1,4 +1,4 @@
-"""The card looks of the digest, onboarding, /aura-plan and command notices (P5).
+"""The card looks of the digest, onboarding, /lyvure-plan and command notices (P5).
 
 What must hold, without Discord or a model:
 
@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 import discord
 import pytest
 
-from aura.answer_card import (
+from lyvure.answer_card import (
     AnswerCard,
     CardItem,
     CardSection,
@@ -32,20 +32,20 @@ from aura.answer_card import (
     layout_text_length,
     section_lines,
 )
-from aura.billing import GuildPlan, PlanBasis, PlanTier, Standing, SubscriptionStanding
-from aura.cards import (
+from lyvure.billing import GuildPlan, PlanBasis, PlanTier, Standing, SubscriptionStanding
+from lyvure.cards import (
     build_digest_card,
     build_notice,
     build_onboarding_card,
     build_plan_card,
     build_pro_refusal_card,
 )
-from aura.commands.plan import standing_lines
-from aura.db.models import Fact, FactStatus
-from aura.digest.builder import DigestChange, DigestContent
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.onboarding.builder import OnboardingContent
-from aura.theme import (
+from lyvure.commands.plan import standing_lines
+from lyvure.db.models import Fact, FactStatus
+from lyvure.digest.builder import DigestChange, DigestContent
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.onboarding.builder import OnboardingContent
+from lyvure.theme import (
     ACCENT_COLORS,
     COMPONENTS_V2_COMPONENT_LIMIT,
     COMPONENTS_V2_TEXT_LIMIT,

@@ -16,19 +16,19 @@ if __name__ == "__main__":
 
 from pydantic import SecretStr
 
-from aura import main
-from aura.config import Settings
-from aura.db.bootstrap import migrate
-from aura.db.deletion import MemberDeletionMode
-from aura.db.encryption import connect_database
-from aura.db.proactive_intake import IntakeReason
-from aura.main import AuraClient, build_intents, serve
-from aura.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
-from aura.privacy.requests import reapply_ledger
+from lyvure import main
+from lyvure.config import Settings
+from lyvure.db.bootstrap import migrate
+from lyvure.db.deletion import MemberDeletionMode
+from lyvure.db.encryption import connect_database
+from lyvure.db.proactive_intake import IntakeReason
+from lyvure.main import LyvureClient, build_intents, serve
+from lyvure.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
+from lyvure.privacy.requests import reapply_ledger
 from tests.privacy_data import BEFORE, GUILD_A, MEMBER, REQUEST, add_fact
 
 
-class OfflineClient(AuraClient):
+class OfflineClient(LyvureClient):
     """Stop at a deterministic point with an unflushed counter and a worker."""
 
     async def start(self, token: str, *, reconnect: bool = True) -> None:

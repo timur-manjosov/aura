@@ -11,10 +11,10 @@ import aiosqlite
 import numpy as np
 import pytest
 
-from aura.care import scan
-from aura.db import care
-from aura.db.connection import connection_lock
-from aura.db.repository import create_fact, get_active_facts
+from lyvure.care import scan
+from lyvure.db import care
+from lyvure.db.connection import connection_lock
+from lyvure.db.repository import create_fact, get_active_facts
 from tests.db_observers import fact_reads
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.test_care_scan import CANCELLED, GUILD, MOVED, NOW, _judge_by_text, _settings
@@ -119,7 +119,7 @@ async def test_checked_revision_never_suppresses_failure_retry_or_an_evicted_gui
 async def test_withdrawal_after_fingerprint_cannot_certify_a_changed_window(
     store: LocalStore,
 ) -> None:
-    from aura.db.deletion import forget_fact
+    from lyvure.db.deletion import forget_fact
 
     async with store.open() as db:
         old = await _fact(db, GUILD)

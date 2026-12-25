@@ -1,4 +1,4 @@
-"""Tests for aura.db.repository: the knowledge model's data-access layer."""
+"""Tests for lyvure.db.repository: the knowledge model's data-access layer."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import numpy as np
 import pydantic
 import pytest
 
-from aura.db.models import Fact, FactLink, FactStatus
-from aura.db.repository import (
+from lyvure.db.models import Fact, FactLink, FactStatus
+from lyvure.db.repository import (
     FactAlreadySupersededError,
     FactNotFoundError,
     SelfLinkError,
@@ -40,7 +40,7 @@ GUILD_B = 200000000000000002
 # than similarity ranking. IEEE-754 positive zero is the all-zero bit
 # pattern, so this is exactly what np.zeros(384, dtype=np.float32).tobytes()
 # would produce, without needing a real model (or even numpy) at this layer
-# -- similarity-ranking behavior itself is aura.embeddings's job, tested
+# -- similarity-ranking behavior itself is lyvure.embeddings's job, tested
 # against the real model in test_embeddings.py.
 _FAKE_EMBEDDING = bytes(384 * 4)
 
@@ -524,7 +524,7 @@ class TestLinkFacts:
         # Now a FactNotFoundError rather than the old CrossGuildLinkError: the
         # operation is scoped to one guild, so another guild's fact is simply
         # not a fact of this one. Deliberate -- two distinguishable errors
-        # would let a moderator use /aura-link to probe which IDs exist in
+        # would let a moderator use /lyvure-link to probe which IDs exist in
         # other servers (see FactNotFoundError's docstring).
         a = await _make_fact(conn, guild_id=GUILD_A)
         b = await _make_fact(conn, guild_id=GUILD_B)
@@ -673,7 +673,7 @@ class TestGetFactById:
 
 
 class TestSupersedeFactWithExistingSuccessor:
-    """Manual supersession (/aura-supersede's data-layer operation): link two already-existing facts."""
+    """Manual supersession (/lyvure-supersede's data-layer operation): link two already-existing facts."""
 
     async def test_links_old_to_new_without_creating_any_new_row(
         self, conn: aiosqlite.Connection

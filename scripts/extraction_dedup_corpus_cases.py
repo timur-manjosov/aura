@@ -87,7 +87,7 @@ SHOULD_MARK_CATEGORIES = frozenset(
 class DedupPairCase:
     """One (predecessor, candidate) pair with its ground-truth marking label.
 
-    Mirrors aura.extraction.pipeline's actual comparison: an existing active
+    Mirrors lyvure.extraction.pipeline's actual comparison: an existing active
     fact's text and a freshly distilled candidate's text, both embedded and
     compared by cosine similarity -- nothing else about either fact (channel,
     author, timestamp) enters that comparison, so nothing else belongs here

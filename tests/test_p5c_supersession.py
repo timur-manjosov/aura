@@ -10,13 +10,14 @@ paid harness refuses to run without the explicit opt-in.
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
-from aura.extraction.supersession import _build_messages
+from lyvure.extraction.supersession import _build_messages
 
 _SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(_SCRIPTS))
@@ -48,6 +49,26 @@ def _fingerprint(text: str) -> str:
 
 
 class TestThePromptFix:
+    def test_pinned_source_uses_current_imports_and_historical_text(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import p5c_supersession as harness
+
+        # No Git history required in source archives or shallow CI checkouts.
+        def show(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            assert command == ["git", "show", "6ec27f2:src/aura/extraction/supersession.py"]
+            source = (
+                "from aura.config import Settings\n"
+                "def _build_messages(**kwargs):\n"
+                "    return [{'content': 'from aura.config', 'module': Settings.__module__}]\n"
+            )
+            return subprocess.CompletedProcess(command, 0, stdout=source)
+
+        monkeypatch.setattr(harness.subprocess, "run", show)
+        assert harness.old_prompt_builder()(predecessor="a", candidate="b") == [
+            {"content": "from aura.config", "module": "lyvure.config"}
+        ]
+
     def test_the_shipped_prompt_is_the_one_that_was_evaluated(self) -> None:
         assert _fingerprint(_system()) == P5C_PROMPT_FINGERPRINT
 
@@ -169,7 +190,7 @@ class TestThePaidHarnessRefuses:
     def test_it_needs_the_explicit_opt_in(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import p5c_supersession
 
-        monkeypatch.delenv("AURA_RUN_REAL_LLM", raising=False)
+        monkeypatch.delenv("LYVURE_RUN_REAL_LLM", raising=False)
         monkeypatch.setattr(
             sys,
             "argv",

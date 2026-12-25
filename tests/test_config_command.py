@@ -1,4 +1,4 @@
-"""Tests for aura.commands.config: /aura-config.
+"""Tests for lyvure.commands.config: /lyvure-config.
 
 Command callback, permission check and error handler invoked directly against
 mocked discord objects and a real in-memory database, matching how the other
@@ -21,11 +21,11 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.config import _handle_config_command_error, config_command
-from aura.db.extraction_channel_config import is_extraction_enabled
-from aura.db.proactive_channel_config import is_channel_enabled
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES, t
+from lyvure.commands.config import _handle_config_command_error, config_command
+from lyvure.db.extraction_channel_config import is_extraction_enabled
+from lyvure.db.proactive_channel_config import is_channel_enabled
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES, t
 
 GUILD_A = 100000000000000001
 
@@ -58,7 +58,7 @@ def _make_interaction(
     interaction.followup = MagicMock()
     interaction.followup.send = AsyncMock()
     interaction.command = MagicMock()
-    interaction.command.name = "aura-config"
+    interaction.command.name = "lyvure-config"
     return interaction
 
 

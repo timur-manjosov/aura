@@ -2,7 +2,7 @@
 a paraphrase of its own reference exemplars?
 
 Stage 1 scores a message by comparing it to the fixed QUESTION_EXEMPLARS and
-STATEMENT_EXEMPLARS sets in `aura.proactive.question_detector`. If a generated
+STATEMENT_EXEMPLARS sets in `lyvure.proactive.question_detector`. If a generated
 "question" is a light rewording of one of those exemplars, it will score
 beautifully -- and that score measures nothing except that the sentence is
 close to a sentence the detector was built around. A corpus with that in it
@@ -35,8 +35,8 @@ from dataclasses import dataclass
 import numpy as np
 from fastembed import TextEmbedding
 
-from aura.embeddings import cosine_similarity, embed_texts
-from aura.proactive.question_detector import QUESTION_EXEMPLARS, STATEMENT_EXEMPLARS
+from lyvure.embeddings import cosine_similarity, embed_texts
+from lyvure.proactive.question_detector import QUESTION_EXEMPLARS, STATEMENT_EXEMPLARS
 
 # Above this cosine similarity to any exemplar, a generated sentence is treated
 # as a near-duplicate. Calibrated by measurement, not taste: in this embedding
@@ -164,7 +164,7 @@ class LeakageChecker:
         """Return a finding for every text too close to any exemplar.
 
         Embeds all candidates in one batched call rather than one per text (see
-        aura.embeddings.embed_texts), and returns findings sorted worst-first so
+        lyvure.embeddings.embed_texts), and returns findings sorted worst-first so
         a human reviewing the report reads the most suspicious case first.
         """
         scoreable = [text for text in texts if text.strip()]

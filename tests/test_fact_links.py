@@ -1,4 +1,4 @@
-"""The link surface the link phase added to aura.db.repository, and its adversarial edges.
+"""The link surface the link phase added to lyvure.db.repository, and its adversarial edges.
 
 The original Phase 1b contract (symmetry, normalization, self-link rejection,
 guild isolation) is still asserted in test_repository.py, where the repository
@@ -21,8 +21,8 @@ from itertools import pairwise
 import aiosqlite
 import pytest
 
-from aura.db.models import Fact, FactStatus
-from aura.db.repository import (
+from lyvure.db.models import Fact, FactStatus
+from lyvure.db.repository import (
     FactNotActiveError,
     FactNotFoundError,
     SelfLinkError,
@@ -474,7 +474,7 @@ class TestResolveActiveSuccessors:
         )
         await conn.commit()
 
-        with caplog.at_level(logging.WARNING, logger="aura.db.repository"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.db.repository"):
             resolved = await asyncio.wait_for(
                 resolve_active_successors(conn, guild_id=GUILD_A, fact_ids=[a.id, b.id]),
                 timeout=10,
@@ -522,7 +522,7 @@ class TestResolveActiveSuccessors:
     ) -> None:
         # Fail closed, and say so: an operator has to be able to see that a
         # link was dropped rather than silently ignored.
-        from aura.db.repository import _MAX_SUPERSESSION_HOPS
+        from lyvure.db.repository import _MAX_SUPERSESSION_HOPS
 
         versions = [
             await _make_fact(conn, content=f"v{i}") for i in range(_MAX_SUPERSESSION_HOPS + 2)
@@ -530,7 +530,7 @@ class TestResolveActiveSuccessors:
         for older, newer in pairwise(versions):
             await _supersede(conn, older, newer)
 
-        with caplog.at_level(logging.WARNING, logger="aura.db.repository"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.db.repository"):
             resolved = await resolve_active_successors(
                 conn, guild_id=GUILD_A, fact_ids=[versions[0].id]
             )

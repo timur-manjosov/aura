@@ -9,10 +9,10 @@ from unittest.mock import patch
 
 import pytest
 
-from aura.db.ask_state import AskCallOutcome, acquire_ask_locked, try_acquire_ask_call_slot
-from aura.db.connection import write_transaction
-from aura.db.repository import get_linked_fact_ids
-from aura.plans.calendar import month_window
+from lyvure.db.ask_state import AskCallOutcome, acquire_ask_locked, try_acquire_ask_call_slot
+from lyvure.db.connection import write_transaction
+from lyvure.db.repository import get_linked_fact_ids
+from lyvure.plans.calendar import month_window
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 
 _BARRIER_SECONDS = 15

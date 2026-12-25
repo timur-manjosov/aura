@@ -132,7 +132,7 @@ export type SetupChannel = {
 
 /** A server the user may manage, and whether Aura is in it. */
 export type SetupGuild = ManageableGuild & {
-  aura_present: boolean;
+  lyvure_present: boolean;
   summary?: { features: number; tier: PlanName; trial: boolean } | "unknown" | "disabled";
 };
 
@@ -177,7 +177,7 @@ export type ApplyResult = {
  * The header every setup change carries. A cross-site form cannot set a
  * custom header, and the backend refuses a change without it.
  */
-export const SETUP_REQUEST_HEADER = "X-Aura-Request";
+export const SETUP_REQUEST_HEADER = "X-Lyvure-Request";
 export const SETUP_REQUEST_HEADER_VALUE = "setup";
 
 /**

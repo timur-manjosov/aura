@@ -1,4 +1,4 @@
-"""/aura-operator-preview renders every sample in every locale within Discord's limits.
+"""/lyvure-operator-preview renders every sample in every locale within Discord's limits.
 
 docs/ROLLOUT.md tells the operator to judge the card looks and the v2 answer
 format with this preview before switching either on. That advice is only
@@ -18,16 +18,16 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.operator import operator_preview_command
-from aura.commands.preview_samples import card_look_samples, preview_samples
-from aura.config import Settings
-from aura.i18n import SUPPORTED_LOCALES
+from lyvure.commands.operator import operator_preview_command
+from lyvure.commands.preview_samples import card_look_samples, preview_samples
+from lyvure.config import Settings
+from lyvure.i18n import SUPPORTED_LOCALES
 
 GUILD: Final = 100000000000000001
 OPERATOR: Final = 4242
 
 # Discord's limits on one message (API reference, "Embed Limits" and
-# "Component Reference"), restated so a change to aura.theme cannot quietly
+# "Component Reference"), restated so a change to lyvure.theme cannot quietly
 # move the bar these tests hold the preview to.
 MESSAGE_CONTENT_LIMIT: Final = 2000
 EMBED_TITLE_LIMIT: Final = 256

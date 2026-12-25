@@ -1,8 +1,8 @@
-"""Tests for aura.variants_service: Multi-Representation Indexing Part 1's pipeline.
+"""Tests for lyvure.variants_service: Multi-Representation Indexing Part 1's pipeline.
 
 Hermetic throughout -- litellm.acompletion is mocked in every test, and
 conftest's autouse guard fails the run if anything reaches a real one. What is
-verified here is Aura's own half of both calls: that the two failure modes the
+verified here is Lyvure's own half of both calls: that the two failure modes the
 independent audit exists to catch (a dropped exception/qualifier, a
 generalised/narrowed scope) are named in the audit prompt, that a hostile or
 malformed response from either call can never result in an unaudited variant
@@ -22,14 +22,14 @@ import aiosqlite
 import numpy as np
 import pytest
 
-from aura.db.connection import utc_day, utc_now
-from aura.db.fact_variants import get_variants_for_fact
-from aura.db.proactive_state import try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.db.variant_state import count_variant_calls_on
-from aura.embeddings import EMBEDDING_DTYPE
-from aura.facts_service import add_fact
-from aura.variants_service import (
+from lyvure.db.connection import utc_day, utc_now
+from lyvure.db.fact_variants import get_variants_for_fact
+from lyvure.db.proactive_state import try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.db.variant_state import count_variant_calls_on
+from lyvure.embeddings import EMBEDDING_DTYPE
+from lyvure.facts_service import add_fact
+from lyvure.variants_service import (
     _MAX_VARIANT_CHARS,
     _audit_variants,
     _build_audit_messages,
@@ -130,7 +130,7 @@ class TestGenerationPromptContent:
         assert "untrusted" in user.lower()
 
     def test_an_oversized_canonical_is_truncated(self) -> None:
-        from aura.variants_service import _MAX_CANONICAL_CHARS
+        from lyvure.variants_service import _MAX_CANONICAL_CHARS
 
         user = _build_generation_messages("x" * 5000, count=6)[1]["content"]
         assert "x" * _MAX_CANONICAL_CHARS in user
@@ -351,7 +351,7 @@ class TestAuditVariants:
         assert result is not None and result[0].faithful is True
 
     async def test_a_hallucinated_index_invalidates_the_whole_audit(self) -> None:
-        # The same treatment aura.extraction.distiller gives a hallucinated
+        # The same treatment lyvure.extraction.distiller gives a hallucinated
         # message citation: a model that referenced variant 99 out of 2
         # actually sent has misunderstood the task entirely.
         with patch(
@@ -435,7 +435,7 @@ class TestPromptInjection:
 async def _fact_without_scheduling(conn: aiosqlite.Connection, embedding_model, **kwargs):
     """Create a real fact via add_fact without its own background variant hook firing.
 
-    add_fact schedules aura.variants_service.generate_variants_for_fact as a
+    add_fact schedules lyvure.variants_service.generate_variants_for_fact as a
     fire-and-forget background task the instant the fact exists (see
     facts_service.py) -- exactly the behaviour under test below. Calling
     add_fact plainly in these tests would race a SECOND, uncontrolled
@@ -446,7 +446,7 @@ async def _fact_without_scheduling(conn: aiosqlite.Connection, embedding_model, 
     leaving exactly one, deterministic call to generate_variants_for_fact per
     test.
     """
-    with patch("aura.facts_service._schedule_variant_generation"):
+    with patch("lyvure.facts_service._schedule_variant_generation"):
         return await add_fact(conn, embedding_model, **kwargs)
 
 
@@ -590,7 +590,7 @@ class TestGenerateVariantsForFact:
         monkeypatch.delenv("SYNTHESIS_MODEL", raising=False)
         monkeypatch.delenv("VARIANT_MODEL", raising=False)
 
-        from aura.config import Settings
+        from lyvure.config import Settings
 
         unconfigured = Settings(  # type: ignore[call-arg]
             _env_file=None,
@@ -606,7 +606,7 @@ class TestGenerateVariantsForFact:
         )
 
         with (
-            patch("aura.variants_service.load_settings", return_value=unconfigured),
+            patch("lyvure.variants_service.load_settings", return_value=unconfigured),
             patch("litellm.acompletion", AsyncMock()) as llm,
         ):
             stored = await generate_variants_for_fact(conn, embedding_model, fact)
@@ -649,7 +649,7 @@ class TestGenerateVariantsForFact:
         )
 
         with patch(
-            "aura.variants_service.try_acquire_variant_call_slot",
+            "lyvure.variants_service.try_acquire_variant_call_slot",
             AsyncMock(side_effect=RuntimeError("unexpected")),
         ):
             with caplog.at_level("ERROR"):
@@ -683,7 +683,7 @@ class TestGenerateVariantsForFact:
 
 class TestCrossGuildBudget:
     """Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-    variant_daily_cap -- see aura.db.cross_guild_budget."""
+    variant_daily_cap -- see lyvure.db.cross_guild_budget."""
 
     async def test_hard_mode_over_budget_stores_nothing_and_never_calls_the_model(
         self, conn: aiosqlite.Connection, embedding_model, monkeypatch: pytest.MonkeyPatch
@@ -694,7 +694,7 @@ class TestCrossGuildBudget:
         # Below what a single proactive escalation ($0.003) already costs, so
         # the prior spend below is what pushes the combined total over --
         # $0.00 exactly is never "over budget" on its own (see
-        # aura.db.cross_guild_budget's own strictly-greater-than semantics).
+        # lyvure.db.cross_guild_budget's own strictly-greater-than semantics).
         monkeypatch.setenv("CROSS_GUILD_DAILY_BUDGET_USD", "0.001")
 
         # An unrelated guild's unrelated ledger spend, real and durable,

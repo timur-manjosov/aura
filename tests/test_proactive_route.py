@@ -2,7 +2,7 @@
 
 PROACTIVE_PROVIDERS, PROACTIVE_REASONING and PROACTIVE_DENY_DATA_COLLECTION
 describe PROACTIVE_MODEL. They go with proactive relief's answer in both
-formats and with nothing else: `/aura-ask` keeps its own (ANSWER_V2_*) route in
+formats and with nothing else: `/lyvure-ask` keeps its own (ANSWER_V2_*) route in
 v2 and none in legacy, and the v2 check keeps ANSWER_V2_CHECK_*. Unset, every
 call is exactly as before. The checks here patch litellm.acompletion itself,
 so what is asserted is what would leave the process.
@@ -18,10 +18,10 @@ import aiosqlite
 import pytest
 from litellm.types.utils import ModelResponse
 
-from aura.config import Settings
-from aura.db.repository import init_schema
-from aura.grounding import GroundingOutcome
-from aura.synthesis import synthesize_answer
+from lyvure.config import Settings
+from lyvure.db.repository import init_schema
+from lyvure.grounding import GroundingOutcome
+from lyvure.synthesis import synthesize_answer
 from tests.test_answer_v2_paths import (
     _add,
     _ask,
@@ -34,7 +34,7 @@ from tests.test_answer_v2_paths import (
 
 @pytest.fixture
 async def conn():
-    """A fresh in-memory database with Aura's schema."""
+    """A fresh in-memory database with Lyvure's schema."""
     connection = await aiosqlite.connect(":memory:")
     await init_schema(connection)
     yield connection
@@ -105,12 +105,12 @@ class TestProactiveRelief:
         _, message = await _proactive_setup(conn)
         llm = AsyncMock(return_value=_response(LEGACY_REPLY))
         with (
-            patch("aura.synthesis.litellm.acompletion", llm),
+            patch("lyvure.synthesis.litellm.acompletion", llm),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.synthesis.load_settings", return_value=_routed()),
+            patch("lyvure.synthesis.load_settings", return_value=_routed()),
         ):
             outcome = await _respond(conn, message, _routed())
 
@@ -123,12 +123,12 @@ class TestProactiveRelief:
         _, message = await _proactive_setup(conn)
         llm = AsyncMock(return_value=_response(LEGACY_REPLY))
         with (
-            patch("aura.synthesis.litellm.acompletion", llm),
+            patch("lyvure.synthesis.litellm.acompletion", llm),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.synthesis.load_settings", return_value=_settings()),
+            patch("lyvure.synthesis.load_settings", return_value=_settings()),
         ):
             await _respond(conn, message, _settings())
 
@@ -146,9 +146,9 @@ class TestProactiveRelief:
             answer_v2_reasoning="off",
         )
         with (
-            patch("aura.answer_contract.litellm.acompletion", llm),
+            patch("lyvure.answer_contract.litellm.acompletion", llm),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -164,9 +164,9 @@ class TestProactiveRelief:
         llm = AsyncMock(return_value=_response({**CONTRACT_REPLY, **PROACTIVE_REPLY_KIND}))
         settings = _routed(proactive_answer_format="v2", proactive_model="anthropic/direct")
         with (
-            patch("aura.answer_contract.litellm.acompletion", llm),
+            patch("lyvure.answer_contract.litellm.acompletion", llm),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -184,10 +184,10 @@ class TestAskNeverGetsTheProactiveRoute:
         interaction = _interaction(conn, model, settings)
         llm = AsyncMock(return_value=_response({**LEGACY_REPLY, "answer": "At 18:00."}))
         with (
-            patch("aura.synthesis.litellm.acompletion", llm),
-            patch("aura.synthesis.load_settings", return_value=settings),
+            patch("lyvure.synthesis.litellm.acompletion", llm),
+            patch("lyvure.synthesis.load_settings", return_value=settings),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -203,9 +203,9 @@ class TestAskNeverGetsTheProactiveRoute:
         interaction = _interaction(conn, model, settings)
         llm = AsyncMock(return_value=_response({**CONTRACT_REPLY, "lead": "At 18:00."}))
         with (
-            patch("aura.answer_contract.litellm.acompletion", llm),
+            patch("lyvure.answer_contract.litellm.acompletion", llm),
             patch(
-                "aura.commands.ask.verify_answer_v2",
+                "lyvure.commands.ask.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -222,7 +222,7 @@ class TestTheLegacyFunctionItself:
     ) -> None:
         from datetime import UTC, datetime
 
-        from aura.db.models import Fact, FactStatus
+        from lyvure.db.models import Fact, FactStatus
 
         monkeypatch.setenv("LLM_API_KEY", "fake-key")
         monkeypatch.setenv("DISCORD_TOKEN", "fake-token")
@@ -237,7 +237,7 @@ class TestTheLegacyFunctionItself:
             created_at=datetime(2026, 1, 1, tzinfo=UTC),
         )
         llm = AsyncMock(return_value=_response(LEGACY_REPLY))
-        with patch("aura.synthesis.litellm.acompletion", llm):
+        with patch("lyvure.synthesis.litellm.acompletion", llm):
             await synthesize_answer([fact], "q", "en-US", model="openrouter/a/b")
             await synthesize_answer(
                 [fact],
@@ -254,15 +254,15 @@ class TestTheProactiveVariantInTheResponder:
     async def test_v2_uses_the_variant_with_the_posting_date_and_its_own_ceiling(
         self, conn: aiosqlite.Connection
     ) -> None:
-        from aura.answer_contract import build_proactive_contract_messages
+        from lyvure.answer_contract import build_proactive_contract_messages
 
         fact, message = await _proactive_setup(conn)
         llm = AsyncMock(return_value=_response({**CONTRACT_REPLY, **PROACTIVE_REPLY_KIND}))
         settings = _settings(proactive_answer_format="v2", proactive_max_output_tokens=4000)
         with (
-            patch("aura.answer_contract.litellm.acompletion", llm),
+            patch("lyvure.answer_contract.litellm.acompletion", llm),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -281,9 +281,9 @@ class TestTheProactiveVariantInTheResponder:
         _, message = await _proactive_setup(conn)
         llm = AsyncMock(return_value=_response({**CONTRACT_REPLY, **PROACTIVE_REPLY_KIND}))
         with (
-            patch("aura.answer_contract.litellm.acompletion", llm),
+            patch("lyvure.answer_contract.litellm.acompletion", llm),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -310,8 +310,8 @@ class TestTheProactiveVariantInTheResponder:
         llm = AsyncMock(return_value=_response({**CONTRACT_REPLY, "message_kind": kind}))
         check = AsyncMock(side_effect=AssertionError("no check for a reply that is not posted"))
         with (
-            patch("aura.answer_contract.litellm.acompletion", llm),
-            patch("aura.proactive.responder.verify_answer_v2", check),
+            patch("lyvure.answer_contract.litellm.acompletion", llm),
+            patch("lyvure.proactive.responder.verify_answer_v2", check),
         ):
             outcome = await _respond(conn, message, _settings(proactive_answer_format="v2"))
 
@@ -322,7 +322,7 @@ class TestTheProactiveVariantInTheResponder:
     async def test_a_reply_without_the_kind_is_silence(self, conn: aiosqlite.Connection) -> None:
         _, message = await _proactive_setup(conn)
         llm = AsyncMock(return_value=_response(CONTRACT_REPLY))
-        with patch("aura.answer_contract.litellm.acompletion", llm):
+        with patch("lyvure.answer_contract.litellm.acompletion", llm):
             outcome = await _respond(conn, message, _settings(proactive_answer_format="v2"))
 
         assert outcome.posted is False

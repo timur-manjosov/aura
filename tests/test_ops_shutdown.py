@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
-from aura.privacy.requests import reapply_ledger
+from lyvure.privacy.requests import reapply_ledger
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.signal_harness import interrupt
 from tests.test_client_wiring import _client, _make_message, _started_client
@@ -76,8 +76,8 @@ async def test_incoming_work_finishes_before_the_writer_closes() -> None:
     db.close.side_effect = lambda: order.append("db")
     with (
         patch.object(discord.Client, "close", AsyncMock()),
-        patch("aura.main.handle_message", dispatch),
-        patch("aura.main.handle_extraction_message", AsyncMock()),
+        patch("lyvure.main.handle_message", dispatch),
+        patch("lyvure.main.handle_extraction_message", AsyncMock()),
     ):
         work = asyncio.create_task(client.on_message(_make_message()))
         await active.wait()
@@ -95,7 +95,7 @@ async def test_incoming_work_finishes_before_the_writer_closes() -> None:
 def test_unexpected_boot_errors_are_actionable_and_content_free(
     fault: type[Exception], caplog: pytest.LogCaptureFixture
 ) -> None:
-    from aura import main
+    from lyvure import main
 
     detail = "synthetic untrusted input"
     with (
@@ -119,12 +119,12 @@ def test_acceptance_removes_work_files_even_on_failure(monkeypatch: pytest.Monke
     from scripts import _local_acceptance as acceptance
 
     scratch: list[Path] = []
-    monkeypatch.setenv("AURA_FAKE_SETTING", "local only")
+    monkeypatch.setenv("LYVURE_FAKE_SETTING", "local only")
 
     def fail(
         command: list[str], *, cwd: Path, env: dict[str, str], check: bool
     ) -> CompletedProcess[str]:
-        assert "AURA_FAKE_SETTING" not in env and env["HF_HUB_OFFLINE"] == "1"
+        assert "LYVURE_FAKE_SETTING" not in env and env["HF_HUB_OFFLINE"] == "1"
         assert cwd == acceptance.ROOT and not check
         assert "-p" in command and "no:cacheprovider" in command
         work = Path(command[command.index("--basetemp") + 1])

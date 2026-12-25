@@ -1,4 +1,4 @@
-"""Tests for /aura-ask's hard deadline on the answer call (ASK_REQUEST_TIMEOUT_SECONDS).
+"""Tests for /lyvure-ask's hard deadline on the answer call (ASK_REQUEST_TIMEOUT_SECONDS).
 
 Slow, late, failing and concurrent stand-in models against a real in-memory
 database and the real embedding model; no LLM is ever called.
@@ -17,16 +17,16 @@ import pytest
 from fastembed import TextEmbedding
 from pydantic import ValidationError
 
-from aura.billing import PlanGate
-from aura.commands.ask import ask_command
-from aura.config import Settings
-from aura.db.ask_state import count_ask_calls_on
-from aura.db.connection import utc_day, utc_now
-from aura.db.repository import init_schema
-from aura.facts_service import add_fact
-from aura.grounding import GroundingOutcome
-from aura.i18n import t
-from aura.synthesis import SynthesisResult
+from lyvure.billing import PlanGate
+from lyvure.commands.ask import ask_command
+from lyvure.config import Settings
+from lyvure.db.ask_state import count_ask_calls_on
+from lyvure.db.connection import utc_day, utc_now
+from lyvure.db.repository import init_schema
+from lyvure.facts_service import add_fact
+from lyvure.grounding import GroundingOutcome
+from lyvure.i18n import t
+from lyvure.synthesis import SynthesisResult
 
 GUILD = 100000000000000001
 SHORT_DEADLINE = 0.05
@@ -149,8 +149,8 @@ class TestLegacyDeadline:
         slow = _SlowModel(delay=30)
         check = AsyncMock(side_effect=AssertionError("no check after a timeout"))
         with (
-            patch("aura.commands.ask.synthesize_answer", slow),
-            patch("aura.commands.ask.verify_answer_grounded", check),
+            patch("lyvure.commands.ask.synthesize_answer", slow),
+            patch("lyvure.commands.ask.verify_answer_grounded", check),
         ):
             await asyncio.wait_for(_ask(interaction), timeout=5)
         assert slow.cancelled == 1 and slow.finished == 0
@@ -170,9 +170,9 @@ class TestLegacyDeadline:
         )
         interaction = _interaction(conn, embedding_model, _settings())
         with (
-            patch("aura.commands.ask.synthesize_answer", late),
+            patch("lyvure.commands.ask.synthesize_answer", late),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -187,7 +187,7 @@ class TestLegacyDeadline:
     ) -> None:
         await _fact(conn, embedding_model)
         interaction = _interaction(conn, embedding_model, _settings())
-        with patch("aura.commands.ask.synthesize_answer", _SlowModel(delay=30)):
+        with patch("lyvure.commands.ask.synthesize_answer", _SlowModel(delay=30)):
             await _ask(interaction)
         assert await count_ask_calls_on(conn, guild_id=GUILD, day=utc_day(utc_now())) == 1
 
@@ -203,9 +203,9 @@ class TestLegacyDeadline:
         )
         interaction = _interaction(conn, embedding_model, _settings())
         with (
-            patch("aura.commands.ask.synthesize_answer", quick),
+            patch("lyvure.commands.ask.synthesize_answer", quick),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -218,7 +218,7 @@ class TestLegacyDeadline:
     ) -> None:
         await _fact(conn, embedding_model)
         interaction = _interaction(conn, embedding_model, _settings())
-        with patch("aura.commands.ask.synthesize_answer", _SlowModel(delay=0, result=None)):
+        with patch("lyvure.commands.ask.synthesize_answer", _SlowModel(delay=0, result=None)):
             await _ask(interaction)
         assert interaction.followup.send.call_args.args[0] == t("ask_error", "en-US")
 
@@ -229,7 +229,7 @@ class TestLegacyDeadline:
         interaction = _interaction(conn, embedding_model, _settings())
         with (
             patch(
-                "aura.commands.ask.synthesize_answer",
+                "lyvure.commands.ask.synthesize_answer",
                 AsyncMock(side_effect=RuntimeError("provider")),
             ),
             pytest.raises(RuntimeError),
@@ -257,9 +257,9 @@ class TestLegacyDeadline:
             _interaction(conn, embedding_model, _settings(), user_id=200 + i) for i in range(4)
         ]
         with (
-            patch("aura.commands.ask.synthesize_answer", first_hangs),
+            patch("lyvure.commands.ask.synthesize_answer", first_hangs),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -280,9 +280,9 @@ class TestV2Deadline:
         interaction = _interaction(conn, embedding_model, settings)
         slow = _SlowModel(delay=30)
         with (
-            patch("aura.commands.ask.synthesize_contract_answer", slow),
+            patch("lyvure.commands.ask.synthesize_contract_answer", slow),
             patch(
-                "aura.commands.ask.verify_answer_v2",
+                "lyvure.commands.ask.verify_answer_v2",
                 AsyncMock(side_effect=AssertionError("no check")),
             ),
         ):

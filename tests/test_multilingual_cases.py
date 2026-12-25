@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aura.i18n import SUPPORTED_LOCALES
+from lyvure.i18n import SUPPORTED_LOCALES
 
 
 def test_parallel_questions_and_extraction_sources() -> None:

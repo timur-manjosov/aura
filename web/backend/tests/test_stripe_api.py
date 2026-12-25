@@ -1,4 +1,4 @@
-"""aura_web.stripe_api: Stripe's responses validated field by field, failures classified, secrets kept out.
+"""lyvure_web.stripe_api: Stripe's responses validated field by field, failures classified, secrets kept out.
 
 Written against hostile and malformed shapes the same way test_discord_api.py
 treats Discord: a changed type, a missing field or an impersonated host must be
@@ -14,8 +14,9 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
-from aura_web.price_plans import PriceCatalog
-from aura_web.stripe_api import (
+from fake_stripe import DEFAULT_PRICE_ID, FakeStripeState, FakeSubscription, create_fake_stripe
+from lyvure_web.price_plans import PriceCatalog
+from lyvure_web.stripe_api import (
     StripeClient,
     StripeRejectedError,
     StripeUnavailableError,
@@ -23,7 +24,6 @@ from aura_web.stripe_api import (
     parse_checkout_session,
     parse_subscription,
 )
-from fake_stripe import DEFAULT_PRICE_ID, FakeStripeState, FakeSubscription, create_fake_stripe
 
 NOW = 1_757_764_800
 PRO_PRICE = FakeStripeState().price_id
@@ -171,12 +171,12 @@ class TestParseSubscription:
     @pytest.mark.parametrize(
         "value", ["abc", "-1", "0", "9223372036854775808", "١٠٠٠", " 1000", 1000, None, ""]
     )
-    def test_unusable_guild_metadata_means_not_an_aura_subscription(self, value) -> None:
+    def test_unusable_guild_metadata_means_not_an_lyvure_subscription(self, value) -> None:
         metadata = {"aura_guild_id": value} if value is not None else {}
 
         assert parse(subscription_object(metadata=metadata)).guild_id is None
 
-    def test_an_unrelated_guild_id_key_is_not_mistaken_for_aura_metadata(self) -> None:
+    def test_an_unrelated_guild_id_key_is_not_mistaken_for_lyvure_metadata(self) -> None:
         assert parse(subscription_object(metadata={"guild_id": "1000"})).guild_id is None
 
 
@@ -337,10 +337,10 @@ class TestClientFailureClassification:
 
 
 class TestListing:
-    async def test_follows_pagination_and_returns_only_aura_subscriptions(
+    async def test_follows_pagination_and_returns_only_lyvure_subscriptions(
         self, stripe_client, stripe_state
     ) -> None:
-        aura = [
+        lyvure = [
             stripe_state.add_subscription(
                 guild_id=str(1000 + index), purchaser_user_id="5000", now=NOW
             )
@@ -348,9 +348,9 @@ class TestListing:
         ]
         stripe_state.add_subscription(guild_id=None, purchaser_user_id=None, now=NOW)
 
-        found = await stripe_client.list_aura_subscription_ids()
+        found = await stripe_client.list_lyvure_subscription_ids()
 
-        assert found == [subscription.id for subscription in aura]
+        assert found == [subscription.id for subscription in lyvure]
         assert stripe_state.request_log.count("GET /v1/subscriptions") == 2
 
 

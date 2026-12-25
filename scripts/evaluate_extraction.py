@@ -1,17 +1,17 @@
 """Measure the Phase 3a-2 distillation call against real, paid model calls.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/evaluate_extraction.py --dry-run
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/evaluate_extraction.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/evaluate_extraction.py --dry-run
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/evaluate_extraction.py
 
 THIS SPENDS REAL MONEY. Same structural separation as scripts/model_bakeoff.py:
 it is deliberately not a pytest test and does not live under tests/, pytest.ini
 pins `testpaths = tests` so a bare `pytest` cannot reach it, and it refuses to
-run at all unless AURA_RUN_REAL_LLM is set -- the one signal tests/conftest.py
+run at all unless LYVURE_RUN_REAL_LLM is set -- the one signal tests/conftest.py
 keys its hermetic guard off, set by nothing but a human who means it.
 
 Why a script rather than an opt-in test, same reasoning as the bake-off: this
 is a measurement of a third-party model's behaviour, not a pass/fail assertion
-about Aura's code. Expressing it as a test would mean either pinning a specific
+about Lyvure's code. Expressing it as a test would mean either pinning a specific
 model's current quality into the suite or asserting nothing at all.
 
 It drives the real production distill_facts, not a copy of its prompt, so what
@@ -37,12 +37,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.config import ModelComponent, load_settings
-from aura.db.extraction_queue import QueuedMessage
-from aura.extraction.distiller import DistilledFact, distill_facts
 from extraction_eval_cases import ALL_BATCHES, EvalBatch, section_for
+from lyvure.config import ModelComponent, load_settings
+from lyvure.db.extraction_queue import QueuedMessage
+from lyvure.extraction.distiller import DistilledFact, distill_facts
 
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 # Live OpenRouter pricing for the shipped EXTRACTION_MODEL, per million tokens.
 # Re-checked at the time of writing rather than carried from Phase 2, since the

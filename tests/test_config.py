@@ -1,4 +1,4 @@
-"""Tests for aura.config: settings loading and validation.
+"""Tests for lyvure.config: settings loading and validation.
 
 Every test clears the relevant environment variables first (clean_env,
 below) so behavior is deterministic regardless of what's actually exported
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from aura.config import ConfigurationError, ModelComponent, Settings, load_settings
+from lyvure.config import ConfigurationError, ModelComponent, Settings, load_settings
 
 _ENV_KEYS = (
     "DISCORD_TOKEN",
@@ -79,7 +79,7 @@ class TestDefaults:
         assert settings.llm_api_key is None
         assert settings.synthesis_model is None
         assert settings.similarity_threshold == 0.4
-        assert settings.database_path == "data/aura.db"
+        assert settings.database_path == "data/lyvure.db"
         assert (
             settings.embedding_model
             == "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -168,10 +168,10 @@ class TestDefaults:
         # operational decision) is BELOW similarity_threshold (0.4). That is
         # safe, not a regression, because the two thresholds serve different
         # purposes and always have: proactive_similarity_threshold is only
-        # the gate's "is this worth attempting" bar (aura.proactive.gate),
+        # the gate's "is this worth attempting" bar (lyvure.proactive.gate),
         # while the content
         # actually handed to the LLM is independently re-filtered by
-        # similarity_threshold in aura.proactive.responder.respond_with_
+        # similarity_threshold in lyvure.proactive.responder.respond_with_
         # synthesis, regardless of how loose the gate is -- see
         # test_proactive_responder.py::test_a_fact_between_the_gate_bar_and_
         # the_direct_query_bar_still_never_synthesizes for the proof. This
@@ -684,3 +684,27 @@ class TestBlankOptionalStringsMeanUnset:
     ) -> None:
         monkeypatch.setenv(env_key, blank)
         assert getattr(_settings(discord_token="abc123"), field) is None
+
+
+def test_database_cutover_requires_an_explicit_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DISCORD_TOKEN", "synthetic")
+    Path("data").mkdir()
+    assert load_settings().database_path == "data/lyvure.db"
+    previous = Path("data/aura.db")
+    previous.touch()
+    # Copying the fresh template over an existing installation must not
+    # create a second, empty database beside the old one.
+    monkeypatch.setenv("DATABASE_PATH", "data/lyvure.db")
+    with pytest.raises(ConfigurationError, match="DATABASE_PATH"):
+        load_settings()
+    monkeypatch.delenv("DATABASE_PATH")
+    for _ in range(2):
+        with pytest.raises(ConfigurationError, match="DATABASE_PATH"):
+            load_settings()
+        Path("data/lyvure.db").touch()
+    for name in (str(previous), "data/lyvure.db"):
+        monkeypatch.setenv("DATABASE_PATH", name)
+        assert load_settings().database_path == name

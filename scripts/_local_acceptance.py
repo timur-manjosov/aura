@@ -68,7 +68,7 @@ def run_checks(*, bot: tuple[str, ...], web: tuple[str, ...]) -> int:
         for folder, modules in (("tests", bot), ("web/backend/tests", web))
         for module in modules
     ]
-    with tempfile.TemporaryDirectory(prefix="aura-check-") as directory:
+    with tempfile.TemporaryDirectory(prefix="lyvure-check-") as directory:
         env["TMPDIR"] = directory
         command = [
             sys.executable,

@@ -2,9 +2,9 @@
 
 Scores a hand-written query set against a guild's active facts under several
 retrieval strategies and prints recall, precision and false-positive rates per
-strategy. The current production strategy is scored through Aura's own code
-(`aura.db.repository.get_active_facts`, `aura.db.fact_variants`,
-`aura.embeddings.best_similarity`), so its numbers are what /aura-ask computes,
+strategy. The current production strategy is scored through Lyvure's own code
+(`lyvure.db.repository.get_active_facts`, `lyvure.db.fact_variants`,
+`lyvure.embeddings.best_similarity`), so its numbers are what /lyvure-ask computes,
 not a re-implementation of it.
 
 Two input modes:
@@ -18,12 +18,12 @@ Two input modes:
 Usage (from the repository root)::
 
     .venv/bin/python scripts/quality_diagnosis_eval.py \\
-        --db <copy>/aura-prechange.db \\
+        --db <copy>/lyvure-prechange.db \\
         --cases reports/quality-diagnosis-2026-10-02/eval-set.private.json \\
         --variants reports/quality-diagnosis-2026-10-02/simulated-variants.private.json \\
         --out reports/quality-diagnosis-2026-10-02/eval-results.private.json
 
-May import `aura` (read-only paths only) and the sibling
+May import `lyvure` (read-only paths only) and the sibling
 `quality_diagnosis_lexical`; never writes to the database it reads.
 """
 
@@ -47,10 +47,10 @@ REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from aura.db.fact_variants import FactVariant, get_active_fact_variants  # noqa: E402
-from aura.db.models import Fact, FactStatus  # noqa: E402
-from aura.db.repository import get_active_facts  # noqa: E402
-from aura.embeddings import (  # noqa: E402
+from lyvure.db.fact_variants import FactVariant, get_active_fact_variants  # noqa: E402
+from lyvure.db.models import Fact, FactStatus  # noqa: E402
+from lyvure.db.repository import get_active_facts  # noqa: E402
+from lyvure.embeddings import (  # noqa: E402
     EMBEDDING_DTYPE,
     SYNTHESIS_FACT_LIMIT,
     best_similarity,

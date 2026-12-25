@@ -1,4 +1,4 @@
-"""Content-free failure descriptions and the per-task failure trace (6c, aura.llm_failures)."""
+"""Content-free failure descriptions and the per-task failure trace (6c, lyvure.llm_failures)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from aura.llm_failures import (
+from lyvure.llm_failures import (
     CallFailureKind,
     FailureLabel,
     capture_call_failure,
@@ -20,7 +20,7 @@ from aura.llm_failures import (
     record_call_failure,
 )
 
-SRC = Path(__file__).resolve().parent.parent / "src" / "aura"
+SRC = Path(__file__).resolve().parent.parent / "src" / "lyvure"
 CANARY = "CANARY-6c-member-wrote-this"
 
 

@@ -10,8 +10,8 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_iso
-from aura.db.deletion import (
+from lyvure.db.connection import utc_iso
+from lyvure.db.deletion import (
     DeletionCounts,
     MemberDeletionMode,
     RetentionPolicy,
@@ -22,9 +22,9 @@ from aura.db.deletion import (
     latest_snowflake_at,
     purge_guild,
 )
-from aura.db.models import Fact, FactStatus
-from aura.db.repository import create_fact, get_fact_by_id
-from aura.rendering import source_link
+from lyvure.db.models import Fact, FactStatus
+from lyvure.db.repository import create_fact, get_fact_by_id
+from lyvure.rendering import source_link
 from tests.privacy_data import (
     AFTER,
     BEFORE,
@@ -406,7 +406,7 @@ class TestPurgeGuild:
     ) -> None:
         await populate(conn)
         before = await snapshot(conn)
-        import aura.db.deletion as deletion
+        import lyvure.db.deletion as deletion
 
         original = deletion._run
         calls = 0
@@ -685,7 +685,7 @@ class TestSourceLink:
 
 class TestWalIsCleared:
     async def test_a_deletion_leaves_no_copy_of_the_text_in_the_wal(self, tmp_path: Path) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
         conn = await open_database(str(path))
         try:
             canary = "CANARY-p7a-wal-55ee"

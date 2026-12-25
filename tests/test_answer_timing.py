@@ -7,10 +7,10 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db.proactive_signals import SynthesisOutcome
-from aura.db.repository import init_schema
-from aura.grounding import GroundingOutcome
-from aura.i18n import t
+from lyvure.db.proactive_signals import SynthesisOutcome
+from lyvure.db.repository import init_schema
+from lyvure.grounding import GroundingOutcome
+from lyvure.i18n import t
 from tests.test_answer_v2_paths import (
     _ask,
     _contract_for,
@@ -126,7 +126,7 @@ async def _expect_no_answer(
         interaction = _interaction(db, _MatchingModel(), settings)
         interaction.locale = locale
         interaction.created_at = message.created_at
-        path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+        path = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
         with (
             patch(
                 path + ".synthesize_contract_answer",
@@ -191,7 +191,7 @@ async def test_a_real_partial_answer_still_reaches_the_checker(
         await db.commit()
         message.content = question
         settings = _settings(answer_format="v2", proactive_answer_format="v2")
-        path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+        path = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
         with (
             patch(
                 path + ".synthesize_contract_answer",

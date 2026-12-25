@@ -9,9 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from aura.db.encryption import connect_database, export_encrypted
-from aura.db.proactive_signals import verify_signal_schema
-from aura.db.repository import init_schema
+from lyvure.db.encryption import connect_database, export_encrypted
+from lyvure.db.proactive_signals import verify_signal_schema
+from lyvure.db.repository import init_schema
 
 pytest.importorskip("sqlcipher3")
 

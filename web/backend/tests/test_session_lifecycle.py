@@ -11,13 +11,13 @@ import httpx
 import pytest
 from starlette.requests import Request
 
-from aura_web.bot_guilds import BotGuildCache
-from aura_web.context import ServiceContext, resolve_active_session
-from aura_web.discord_api import DiscordClient, DiscordUnavailableError, PartialGuild
-from aura_web.sessions import DiscordTokens, DiscordUser, OAuthStateStore, SessionStore
-from aura_web.user_guilds import UserGuildCache
 from fake_discord import FakeDiscordState
 from helpers import complete_login, logout_after_read
+from lyvure_web.bot_guilds import BotGuildCache
+from lyvure_web.context import ServiceContext, resolve_active_session
+from lyvure_web.discord_api import DiscordClient, DiscordUnavailableError, PartialGuild
+from lyvure_web.sessions import DiscordTokens, DiscordUser, OAuthStateStore, SessionStore
+from lyvure_web.user_guilds import UserGuildCache
 
 
 def context(client: httpx.AsyncClient) -> ServiceContext:
@@ -170,7 +170,7 @@ async def test_concurrent_refresh_uses_one_grant(
         return DiscordTokens("new", None, datetime.now(UTC) + timedelta(hours=1))
 
     monkeypatch.setattr(ctx.discord, "refresh_tokens", refresh)
-    cookie = ("aura_session=" + app_client.cookies["aura_session"]).encode()
+    cookie = ("lyvure_session=" + app_client.cookies["lyvure_session"]).encode()
     request = Request({"type": "http", "headers": [(b"cookie", cookie)]})
     first = asyncio.create_task(resolve_active_session(request, ctx))
     await entered.wait()

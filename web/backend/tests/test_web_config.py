@@ -8,10 +8,12 @@ one of those into a refusal at construction.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
-from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
+from lyvure_web.config import WebConfigurationError, WebSettings, load_web_settings
 
 VALID = {
     "discord_client_id": "123456789012345678",
@@ -20,7 +22,7 @@ VALID = {
     "stripe_secret_key": "sk_test_aValidLookingTestKey",
     "stripe_webhook_secret": "whsec_aValidLookingSecret",
     "stripe_price_id": "price_aValidLookingPrice",
-    "bot_internal_api_url": "http://aura:8081",
+    "bot_internal_api_url": "http://lyvure:8081",
     "bot_internal_api_secret": "an-internal-api-secret-that-is-long-enough-000",
 }
 
@@ -39,7 +41,7 @@ class TestRequiredCredentials:
     def test_a_blank_credential_is_rejected_like_a_missing_one(
         self, field: str, blank: str
     ) -> None:
-        """Otherwise `AURA_WEB_DISCORD_CLIENT_SECRET=` reads as "configured"."""
+        """Otherwise `LYVURE_WEB_DISCORD_CLIENT_SECRET=` reads as "configured"."""
         values = dict(VALID) | {field: blank}
 
         with pytest.raises(ValidationError):
@@ -106,7 +108,7 @@ class TestCookieSettings:
             WebSettings(_env_file=None, **(dict(VALID) | {"session_cookie_samesite": value}))
 
     @pytest.mark.parametrize(
-        "name", ["", "   ", "aura session", "aura;session", "aura=session", "aura\nsession"]
+        "name", ["", "   ", "lyvure session", "lyvure;session", "lyvure=session", "lyvure\nsession"]
     )
     def test_a_cookie_name_that_would_break_set_cookie_is_rejected(self, name: str) -> None:
         """A bad name does not fail loudly -- it looks like "the session never sticks"."""
@@ -138,7 +140,7 @@ class TestLoadWebSettings:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         for name in list(VALID):
-            monkeypatch.delenv(f"AURA_WEB_{name.upper()}", raising=False)
+            monkeypatch.delenv(f"LYVURE_WEB_{name.upper()}", raising=False)
         monkeypatch.chdir("/")
 
         with pytest.raises(WebConfigurationError) as exc_info:
@@ -148,7 +150,7 @@ class TestLoadWebSettings:
 
     def test_a_complete_environment_loads(self, monkeypatch: pytest.MonkeyPatch) -> None:
         for name, value in VALID.items():
-            monkeypatch.setenv(f"AURA_WEB_{name.upper()}", value)
+            monkeypatch.setenv(f"LYVURE_WEB_{name.upper()}", value)
 
         settings = load_web_settings()
 
@@ -182,7 +184,7 @@ class TestStripeSettings:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         for name, value in (VALID | {"stripe_secret_key": "sk_live_neverLogThis"}).items():
-            monkeypatch.setenv(f"AURA_WEB_{name.upper()}", value)
+            monkeypatch.setenv(f"LYVURE_WEB_{name.upper()}", value)
         monkeypatch.chdir("/")
 
         with pytest.raises(WebConfigurationError) as raised:
@@ -261,10 +263,10 @@ class TestStripeSettings:
     def test_the_frontend_origin_is_derived_from_the_post_login_url(self) -> None:
         settings = WebSettings(
             _env_file=None,
-            **(dict(VALID) | {"post_login_redirect_url": "https://Aura.Example:8443/app/"}),
+            **(dict(VALID) | {"post_login_redirect_url": "https://Lyvure.Example:8443/app/"}),
         )
 
-        assert settings.frontend_origin == "https://aura.example:8443"
+        assert settings.frontend_origin == "https://lyvure.example:8443"
 
     def test_reconciliation_cannot_be_set_to_hammer_stripe(self) -> None:
         with pytest.raises(ValidationError):
@@ -275,13 +277,13 @@ class TestNoBleedFromTheBotsEnvironment:
     def test_the_bots_own_variables_do_not_configure_this_service(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The AURA_WEB_ prefix exists so a mis-mounted .env configures nothing.
+        """The LYVURE_WEB_ prefix exists so a mis-mounted .env configures nothing.
 
         Handing the web container the bot's file must fail at startup, not
         half-configure a service that then behaves unpredictably.
         """
         for name in list(VALID):
-            monkeypatch.delenv(f"AURA_WEB_{name.upper()}", raising=False)
+            monkeypatch.delenv(f"LYVURE_WEB_{name.upper()}", raising=False)
         monkeypatch.setenv("DISCORD_TOKEN", "the-bots-token")
         monkeypatch.setenv("DISCORD_CLIENT_ID", "123456789012345678")
         monkeypatch.setenv("DISCORD_CLIENT_SECRET", "not-ours")
@@ -292,7 +294,7 @@ class TestNoBleedFromTheBotsEnvironment:
 
 
 class TestPortalConfiguration:
-    """AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID: optional, and a bpc_ ID when set."""
+    """LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID: optional, and a bpc_ ID when set."""
 
     @pytest.mark.parametrize("value", [None, "", "   "])
     def test_unset_or_blank_means_the_account_default(self, value: str | None) -> None:
@@ -319,3 +321,56 @@ class TestPortalConfiguration:
     def test_anything_else_is_refused(self, value: str) -> None:
         with pytest.raises(ValidationError):
             WebSettings(_env_file=None, **(dict(VALID) | {"stripe_portal_configuration_id": value}))
+
+
+@pytest.mark.parametrize("old", ["AURA_WEB_HOST", "aura_web_stripe_secret_key", "AURA_WEB_UNKNOWN"])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_legacy_web_environment_stops_startup(
+    monkeypatch: pytest.MonkeyPatch, old: str, mixed: bool
+) -> None:
+    monkeypatch.setenv(old, "private-value")
+    if mixed:
+        monkeypatch.setenv("LYVURE_WEB_PORT", "8080")
+    with pytest.raises(WebConfigurationError, match="AURA_WEB_") as refusal:
+        WebSettings(_env_file=None, **VALID)
+    assert "private-value" not in str(refusal.value)
+
+
+@pytest.mark.parametrize(
+    "contents",
+    [
+        "AURA_WEB_HOST=private-value",
+        "LYVURE_WEB_LOG_LEVEL=INFO\nAURA_WEB_LOG_LEVEL=private-value",
+        "LYVURE_WEB_UNKNOWN=private-value",
+        "LYVURE_WEB_LOG_LEVEL=private-value\nlyvure_web_log_level=duplicate",
+        "LYVURE_WEB_HOST private-value",
+        "LYVURE_WEB_PORT",
+        "lyvure_web_host=private-value",
+    ],
+)
+def test_invalid_web_dotenv_never_falls_back_to_defaults(tmp_path: Path, contents: str) -> None:
+    env = tmp_path / "web.env"
+    env.write_text(contents, encoding="utf-8")
+    with pytest.raises(WebConfigurationError) as refusal:
+        WebSettings(_env_file=env, **VALID)
+    assert "private-value" not in str(refusal.value)
+
+
+def test_all_web_keys_include_the_four_non_model_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert len(WebSettings.model_fields) == 68
+    for suffix in ("HOST", "PORT", "FRONTEND_PORT", "BACKEND_ORIGIN"):
+        monkeypatch.setenv(f"LYVURE_WEB_{suffix}", "synthetic")
+    monkeypatch.setenv("LYVURE_WEB_LOG_LEVEL", "debug")
+    settings = WebSettings(_env_file=None, **VALID)
+    assert settings.log_level.upper() == "DEBUG"
+    assert settings.session_cookie_name == "lyvure_session"
+    assert settings.oauth_state_cookie_name == "lyvure_oauth_state"
+
+
+@pytest.mark.parametrize("suffix", ["host", "port", "frontend_port", "backend_origin"])
+def test_external_names_must_match_case_sensitive_consumers(
+    monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    monkeypatch.setenv(f"lyvure_web_{suffix}", "private-value")
+    with pytest.raises(WebConfigurationError, match="uppercase"):
+        WebSettings(_env_file=None, **VALID)

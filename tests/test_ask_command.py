@@ -1,4 +1,4 @@
-"""Tests for aura.commands.ask: /aura-ask, the direct-query trigger.
+"""Tests for lyvure.commands.ask: /lyvure-ask, the direct-query trigger.
 
 Exercises the command callback, the cooldown check, and the error handler
 directly against mocked discord.Interaction objects and a real in-memory
@@ -20,12 +20,12 @@ import pytest
 from discord import app_commands
 from fastembed import TextEmbedding
 
-from aura.commands.ask import _handle_ask_command_error, ask_command
-from aura.config import Settings
-from aura.db.repository import init_schema
-from aura.facts_service import add_fact
-from aura.grounding import GroundingOutcome
-from aura.synthesis import SynthesisResult
+from lyvure.commands.ask import _handle_ask_command_error, ask_command
+from lyvure.config import Settings
+from lyvure.db.repository import init_schema
+from lyvure.facts_service import add_fact
+from lyvure.grounding import GroundingOutcome
+from lyvure.synthesis import SynthesisResult
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -59,7 +59,7 @@ def _make_interaction(
     guild_id: int = GUILD_A,
     user_id: int = 111,
 ) -> MagicMock:
-    """A mock Interaction exposing just what /aura-ask actually touches."""
+    """A mock Interaction exposing just what /lyvure-ask actually touches."""
     interaction = MagicMock(spec=discord.Interaction)
     interaction.locale = locale
     interaction.guild_id = guild_id
@@ -77,7 +77,7 @@ def _make_interaction(
     interaction.followup = MagicMock()
     interaction.followup.send = AsyncMock()
     interaction.command = MagicMock()
-    interaction.command.name = "aura-ask"
+    interaction.command.name = "lyvure-ask"
     return interaction
 
 
@@ -116,8 +116,8 @@ class TestNotConfigured:
         mock_find = AsyncMock()
         mock_synth = AsyncMock()
         with (
-            patch("aura.commands.ask.score_active_facts", mock_find),
-            patch("aura.commands.ask.synthesize_answer", mock_synth),
+            patch("lyvure.commands.ask.score_active_facts", mock_find),
+            patch("lyvure.commands.ask.synthesize_answer", mock_synth),
         ):
             await _invoke_ask(interaction, "any question")
 
@@ -138,7 +138,7 @@ class TestBelowThresholdAndZeroFacts:
         interaction = _make_interaction(db=conn, embedding_model=embedding_model, settings=settings)
 
         mock_synth = AsyncMock()
-        with patch("aura.commands.ask.synthesize_answer", mock_synth):
+        with patch("lyvure.commands.ask.synthesize_answer", mock_synth):
             await _invoke_ask(interaction, "any question")
 
         mock_synth.assert_not_awaited()
@@ -165,7 +165,7 @@ class TestBelowThresholdAndZeroFacts:
         interaction = _make_interaction(db=conn, embedding_model=embedding_model, settings=settings)
 
         mock_synth = AsyncMock()
-        with patch("aura.commands.ask.synthesize_answer", mock_synth):
+        with patch("lyvure.commands.ask.synthesize_answer", mock_synth):
             await _invoke_ask(interaction, "completely unrelated question about martian weather")
 
         mock_synth.assert_not_awaited()
@@ -195,7 +195,7 @@ class TestDeferralTiming:
         interaction = _make_interaction(db=conn, embedding_model=embedding_model, settings=settings)
         interaction.response.defer = AsyncMock(side_effect=tracked_defer)
 
-        with patch("aura.commands.ask.score_active_facts", AsyncMock(side_effect=tracked_find)):
+        with patch("lyvure.commands.ask.score_active_facts", AsyncMock(side_effect=tracked_find)):
             await _invoke_ask(interaction, "any question")
 
         assert call_order == ["defer", "score_active_facts"]
@@ -314,7 +314,7 @@ class TestGuildIsolation:
         mock_synth = AsyncMock(
             return_value=SynthesisResult(answer="ans", used_fact_ids=[], answers_question=True)
         )
-        with patch("aura.commands.ask.synthesize_answer", mock_synth):
+        with patch("lyvure.commands.ask.synthesize_answer", mock_synth):
             await _invoke_ask(interaction, identical_content)
 
         mock_synth.assert_awaited_once()
@@ -355,7 +355,7 @@ class TestSuccessPath:
             used_fact_ids=[cited.id],
             answers_question=True,
         )
-        with patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=fake_result)):
+        with patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=fake_result)):
             await _invoke_ask(interaction, "When was the server founded?")
 
         interaction.followup.send.assert_awaited_once()
@@ -385,7 +385,7 @@ class TestSuccessPath:
         fake_result = SynthesisResult(
             answer="I could not find a clear answer.", used_fact_ids=[], answers_question=False
         )
-        with patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=fake_result)):
+        with patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=fake_result)):
             await _invoke_ask(interaction, "an unrelated question")
 
         _, kwargs = interaction.followup.send.call_args
@@ -408,7 +408,7 @@ class TestSynthesisFailure:
         settings = _fake_settings(similarity_threshold=0.0)
         interaction = _make_interaction(db=conn, embedding_model=embedding_model, settings=settings)
 
-        with patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=None)):
+        with patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=None)):
             await _invoke_ask(interaction, "a question")
 
         interaction.followup.send.assert_awaited_once()
@@ -437,7 +437,7 @@ class TestLocalePassedThrough:
         mock_synth = AsyncMock(
             return_value=SynthesisResult(answer="ans", used_fact_ids=[], answers_question=True)
         )
-        with patch("aura.commands.ask.synthesize_answer", mock_synth):
+        with patch("lyvure.commands.ask.synthesize_answer", mock_synth):
             await _invoke_ask(interaction, "a question")
 
         mock_synth.assert_awaited_once()
@@ -447,7 +447,7 @@ class TestLocalePassedThrough:
     async def test_the_synthesis_model_is_resolved_through_the_seam_and_passed_in(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        # /aura-ask no longer lets synthesize_answer read the model itself; it
+        # /lyvure-ask no longer lets synthesize_answer read the model itself; it
         # resolves SYNTHESIS through Settings.resolve_model and passes it in, so
         # there is one model-resolution convention across both triggers.
         await add_fact(
@@ -466,7 +466,7 @@ class TestLocalePassedThrough:
         mock_synth = AsyncMock(
             return_value=SynthesisResult(answer="ans", used_fact_ids=[], answers_question=True)
         )
-        with patch("aura.commands.ask.synthesize_answer", mock_synth):
+        with patch("lyvure.commands.ask.synthesize_answer", mock_synth):
             await _invoke_ask(interaction, "a question")
 
         assert mock_synth.call_args.kwargs["model"] == "openrouter/the/synth-model"
@@ -480,8 +480,8 @@ def _grounding(outcome: GroundingOutcome) -> AsyncMock:
 class TestGroundingCheck:
     """The independent check between synthesis and the followup that sends it.
 
-    Every test here mocks the check itself -- aura.grounding's own suite covers
-    the call. What is under test is /aura-ask's policy around it: what gets sent,
+    Every test here mocks the check itself -- lyvure.grounding's own suite covers
+    the call. What is under test is /lyvure-ask's policy around it: what gets sent,
     what does not, and that no verdict can influence the text of an answer that
     does get sent.
     """
@@ -513,8 +513,8 @@ class TestGroundingCheck:
             answers_question=True,
         )
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
-            patch("aura.commands.ask.verify_answer_grounded", _grounding(outcome)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.verify_answer_grounded", _grounding(outcome)),
         ):
             await _invoke_ask(interaction, "When was the server founded?")
         return interaction
@@ -609,8 +609,8 @@ class TestGroundingCheck:
 
         check = _grounding(GroundingOutcome.GROUNDED)
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
-            patch("aura.commands.ask.verify_answer_grounded", check),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.verify_answer_grounded", check),
         ):
             await _invoke_ask(interaction, "When was the server founded?")
 
@@ -643,8 +643,8 @@ class TestGroundingCheck:
 
         check = _grounding(GroundingOutcome.GROUNDED)
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
-            patch("aura.commands.ask.verify_answer_grounded", check),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.verify_answer_grounded", check),
         ):
             await _invoke_ask(interaction, "a question")
 
@@ -679,8 +679,8 @@ class TestGroundingCheck:
             return GroundingOutcome.GROUNDED
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(side_effect=synth)),
-            patch("aura.commands.ask.verify_answer_grounded", AsyncMock(side_effect=check)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(side_effect=synth)),
+            patch("lyvure.commands.ask.verify_answer_grounded", AsyncMock(side_effect=check)),
         ):
             await _invoke_ask(interaction, "a question")
 
@@ -705,8 +705,8 @@ class TestGroundingCheck:
         check = _grounding(GroundingOutcome.GROUNDED)
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=None)),
-            patch("aura.commands.ask.verify_answer_grounded", check),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=None)),
+            patch("lyvure.commands.ask.verify_answer_grounded", check),
         ):
             await _invoke_ask(interaction, "a question")
 
@@ -734,8 +734,8 @@ class TestGroundingCheck:
         )
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
-            patch("aura.commands.ask.verify_answer_grounded", check),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.verify_answer_grounded", check),
         ):
             await _invoke_ask(interaction, "a question")
 
@@ -746,7 +746,7 @@ class TestGroundingCheck:
     async def test_the_ask_path_uses_the_ask_time_limit(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        from aura.grounding import ASK_GROUNDING_TIMEOUT_SECONDS
+        from lyvure.grounding import ASK_GROUNDING_TIMEOUT_SECONDS
 
         check = _grounding(GroundingOutcome.GROUNDED)
         fact = await add_fact(
@@ -764,8 +764,8 @@ class TestGroundingCheck:
         result = SynthesisResult(answer="ans", used_fact_ids=[fact.id], answers_question=True)
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
-            patch("aura.commands.ask.verify_answer_grounded", check),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.verify_answer_grounded", check),
         ):
             await _invoke_ask(interaction, "a question")
 
@@ -773,10 +773,10 @@ class TestGroundingCheck:
 
 
 class TestNoRegressionWithTheCheckAlwaysPassing:
-    """Every pre-existing /aura-ask behaviour, re-run with the check configured.
+    """Every pre-existing /lyvure-ask behaviour, re-run with the check configured.
 
     The check may only ever remove answers that fail it. With it configured and
-    forced to "grounded", /aura-ask must behave EXACTLY as it did before this
+    forced to "grounded", /lyvure-ask must behave EXACTLY as it did before this
     feature existed -- these mirror the assertions in the classes above, run
     through the new code path.
     """
@@ -811,9 +811,9 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
         )
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 _grounding(GroundingOutcome.GROUNDED),
             ),
         ):
@@ -847,9 +847,9 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
         )
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 _grounding(GroundingOutcome.GROUNDED),
             ),
         ):
@@ -875,9 +875,9 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
         result = SynthesisResult(answer="x" * 5000, used_fact_ids=[fact.id], answers_question=True)
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 _grounding(GroundingOutcome.GROUNDED),
             ),
         ):
@@ -892,7 +892,7 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
         interaction = _make_interaction(db=conn, embedding_model=embedding_model, settings=settings)
         check = _grounding(GroundingOutcome.GROUNDED)
 
-        with patch("aura.commands.ask.verify_answer_grounded", check):
+        with patch("lyvure.commands.ask.verify_answer_grounded", check):
             await _invoke_ask(interaction, "any question")
 
         check.assert_not_awaited()
@@ -918,9 +918,9 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
         interaction = _make_interaction(db=conn, embedding_model=embedding_model, settings=settings)
 
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=None)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=None)),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 _grounding(GroundingOutcome.CHECK_FAILED),
             ),
         ):

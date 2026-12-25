@@ -19,7 +19,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from aura_web.discord_api import (
+from lyvure_web.discord_api import (
     MAX_GUILD_PAGES,
     DiscordAuthError,
     DiscordClient,
@@ -196,7 +196,7 @@ class TestTokenExchange:
 
         tokens = await discord.exchange_code("c", "https://frontend.test/cb")
 
-        from aura_web.sessions import utc_now
+        from lyvure_web.sessions import utc_now
 
         assert (tokens.expires_at - utc_now()).total_seconds() <= 3601
 
@@ -210,7 +210,7 @@ class TestTokenExchange:
 
         tokens = await discord.exchange_code("c", "https://frontend.test/cb")
 
-        from aura_web.sessions import utc_now
+        from lyvure_web.sessions import utc_now
 
         assert (tokens.expires_at - utc_now()).days <= 30
 
@@ -380,7 +380,7 @@ class TestGuildListing:
         assert guilds[0].permissions == "32"
 
     async def test_a_missing_permission_field_yields_no_access(self) -> None:
-        from aura_web.permissions import has_manage_guild
+        from lyvure_web.permissions import has_manage_guild
 
         discord = client_with(responding(200, [{"id": "1", "name": "One"}]))
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from aura.display_safety import break_long_runs, summary_text
+from lyvure.display_safety import break_long_runs, summary_text
 
 
 @pytest.mark.parametrize(
@@ -44,9 +44,9 @@ def test_invalid_utf16_units_never_reach_discord() -> None:
     "cluster", ["👩🏽‍🚒", "🏆\ufe0f", "e\u0301", "👨‍👨‍👧‍👦", "🇵🇱", "한", "か\u3099"]
 )
 def test_choice_cuts_fall_on_display_boundaries(cluster: str) -> None:
-    from aura.commands.fact_lookup import choice_name
-    from aura.db.models import FactStatus
-    from aura.rendering import discord_units
+    from lyvure.commands.fact_lookup import choice_name
+    from lyvure.db.models import FactStatus
+    from lyvure.rendering import discord_units
 
     prefix = "#3 · "
     budget = 100 - discord_units(prefix) - 1
@@ -80,9 +80,9 @@ def test_a_summary_passes_each_line_through_safety_once(text: str) -> None:
     """An already cleaned, bounded label only needs escaping and wrapping."""
     from unittest.mock import patch
 
-    from aura.display_safety import safe_inline, strip_invisible
+    from lyvure.display_safety import safe_inline, strip_invisible
 
     expected = safe_inline(text, 80, at_line_start=False)
-    with patch("aura.display_safety.strip_invisible", wraps=strip_invisible) as clean:
+    with patch("lyvure.display_safety.strip_invisible", wraps=strip_invisible) as clean:
         assert summary_text(text, 80) == expected
         assert clean.call_count == 1

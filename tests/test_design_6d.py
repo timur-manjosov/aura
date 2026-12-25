@@ -20,7 +20,7 @@ import pytest
 from fastembed import TextEmbedding
 from pydantic import ValidationError
 
-from aura.answer_card import (
+from lyvure.answer_card import (
     BUTTON_LABEL_LIMIT,
     MAX_CARD_ACTIONS,
     card_actions_view,
@@ -28,14 +28,14 @@ from aura.answer_card import (
     card_to_layout_view,
     card_to_plain_text,
 )
-from aura.cards import build_legacy_answer_card, source_actions
-from aura.commands.help import HelpSetupView, build_help_text, help_command
-from aura.commands.preview_samples import answer_look_samples, card_look_samples, screen_samples
-from aura.commands.setup import permission_fix_line, progress_line, try_it_lines
-from aura.config import MessageLook
-from aura.db.models import Fact, FactStatus
-from aura.db.repository import init_schema
-from aura.display_safety import (
+from lyvure.cards import build_legacy_answer_card, source_actions
+from lyvure.commands.help import HelpSetupView, build_help_text, help_command
+from lyvure.commands.preview_samples import answer_look_samples, card_look_samples, screen_samples
+from lyvure.commands.setup import permission_fix_line, progress_line, try_it_lines
+from lyvure.config import MessageLook
+from lyvure.db.models import Fact, FactStatus
+from lyvure.db.repository import init_schema
+from lyvure.display_safety import (
     LONG_RUN_CHARS,
     PROSE_MAX_LINES,
     break_long_runs,
@@ -45,12 +45,12 @@ from aura.display_safety import (
     safe_prose,
     strip_invisible,
 )
-from aura.glyphs import APPROVED_SYMBOLS, is_emoji, unapproved_symbols
-from aura.grounding import GroundingOutcome
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.setup_flow import ChangeKind, ChannelProblem, SetupChange, SetupStep
-from aura.synthesis import SynthesisResult
-from aura.theme import ACCENT_COLORS, KIND_SYMBOLS, MessageKind
+from lyvure.glyphs import APPROVED_SYMBOLS, is_emoji, unapproved_symbols
+from lyvure.grounding import GroundingOutcome
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.setup_flow import ChangeKind, ChannelProblem, SetupChange, SetupStep
+from lyvure.synthesis import SynthesisResult
+from lyvure.theme import ACCENT_COLORS, KIND_SYMBOLS, MessageKind
 from tests.test_answer_v2_paths import (
     _add,
     _ask,
@@ -142,7 +142,7 @@ def _layout_within_limits(view: discord.ui.LayoutView, where: str) -> None:
     view.to_components()
 
 
-# --- aura.display_safety ----------------------------------------------------------
+# --- lyvure.display_safety ----------------------------------------------------------
 
 
 class TestDisplaySafety:
@@ -204,7 +204,7 @@ class TestDisplaySafety:
         assert shown == " ".join(script.split())
 
 
-# --- aura.glyphs -------------------------------------------------------------------
+# --- lyvure.glyphs -------------------------------------------------------------------
 
 
 class TestGlyphs:
@@ -408,9 +408,9 @@ async def _ask_legacy(
     fact = await _add(conn, model, "The event starts on Saturday at 18:00.")
     result = SynthesisResult(answer=answer, used_fact_ids=[fact.id], answers_question=True)
     with (
-        patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
-        patch("aura.commands.ask.verify_answer_grounded", AsyncMock(return_value=grounding)),
-        patch("aura.commands.ask.synthesize_contract_answer", _tripwire("v2")),
+        patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+        patch("lyvure.commands.ask.verify_answer_grounded", AsyncMock(return_value=grounding)),
+        patch("lyvure.commands.ask.synthesize_contract_answer", _tripwire("v2")),
     ):
         interaction = _interaction(conn, model, _settings(**overrides))
         await _ask(interaction)
@@ -471,7 +471,7 @@ class TestAnswerLookWiring:
         interaction = _interaction(
             conn, embedding_model, _settings(answer_look="card", similarity_threshold=0.99)
         )
-        with patch("aura.commands.ask.synthesize_answer", _tripwire("synthesis")):
+        with patch("lyvure.commands.ask.synthesize_answer", _tripwire("synthesis")):
             await _ask(interaction, "Completely unrelated?")
         assert t("ask_no_info", "en-US") in _sent(interaction)["embed"].description
 
@@ -485,12 +485,12 @@ class TestProactiveLookWiring:
             answer="In #welcome. @everyone", used_fact_ids=[fact.id], answers_question=True
         )
         with (
-            patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
+            patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.proactive.responder.synthesize_contract_answer", _tripwire("v2")),
+            patch("lyvure.proactive.responder.synthesize_contract_answer", _tripwire("v2")),
         ):
             outcome = await _respond(conn, message, _settings(proactive_look="card"))
         assert outcome.posted is True
@@ -505,9 +505,9 @@ class TestProactiveLookWiring:
         message.channel.send = AsyncMock(side_effect=discord.Forbidden(MagicMock(status=403), "no"))
         legacy = SynthesisResult(answer="x", used_fact_ids=[fact.id], answers_question=True)
         with (
-            patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
+            patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -515,7 +515,7 @@ class TestProactiveLookWiring:
         assert outcome.posted is False
 
 
-# --- /aura-help --------------------------------------------------------------------
+# --- /lyvure-help --------------------------------------------------------------------
 
 
 def _help_interaction(*, manage: bool) -> MagicMock:
@@ -542,7 +542,7 @@ class TestHelp:
             text = build_help_text(
                 _settings(), locale=locale, can_manage=manage, dashboard_url=None
             )
-            assert text.index(t("help_start_heading", locale)) < text.index("`/aura-ask`")
+            assert text.index(t("help_start_heading", locale)) < text.index("`/lyvure-ask`")
 
     async def test_an_admin_gets_the_setup_button_and_a_member_does_not(self) -> None:
         admin = _help_interaction(manage=True)
@@ -563,19 +563,19 @@ class TestHelp:
         press = _help_interaction(manage=manage)
         press.user.id = user_id
         press.guild_id = guild_id
-        with patch("aura.commands.help.open_setup_wizard", _tripwire("wizard")):
+        with patch("lyvure.commands.help.open_setup_wizard", _tripwire("wizard")):
             await view._open(press)
         assert press.response.send_message.await_args.kwargs["ephemeral"] is True
 
     async def test_the_button_opens_the_wizard_for_the_admin(self) -> None:
         view = HelpSetupView(locale="de", invoker_id=7, guild_id=GUILD)
         opened = AsyncMock()
-        with patch("aura.commands.help.open_setup_wizard", opened):
+        with patch("lyvure.commands.help.open_setup_wizard", opened):
             await view._open(_help_interaction(manage=True))
         opened.assert_awaited_once()
 
 
-# --- /aura-setup --------------------------------------------------------------------
+# --- /lyvure-setup --------------------------------------------------------------------
 
 
 class TestSetupScreens:
@@ -586,9 +586,9 @@ class TestSetupScreens:
     def test_try_it_names_the_learning_channel_only_when_one_was_switched_on(self) -> None:
         learn = SetupChange(ChangeKind.EXTRACTION_ON, 55)
         with_learning = "\n".join(try_it_lines([learn], "en-US"))
-        assert "<#55>" in with_learning and "/aura-pending" in with_learning
+        assert "<#55>" in with_learning and "/lyvure-pending" in with_learning
         without = "\n".join(try_it_lines([], "en-US"))
-        assert "/aura-pending" not in without and "/aura-ask" in without
+        assert "/lyvure-pending" not in without and "/lyvure-ask" in without
 
     def test_the_permission_fix_is_said_once_and_only_when_a_permission_is_missing(self) -> None:
         missing = [(ChannelProblem.MISSING_SEND_MESSAGES,), (ChannelProblem.MISSING_EMBED_LINKS,)]
@@ -597,7 +597,7 @@ class TestSetupScreens:
         assert permission_fix_line([], "de") is None
 
 
-# --- /aura-operator-preview samples:6d ------------------------------------------------
+# --- /lyvure-operator-preview samples:6d ------------------------------------------------
 
 
 def _preview_interaction(locale: str) -> MagicMock:
@@ -622,7 +622,7 @@ async def test_the_6d_preview_shows_every_new_view_within_the_limits(
 ) -> None:
     from discord import app_commands
 
-    from aura.commands.operator import operator_preview_command
+    from lyvure.commands.operator import operator_preview_command
 
     interaction = _preview_interaction(locale)
     await operator_preview_command.callback(  # type: ignore[call-arg]  # pyright: ignore
@@ -646,7 +646,7 @@ async def test_the_6d_preview_shows_every_new_view_within_the_limits(
 async def test_the_default_preview_is_unchanged_by_the_6d_set() -> None:
     from discord import app_commands
 
-    from aura.commands.operator import operator_preview_command
+    from lyvure.commands.operator import operator_preview_command
 
     interaction = _preview_interaction("en-US")
     await operator_preview_command.callback(  # type: ignore[call-arg]  # pyright: ignore

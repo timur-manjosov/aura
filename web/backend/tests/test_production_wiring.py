@@ -16,8 +16,6 @@ from unittest.mock import patch
 import httpx
 import pytest_asyncio
 
-from aura_web.app import create_app
-from aura_web.config import WebSettings
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import FakeDiscordState, create_fake_discord
 from fake_stripe import FakeStripeState, create_fake_stripe
@@ -28,6 +26,8 @@ from helpers import (
     FRONTEND_BASE,
     complete_login,
 )
+from lyvure_web.app import create_app
+from lyvure_web.config import WebSettings
 
 PORTAL_CONFIGURATION = "bpc_productionWiringTest"
 
@@ -67,7 +67,7 @@ async def browser(
         update={"stripe_portal_configuration_id": PORTAL_CONFIGURATION}
     )
     app = create_app(settings)
-    with patch("aura_web.app.httpx.AsyncClient", routed_client):
+    with patch("lyvure_web.app.httpx.AsyncClient", routed_client):
         async with app.router.lifespan_context(app):
             async with real_client(
                 transport=httpx.ASGITransport(app=app), base_url="https://testserver"
@@ -160,7 +160,7 @@ class TestTheKeyCheckIsOnInProduction:
             return real_client(*args, transport=HostRoutingTransport(routes), **kwargs)  # type: ignore[arg-type]
 
         app = create_app(web_settings)
-        with patch("aura_web.app.httpx.AsyncClient", routed_client):
+        with patch("lyvure_web.app.httpx.AsyncClient", routed_client):
             async with app.router.lifespan_context(app):
                 await app.state.stripe_key_check
 

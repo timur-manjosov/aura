@@ -5,7 +5,7 @@ Every test here runs the production web application (FastAPI, the real sync,
 the real Stripe and bot clients) against a Stripe stand-in, and the production
 bot internal API (aiohttp on a real socket) over a real SQLite FILE with the
 real plan gate -- so a "restart" is a new connection and a new gate built from
-what is on disk, exactly as `AuraClient.setup_hook` builds it.
+what is on disk, exactly as `LyvureClient.setup_hook` builds it.
 
 What is asserted is always the end state Stripe itself holds, and the gate's
 answer for it, never merely an HTTP status.
@@ -32,21 +32,6 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.internal_api import (
-    InternalApiServer,
-    create_internal_api_app,
-    start_internal_api,
-)
-from aura.config import Settings
-from aura.db.repository import init_schema
-from aura.db.subscriptions import count_processed_events, load_subscription_records
-from aura_web.app import create_app
-from aura_web.bot_billing import BotBillingClient
-from aura_web.config import WebSettings
-from aura_web.discord_api import DiscordClient
-from aura_web.price_plans import PriceCatalog
-from aura_web.stripe_api import StripeClient, SubscriptionSnapshot
 from fake_discord import (
     PERMISSION_MANAGE_GUILD,
     FakeDiscordState,
@@ -55,6 +40,21 @@ from fake_discord import (
     create_fake_discord,
 )
 from fake_stripe import FakeStripeState, FakeSubscription, create_fake_stripe
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.internal_api import (
+    InternalApiServer,
+    create_internal_api_app,
+    start_internal_api,
+)
+from lyvure.config import Settings
+from lyvure.db.repository import init_schema
+from lyvure.db.subscriptions import count_processed_events, load_subscription_records
+from lyvure_web.app import create_app
+from lyvure_web.bot_billing import BotBillingClient
+from lyvure_web.config import WebSettings
+from lyvure_web.discord_api import DiscordClient
+from lyvure_web.price_plans import PriceCatalog
+from lyvure_web.stripe_api import StripeClient, SubscriptionSnapshot
 
 SECRET: Final = "audit-whole-path-internal-secret-" + "z" * 20
 FRONTEND: Final = "https://frontend.test"
@@ -119,7 +119,7 @@ class Stack:
 
 @pytest_asyncio.fixture
 async def bot(tmp_path: Path) -> AsyncIterator[RealBot]:
-    path = tmp_path / "aura.db"
+    path = tmp_path / "lyvure.db"
     conn = await aiosqlite.connect(path)
     await init_schema(conn)
     gate = PlanGate(enforced=True, policy=POLICY, complimentary_guild_ids=frozenset(), records=[])
@@ -137,7 +137,7 @@ async def bot(tmp_path: Path) -> AsyncIterator[RealBot]:
 @pytest_asyncio.fixture
 async def stack(bot: RealBot) -> AsyncIterator[Stack]:
     discord_state = FakeDiscordState()
-    discord_state.guilds = {"1000": FakeGuild(id="1000", name="Aura Test Server")}
+    discord_state.guilds = {"1000": FakeGuild(id="1000", name="Lyvure Test Server")}
     discord_state.bot_guild_ids = {"1000"}
     discord_state.users = {
         "5000": FakeUser(
@@ -456,7 +456,7 @@ class TestRaceIt:
     async def test_the_reconciler_racing_webhooks_leaves_the_gate_equal_to_the_disk(
         self, stack: Stack, run: int
     ) -> None:
-        from aura_web.billing_sync import reconcile_subscriptions
+        from lyvure_web.billing_sync import reconcile_subscriptions
 
         subscriptions = [
             stack.stripe.add_subscription(
@@ -797,7 +797,7 @@ class TestSubscribingAgain:
         assert stack.bot.gate.allows_pro(1000) is False
 
         # Outside the double-click window, so Stripe creates a fresh session.
-        with patch("aura_web.routes.billing.time.time", return_value=time.time() + 3600):
+        with patch("lyvure_web.routes.billing.time.time", return_value=time.time() + 3600):
             again = await checkout(stack)
         assert again.status_code == 200
         second_session = next(

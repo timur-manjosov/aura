@@ -1,4 +1,4 @@
-"""aura.billing.internal_api: the bot's billing API, attacked the way an internal network would.
+"""lyvure.billing.internal_api: the bot's billing API, attacked the way an internal network would.
 
 The API sits on an internal network behind a shared secret, and it is the one
 path by which a guild's plan changes -- so it is tested as if both of those
@@ -25,15 +25,15 @@ import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.internal_api import (
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.internal_api import (
     MAX_GUILD_IDS_PER_REQUEST,
     MAX_REQUEST_BYTES,
     create_internal_api_app,
     start_internal_api,
 )
-from aura.db.repository import init_schema
-from aura.db.subscriptions import count_processed_events, load_subscription_records
+from lyvure.db.repository import init_schema
+from lyvure.db.subscriptions import count_processed_events, load_subscription_records
 
 NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
 SECRET = "internal-api-test-secret-" + "x" * 30
@@ -379,7 +379,7 @@ class TestApplyBehaviour:
         client, _, _ = setup
 
         with patch(
-            "aura.billing.internal_api.apply_snapshot",
+            "lyvure.billing.internal_api.apply_snapshot",
             side_effect=RuntimeError("secret internals /path"),
         ):
             response = await client.post(

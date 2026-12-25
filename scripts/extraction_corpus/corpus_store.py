@@ -4,7 +4,7 @@ No scratch database here, unlike scripts/synthetic_corpus.corpus_store: that
 module exists to replay the corpus through the REAL production schema and
 Stage 2 retrieval, which this corpus has no equivalent of (see
 corpus_model.py's docstring). Calibration reads the JSON directly and scores
-each message's content through aura.extraction.fact_worthiness -- there is
+each message's content through lyvure.extraction.fact_worthiness -- there is
 nothing here for a database to simulate.
 """
 

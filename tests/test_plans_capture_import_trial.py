@@ -17,12 +17,12 @@ from typing import Any
 import aiosqlite
 import pytest
 
-from aura.billing import PlanBasis, PlanGate, PlanTier
-from aura.config import BillingMode, Settings
-from aura.db.backfill_runs import start_backfill_run
-from aura.db.backfill_state import try_acquire_backfill_call_slot
-from aura.db.connection import utc_iso
-from aura.db.deletion import (
+from lyvure.billing import PlanBasis, PlanGate, PlanTier
+from lyvure.config import BillingMode, Settings
+from lyvure.db.backfill_runs import start_backfill_run
+from lyvure.db.backfill_state import try_acquire_backfill_call_slot
+from lyvure.db.connection import utc_iso
+from lyvure.db.deletion import (
     DATA_TABLES_WITH_GUILD,
     MemberDeletionMode,
     RetentionPolicy,
@@ -30,12 +30,12 @@ from aura.db.deletion import (
     forget_member,
     purge_guild,
 )
-from aura.db.extraction_queue import count_queued_for_guild, enqueue_message
-from aura.db.guild_trials import has_trial_record, load_trials
-from aura.db.import_allowance import import_batches_used, record_import_batch
-from aura.db.pending_facts import FactCategory, discard_pending_fact, stage_pending_fact
-from aura.db.repository import init_schema
-from aura.plans.capture import (
+from lyvure.db.extraction_queue import count_queued_for_guild, enqueue_message
+from lyvure.db.guild_trials import has_trial_record, load_trials
+from lyvure.db.import_allowance import import_batches_used, record_import_batch
+from lyvure.db.pending_facts import FactCategory, discard_pending_fact, stage_pending_fact
+from lyvure.db.repository import init_schema
+from lyvure.plans.capture import (
     FlushAction,
     capture_admits_message,
     flush_decision,
@@ -43,8 +43,8 @@ from aura.plans.capture import (
     review_pause_active,
     running_channels,
 )
-from aura.plans.imports import import_batches_left, import_daily_cap
-from aura.plans.trials import knowledge_base_is_empty, start_trial_if_eligible
+from lyvure.plans.imports import import_batches_left, import_daily_cap
+from lyvure.plans.trials import knowledge_base_is_empty, start_trial_if_eligible
 
 GUILD = 100000000000000001
 PRO_GUILD = 200000000000000002
@@ -198,7 +198,7 @@ class TestTheHeldQueue:
         settings = _settings()
         await _enqueue(conn, 5, at=NOW - timedelta(days=8))
         await _enqueue(conn, 3, at=NOW, first_id=100)
-        from aura.plans.capture import bound_held_queue
+        from lyvure.plans.capture import bound_held_queue
 
         await bound_held_queue(conn, _gate(settings), guild_id=GUILD, settings=settings, now=NOW)
         assert await count_queued_for_guild(conn, guild_id=GUILD) == 3
@@ -452,11 +452,13 @@ class TestThePipeline:
     ) -> None:
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        from aura.extraction.pipeline import flush_due_batches
+        from lyvure.extraction.pipeline import flush_due_batches
 
         await self._queue(conn)
         settings = _settings(cross_guild_daily_budget_usd=0, cross_guild_budget_mode="hard")
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])) as distill:
+        with patch(
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
+        ) as distill:
             await flush_due_batches(
                 conn, MagicMock(), settings=settings, now=NOW, plan_gate=_gate(settings)
             )
@@ -477,7 +479,7 @@ class TestThePipeline:
     ) -> None:
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        from aura.extraction.pipeline import flush_due_batches
+        from lyvure.extraction.pipeline import flush_due_batches
 
         await self._queue(conn)
         settings = _settings(plan_free_capture_daily_batches=1)
@@ -487,14 +489,18 @@ class TestThePipeline:
             (GUILD, NOW.date().isoformat(), utc_iso(NOW)),
         )
         await conn.commit()
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])) as distill:
+        with patch(
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
+        ) as distill:
             await flush_due_batches(
                 conn, MagicMock(), settings=settings, now=NOW, plan_gate=_gate(settings)
             )
         distill.assert_not_awaited()
         assert await count_queued_for_guild(conn, guild_id=GUILD) == 3
 
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])) as distill:
+        with patch(
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
+        ) as distill:
             await flush_due_batches(
                 conn,
                 MagicMock(),
@@ -512,7 +518,7 @@ class TestThePipeline:
 
         import discord
 
-        from aura.extraction.pipeline import handle_extraction_message
+        from lyvure.extraction.pipeline import handle_extraction_message
 
         await _switch_on(conn, 10, 20, 30)
         detector = MagicMock()
@@ -549,28 +555,28 @@ class TestTheClientStartsTrials:
     ) -> None:
         from types import SimpleNamespace
 
-        from aura.main import AuraClient
+        from lyvure.main import LyvureClient
 
         await _candidate(conn, message_id=1, created=NOW)  # GUILD has knowledge
         client = SimpleNamespace(db=conn, plan_gate=_gate(), settings=_settings())
-        await AuraClient._start_trials(client, {GUILD, PRO_GUILD, 0})  # type: ignore[arg-type]
+        await LyvureClient._start_trials(client, {GUILD, PRO_GUILD, 0})  # type: ignore[arg-type]
         assert set(await load_trials(conn)) == {PRO_GUILD}
 
     async def test_a_failure_never_escapes(self, conn: aiosqlite.Connection) -> None:
         from types import SimpleNamespace
 
-        from aura.main import AuraClient
+        from lyvure.main import LyvureClient
 
         await conn.close()
         client = SimpleNamespace(db=conn, plan_gate=_gate(), settings=_settings())
-        await AuraClient._start_trials(client, {GUILD})  # type: ignore[arg-type]
+        await LyvureClient._start_trials(client, {GUILD})  # type: ignore[arg-type]
 
     async def test_nothing_happens_with_plans_off(self, conn: aiosqlite.Connection) -> None:
         from types import SimpleNamespace
 
-        from aura.main import AuraClient
+        from lyvure.main import LyvureClient
 
         settings = _settings(plan_tiers_enabled=False)
         client = SimpleNamespace(db=conn, plan_gate=_gate(settings), settings=settings)
-        await AuraClient._start_trials(client, {GUILD})  # type: ignore[arg-type]
+        await LyvureClient._start_trials(client, {GUILD})  # type: ignore[arg-type]
         assert await load_trials(conn) == {}

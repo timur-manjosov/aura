@@ -314,13 +314,13 @@ export function GuildSetup({ guildId }: { guildId: string }) {
       {load.status === "loading" && <Skeleton label={translate("loading")} rows={4} shape="panel" />}
       {load.status === "signed-out" && <SignedOutNotice />}
       {load.status === "error" && (
-        <Notice tone={load.code === "setup_disabled" || load.code === "aura_not_in_guild" ? "info" : "danger"} live>
+        <Notice tone={load.code === "setup_disabled" || load.code === "lyvure_not_in_guild" ? "info" : "danger"} live>
           <span>{translate(setupErrorKey(load.code))}</span>
-          {load.code === "aura_not_in_guild" && invite !== null ? (
+          {load.code === "lyvure_not_in_guild" && invite !== null ? (
             <LinkButton size="small" variant="secondary" href={invite} external>
               {translate("setup_invite_button")}
             </LinkButton>
-          ) : load.code === "guild_not_manageable" || load.code === "setup_disabled" || load.code === "aura_not_in_guild" ? null : (
+          ) : load.code === "guild_not_manageable" || load.code === "setup_disabled" || load.code === "lyvure_not_in_guild" ? null : (
             <Button size="small" onClick={() => void read()}>
               {translate("retry_button")}
             </Button>

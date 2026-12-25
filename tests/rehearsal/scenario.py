@@ -10,10 +10,10 @@ from time import perf_counter
 from typing import Any
 from unittest.mock import patch
 
-from aura.db.ask_state import count_month_answers
-from aura.db.proactive_state import count_escalations_on
-from aura.plans.calendar import month_window
-from aura.plans.limits import Capability
+from lyvure.db.ask_state import count_month_answers
+from lyvure.db.proactive_state import count_escalations_on
+from lyvure.plans.calendar import month_window
+from lyvure.plans.limits import Capability
 from tests.rehearsal.delivery import WAVE_PERIOD, Deliveries
 from tests.rehearsal.fleet import GUILDS, Community, Fleet
 from tests.rehearsal.metrics import Distribution
@@ -77,7 +77,7 @@ async def exercise(
 
         wave.create_task(action).add_done_callback(done)
 
-    with traffic(run) as work, patch("aura.commands.privacy._last_request", {}):
+    with traffic(run) as work, patch("lyvure.commands.privacy._last_request", {}):
         await asyncio.gather(*(work.seed(g) for g in GUILDS))
         await asyncio.gather(*(work.seed_care(g) for g in GUILDS))
         for day in days:

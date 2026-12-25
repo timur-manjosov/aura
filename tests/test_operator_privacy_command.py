@@ -1,4 +1,4 @@
-"""/aura-operator-privacy beyond forget-member: forget-server, lookup-authors, status, errors.
+"""/lyvure-operator-privacy beyond forget-member: forget-server, lookup-authors, status, errors.
 
 tests/test_p7a_commands.py covers who may use the P7a commands and the
 forget-member path. These tests drive the group's other three subcommands and
@@ -22,17 +22,17 @@ import discord
 import pytest
 from discord import app_commands
 
-import aura.commands.operator_privacy as operator_privacy
-from aura.commands.operator_privacy import (
+import lyvure.commands.operator_privacy as operator_privacy
+from lyvure.commands.operator_privacy import (
     forget_server_command,
     lookup_authors_command,
     status_command,
 )
-from aura.config import Settings
-from aura.db.connection import utc_now
-from aura.db.guild_departures import mark_departed
-from aura.privacy.author_lookup import AuthorLookupResult
-from aura.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason
+from lyvure.config import Settings
+from lyvure.db.connection import utc_now
+from lyvure.db.guild_departures import mark_departed
+from lyvure.privacy.author_lookup import AuthorLookupResult
+from lyvure.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason
 from tests.privacy_data import (
     BILLING_TABLES,
     GUILD_A,
@@ -229,6 +229,6 @@ class TestGroupErrors:
         with caplog.at_level(logging.ERROR, logger=operator_privacy.__name__):
             await handler(interaction, app_commands.AppCommandError("boom"))
 
-        assert "Unhandled error in /aura-operator-privacy" in caplog.text
+        assert "Unhandled error in /lyvure-operator-privacy" in caplog.text
         interaction.response.send_message.assert_not_awaited()
         interaction.followup.send.assert_not_awaited()

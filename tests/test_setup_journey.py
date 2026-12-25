@@ -23,19 +23,19 @@ import httpx
 import pytest
 from web.backend.tests.helpers import FRONTEND_BASE
 
-from aura.billing import PlanGate
-from aura.commands import setup as setup_ui
-from aura.commands.facts import add_fact_context_menu
-from aura.commands.health import health_command
-from aura.commands.help import help_command
-from aura.commands.setup import SetupWizardView
-from aura.commands.welcome import WelcomeSetupView
-from aura.db.repository import get_active_facts
-from aura.i18n import t
-from aura.main import AuraClient, build_intents
-from aura.proactive.gate import ProactiveGateConfig
-from aura.setup_api import SetupApi
-from aura.setup_store import load_current_setup
+from lyvure.billing import PlanGate
+from lyvure.commands import setup as setup_ui
+from lyvure.commands.facts import add_fact_context_menu
+from lyvure.commands.health import health_command
+from lyvure.commands.help import help_command
+from lyvure.commands.setup import SetupWizardView
+from lyvure.commands.welcome import WelcomeSetupView
+from lyvure.db.repository import get_active_facts
+from lyvure.i18n import t
+from lyvure.main import LyvureClient, build_intents
+from lyvure.proactive.gate import ProactiveGateConfig
+from lyvure.setup_api import SetupApi
+from lyvure.setup_store import load_current_setup
 from tests.local_dashboard import Dashboard, dashboard
 from tests.test_answer_check import _response, _verdict
 from tests.test_answer_contract import _reply
@@ -61,7 +61,7 @@ SETUP: Final = desired(
 
 @dataclass
 class Server:
-    client: AuraClient
+    client: LyvureClient
     guild: MagicMock
     web: Dashboard
     api: SetupApi
@@ -83,7 +83,7 @@ class Server:
     async def save(self, revision: str, wanted: dict[str, Any]) -> httpx.Response:
         return await self.web.browsers[0].post(
             f"{PATH}/apply",
-            headers={"Origin": FRONTEND_BASE, "X-Aura-Request": "setup"},
+            headers={"Origin": FRONTEND_BASE, "X-Lyvure-Request": "setup"},
             json={"expected_revision": revision, "desired": wanted},
         )
 
@@ -140,7 +140,7 @@ async def server(pair: DBPair, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator
     for channel in guild.text_channels:
         channel.permissions_for.return_value = discord.Permissions.all()
         channel.mention = f"<#{channel.id}>"
-    client = AuraClient(intents=build_intents(), settings=settings)
+    client = LyvureClient(intents=build_intents(), settings=settings)
     client.db = pair[0]
     client.plan_gate = gate
     client.embedding_model = _MatchingModel()
@@ -175,7 +175,7 @@ async def test_invite_to_first_sourced_answers(server: Server, surface: str) -> 
     help_request = server.interaction()
     await help_command.callback(help_request)
     text = help_request.response.send_message.await_args.kwargs["embed"].description
-    assert "/aura-setup" in text and "/aura-health" in text and "/aura-ask" in text
+    assert "/lyvure-setup" in text and "/lyvure-health" in text and "/lyvure-ask" in text
     empty = await server.read()
     assert empty["plan"]["trial"] and empty["plan"]["tier"] == "pro"
     assert set(empty["health"]["issues"]) == {"no_facts", "no_channels"}
@@ -218,7 +218,7 @@ async def test_invite_to_first_sourced_answers(server: Server, surface: str) -> 
     message.author.id = MEMBER
     message.created_at = slash.created_at
     message.id = discord.utils.time_snowflake(message.created_at)
-    with patch("aura.answer_contract.litellm.acompletion", provider):
+    with patch("lyvure.answer_contract.litellm.acompletion", provider):
         await _ask(slash, QUESTION)
         await server.client.on_message(message)
     assert [call.kwargs["model"] for call in provider.await_args_list] == [
@@ -238,8 +238,8 @@ async def test_invite_to_first_sourced_answers(server: Server, surface: str) -> 
 @pytest.mark.parametrize("first", ["discord", "web"])
 async def test_two_editors_one_reviewed_revision(server: Server, first: str) -> None:
     """Hold both operations immediately before persistence. Only the winner writes."""
-    from aura.setup_flow import ApplyReport
-    from aura.setup_store import apply_setup
+    from lyvure.setup_flow import ApplyReport
+    from lyvure.setup_store import apply_setup
 
     start = await server.read()
     wizard = await server.configure()
@@ -260,8 +260,8 @@ async def test_two_editors_one_reviewed_revision(server: Server, first: str) -> 
         return submit
 
     with (
-        patch("aura.commands.setup.apply_setup", coordinate("discord")),
-        patch("aura.setup_api.apply_setup", coordinate("web")),
+        patch("lyvure.commands.setup.apply_setup", coordinate("discord")),
+        patch("lyvure.setup_api.apply_setup", coordinate("web")),
     ):
         async with asyncio.timeout(10):
             discord_apply, web_apply = await asyncio.gather(

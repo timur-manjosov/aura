@@ -12,11 +12,11 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from aura.fact_texts import FactTexts
-from aura.retrieval.hybrid import AskRetrieval, retrieve_for_question
-from aura.retrieval.index_cache import LexicalIndexCache
-from aura.retrieval.lexical import LexicalIndex
-from aura.vector_index import SimilarityScores
+from lyvure.fact_texts import FactTexts
+from lyvure.retrieval.hybrid import AskRetrieval, retrieve_for_question
+from lyvure.retrieval.index_cache import LexicalIndexCache
+from lyvure.retrieval.lexical import LexicalIndex
+from lyvure.vector_index import SimilarityScores
 from tests.test_retrieval_hybrid import CONFIG, GUILD, make_fact
 
 _TIMEOUT: Final = 15
@@ -165,7 +165,7 @@ async def test_numeric_coverage_uses_the_same_fact_ids_as_the_scores(reverse: bo
     these numbers in arrays. An independent caller can supply a different
     order, so its coverage must still be aligned by ID.
     """
-    from aura.retrieval import hybrid
+    from lyvure.retrieval import hybrid
 
     facts = tuple(make_fact(i, text) for i, text in ((2, "Chess"), (5, "Music"), (7, "Music")))
     if reverse:

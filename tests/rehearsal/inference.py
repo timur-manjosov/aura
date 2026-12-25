@@ -17,16 +17,16 @@ from unittest.mock import patch
 import numpy as np
 from fastembed import TextEmbedding
 
-from aura.embeddings import (
+from game_night_cases import SERVERS
+from lyvure.embeddings import (
     INFERENCE_THREADS,
     MAX_MESSAGE_INFERENCES,
     cosine_similarity,
     embed_text,
     message_embeddings,
 )
-from aura.extraction.fact_worthiness import create_fact_worthiness_detector
-from aura.proactive.question_detector import _MAX_CLASSIFIED_CHARACTERS, QuestionDetector
-from game_night_cases import SERVERS
+from lyvure.extraction.fact_worthiness import create_fact_worthiness_detector
+from lyvure.proactive.question_detector import _MAX_CLASSIFIED_CHARACTERS, QuestionDetector
 from multilingual_cases import groups
 from tests.offline_storage import LocalStore
 from tests.rehearsal.fleet import Fleet, fleet

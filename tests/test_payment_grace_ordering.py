@@ -41,18 +41,22 @@ import aiosqlite
 import pytest
 import pytest_asyncio
 
-from aura.billing import GracePolicy, PlanGate, Standing
-from aura.billing.apply import apply_snapshot
-from aura.billing.internal_api import ApplyRequest
-from aura.db.repository import init_schema
-from aura.db.subscriptions import ApplyOutcome as BotApplyOutcome
-from aura.db.subscriptions import count_processed_events, get_sync_state, load_subscription_records
-from aura_web import bot_billing
-from aura_web.billing_sync import SyncConflictError, sync_subscription
-from aura_web.price_plans import PriceCatalog
-from aura_web.stripe_api import SubscriptionSnapshot as WebSnapshot
-from aura_web.stripe_api import parse_subscription
 from fake_stripe import DEFAULT_PRICE_ID, FakeSubscription
+from lyvure.billing import GracePolicy, PlanGate, Standing
+from lyvure.billing.apply import apply_snapshot
+from lyvure.billing.internal_api import ApplyRequest
+from lyvure.db.repository import init_schema
+from lyvure.db.subscriptions import ApplyOutcome as BotApplyOutcome
+from lyvure.db.subscriptions import (
+    count_processed_events,
+    get_sync_state,
+    load_subscription_records,
+)
+from lyvure_web import bot_billing
+from lyvure_web.billing_sync import SyncConflictError, sync_subscription
+from lyvure_web.price_plans import PriceCatalog
+from lyvure_web.stripe_api import SubscriptionSnapshot as WebSnapshot
+from lyvure_web.stripe_api import parse_subscription
 
 POLICY: Final = GracePolicy(
     renewal_grace=timedelta(hours=72), payment_failure_grace=timedelta(days=7)

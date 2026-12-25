@@ -12,17 +12,17 @@ import aiosqlite
 import discord
 import pytest
 
-from aura import main
-from aura.billing import PlanGate
-from aura.db.connection import connection_lock, write_on_worker_locked
-from aura.db.encryption import is_integrity_error
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.extraction_queue import QueuedMessage, count_queued, enqueue_message
-from aura.db.proactive_signals import record_signal
-from aura.db.source_guard import Source, source_allowed
-from aura.extraction import pipeline, sources
-from aura.privacy.requests import reapply_ledger, set_automatic_pause
-from aura.readiness import Readiness
+from lyvure import main
+from lyvure.billing import PlanGate
+from lyvure.db.connection import connection_lock, write_on_worker_locked
+from lyvure.db.encryption import is_integrity_error
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.extraction_queue import QueuedMessage, count_queued, enqueue_message
+from lyvure.db.proactive_signals import record_signal
+from lyvure.db.source_guard import Source, source_allowed
+from lyvure.extraction import pipeline, sources
+from lyvure.privacy.requests import reapply_ledger, set_automatic_pause
+from lyvure.readiness import Readiness
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import (
     BEFORE,
@@ -81,8 +81,8 @@ async def test_offline_monitor_cleans_expired_text_independently_of_extraction(
 
         try:
             with (
-                patch("aura.main.asyncio.sleep", side_effect=advance),
-                patch("aura.main.check_free_space"),
+                patch("lyvure.main.asyncio.sleep", side_effect=advance),
+                patch("lyvure.main.check_free_space"),
             ):
                 await main._watch(client)
             assert await db.execute_fetchall("SELECT channel_id FROM volatile_sources") == [
@@ -347,8 +347,8 @@ async def test_handlers_share_one_source_decision_only_within_the_dispatch(
 
         try:
             with (
-                patch("aura.main.handle_message", handler),
-                patch("aura.main.handle_extraction_message", handler),
+                patch("lyvure.main.handle_message", handler),
+                patch("lyvure.main.handle_extraction_message", handler),
                 patch.object(ledger, "withheld", wraps=ledger.withheld) as decisions,
             ):
                 await client.on_message(message)
@@ -390,8 +390,8 @@ async def test_a_policy_change_during_lookup_requires_a_new_decision(store: Loca
 
         try:
             with (
-                patch("aura.main.handle_message", handler),
-                patch("aura.main.handle_extraction_message", AsyncMock()),
+                patch("lyvure.main.handle_message", handler),
+                patch("lyvure.main.handle_extraction_message", AsyncMock()),
                 patch.object(ledger, "withheld", during_read),
             ):
                 await client.on_message(message)

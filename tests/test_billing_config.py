@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from aura.config import BillingMode, ConfigurationError, Settings, load_settings
+from lyvure.config import BillingMode, ConfigurationError, Settings, load_settings
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -135,7 +135,7 @@ class TestComplimentaryGuilds:
 
 
 class TestOtherBillingSettings:
-    @pytest.mark.parametrize("url", ["/dashboard", "aura.example", "javascript:alert(1)"])
+    @pytest.mark.parametrize("url", ["/dashboard", "lyvure.example", "javascript:alert(1)"])
     def test_a_dashboard_url_must_be_absolute(self, url: str) -> None:
         with pytest.raises(ValidationError):
             settings(billing_dashboard_url=url)

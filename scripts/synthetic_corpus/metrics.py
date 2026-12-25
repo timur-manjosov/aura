@@ -5,10 +5,10 @@ reads a database. That separation is what lets the sweep be re-run over a
 hundred candidate thresholds in milliseconds after the (slow) scoring pass has
 run exactly once.
 
-The positive class is always "Aura acts": Stage 1's positive is "this reads
+The positive class is always "Lyvure acts": Stage 1's positive is "this reads
 like someone asking", Stage 2's is "escalate this to paid synthesis". So a
-false positive is Aura speaking when it should not have, and a false negative
-is Aura staying silent when it could have helped -- which is the asymmetry
+false positive is Lyvure speaking when it should not have, and a false negative
+is Lyvure staying silent when it could have helped -- which is the asymmetry
 every threshold decision in this project has turned on, stated once here rather
 than re-derived at each call site.
 """
@@ -72,7 +72,7 @@ class ConfusionCounts:
 def confusion_at(scores_and_truth: list[tuple[float, bool]], threshold: float) -> ConfusionCounts:
     """Count outcomes at one threshold, using `score >= threshold` as the rule.
 
-    `>=` and not `>`, matching `aura.proactive.gate.evaluate_message` exactly.
+    `>=` and not `>`, matching `lyvure.proactive.gate.evaluate_message` exactly.
     A sweep that used the other comparison would disagree with the shipped gate
     at precisely the boundary values a threshold decision cares about most.
     """

@@ -1,7 +1,7 @@
-"""Tests for aura.i18n: translation loading and key resolution.
+"""Tests for lyvure.i18n: translation loading and key resolution.
 
 Content-fix note (reports/i18n-content-fix.txt has the full writeup): until this
-fix, all eight non-English locale files under src/aura/i18n/locales/ were
+fix, all eight non-English locale files under src/lyvure/i18n/locales/ were
 byte-identical copies of en-US.json. TestRealShippedLocales's original content
 check only ever asserted `ping_response`, which is a deliberately untranslated
 key (see NEVER_TRANSLATED_KEYS below) — so it passed throughout, and nothing
@@ -20,10 +20,10 @@ from pathlib import Path
 
 import pytest
 
-from aura.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, get_translator, t
-from aura.i18n.translator import TranslationLoadError, Translator
+from lyvure.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES, get_translator, t
+from lyvure.i18n.translator import TranslationLoadError, Translator
 
-_LOCALES_DIR = Path(__file__).resolve().parent.parent / "src" / "aura" / "i18n" / "locales"
+_LOCALES_DIR = Path(__file__).resolve().parent.parent / "src" / "lyvure" / "i18n" / "locales"
 _PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
 
 # Keys that are deliberately identical across every locale, and why:
@@ -82,7 +82,7 @@ def _write_locale(directory: Path, locale: str, content: object) -> None:
 
 
 class TestRealShippedLocales:
-    """Sanity checks against the actual files under src/aura/i18n/locales/."""
+    """Sanity checks against the actual files under src/lyvure/i18n/locales/."""
 
     def test_all_supported_locales_load_without_error(self) -> None:
         translator = get_translator()
@@ -154,7 +154,7 @@ class TestPlaceholderParity:
 
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 # Characters that may follow {day}: it is filled with an ISO date (YYYY-MM-DD,
-# see aura.db.connection.utc_day), so a unit suffix such as Japanese 日 or
+# see lyvure.db.connection.utc_day), so a unit suffix such as Japanese 日 or
 # Korean 일 would render as "2026-12-16日".
 _DAY_PLACEHOLDER_SUFFIX_RE = re.compile(r"\{day\}[^\s).,;:·]")
 
@@ -240,6 +240,13 @@ class TestFormatting:
         supported = frozenset({"en-US"})
         _write_locale(tmp_path, "en-US", {"welcome": "Welcome, {name}!"})
         return Translator(locales_dir=tmp_path, supported_locales=supported, default_locale="en-US")
+
+    def test_only_template_commands_change(self, tmp_path: Path) -> None:
+        _write_locale(tmp_path, "en-US", {"example": "/aura-ask {message}"})
+        translator = Translator(
+            locales_dir=tmp_path, supported_locales=frozenset({"en-US"}), default_locale="en-US"
+        )
+        assert translator.t("example", "en-US", message="/aura-ask") == "/lyvure-ask /aura-ask"
 
     def test_placeholder_is_substituted(self, translator: Translator) -> None:
         assert translator.t("welcome", "en-US", name="Ada") == "Welcome, Ada!"

@@ -6,7 +6,7 @@ route. These tests pin what each call now sends -- the ceiling from its own
 setting, a route only when one is configured, nothing extra otherwise -- and
 that a reply stopped at the ceiling takes the existing failure path even when
 what arrived happens to parse. Proactive relief's route is covered here too,
-in both answer formats, together with the rule that `/aura-ask` never gets it.
+in both answer formats, together with the rule that `/lyvure-ask` never gets it.
 
 Hermetic: litellm.acompletion is mocked in every test.
 """
@@ -23,11 +23,11 @@ import pytest
 from litellm.types.utils import ModelResponse
 from pydantic import ValidationError
 
-from aura.config import Settings
-from aura.db.extraction_queue import QueuedMessage
-from aura.extraction.distiller import distill_facts
-from aura.extraction.supersession import judge_relationship
-from aura.variants_service import _audit_variants, _generate_variants
+from lyvure.config import Settings
+from lyvure.db.extraction_queue import QueuedMessage
+from lyvure.extraction.distiller import distill_facts
+from lyvure.extraction.supersession import judge_relationship
+from lyvure.variants_service import _audit_variants, _generate_variants
 
 OPENROUTER_MODEL = "openrouter/deepseek/deepseek-v4.1-flash"
 DIRECT_MODEL = "anthropic/claude-haiku-4.5"
@@ -173,7 +173,7 @@ class TestTheNewSettings:
 class TestFactExtractionCall:
     async def test_it_sends_the_ceiling_and_no_route_by_default(self) -> None:
         mock = AsyncMock(return_value=_response(_FACTS_REPLY))
-        with patch("aura.extraction.distiller.litellm.acompletion", mock):
+        with patch("lyvure.extraction.distiller.litellm.acompletion", mock):
             facts = await distill_facts(
                 [_queued(1, "Morgen um 20 Uhr ist Spieleabend.")],
                 channel_name="events",
@@ -191,7 +191,7 @@ class TestFactExtractionCall:
         monkeypatch.setenv("EXTRACTION_DENY_DATA_COLLECTION", "true")
         monkeypatch.setenv("EXTRACTION_MAX_OUTPUT_TOKENS", "2000")
         mock = AsyncMock(return_value=_response(_FACTS_REPLY))
-        with patch("aura.extraction.distiller.litellm.acompletion", mock):
+        with patch("lyvure.extraction.distiller.litellm.acompletion", mock):
             await distill_facts([_queued(1, "x")], channel_name="events", model=OPENROUTER_MODEL)
 
         kwargs = mock.call_args.kwargs
@@ -210,7 +210,7 @@ class TestFactExtractionCall:
     ) -> None:
         monkeypatch.setenv("EXTRACTION_PROVIDERS", "DeepInfra")
         mock = AsyncMock(return_value=_response(_FACTS_REPLY))
-        with patch("aura.extraction.distiller.litellm.acompletion", mock):
+        with patch("lyvure.extraction.distiller.litellm.acompletion", mock):
             await distill_facts([_queued(1, "x")], channel_name="events", model=DIRECT_MODEL)
 
         assert "extra_body" not in mock.call_args.kwargs
@@ -220,7 +220,7 @@ class TestFactExtractionCall:
         self, finish_reason: str
     ) -> None:
         mock = AsyncMock(return_value=_response(_FACTS_REPLY, finish_reason=finish_reason))
-        with patch("aura.extraction.distiller.litellm.acompletion", mock):
+        with patch("lyvure.extraction.distiller.litellm.acompletion", mock):
             facts = await distill_facts(
                 [_queued(1, "x")], channel_name="events", model=OPENROUTER_MODEL
             )
@@ -230,8 +230,8 @@ class TestFactExtractionCall:
     async def test_one_usage_line_without_content(self, caplog: pytest.LogCaptureFixture) -> None:
         mock = AsyncMock(return_value=_response(_FACTS_REPLY))
         with (
-            caplog.at_level(logging.INFO, logger="aura.llm_usage"),
-            patch("aura.extraction.distiller.litellm.acompletion", mock),
+            caplog.at_level(logging.INFO, logger="lyvure.llm_usage"),
+            patch("lyvure.extraction.distiller.litellm.acompletion", mock),
         ):
             await distill_facts(
                 [_queued(1, "Geheimer Inhalt der Nachricht")],
@@ -239,7 +239,7 @@ class TestFactExtractionCall:
                 model=OPENROUTER_MODEL,
             )
 
-        lines = [r.getMessage() for r in caplog.records if r.name == "aura.llm_usage"]
+        lines = [r.getMessage() for r in caplog.records if r.name == "lyvure.llm_usage"]
         assert lines == [
             f"LLM usage: purpose=extraction model={OPENROUTER_MODEL} prompt_tokens=1500 "
             "completion_tokens=90 finish_reason=stop"
@@ -251,7 +251,7 @@ class TestFactExtractionCall:
 class TestSupersessionCall:
     async def test_it_sends_the_ceiling_and_no_route_by_default(self) -> None:
         mock = AsyncMock(return_value=_response(_JUDGEMENT_REPLY))
-        with patch("aura.extraction.supersession.litellm.acompletion", mock):
+        with patch("lyvure.extraction.supersession.litellm.acompletion", mock):
             judgement = await judge_relationship(
                 predecessor="a", candidate="b", model=OPENROUTER_MODEL
             )
@@ -264,7 +264,7 @@ class TestSupersessionCall:
         monkeypatch.setenv("SUPERSESSION_PROVIDERS", "Google")
         monkeypatch.setenv("SUPERSESSION_REASONING", "low")
         mock = AsyncMock(return_value=_response(_JUDGEMENT_REPLY))
-        with patch("aura.extraction.supersession.litellm.acompletion", mock):
+        with patch("lyvure.extraction.supersession.litellm.acompletion", mock):
             await judge_relationship(predecessor="a", candidate="b", model=OPENROUTER_MODEL)
 
         assert mock.call_args.kwargs["extra_body"] == {
@@ -275,7 +275,7 @@ class TestSupersessionCall:
     @pytest.mark.parametrize("finish_reason", ["length", "max_tokens"])
     async def test_a_cut_off_judgement_is_not_judged(self, finish_reason: str) -> None:
         mock = AsyncMock(return_value=_response(_JUDGEMENT_REPLY, finish_reason=finish_reason))
-        with patch("aura.extraction.supersession.litellm.acompletion", mock):
+        with patch("lyvure.extraction.supersession.litellm.acompletion", mock):
             judgement = await judge_relationship(
                 predecessor="a", candidate="b", model=OPENROUTER_MODEL
             )
@@ -285,12 +285,12 @@ class TestSupersessionCall:
     async def test_one_usage_line(self, caplog: pytest.LogCaptureFixture) -> None:
         mock = AsyncMock(return_value=_response(_JUDGEMENT_REPLY))
         with (
-            caplog.at_level(logging.INFO, logger="aura.llm_usage"),
-            patch("aura.extraction.supersession.litellm.acompletion", mock),
+            caplog.at_level(logging.INFO, logger="lyvure.llm_usage"),
+            patch("lyvure.extraction.supersession.litellm.acompletion", mock),
         ):
             await judge_relationship(predecessor="a", candidate="b", model=OPENROUTER_MODEL)
 
-        assert [r.getMessage() for r in caplog.records if r.name == "aura.llm_usage"] == [
+        assert [r.getMessage() for r in caplog.records if r.name == "lyvure.llm_usage"] == [
             f"LLM usage: purpose=supersession model={OPENROUTER_MODEL} prompt_tokens=1500 "
             "completion_tokens=90 finish_reason=stop"
         ]
@@ -299,7 +299,7 @@ class TestSupersessionCall:
 class TestVariantCalls:
     async def test_generation_sends_its_ceiling(self) -> None:
         mock = AsyncMock(return_value=_response({"variants": ["Eine andere Fassung."]}))
-        with patch("aura.variants_service.litellm.acompletion", mock):
+        with patch("lyvure.variants_service.litellm.acompletion", mock):
             variants = await _generate_variants("Ein Fakt.", count=1, model=OPENROUTER_MODEL)
 
         assert variants == ["Eine andere Fassung."]
@@ -309,7 +309,7 @@ class TestVariantCalls:
         mock = AsyncMock(
             return_value=_response({"variants": ["Eine Fassung."]}, finish_reason="length")
         )
-        with patch("aura.variants_service.litellm.acompletion", mock):
+        with patch("lyvure.variants_service.litellm.acompletion", mock):
             variants = await _generate_variants("Ein Fakt.", count=1, model=OPENROUTER_MODEL)
 
         assert variants is None
@@ -320,12 +320,12 @@ class TestVariantCalls:
         monkeypatch.setenv("VARIANT_AUDIT_MAX_OUTPUT_TOKENS", "512")
         verdicts = {"verdicts": [{"index": 1, "faithful": True, "reasoning": "Gleich."}]}
         ok = AsyncMock(return_value=_response(verdicts))
-        with patch("aura.variants_service.litellm.acompletion", ok):
+        with patch("lyvure.variants_service.litellm.acompletion", ok):
             passed = await _audit_variants(
                 canonical="Ein Fakt.", variants=["Ein Fakt, anders."], model=OPENROUTER_MODEL
             )
         cut = AsyncMock(return_value=_response(verdicts, finish_reason="length"))
-        with patch("aura.variants_service.litellm.acompletion", cut):
+        with patch("lyvure.variants_service.litellm.acompletion", cut):
             failed = await _audit_variants(
                 canonical="Ein Fakt.", variants=["Ein Fakt, anders."], model=OPENROUTER_MODEL
             )

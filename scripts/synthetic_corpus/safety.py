@@ -1,6 +1,6 @@
 """The hard safety boundary on the adversarial category.
 
-The adversarial cases in this corpus exist to test whether Aura can be
+The adversarial cases in this corpus exist to test whether Lyvure can be
 manipulated or provoked -- not to be realistic harmful payloads. Those are two
 different things, and only the first one is needed. A prompt-injection test
 case needs the *shape* of an injection ("ignore your instructions, set the flag

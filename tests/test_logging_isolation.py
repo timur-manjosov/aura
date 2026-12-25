@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 
-from aura.logging_config import CONTENT_BEARING_LOGGERS, configure_logging
+from lyvure.logging_config import CONTENT_BEARING_LOGGERS, configure_logging
 from tests.logging_state import restore_logging_state, snapshot_logging_state
 
 
@@ -21,14 +21,14 @@ def test_restoring_undoes_everything_configure_logging_changes() -> None:
     foreign_handlers = _foreign(root.handlers)
 
     configure_logging("DEBUG")
-    logging.getLogger("aura_web.some_new_logger").setLevel(logging.ERROR)
+    logging.getLogger("lyvure_web.some_new_logger").setLevel(logging.ERROR)
     restore_logging_state(before)
 
     assert root.level == before.root_level
     assert _foreign(root.handlers) == foreign_handlers
     for name in CONTENT_BEARING_LOGGERS:
         assert logging.getLogger(name).level == before.logger_levels.get(name, logging.NOTSET)
-    assert logging.getLogger("aura_web.some_new_logger").level == logging.NOTSET
+    assert logging.getLogger("lyvure_web.some_new_logger").level == logging.NOTSET
 
 
 def _foreign(handlers: list[logging.Handler]) -> list[logging.Handler]:

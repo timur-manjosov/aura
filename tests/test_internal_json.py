@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from aura.internal_json import parse_strict_json_object
+from lyvure.internal_json import parse_strict_json_object
 
 
 @pytest.mark.parametrize("item", [b"1e309", b"-1e999", rb'"\ud800"', rb'{"\udc00":0}'])

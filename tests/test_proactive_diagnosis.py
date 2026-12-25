@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-from aura.db.encryption import connect_database, export_encrypted
-from aura.db.proactive_diagnosis import GuildDiagnosis, _hints, diagnose, format_text, run
-from aura.db.repository import init_schema
+from lyvure.db.encryption import connect_database, export_encrypted
+from lyvure.db.proactive_diagnosis import GuildDiagnosis, _hints, diagnose, format_text, run
+from lyvure.db.repository import init_schema
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 GUILD_MAIN = 111111111111111111
@@ -98,7 +98,7 @@ def _build(path: Path) -> None:
 
 @pytest.fixture
 def database(tmp_path: Path) -> Path:
-    path = tmp_path / "aura.db"
+    path = tmp_path / "lyvure.db"
     _build(path)
     return path
 

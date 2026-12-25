@@ -7,7 +7,7 @@ DiscordClient would have hidden -- the Basic-auth credential check, the
 form encoding, the string-typed permission bitmask, the ``after`` cursor
 pagination -- is exercised for real.
 
-It lives outside the aura_web package because two different consumers import
+It lives outside the lyvure_web package because two different consumers import
 it: the pytest suite in web/backend/tests, and scripts/verify_oauth_flow.py,
 which runs it and the real backend as separate uvicorn processes on real
 sockets so the raw HTTP can be captured with curl. Keeping one double for
@@ -34,7 +34,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 # Discord's real permission bits, repeated here rather than imported from
-# aura_web.permissions: a double that shares constants with the code it tests
+# lyvure_web.permissions: a double that shares constants with the code it tests
 # cannot catch that code getting a constant wrong.
 PERMISSION_MANAGE_GUILD = 32
 PERMISSION_ADMINISTRATOR = 8

@@ -1,4 +1,4 @@
-"""Tests for aura.db.variant_state: variant generation's daily cap.
+"""Tests for lyvure.db.variant_state: variant generation's daily cap.
 
 Deliberately mirrors tests/test_supersession_state.py case for case, which
 itself mirrors the cap half of tests/test_extraction_state.py and
@@ -21,15 +21,15 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_day
-from aura.db.repository import init_schema
-from aura.db.variant_state import (
+from lyvure.db.connection import utc_day
+from lyvure.db.repository import init_schema
+from lyvure.db.variant_state import (
     MAX_DAILY_CAP,
     VariantCallOutcome,
     count_variant_calls_on,
     try_acquire_variant_call_slot,
 )
-from aura.facts_service import add_fact
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -241,7 +241,7 @@ class TestCapRaces:
 
 class TestRestartDurability:
     async def test_a_spent_budget_survives_a_restart(self, tmp_path: Path, embedding_model) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -265,7 +265,7 @@ class TestRestartDurability:
     async def test_a_slot_claimed_before_a_crash_is_not_refunded(
         self, tmp_path: Path, embedding_model
     ) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)

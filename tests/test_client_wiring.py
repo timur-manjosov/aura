@@ -1,4 +1,4 @@
-"""Tests for AuraClient's own event wiring, without a gateway connection.
+"""Tests for LyvureClient's own event wiring, without a gateway connection.
 
 The listener's decisions are covered in test_proactive_listener.py; what is
 covered here is the part that only exists in main.py -- that on_message is
@@ -20,19 +20,19 @@ import discord
 import pytest
 from pydantic import SecretStr
 
-import aura.main
-from aura.backfill import ClientBackfillGateway
-from aura.billing import PlanGate
-from aura.config import Settings
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.extraction_queue import count_queued
-from aura.db.repository import init_schema
-from aura.knowledge_api import KnowledgeApi
-from aura.main import AuraClient, build_intents
-from aura.proactive.gate import ProactiveGateConfig
-from aura.proactive.grace import GraceRegistry
-from aura.retrieval.stopwords import StopwordLoadError
-from aura.setup_api import SetupApi
+import lyvure.main
+from lyvure.backfill import ClientBackfillGateway
+from lyvure.billing import PlanGate
+from lyvure.config import Settings
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.extraction_queue import count_queued
+from lyvure.db.repository import init_schema
+from lyvure.knowledge_api import KnowledgeApi
+from lyvure.main import LyvureClient, build_intents
+from lyvure.proactive.gate import ProactiveGateConfig
+from lyvure.proactive.grace import GraceRegistry
+from lyvure.retrieval.stopwords import StopwordLoadError
+from lyvure.setup_api import SetupApi
 
 GUILD_A = 100000000000000001
 
@@ -41,8 +41,8 @@ def _settings() -> Settings:
     return Settings(_env_file=None, discord_token="fake-token")  # type: ignore[call-arg]
 
 
-def _client() -> AuraClient:
-    return AuraClient(intents=build_intents(), settings=_settings())
+def _client() -> LyvureClient:
+    return LyvureClient(intents=build_intents(), settings=_settings())
 
 
 def _make_message() -> MagicMock:
@@ -86,7 +86,7 @@ _STARTUP_ATTRIBUTES = (
 )
 
 
-def _started_client() -> AuraClient:
+def _started_client() -> LyvureClient:
     """A client with every dependency setup_hook would have installed."""
     client = _client()
     client.db = MagicMock()
@@ -105,8 +105,8 @@ class TestOnMessage:
         client = _started_client()
         message = _make_message()
 
-        with patch("aura.main.handle_extraction_message", AsyncMock()):
-            with patch("aura.main.handle_message", AsyncMock()) as handler:
+        with patch("lyvure.main.handle_extraction_message", AsyncMock()):
+            with patch("lyvure.main.handle_message", AsyncMock()) as handler:
                 await client.on_message(message)
 
         handler.assert_awaited_once()
@@ -138,8 +138,8 @@ class TestOnMessage:
         client = _started_client()
         message = _make_message()
 
-        with patch("aura.main.handle_message", AsyncMock()):
-            with patch("aura.main.handle_extraction_message", AsyncMock()) as extractor:
+        with patch("lyvure.main.handle_message", AsyncMock()):
+            with patch("lyvure.main.handle_extraction_message", AsyncMock()) as extractor:
                 await client.on_message(message)
 
         extractor.assert_awaited_once()
@@ -163,8 +163,8 @@ class TestOnMessage:
         client = _started_client()
         setattr(client, missing, None)
 
-        with patch("aura.main.handle_extraction_message", AsyncMock()) as extractor:
-            with patch("aura.main.handle_message", AsyncMock()) as handler:
+        with patch("lyvure.main.handle_extraction_message", AsyncMock()) as extractor:
+            with patch("lyvure.main.handle_message", AsyncMock()) as handler:
                 with caplog.at_level(logging.WARNING):
                     await client.on_message(_make_message())
 
@@ -180,7 +180,7 @@ class TestOnMessage:
         # Unlike the setup_hook-installed dependencies above, the grace
         # registry needs no async setup and no settings -- it is built
         # eagerly in __init__, the same way a restart is meant to leave it:
-        # empty, ready, and requiring no recovery step (see aura.proactive.grace).
+        # empty, ready, and requiring no recovery step (see lyvure.proactive.grace).
         assert isinstance(_client().grace_registry, GraceRegistry)
 
 
@@ -207,7 +207,7 @@ class TestOnMemberJoin:
         client.plan_gate = PlanGate.unenforced()
         member = _make_member()
 
-        with patch("aura.main.handle_member_join", AsyncMock()) as handler:
+        with patch("lyvure.main.handle_member_join", AsyncMock()) as handler:
             await client.on_member_join(member)
 
         handler.assert_awaited_once()
@@ -228,7 +228,7 @@ class TestOnMemberJoin:
         client.plan_gate = PlanGate.unenforced()
         setattr(client, missing, None)
 
-        with patch("aura.main.handle_member_join", AsyncMock()) as handler:
+        with patch("lyvure.main.handle_member_join", AsyncMock()) as handler:
             with caplog.at_level(logging.WARNING):
                 await client.on_member_join(_make_member())
 
@@ -252,7 +252,7 @@ class TestMessageDeleteAndEdit:
         client = _started_client()
         message = _make_message()
 
-        with patch("aura.main.withdraw_message", AsyncMock()) as withdraw:
+        with patch("lyvure.main.withdraw_message", AsyncMock()) as withdraw:
             with patch.object(client.grace_registry, "notice_message_gone") as notice:
                 await client.on_message_delete(message)
 
@@ -267,7 +267,7 @@ class TestMessageDeleteAndEdit:
         payload.channel_id = 5
         payload.message_id = 9
 
-        with patch("aura.main.withdraw_message", AsyncMock()) as withdraw:
+        with patch("lyvure.main.withdraw_message", AsyncMock()) as withdraw:
             with patch.object(client.grace_registry, "notice_message_gone") as notice:
                 await client.on_raw_message_delete(payload)
 
@@ -282,7 +282,7 @@ class TestMessageDeleteAndEdit:
         after = _make_message()
         after.content = "a different question now"
 
-        with patch("aura.main.withdraw_message", AsyncMock()) as withdraw:
+        with patch("lyvure.main.withdraw_message", AsyncMock()) as withdraw:
             with patch.object(client.grace_registry, "notice_message_gone") as notice:
                 await client.on_message_edit(before, after)
 
@@ -393,11 +393,11 @@ def _p7a_startup_isolated() -> Iterator[None]:
     are in test_deletion_ledger.py and test_p7a_wiring.py.
     """
     with (
-        patch("aura.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
-        patch("aura.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
-        patch("aura.main.reapply_ledger", AsyncMock()),
-        patch("aura.main.prepare_for_service", AsyncMock()),
-        patch("aura.main.run_purge_sweeper", AsyncMock()),
+        patch("lyvure.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
+        patch("lyvure.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
+        patch("lyvure.main.reapply_ledger", AsyncMock()),
+        patch("lyvure.main.prepare_for_service", AsyncMock()),
+        patch("lyvure.main.run_purge_sweeper", AsyncMock()),
     ):
         yield
 
@@ -433,20 +433,20 @@ class TestBackfillWiring:
             await asyncio.Event().wait()
 
         with (
-            patch("aura.main.connect_database", AsyncMock(return_value=client.db)),
-            patch("aura.main.load_subscription_records", AsyncMock(return_value=[])),
-            patch("aura.db.bootstrap.init_schema", AsyncMock()),
-            patch("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
-            patch("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
-            patch("aura.main.asyncio.to_thread", AsyncMock(return_value=client.embedding_model)),
-            patch("aura.main.QuestionDetector.create", AsyncMock(return_value=question)),
+            patch("lyvure.main.connect_database", AsyncMock(return_value=client.db)),
+            patch("lyvure.main.load_subscription_records", AsyncMock(return_value=[])),
+            patch("lyvure.db.bootstrap.init_schema", AsyncMock()),
+            patch("lyvure.db.bootstrap.verify_signal_schema", AsyncMock()),
+            patch("lyvure.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
+            patch("lyvure.main.asyncio.to_thread", AsyncMock(return_value=client.embedding_model)),
+            patch("lyvure.main.QuestionDetector.create", AsyncMock(return_value=question)),
             patch(
-                "aura.main.create_fact_worthiness_detector",
+                "lyvure.main.create_fact_worthiness_detector",
                 AsyncMock(return_value=fact_worthiness),
             ),
-            patch("aura.main.run_extraction_sweeper", AsyncMock()),
-            patch("aura.main.run_digest_scheduler", AsyncMock()),
-            patch("aura.main.run_backfill_worker", fake_worker),
+            patch("lyvure.main.run_extraction_sweeper", AsyncMock()),
+            patch("lyvure.main.run_digest_scheduler", AsyncMock()),
+            patch("lyvure.main.run_backfill_worker", fake_worker),
             patch.object(client.tree, "sync", AsyncMock()),
         ):
             await client.setup_hook()
@@ -472,39 +472,39 @@ class TestBackfillWiring:
         client.embedding_model = MagicMock()
 
         with (
-            patch("aura.main.connect_database", AsyncMock(return_value=client.db)),
-            patch("aura.main.load_subscription_records", AsyncMock(return_value=[])),
-            patch("aura.db.bootstrap.init_schema", AsyncMock()),
-            patch("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
-            patch("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
-            patch("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
-            patch("aura.main.QuestionDetector.create", AsyncMock()),
-            patch("aura.main.create_fact_worthiness_detector", AsyncMock()),
-            patch("aura.main.run_extraction_sweeper", AsyncMock()),
-            patch("aura.main.run_digest_scheduler", AsyncMock()),
-            patch("aura.main.run_backfill_worker", AsyncMock()),
+            patch("lyvure.main.connect_database", AsyncMock(return_value=client.db)),
+            patch("lyvure.main.load_subscription_records", AsyncMock(return_value=[])),
+            patch("lyvure.db.bootstrap.init_schema", AsyncMock()),
+            patch("lyvure.db.bootstrap.verify_signal_schema", AsyncMock()),
+            patch("lyvure.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
+            patch("lyvure.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
+            patch("lyvure.main.QuestionDetector.create", AsyncMock()),
+            patch("lyvure.main.create_fact_worthiness_detector", AsyncMock()),
+            patch("lyvure.main.run_extraction_sweeper", AsyncMock()),
+            patch("lyvure.main.run_digest_scheduler", AsyncMock()),
+            patch("lyvure.main.run_backfill_worker", AsyncMock()),
             patch.object(client.tree, "sync", AsyncMock()),
         ):
             await client.setup_hook()
 
         names = {command.name for command in client.tree.get_commands()}
-        assert "aura-backfill" in names
+        assert "lyvure-backfill" in names
 
 
-def _setup_hook_patches(client: AuraClient, *, records: list[object] | None = None):
+def _setup_hook_patches(client: LyvureClient, *, records: list[object] | None = None):
     """Everything setup_hook touches outside billing, replaced; billing left real unless patched."""
     return (
-        patch("aura.main.connect_database", AsyncMock(return_value=client.db)),
-        patch("aura.main.load_subscription_records", AsyncMock(return_value=records or [])),
-        patch("aura.db.bootstrap.init_schema", AsyncMock()),
-        patch("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
-        patch("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
-        patch("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
-        patch("aura.main.QuestionDetector.create", AsyncMock()),
-        patch("aura.main.create_fact_worthiness_detector", AsyncMock()),
-        patch("aura.main.run_extraction_sweeper", AsyncMock()),
-        patch("aura.main.run_digest_scheduler", AsyncMock()),
-        patch("aura.main.run_backfill_worker", AsyncMock()),
+        patch("lyvure.main.connect_database", AsyncMock(return_value=client.db)),
+        patch("lyvure.main.load_subscription_records", AsyncMock(return_value=records or [])),
+        patch("lyvure.db.bootstrap.init_schema", AsyncMock()),
+        patch("lyvure.db.bootstrap.verify_signal_schema", AsyncMock()),
+        patch("lyvure.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
+        patch("lyvure.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
+        patch("lyvure.main.QuestionDetector.create", AsyncMock()),
+        patch("lyvure.main.create_fact_worthiness_detector", AsyncMock()),
+        patch("lyvure.main.run_extraction_sweeper", AsyncMock()),
+        patch("lyvure.main.run_digest_scheduler", AsyncMock()),
+        patch("lyvure.main.run_backfill_worker", AsyncMock()),
         patch.object(client.tree, "sync", AsyncMock()),
     )
 
@@ -530,8 +530,8 @@ class TestBillingWiring:
             for index, active in enumerate(patches):
                 if index != 1:  # 1 is load_subscription_records, replaced below
                     stack.enter_context(active)
-            stack.enter_context(patch("aura.db.bootstrap.verify_subscriptions_schema", migrate))
-            stack.enter_context(patch("aura.main.load_subscription_records", load))
+            stack.enter_context(patch("lyvure.db.bootstrap.verify_subscriptions_schema", migrate))
+            stack.enter_context(patch("lyvure.main.load_subscription_records", load))
             await client.setup_hook()
 
         assert order == ["migrate", "load"]
@@ -566,7 +566,7 @@ class TestBillingWiring:
         client.db = MagicMock()
         patches = _setup_hook_patches(client)
         with (
-            patch("aura.main.start_internal_api", AsyncMock()) as starter,
+            patch("lyvure.main.start_internal_api", AsyncMock()) as starter,
             patches[0],
             patches[1],
             patches[2],
@@ -595,12 +595,12 @@ class TestBillingWiring:
             internal_api_host="0.0.0.0",
             internal_api_port=9191,
         )
-        client = AuraClient(intents=build_intents(), settings=settings)
+        client = LyvureClient(intents=build_intents(), settings=settings)
         client.db = MagicMock()
         server = MagicMock()
         patches = _setup_hook_patches(client)
         with (
-            patch("aura.main.start_internal_api", AsyncMock(return_value=server)) as starter,
+            patch("lyvure.main.start_internal_api", AsyncMock(return_value=server)) as starter,
             patches[0],
             patches[1],
             patches[2],
@@ -662,7 +662,7 @@ class TestBillingWiring:
         ):
             await client.setup_hook()
 
-        assert "aura-plan" in {command.name for command in client.tree.get_commands()}
+        assert "lyvure-plan" in {command.name for command in client.tree.get_commands()}
 
         for task_name in ("extraction_sweeper", "digest_scheduler", "backfill_worker"):
             task = getattr(client, task_name)
@@ -674,12 +674,12 @@ class TestAskRetrievalStartup:
     """Hybrid retrieval: its stopword files are read once at startup, and their absence is loud, not fatal."""
 
     @staticmethod
-    async def _run_setup_hook(client: AuraClient) -> None:
+    async def _run_setup_hook(client: LyvureClient) -> None:
         async def to_thread(function: object, *args: object, **kwargs: object) -> object:
             # Only the stopword load really runs; the embedding model and the
             # detectors stay stubbed exactly as in _setup_hook_patches.
-            if function is aura.main.shipped_stopword_lists:
-                return aura.main.shipped_stopword_lists()
+            if function is lyvure.main.shipped_stopword_lists:
+                return lyvure.main.shipped_stopword_lists()
             return MagicMock()
 
         patches = _setup_hook_patches(client)
@@ -687,7 +687,7 @@ class TestAskRetrievalStartup:
             for index, active in enumerate(patches):
                 if index != 5:  # 5 is asyncio.to_thread, replaced below
                     stack.enter_context(active)
-            stack.enter_context(patch("aura.main.asyncio.to_thread", to_thread))
+            stack.enter_context(patch("lyvure.main.asyncio.to_thread", to_thread))
             await client.setup_hook()
 
     async def test_the_ready_line_names_the_gate_and_every_locale(
@@ -695,11 +695,13 @@ class TestAskRetrievalStartup:
     ) -> None:
         client = _client()
         client.db = MagicMock()
-        with caplog.at_level(logging.INFO, logger="aura.main"):
+        with caplog.at_level(logging.INFO, logger="lyvure.main"):
             await self._run_setup_hook(client)
-        [line] = [r.getMessage() for r in caplog.records if "/aura-ask retrieval" in r.getMessage()]
+        [line] = [
+            r.getMessage() for r in caplog.records if "/lyvure-ask retrieval" in r.getMessage()
+        ]
         assert line == (
-            "/aura-ask retrieval ready: similarity>=0.40, or word coverage>=0.50 with "
+            "/lyvure-ask retrieval ready: similarity>=0.40, or word coverage>=0.50 with "
             "similarity>=0.05; ranked by similarity + 0.50 x coverage; stopwords for 9 locale(s)"
         )
 
@@ -713,13 +715,13 @@ class TestAskRetrievalStartup:
             raise StopwordLoadError("simulated")
 
         with (
-            patch("aura.main.shipped_stopword_lists", unreadable),
-            caplog.at_level(logging.INFO, logger="aura.main"),
+            patch("lyvure.main.shipped_stopword_lists", unreadable),
+            caplog.at_level(logging.INFO, logger="lyvure.main"),
         ):
             await self._run_setup_hook(client)
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert any("word matching unavailable" in r.getMessage() for r in warnings)
-        assert not any("/aura-ask retrieval ready" in r.getMessage() for r in caplog.records)
+        assert not any("/lyvure-ask retrieval ready" in r.getMessage() for r in caplog.records)
         assert isinstance(client.plan_gate, PlanGate)  # the rest of startup ran
 
 
@@ -736,8 +738,8 @@ async def test_extraction_intake_is_not_queued_behind_the_grace_period() -> None
         extracted.set()
 
     with (
-        patch("aura.main.handle_message", proactive),
-        patch("aura.main.handle_extraction_message", extract),
+        patch("lyvure.main.handle_message", proactive),
+        patch("lyvure.main.handle_extraction_message", extract),
     ):
         task = asyncio.create_task(client.on_message(_make_message()))
         try:
@@ -777,7 +779,7 @@ async def test_withdrawal_during_extraction_scoring_prevents_late_enqueue(event:
             db, guild_id=GUILD_A, channel_id=5, enabled=True, updated_by_id=1
         )
         with (
-            patch("aura.main.handle_message", AsyncMock()),
+            patch("lyvure.main.handle_message", AsyncMock()),
             client.grace_registry.watch_answer(channel_id=5, asker_id=42, message_id=9) as watch,
         ):
             task = asyncio.create_task(client.on_message(message))
@@ -804,7 +806,7 @@ async def test_withdrawal_during_extraction_scoring_prevents_late_enqueue(event:
 
 
 async def test_bulk_delete_leaves_other_queued_messages_intact() -> None:
-    from aura.db.extraction_queue import enqueue_message
+    from lyvure.db.extraction_queue import enqueue_message
 
     client = _started_client()
     now = datetime(2026, 1, 1, tzinfo=UTC)

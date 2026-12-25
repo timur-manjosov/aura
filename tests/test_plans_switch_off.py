@@ -7,11 +7,11 @@ with the switch off, and show that each one takes the old path.
 
 from __future__ import annotations
 
-from aura.billing import PlanGate
-from aura.billing.plan_gate import tiers_on
-from aura.config import BillingMode, Settings
-from aura.db.ask_state import _ACQUIRE_ASK_SLOT_SQL, _ACQUIRE_ASK_SLOT_WITH_MONTH_SQL
-from aura.privacy.sweeper import retention_policy
+from lyvure.billing import PlanGate
+from lyvure.billing.plan_gate import tiers_on
+from lyvure.config import BillingMode, Settings
+from lyvure.db.ask_state import _ACQUIRE_ASK_SLOT_SQL, _ACQUIRE_ASK_SLOT_WITH_MONTH_SQL
+from lyvure.privacy.sweeper import retention_policy
 
 
 def _off(**overrides: object) -> Settings:

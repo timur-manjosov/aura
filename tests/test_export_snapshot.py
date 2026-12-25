@@ -10,11 +10,11 @@ from unittest.mock import MagicMock, patch
 import aiosqlite
 import pytest
 
-from aura.commands import data_admin
-from aura.db import repository
-from aura.db.connection import connection_lock
-from aura.db.models import Fact, FactStatus
-from aura.privacy.export import ExportFile
+from lyvure.commands import data_admin
+from lyvure.db import repository
+from lyvure.db.connection import connection_lock
+from lyvure.db.models import Fact, FactStatus
+from lyvure.privacy.export import ExportFile
 from tests.db_observers import fact_reads, trace_sql
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.privacy_data import GUILD_A, GUILD_B, MEMBER
@@ -120,8 +120,8 @@ async def test_export_decodes_history_off_the_gateway(store: LocalStore) -> None
 
 async def test_export_rejects_excess_before_rendering_history(store: LocalStore) -> None:
     """A raw payload larger than either upload already excludes a complete CSV."""
-    from aura.i18n import t
-    from aura.privacy.export import MAX_EXPORT_FILE_BYTES
+    from lyvure.i18n import t
+    from lyvure.privacy.export import MAX_EXPORT_FILE_BYTES
 
     async with store.open() as db, store.ledger() as ledger:
         chunk = "資料" * 250
@@ -149,7 +149,7 @@ async def test_references_and_history_survive_a_commit_between_reads(store: Loca
     """An independent WAL commit belongs entirely to the next export."""
     from contextlib import closing
 
-    from aura.db.encryption import open_sync
+    from lyvure.db.encryption import open_sync
 
     async with store.open() as db, store.ledger() as ledger:
         ids = await _seed(db)

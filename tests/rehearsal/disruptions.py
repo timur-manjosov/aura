@@ -10,14 +10,14 @@ from unittest.mock import patch
 
 import httpx
 
-from aura.db.ask_state import count_ask_calls_on, count_month_answers
-from aura.db.connection import connection_lock, utc_day
-from aura.db.proactive_state import count_escalations_on
-from aura.operations import Incident
-from aura.readiness import Readiness
-from aura_web.billing_sync import run_reconciler
-from aura_web.context import ServiceContext
 from discord_fakes import FakeChannel, _sent
+from lyvure.db.ask_state import count_ask_calls_on, count_month_answers
+from lyvure.db.connection import connection_lock, utc_day
+from lyvure.db.proactive_state import count_escalations_on
+from lyvure.operations import Incident
+from lyvure.readiness import Readiness
+from lyvure_web.billing_sync import run_reconciler
+from lyvure_web.context import ServiceContext
 from tests.offline_storage import LocalStore
 from tests.rehearsal.delivery import Arrival, Deliveries, Mailbox
 from tests.rehearsal.fleet import ARREARS, GUILDS, START, Fleet, fleet

@@ -34,14 +34,14 @@ from tests.test_digest_scheduler import FakeGateway as DigestSink
 from tests.test_onboarding_listener import CHANNEL_A, GUILD_A, _settings, configure
 from tests.test_onboarding_listener import FakeGateway as WelcomeSink
 
-from aura.billing import PlanGate
-from aura.db.connection import utc_iso
-from aura.db.repository import init_schema
-from aura.digest.builder import build_digest
-from aura.digest.formatter import build_digest_embed
-from aura.digest.scheduler import send_due_digests
-from aura.onboarding.listener import handle_member_join
 from benchmark_setup import REPEATS, _measure
+from lyvure.billing import PlanGate
+from lyvure.db.connection import utc_iso
+from lyvure.db.repository import init_schema
+from lyvure.digest.builder import build_digest
+from lyvure.digest.formatter import build_digest_embed
+from lyvure.digest.scheduler import send_due_digests
+from lyvure.onboarding.listener import handle_member_join
 
 _START: Final = datetime(2026, 12, 10, tzinfo=UTC)
 _INTERVAL: Final = timedelta(days=7)
@@ -202,8 +202,8 @@ async def _welcomes(db: aiosqlite.Connection) -> None:
         assert len(sink.sent) == settings.onboarding_daily_cap
 
     with (
-        patch("aura.onboarding.listener.utc_now", side_effect=lambda: now),
-        patch("aura.db.connection.utc_now", side_effect=lambda: now),
+        patch("lyvure.onboarding.listener.utc_now", side_effect=lambda: now),
+        patch("lyvure.db.connection.utc_now", side_effect=lambda: now),
     ):
         await _measure(db, 1, f"{_JOINS}-joins-{_FACTS}-rules", burst)
 

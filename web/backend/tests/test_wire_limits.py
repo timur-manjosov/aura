@@ -10,10 +10,10 @@ import httpx
 import pytest
 from starlette.requests import Request
 
-from aura_web import request_bodies, upstream_http
-from aura_web.request_bodies import BodyTooLargeError, parse_json_object, read_bounded_body
-from aura_web.stripe_events import InvalidEventError, parse_verified_event
-from aura_web.upstream_http import UpstreamResponseTooLargeError, bound_responses
+from lyvure_web import request_bodies, upstream_http
+from lyvure_web.request_bodies import BodyTooLargeError, parse_json_object, read_bounded_body
+from lyvure_web.stripe_events import InvalidEventError, parse_verified_event
+from lyvure_web.upstream_http import UpstreamResponseTooLargeError, bound_responses
 
 _LIMIT: Final = 128
 _FRAMES: Final = (b"a" * (_LIMIT - 1), b"b" * 2)

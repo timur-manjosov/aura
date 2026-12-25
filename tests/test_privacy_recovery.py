@@ -9,23 +9,23 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.config import CrossGuildBudgetMode, DataPurgeMode, Settings
-from aura.db.connection import utc_day, utc_iso
-from aura.db.cross_guild_budget import get_cross_guild_status
-from aura.db.deletion import MemberDeletionMode
-from aura.db.encryption import DatabaseOpenError, open_sync
-from aura.db.guild_departures import clear_departure, mark_departed
-from aura.db.pending_facts import FactCategory, stage_pending_fact
-from aura.db.supersession_state import count_supersession_calls_on
-from aura.db.variant_state import count_variant_calls_on
-from aura.privacy.ledger import DeletionLedger, DeletionReason
-from aura.privacy.requests import (
+from lyvure.config import CrossGuildBudgetMode, DataPurgeMode, Settings
+from lyvure.db.connection import utc_day, utc_iso
+from lyvure.db.cross_guild_budget import get_cross_guild_status
+from lyvure.db.deletion import MemberDeletionMode
+from lyvure.db.encryption import DatabaseOpenError, open_sync
+from lyvure.db.guild_departures import clear_departure, mark_departed
+from lyvure.db.pending_facts import FactCategory, stage_pending_fact
+from lyvure.db.supersession_state import count_supersession_calls_on
+from lyvure.db.variant_state import count_variant_calls_on
+from lyvure.privacy.ledger import DeletionLedger, DeletionReason
+from lyvure.privacy.requests import (
     execute_fact_deletion,
     execute_guild_purge,
     execute_member_deletion,
     reapply_ledger,
 )
-from aura.privacy.sweeper import run_purge_cycle
+from lyvure.privacy.sweeper import run_purge_cycle
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.privacy_data import (
     AFTER,
@@ -141,7 +141,7 @@ async def test_deletion_preserves_spent_limits(store: LocalStore) -> None:
                 )
             ).total_estimated_usd
 
-        from aura.plans.cost_brake import free_daily_spend_usd, guild_month_cost_eur
+        from lyvure.plans.cost_brake import free_daily_spend_usd, guild_month_cost_eur
         from tests.test_plans_cost_brakes import _gate, _settings
 
         config = _settings()
@@ -224,14 +224,14 @@ async def test_fact_replay_covers_earlier_pending_stage(store: LocalStore) -> No
 
 async def test_return_between_due_snapshot_and_claim_keeps_data(store: LocalStore) -> None:
     async with store.open() as db, store.ledger() as ledger:
-        from aura.db.guild_departures import due_departures
+        from lyvure.db.guild_departures import due_departures
 
         await add_fact(db, guild_id=GUILD_A, author=OTHER, when=BEFORE)
         await mark_departed(db, guild_id=GUILD_A, now=REQUEST - timedelta(days=30), grace_days=30)
         due = await due_departures(db, now=REQUEST)
         await clear_departure(db, guild_id=GUILD_A)
         await mark_departed(db, guild_id=GUILD_A, now=REQUEST, grace_days=30)
-        with patch("aura.privacy.sweeper.due_departures", return_value=due):
+        with patch("lyvure.privacy.sweeper.due_departures", return_value=due):
             await run_purge_cycle(
                 db,
                 ledger,

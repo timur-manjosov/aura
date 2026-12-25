@@ -2,8 +2,8 @@
 
 PROACTIVE_REQUEST_TIMEOUT_SECONDS: unset is exactly the call of before; set, it
 is the client timeout and a hard deadline around the answer call, in both
-formats, and /aura-ask never reads it. The grace period's watch continues
-while the answer is written and checked (aura.proactive.grace.AnswerWatch), and
+formats, and /lyvure-ask never reads it. The grace period's watch continues
+while the answer is written and checked (lyvure.proactive.grace.AnswerWatch), and
 an answer past `answer_deadline_seconds` after the grace period is not posted.
 """
 
@@ -18,18 +18,18 @@ import aiosqlite
 import pytest
 from pydantic import ValidationError
 
-from aura import answer_contract, synthesis
-from aura.billing import PlanGate
-from aura.db.repository import init_schema
-from aura.grounding import PROACTIVE_GROUNDING_TIMEOUT_SECONDS, GroundingOutcome
-from aura.proactive.grace import GraceRegistry
-from aura.proactive.listener import _wait_then_respond
-from aura.proactive.responder import (
+from lyvure import answer_contract, synthesis
+from lyvure.billing import PlanGate
+from lyvure.db.repository import init_schema
+from lyvure.grounding import PROACTIVE_GROUNDING_TIMEOUT_SECONDS, GroundingOutcome
+from lyvure.proactive.grace import GraceRegistry
+from lyvure.proactive.listener import _wait_then_respond
+from lyvure.proactive.responder import (
     DEFAULT_ANSWER_TIMEOUT_SECONDS,
     answer_deadline_seconds,
     respond_with_synthesis,
 )
-from aura.synthesis import SynthesisResult
+from lyvure.synthesis import SynthesisResult
 from tests.test_answer_v2_paths import (
     GUILD,
     _contract_for,
@@ -193,11 +193,11 @@ def _legacy_patches(fact: Any, synth: Any | None = None) -> Any:
     legacy = SynthesisResult(answer="In #welcome.", used_fact_ids=[fact.id], answers_question=True)
     return (
         patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             synth or AsyncMock(return_value=legacy),
         ),
         patch(
-            "aura.proactive.responder.verify_answer_grounded",
+            "lyvure.proactive.responder.verify_answer_grounded",
             AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ),
     )
@@ -206,11 +206,11 @@ def _legacy_patches(fact: Any, synth: Any | None = None) -> Any:
 def _v2_patches(fact: Any, synth: Any | None = None) -> Any:
     return (
         patch(
-            "aura.proactive.responder.synthesize_contract_answer",
+            "lyvure.proactive.responder.synthesize_contract_answer",
             synth or AsyncMock(return_value=_contract_for(fact, lead="In #welcome.")),
         ),
         patch(
-            "aura.proactive.responder.verify_answer_v2",
+            "lyvure.proactive.responder.verify_answer_v2",
             AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ),
     )
@@ -249,7 +249,7 @@ class TestTheResponder:
         with (
             first as synth,
             second,
-            caplog.at_level(logging.INFO, logger="aura.proactive.responder"),
+            caplog.at_level(logging.INFO, logger="lyvure.proactive.responder"),
         ):
             outcome = await _respond(conn, message, _settings(**overrides), _Stale(reason))
 
@@ -285,7 +285,7 @@ class TestTheResponder:
         with (
             first as synth,
             second,
-            patch("aura.proactive.responder.asyncio.wait_for", _tripwire("a deadline")),
+            patch("lyvure.proactive.responder.asyncio.wait_for", _tripwire("a deadline")),
         ):
             outcome = await _respond(conn, message, _settings(**overrides), None)
 
@@ -306,10 +306,10 @@ class TestTheResponder:
         settings = _settings(proactive_request_timeout_seconds=5, **overrides)
         with (
             first,
-            patch("aura.proactive.responder.verify_answer_grounded", _tripwire("legacy check")),
-            patch("aura.proactive.responder.verify_answer_v2", _tripwire("v2 check")),
-            patch("aura.proactive.responder.asyncio.wait_for", _fast_wait_for),
-            caplog.at_level(logging.WARNING, logger="aura.proactive.responder"),
+            patch("lyvure.proactive.responder.verify_answer_grounded", _tripwire("legacy check")),
+            patch("lyvure.proactive.responder.verify_answer_v2", _tripwire("v2 check")),
+            patch("lyvure.proactive.responder.asyncio.wait_for", _fast_wait_for),
+            caplog.at_level(logging.WARNING, logger="lyvure.proactive.responder"),
         ):
             # Bounded here too, so a responder that ignored its deadline fails
             # this test in seconds instead of sleeping an hour.
@@ -375,16 +375,16 @@ class TestTheListenerKeepsWatching:
             )
 
         with (
-            patch("aura.proactive.responder.synthesize_answer", synth),
+            patch("lyvure.proactive.responder.synthesize_answer", synth),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.proactive.listener.update_grace_outcome", AsyncMock()),
+            patch("lyvure.proactive.listener.update_grace_outcome", AsyncMock()),
             # The wake-time recheck (an escalation row, the plan) is not what
             # these tests are about; it passes so the answer is really written.
             patch(
-                "aura.proactive.listener._still_fresh_enough_for_synthesis",
+                "lyvure.proactive.listener._still_fresh_enough_for_synthesis",
                 AsyncMock(return_value=True),
             ),
         ):
@@ -447,6 +447,6 @@ class TestTheListenerKeepsWatching:
 
 
 async def _proactive_fact(conn: aiosqlite.Connection) -> list[Any]:
-    from aura.db.repository import get_active_facts
+    from lyvure.db.repository import get_active_facts
 
     return await get_active_facts(conn, guild_id=GUILD)

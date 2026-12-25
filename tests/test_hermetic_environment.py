@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from aura.config import ConfigurationError, Settings, load_settings
-from aura_web.config import WebSettings
+from lyvure.config import ConfigurationError, Settings, load_settings
+from lyvure_web.config import WebSettings
 from tests.conftest import RUN_REAL_LLM_ENV, settings_environment_names
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -73,9 +73,9 @@ class TestNoSettingReachesATestUnlessItSetsIt:
             "BILLING_MODE",
             "BILLING_COMPLIMENTARY_GUILD_IDS",
             "DATABASE_PATH",
-            "AURA_WEB_STRIPE_SECRET_KEY",
-            "AURA_WEB_BOT_INTERNAL_API_SECRET",
-            "AURA_WEB_DISCORD_BOT_TOKEN",
+            "LYVURE_WEB_STRIPE_SECRET_KEY",
+            "LYVURE_WEB_BOT_INTERNAL_API_SECRET",
+            "LYVURE_WEB_DISCORD_BOT_TOKEN",
         ],
     )
     def test_the_scrub_covers_the_credentials_and_the_billing_switches(self, name: str) -> None:
@@ -128,7 +128,7 @@ class TestNoDotenvFileIsReadUnlessATestAsks:
         (tmp_path / ".env").write_text("DISCORD_TOKEN=from-a-stray-file\n", encoding="utf-8")
         (tmp_path / "web").mkdir()
         (tmp_path / "web" / ".env").write_text(
-            "AURA_WEB_STRIPE_SECRET_KEY=rk_test_strayFileValue\n", encoding="utf-8"
+            "LYVURE_WEB_STRIPE_SECRET_KEY=rk_test_strayFileValue\n", encoding="utf-8"
         )
 
         with pytest.raises(ConfigurationError):

@@ -12,14 +12,14 @@ import aiosqlite
 import pytest
 from fastembed import TextEmbedding
 
-from aura.commands.ask import _claim_paid_answer_on_plan
-from aura.config import Settings
-from aura.db.ask_state import AskCallOutcome, count_month_answers
-from aura.db.connection import utc_day, utc_iso
-from aura.db.cross_guild_budget import Ledger, cost_per_call_usd
-from aura.db.encryption import connect_database, create_encrypted_database
-from aura.db.repository import init_schema
-from aura.plans.calendar import month_window
+from lyvure.commands.ask import _claim_paid_answer_on_plan
+from lyvure.config import Settings
+from lyvure.db.ask_state import AskCallOutcome, count_month_answers
+from lyvure.db.connection import utc_day, utc_iso
+from lyvure.db.cross_guild_budget import Ledger, cost_per_call_usd
+from lyvure.db.encryption import connect_database, create_encrypted_database
+from lyvure.db.repository import init_schema
+from lyvure.plans.calendar import month_window
 from tests.test_plans_cost_brakes import FREE_A, FREE_B, PLUS, PRO, _gate, _settings
 
 END = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
@@ -125,7 +125,7 @@ async def test_decimal_equality_does_not_sound_the_monthly_alarm(pair: DBPair) -
 @pytest.mark.parametrize("guild,limit", [(PRO, 750), (PLUS, 2500)])
 @pytest.mark.parametrize("order", ["ask", "post", "race"])
 async def test_one_last_combined_answer(pair: DBPair, guild: int, limit: int, order: str) -> None:
-    from aura.plans.answers import PostReservation
+    from lyvure.plans.answers import PostReservation
 
     settings = _settings()
     await _seed(pair[0], guild, limit - 1, END - timedelta(days=1))
@@ -151,7 +151,7 @@ async def test_one_last_combined_answer(pair: DBPair, guild: int, limit: int, or
 
 
 async def test_stood_down_answer_releases_only_its_own_slot(pair: DBPair) -> None:
-    from aura.plans.answers import PostReservation
+    from lyvure.plans.answers import PostReservation
 
     settings = _settings(plan_pro_monthly_answers=1)
     first, second = [PostReservation(db, _gate(settings), settings, PRO) for db in pair]
@@ -171,9 +171,9 @@ async def test_stood_down_answer_releases_only_its_own_slot(pair: DBPair) -> Non
 async def test_import_allowance_with_two_independent_daily_snapshots(
     pair: DBPair, guild: int, cap: int
 ) -> None:
-    from aura.db.backfill_runs import start_backfill_run
-    from aura.db.backfill_state import try_acquire_backfill_call_slot
-    from aura.plans.imports import import_batches_left
+    from lyvure.db.backfill_runs import start_backfill_run
+    from lyvure.db.backfill_state import try_acquire_backfill_call_slot
+    from lyvure.plans.imports import import_batches_left
 
     db, second = pair
     settings = _settings()
@@ -218,9 +218,9 @@ async def test_import_allowance_with_two_independent_daily_snapshots(
 async def test_capture_batches_and_shared_judgements(
     pair: DBPair, guild: int, cap: int, judges: int
 ) -> None:
-    from aura.db.extraction_state import try_acquire_extraction_call_slot
-    from aura.db.pending_facts import FactCategory, stage_pending_fact
-    from aura.db.supersession_state import reserve_judgement
+    from lyvure.db.extraction_state import try_acquire_extraction_call_slot
+    from lyvure.db.pending_facts import FactCategory, stage_pending_fact
+    from lyvure.db.supersession_state import reserve_judgement
 
     db, other = pair
     settings = _settings()
@@ -279,8 +279,8 @@ async def test_capture_batches_and_shared_judgements(
 async def test_exact_operator_limit_uses_one_utc_day_across_plans(
     pair: DBPair, mode: str, allowed: int
 ) -> None:
-    from aura.config import CrossGuildBudgetMode
-    from aura.db.cross_guild_budget import get_cross_guild_status
+    from lyvure.config import CrossGuildBudgetMode
+    from lyvure.db.cross_guild_budget import get_cross_guild_status
 
     price = cost_per_call_usd(Ledger.ASK)
     settings = _settings(cross_guild_daily_budget_usd=price, cross_guild_budget_mode=mode)
@@ -298,10 +298,10 @@ async def test_two_checked_answers_compete_for_one_actual_handoff(pair: DBPair, 
     """Both checkers must finish before either answer reserves or sends."""
     from unittest.mock import patch
 
-    from aura.billing import PlanGate
-    from aura.grounding import GroundingOutcome
-    from aura.plans.answers import PostReservation
-    from aura.proactive.responder import respond_with_synthesis
+    from lyvure.billing import PlanGate
+    from lyvure.grounding import GroundingOutcome
+    from lyvure.plans.answers import PostReservation
+    from lyvure.proactive.responder import respond_with_synthesis
     from tests.test_answer_v2_paths import GUILD, _MatchingModel, _proactive_setup
     from tests.test_answer_v2_paths import _settings as answer_settings
     from tests.test_proactive_freshness import FORMATS
@@ -337,8 +337,8 @@ async def test_two_checked_answers_compete_for_one_actual_handoff(pair: DBPair, 
     checker = "verify_answer_v2" if fmt == "v2" else "verify_answer_grounded"
     with (
         synth,
-        patch("aura.proactive.responder.utc_now", return_value=END),
-        patch(f"aura.proactive.responder.{checker}", side_effect=verify) as check,
+        patch("lyvure.proactive.responder.utc_now", return_value=END),
+        patch(f"lyvure.proactive.responder.{checker}", side_effect=verify) as check,
     ):
         async with asyncio.timeout(10):
             posted = await asyncio.gather(*(respond(db) for db in pair))
@@ -375,7 +375,7 @@ async def test_ask_cooldown_expires_at_thirty_seconds() -> None:
 
 
 async def test_question_waiting_for_a_plan_change_uses_new_limits(pair: DBPair) -> None:
-    from aura.db.connection import connection_lock
+    from lyvure.db.connection import connection_lock
 
     settings = _settings()
     gate = _gate(settings)
@@ -409,8 +409,8 @@ async def test_tell_the_longest_reset_when_two_limits_apply(pair: DBPair, brake:
 
 
 async def test_trial_and_first_fact_are_ordered_at_the_write(pair: DBPair) -> None:
-    from aura.db.guild_trials import load_trials, start_trial
-    from aura.db.repository import create_fact
+    from lyvure.db.guild_trials import load_trials, start_trial
+    from lyvure.db.repository import create_fact
 
     await create_fact(
         pair[1],
@@ -433,9 +433,9 @@ async def test_trial_and_first_fact_are_ordered_at_the_write(pair: DBPair) -> No
 async def test_one_trial_lasts_fourteen_utc_days_across_the_clock_change(pair: DBPair) -> None:
     from zoneinfo import ZoneInfo
 
-    from aura.billing.plan_gate import PlanGate
-    from aura.db.guild_trials import load_trials
-    from aura.plans.trials import start_trial_if_eligible
+    from lyvure.billing.plan_gate import PlanGate
+    from lyvure.db.guild_trials import load_trials
+    from lyvure.plans.trials import start_trial_if_eligible
 
     joined = datetime(2026, 3, 21, 14, tzinfo=ZoneInfo("Europe/Berlin"))
     now = joined.astimezone(UTC)
@@ -454,8 +454,8 @@ async def test_one_trial_lasts_fourteen_utc_days_across_the_clock_change(pair: D
 async def test_trial_remains_visible_if_join_is_cancelled_after_commit(pair: DBPair) -> None:
     from unittest.mock import patch
 
-    from aura.db.guild_trials import load_trials
-    from aura.plans.trials import start_trial_if_eligible
+    from lyvure.db.guild_trials import load_trials
+    from lyvure.plans.trials import start_trial_if_eligible
 
     db, other = pair
     gate = _gate(_settings())
@@ -492,8 +492,8 @@ async def test_daily_and_monthly_prices_do_not_mix(
     ceiling includes variants. No monthly EUR rate is defined for them.
     The longer pause determines the displayed reset when both lines bind.
     """
-    from aura.db.proactive_state import record_extra_answer_call
-    from aura.plans.cost_brake import free_daily_spend_usd, guild_month_cost_eur
+    from lyvure.db.proactive_state import record_extra_answer_call
+    from lyvure.plans.cost_brake import free_daily_spend_usd, guild_month_cost_eur
     from tests.test_cross_guild_budget import (
         NOON,
         TOMORROW,

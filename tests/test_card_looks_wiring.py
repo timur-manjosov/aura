@@ -18,16 +18,16 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.card_delivery import reply_with_card, send_card_to_channel
-from aura.cards import build_notice
-from aura.commands.notices import edit_into_confirmation, send_confirmation
-from aura.commands.plan import plan_command, send_pro_refusal
-from aura.config import CardStyle, MessageLook, Settings
-from aura.db.repository import init_schema
-from aura.digest.scheduler import send_due_digests
-from aura.onboarding.listener import handle_member_join
-from aura.theme import ACCENT_COLORS, KIND_SYMBOLS, MessageKind
+from lyvure.billing import PlanGate
+from lyvure.card_delivery import reply_with_card, send_card_to_channel
+from lyvure.cards import build_notice
+from lyvure.commands.notices import edit_into_confirmation, send_confirmation
+from lyvure.commands.plan import plan_command, send_pro_refusal
+from lyvure.config import CardStyle, MessageLook, Settings
+from lyvure.db.repository import init_schema
+from lyvure.digest.scheduler import send_due_digests
+from lyvure.onboarding.listener import handle_member_join
+from lyvure.theme import ACCENT_COLORS, KIND_SYMBOLS, MessageKind
 
 
 def _settings(**overrides: object) -> Settings:
@@ -38,7 +38,7 @@ def _settings(**overrides: object) -> Settings:
 
 @pytest.fixture
 async def conn():
-    """A fresh in-memory database with Aura's schema."""
+    """A fresh in-memory database with Lyvure's schema."""
     connection = await aiosqlite.connect(":memory:")
     await init_schema(connection)
     yield connection
@@ -314,9 +314,9 @@ async def test_large_summary_text_runs_off_loop_before_discord_views(
     """Check execution context without timing assumptions or a real Discord client."""
     import threading
 
-    from aura.answer_card import AnswerCard, card_to_embed, card_to_layout_view
-    from aura.digest.scheduler import preview_digest
-    from aura.display_safety import summary_text
+    from lyvure.answer_card import AnswerCard, card_to_embed, card_to_layout_view
+    from lyvure.digest.scheduler import preview_digest
+    from lyvure.display_safety import summary_text
     from tests.test_digest_scheduler import (
         CHANNEL_A,
         GUILD_A,
@@ -346,9 +346,9 @@ async def test_large_summary_text_runs_off_loop_before_discord_views(
         return card_to_layout_view(card)
 
     for module in ("cards", "digest.formatter", "onboarding.formatter"):
-        monkeypatch.setattr(f"aura.{module}.summary_text", measure)
-    monkeypatch.setattr("aura.card_delivery.card_to_embed", embed)
-    monkeypatch.setattr("aura.card_delivery.card_to_layout_view", view)
+        monkeypatch.setattr(f"lyvure.{module}.summary_text", measure)
+    monkeypatch.setattr("lyvure.card_delivery.card_to_embed", embed)
+    monkeypatch.setattr("lyvure.card_delivery.card_to_layout_view", view)
 
     channel = RecordingChannel(CHANNEL_A, GUILD_A)
     gateway = MagicMock()

@@ -1,8 +1,8 @@
-"""Tests for aura.db.extraction_channel_config: the per-channel on/off switch
+"""Tests for lyvure.db.extraction_channel_config: the per-channel on/off switch
 for automatic fact extraction (Phase 3a).
 
 Deliberately mirrors tests/test_channel_config.py case for case: this module
-is a sibling of aura.db.proactive_channel_config with the same shape and the
+is a sibling of lyvure.db.proactive_channel_config with the same shape and the
 same invariants (see schema.sql's extraction_channel_config comment for why
 it is a separate table rather than a second column), so it earns the same
 depth of evidence, including the same concurrency test -- see
@@ -19,8 +19,8 @@ import asyncio
 import aiosqlite
 import pytest
 
-from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
-from aura.db.repository import init_schema
+from lyvure.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -132,7 +132,7 @@ class TestIndependenceFromProactiveConfig:
     async def test_enabling_extraction_does_not_enable_proactive_relief(
         self, conn: aiosqlite.Connection
     ) -> None:
-        from aura.db.proactive_channel_config import is_channel_enabled
+        from lyvure.db.proactive_channel_config import is_channel_enabled
 
         await set_extraction_enabled(
             conn, guild_id=GUILD_A, channel_id=5, enabled=True, updated_by_id=1
@@ -143,7 +143,7 @@ class TestIndependenceFromProactiveConfig:
     async def test_enabling_proactive_relief_does_not_enable_extraction(
         self, conn: aiosqlite.Connection
     ) -> None:
-        from aura.db.proactive_channel_config import set_channel_enabled
+        from lyvure.db.proactive_channel_config import set_channel_enabled
 
         await set_channel_enabled(
             conn, guild_id=GUILD_A, channel_id=5, enabled=True, updated_by_id=1

@@ -1,4 +1,4 @@
-"""Tests for aura.db.backfill_state: the backfill daily cap, and its independence.
+"""Tests for lyvure.db.backfill_state: the backfill daily cap, and its independence.
 
 Subjected to the same suite as the four ledgers before it rather than trusted
 because it looks like them -- CLAUDE.md's non-negotiable principle is explicit
@@ -23,20 +23,20 @@ from datetime import UTC, datetime, timedelta, timezone
 import aiosqlite
 import pytest
 
-from aura.db.backfill_runs import start_backfill_run
-from aura.db.backfill_state import (
+from lyvure.db.backfill_runs import start_backfill_run
+from lyvure.db.backfill_state import (
     MAX_DAILY_CAP,
     BackfillCallOutcome,
     count_backfill_calls_on,
     try_acquire_backfill_call_slot,
 )
-from aura.db.connection import utc_day
-from aura.db.extraction_state import (
+from lyvure.db.connection import utc_day
+from lyvure.db.extraction_state import (
     count_extraction_calls_on,
     try_acquire_extraction_call_slot,
 )
-from aura.db.import_allowance import import_batches_used
-from aura.db.repository import init_schema
+from lyvure.db.import_allowance import import_batches_used
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -298,7 +298,7 @@ class TestConcurrency:
 
 class TestRestartDurability:
     async def test_a_spent_budget_survives_a_restart(self, tmp_path) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(path)
         await init_schema(first)
@@ -323,7 +323,7 @@ class TestRestartDurability:
 
     async def test_a_slot_claimed_before_a_crash_is_not_refunded(self, tmp_path) -> None:
         """The whole reason the slot is claimed BEFORE the call it authorizes."""
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(path)
         await init_schema(first)

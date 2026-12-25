@@ -1,4 +1,4 @@
-"""Tests for aura.db.pending_facts: the staging table and its resolution races.
+"""Tests for lyvure.db.pending_facts: the staging table and its resolution races.
 
 The interesting half of this module is the race, and it is the reason the phase
 brief calls it out by name: two moderators pressing Confirm on the same
@@ -18,8 +18,8 @@ import asyncio
 import aiosqlite
 import pytest
 
-from aura.db.models import FactStatus
-from aura.db.pending_facts import (
+from lyvure.db.models import FactStatus
+from lyvure.db.pending_facts import (
     FactCategory,
     PendingFactAlreadyResolvedError,
     PendingFactNotFoundError,
@@ -36,7 +36,7 @@ from aura.db.pending_facts import (
     staged_message_ids,
     verify_pending_facts_schema,
 )
-from aura.db.repository import create_fact, get_active_facts, init_schema
+from lyvure.db.repository import create_fact, get_active_facts, init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -630,7 +630,7 @@ class TestRelationshipJudgement:
     ) -> None:
         # The property the whole sub-phase rests on: a "supersession" verdict is
         # a proposal a moderator reads. Confirming the candidate creates a
-        # second active fact and retires nothing -- only /aura-supersede does
+        # second active fact and retires nothing -- only /lyvure-supersede does
         # that, and only when a human runs it.
         existing, staged = await self._flagged(conn)
         await record_relationship_judgement(

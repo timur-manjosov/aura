@@ -13,9 +13,9 @@ import random
 import numpy as np
 import pytest
 
-from aura.db.fact_variants import FactVariant
-from aura.db.models import Fact, FactStatus
-from aura.embeddings import (
+from lyvure.db.fact_variants import FactVariant
+from lyvure.db.models import Fact, FactStatus
+from lyvure.embeddings import (
     EMBEDDING_DTYPE,
     best_similarity,
     group_variants_by_fact,

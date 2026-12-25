@@ -173,7 +173,7 @@ def add_fake_bot_knowledge_routes(app: FastAPI, state: FakeBotKnowledgeState) ->
             return _refusal("review_disabled", 503)
         guild = state.guilds.get(body["guild_id"])
         if guild is None:
-            return _refusal("aura_not_in_guild", 404)
+            return _refusal("lyvure_not_in_guild", 404)
         actor = body["actor_user_id"]
         if actor not in guild.admins:
             if actor in guild.members:

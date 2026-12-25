@@ -1,9 +1,9 @@
 """No link from a fact, a candidate or a model answer is ever clickable in the classic looks.
 
 The Stufe 6d card looks already passed member-written text through
-`aura.display_safety`; the classic looks -- the live default -- and the
+`lyvure.display_safety`; the classic looks -- the live default -- and the
 moderator views did not. A member could word a message so that a masked link,
-a raw address or an invite landed in a fact or a candidate, and Aura's own
+a raw address or an invite landed in a fact or a candidate, and Lyvure's own
 message then showed it as a link. These tests feed the same hostile text the
 Stufe 6d tests use through every one of those paths and assert that nothing
 active survives, that Discord's limits hold even for text that is all
@@ -21,30 +21,30 @@ import aiosqlite
 import pytest
 from fastembed import TextEmbedding
 
-from aura.answer_card import build_answer_card, card_to_embed
-from aura.answer_contract import LEAD_MAX_CHARS, POINT_MAX_CHARS
-from aura.cards import build_legacy_answer_card, legacy_answer_markdown
-from aura.commands.data_admin import forget_command
-from aura.commands.links import _build_link_embed
-from aura.commands.pending import _build_candidate_embed
-from aura.db.models import Fact, FactStatus
-from aura.db.pending_facts import (
+from lyvure.answer_card import build_answer_card, card_to_embed
+from lyvure.answer_contract import LEAD_MAX_CHARS, POINT_MAX_CHARS
+from lyvure.cards import build_legacy_answer_card, legacy_answer_markdown
+from lyvure.commands.data_admin import forget_command
+from lyvure.commands.links import _build_link_embed
+from lyvure.commands.pending import _build_candidate_embed
+from lyvure.db.models import Fact, FactStatus
+from lyvure.db.pending_facts import (
     FactCategory,
     PendingFact,
     PendingFactStatus,
     SupersessionRelationship,
 )
-from aura.db.repository import init_schema
-from aura.digest.builder import DigestChange
-from aura.digest.formatter import _change_line
-from aura.digest.formatter import _fact_line as digest_fact_line
-from aura.display_safety import defuse_links
-from aura.grounding import GroundingOutcome
-from aura.onboarding.formatter import _fact_line as onboarding_fact_line
-from aura.proactive.responder import _build_proactive_embed
-from aura.rendering import ITEM_TEXT_LIMIT, inline_fact_text
-from aura.synthesis import SynthesisResult
-from aura.theme import EMBED_DESCRIPTION_LIMIT
+from lyvure.db.repository import init_schema
+from lyvure.digest.builder import DigestChange
+from lyvure.digest.formatter import _change_line
+from lyvure.digest.formatter import _fact_line as digest_fact_line
+from lyvure.display_safety import defuse_links
+from lyvure.grounding import GroundingOutcome
+from lyvure.onboarding.formatter import _fact_line as onboarding_fact_line
+from lyvure.proactive.responder import _build_proactive_embed
+from lyvure.rendering import ITEM_TEXT_LIMIT, inline_fact_text
+from lyvure.synthesis import SynthesisResult
+from lyvure.theme import EMBED_DESCRIPTION_LIMIT
 from tests.test_answer_v2_paths import (
     _add,
     _ask,
@@ -143,7 +143,7 @@ class TestTheSharedFunctions:
         assert card.paragraphs == (legacy_answer_markdown(HOSTILE_LINES),)
 
     def test_defuse_links_is_one_function_in_both_modules(self) -> None:
-        from aura import rendering
+        from lyvure import rendering
 
         assert defuse_links is rendering.defuse_links
 
@@ -157,12 +157,12 @@ class TestClassicAnswers:
             answer=HOSTILE_LINES, used_fact_ids=[fact.id], answers_question=True
         )
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.commands.ask.synthesize_contract_answer", _tripwire("v2")),
+            patch("lyvure.commands.ask.synthesize_contract_answer", _tripwire("v2")),
         ):
             interaction = _interaction(conn, embedding_model, _settings())
             await _ask(interaction)
@@ -180,12 +180,12 @@ class TestClassicAnswers:
             answer=HOSTILE_LINES, used_fact_ids=[fact.id], answers_question=True
         )
         with (
-            patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=result)),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.proactive.responder.synthesize_contract_answer", _tripwire("v2")),
+            patch("lyvure.proactive.responder.synthesize_contract_answer", _tripwire("v2")),
         ):
             outcome = await _respond(conn, message, _settings())
         assert outcome.posted is True
@@ -200,7 +200,7 @@ class TestClassicAnswers:
     async def test_the_free_fact_list_shows_no_link_from_a_fact(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        from aura.commands.ask import _fact_list_embed
+        from lyvure.commands.ask import _fact_list_embed
 
         embed = _fact_list_embed("Note.", [_fact(1, HOSTILE_LINES), _fact(2, HOSTILE)])
         assert _active(embed.description or "") == []
@@ -270,7 +270,7 @@ class TestModeratorViews:
         interaction.client.settings = _settings()
         interaction.response.send_message = AsyncMock()
         interaction.original_response = AsyncMock()
-        with patch("aura.commands.data_admin.ForgetFactView", MagicMock()):
+        with patch("lyvure.commands.data_admin.ForgetFactView", MagicMock()):
             await forget_command.callback(interaction, fact.id)  # type: ignore[call-arg, arg-type]  # pyright: ignore
         embed = interaction.response.send_message.await_args.kwargs["embed"]
         assert _active(embed.description or "") == []

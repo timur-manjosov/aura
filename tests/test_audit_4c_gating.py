@@ -39,34 +39,34 @@ import litellm
 import pytest
 from fastembed import TextEmbedding
 
-from aura.backfill.worker import advance_due_backfills
-from aura.billing import PlanGate, SubscriptionRecord, SubscriptionStatus
-from aura.billing.entitlement import InvoiceStatus
-from aura.commands.ask import ask_command
-from aura.commands.backfill import backfill_start
-from aura.commands.config import config_command
-from aura.commands.digest import digest_command
-from aura.commands.onboarding import onboarding_command
-from aura.config import BillingMode, Settings
-from aura.db.backfill_runs import BackfillState, get_active_run, start_backfill_run
-from aura.db.digest_config import set_digest_config
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.extraction_queue import enqueue_message
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.repository import init_schema
-from aura.digest.scheduler import send_due_digests
-from aura.extraction.pipeline import flush_due_batches, handle_extraction_message
-from aura.facts_service import add_fact
-from aura.onboarding.listener import handle_member_join
-from aura.proactive.grace import GraceRegistry
-from aura.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
-from aura.synthesis import SynthesisResult
+from lyvure.backfill.worker import advance_due_backfills
+from lyvure.billing import PlanGate, SubscriptionRecord, SubscriptionStatus
+from lyvure.billing.entitlement import InvoiceStatus
+from lyvure.commands.ask import ask_command
+from lyvure.commands.backfill import backfill_start
+from lyvure.commands.config import config_command
+from lyvure.commands.digest import digest_command
+from lyvure.commands.onboarding import onboarding_command
+from lyvure.config import BillingMode, Settings
+from lyvure.db.backfill_runs import BackfillState, get_active_run, start_backfill_run
+from lyvure.db.digest_config import set_digest_config
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.extraction_queue import enqueue_message
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.repository import init_schema
+from lyvure.digest.scheduler import send_due_digests
+from lyvure.extraction.pipeline import flush_due_batches, handle_extraction_message
+from lyvure.facts_service import add_fact
+from lyvure.onboarding.listener import handle_member_join
+from lyvure.proactive.grace import GraceRegistry
+from lyvure.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
+from lyvure.synthesis import SynthesisResult
 
 GUILD: Final = 100000000000000001
 OTHER_GUILD: Final = 200000000000000002
 CHANNEL: Final = 300000000000000003
 SECRET: Final = "audit-internal-api-secret-" + "y" * 20
-SRC: Final = Path(__file__).resolve().parent.parent / "src" / "aura"
+SRC: Final = Path(__file__).resolve().parent.parent / "src" / "lyvure"
 
 # The five spend ledgers: a row in any of them is a paid call that was claimed.
 LEDGERS: Final = (
@@ -328,7 +328,7 @@ class TestExtraction:
 
         # The distiller reads its key through load_settings: the same fake
         # settings, not the developer's .env (V-04).
-        with patch("aura.extraction.distiller.load_settings", return_value=settings()):
+        with patch("lyvure.extraction.distiller.load_settings", return_value=settings()):
             await flush_due_batches(
                 conn,
                 Tripwire("embedding_model", touches),  # type: ignore[arg-type]
@@ -540,10 +540,10 @@ class TestEveryEnablingCommandRefusesOnFree:
 
 
 class TestFreeFeaturesNeverAskThePlan:
-    """/aura-ask and manual fact management work with no subscription and a failing status source.
+    """/lyvure-ask and manual fact management work with no subscription and a failing status source.
 
-    /aura-ask is the one Free feature that reads the plan, and only to pick which
-    daily answer cap applies (aura.db.ask_state); it is therefore checked by its
+    /lyvure-ask is the one Free feature that reads the plan, and only to pick which
+    daily answer cap applies (lyvure.db.ask_state); it is therefore checked by its
     own tests below rather than by the marker scan.
     """
 
@@ -560,19 +560,19 @@ class TestFreeFeaturesNeverAskThePlan:
     def test_no_free_module_references_the_plan_gate(self, relative_path: str) -> None:
         source = (SRC / relative_path).read_text(encoding="utf-8")
 
-        for marker in ("plan_gate", "allows_pro", "aura.billing", "pro_feature_refusal"):
+        for marker in ("plan_gate", "allows_pro", "lyvure.billing", "pro_feature_refusal"):
             assert marker not in source, f"{relative_path} consults the plan ({marker})"
 
-    def test_aura_ask_reads_the_plan_only_to_pick_its_cap(self) -> None:
+    def test_lyvure_ask_reads_the_plan_only_to_pick_its_cap(self) -> None:
         source = (SRC / "commands/ask.py").read_text(encoding="utf-8")
 
         assert "pro_feature_refusal" not in source
         assert source.count("allows_pro(") == 1
 
-    async def test_aura_ask_answers_although_the_plan_gate_would_explode(
+    async def test_lyvure_ask_answers_although_the_plan_gate_would_explode(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding, touches: Touches
     ) -> None:
-        with patch("aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
+        with patch("lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
             fact = await add_fact(
                 conn,
                 embedding_model,
@@ -585,12 +585,12 @@ class TestFreeFeaturesNeverAskThePlan:
         fake.client.embedding_model = embedding_model
         fake.client.settings = settings(similarity_threshold=0.0)
         fake.command = MagicMock()
-        fake.command.name = "aura-ask"
+        fake.command.name = "lyvure-ask"
         answer = SynthesisResult(
             answer="Saturday at 18:00.", used_fact_ids=[fact.id], answers_question=True
         )
 
-        with patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=answer)):
+        with patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=answer)):
             await ask_command.callback(fake, "When does the event start?")  # type: ignore[call-arg, arg-type]  # pyright: ignore
 
         fake.followup.send.assert_awaited_once()
@@ -615,7 +615,7 @@ class TestVariantGenerationIsNotGated:
         assert gate.allows_pro(GUILD) is False
         generate = AsyncMock(return_value=[])
 
-        with patch("aura.facts_service.generate_variants_for_fact", generate):
+        with patch("lyvure.facts_service.generate_variants_for_fact", generate):
             await add_fact(
                 conn,
                 embedding_model,

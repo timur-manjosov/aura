@@ -5,7 +5,7 @@ supersession_bakeoff.py ran the 32 cases below against three candidate models
 with its own throwaway prompt, to choose a model (reports/
 supersession-model-bakeoff.txt). scripts/supersession_reverify.py re-runs a
 named subset -- REVERIFICATION_CASE_NAMES at the bottom of this file -- through
-the SHIPPED prompt in aura.extraction.supersession, to measure whether the two
+the SHIPPED prompt in lyvure.extraction.supersession, to measure whether the two
 rules that prompt added actually fix the four pairs the bake-off measured going
 wrong. The three PHASE_3A3_ATTACK_CASES exist only for the second of those and
 were written after the first had finished.
@@ -525,7 +525,7 @@ INDEPENDENT_CASES: list[SupersessionCase] = [
 
 # =============================================================================
 # 5. PHASE 3a-3 ATTACK CASES -- written AFTER the bake-off, against the two
-#    rules the shipped prompt added (see aura.extraction.supersession).
+#    rules the shipped prompt added (see lyvure.extraction.supersession).
 #
 #    The bake-off's own set could not test these, because the rules did not
 #    exist when it ran. Each one attacks a rule from the direction that rule

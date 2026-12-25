@@ -1,4 +1,4 @@
-"""aura.retrieval.hybrid: the gate, the ranking, the related-facts rule, and the fail-safe."""
+"""lyvure.retrieval.hybrid: the gate, the ranking, the related-facts rule, and the fail-safe."""
 
 from __future__ import annotations
 
@@ -12,11 +12,11 @@ from unittest.mock import patch
 
 import pytest
 
-import aura.retrieval.hybrid as hybrid
-from aura.config import Settings
-from aura.db.models import Fact, FactStatus
-from aura.embeddings import SYNTHESIS_FACT_LIMIT
-from aura.retrieval.hybrid import (
+import lyvure.retrieval.hybrid as hybrid
+from lyvure.config import Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.embeddings import SYNTHESIS_FACT_LIMIT
+from lyvure.retrieval.hybrid import (
     RELATED_COVERAGE_THRESHOLD,
     RELATED_FACT_LIMIT,
     HybridRetrievalConfig,
@@ -28,9 +28,9 @@ from aura.retrieval.hybrid import (
     retrieve_for_question,
     select_facts,
 )
-from aura.retrieval.index_cache import LexicalIndexCache
-from aura.retrieval.lexical import LexicalIndex
-from aura.retrieval.stopwords import StopwordLoadError
+from lyvure.retrieval.index_cache import LexicalIndexCache
+from lyvure.retrieval.lexical import LexicalIndex
+from lyvure.retrieval.stopwords import StopwordLoadError
 
 GUILD = 100000000000000001
 CONFIG = HybridRetrievalConfig(
@@ -60,7 +60,7 @@ def scored(fact_id: int, similarity: float, coverage: float) -> ScoredFact:
 
 
 def old_selection(results: list[tuple[Fact, float]], threshold: float) -> list[int]:
-    """What /aura-ask selected before hybrid retrieval: top five by similarity, then the bar."""
+    """What /lyvure-ask selected before hybrid retrieval: top five by similarity, then the bar."""
     ranked = sorted(results, key=lambda pair: (-pair[1], pair[0].id))
     return [fact.id for fact, score in ranked[:SYNTHESIS_FACT_LIMIT] if score >= threshold]
 
@@ -286,7 +286,7 @@ class TestRetrieveForQuestion:
     ) -> None:
         with (
             patch.object(hybrid, "shipped_stopwords", side_effect=failure),
-            caplog.at_level(logging.DEBUG, logger="aura.retrieval.hybrid"),
+            caplog.at_level(logging.DEBUG, logger="lyvure.retrieval.hybrid"),
         ):
             retrieval = await retrieve_for_question(
                 self.results(0.45, 0.2, 0.41),
@@ -298,7 +298,7 @@ class TestRetrieveForQuestion:
         assert [fact.id for fact in retrieval.facts] == [1, 3]
         assert not retrieval.lexical_available
         assert retrieval.related == []
-        records = [record for record in caplog.records if record.name == "aura.retrieval.hybrid"]
+        records = [record for record in caplog.records if record.name == "lyvure.retrieval.hybrid"]
         assert len(records) == 1 and records[0].levelno == logging.WARNING
         assert "Mentoriat" not in records[0].getMessage()
 
@@ -323,7 +323,7 @@ class TestRetrieveForQuestion:
                 "to_thread",
                 side_effect=RuntimeError("cannot schedule new futures after shutdown"),
             ),
-            caplog.at_level(logging.WARNING, logger="aura.retrieval.hybrid"),
+            caplog.at_level(logging.WARNING, logger="lyvure.retrieval.hybrid"),
         ):
             retrieval = await retrieve_for_question(
                 self.results(0.45, 0.2, 0.41),
@@ -423,8 +423,8 @@ def test_all_score_views_match_pair_selection_even_at_exact_boundaries() -> None
 
     import numpy as np
 
-    from aura.fact_texts import FactTexts
-    from aura.vector_index import SimilarityScores
+    from lyvure.fact_texts import FactTexts
+    from lyvure.vector_index import SimilarityScores
 
     rng = random.Random(12)
     values = (0.0, 0.0499, 0.05, 0.39, 0.40, 0.41, 0.8, 1.0, float("nan"), float("inf"), -0.3)
@@ -456,7 +456,7 @@ async def test_score_view_keeps_stable_related_facts_and_similarity_fallback() -
     """A missing lexical index must still use the original semantic field."""
     import numpy as np
 
-    from aura.vector_index import VectorIndex
+    from lyvure.vector_index import VectorIndex
 
     vector = np.array([1.0, 0.0], dtype=np.float32)
     facts = [
@@ -509,7 +509,7 @@ async def test_word_index_reads_unchanged_texts_once_per_snapshot() -> None:
 
     import numpy as np
 
-    from aura.vector_index import VectorIndex
+    from lyvure.vector_index import VectorIndex
 
     def snapshot(subject: str) -> VectorIndex:
         facts = [

@@ -9,9 +9,9 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura import vector_index
-from aura.db.connection import connection_lock
-from aura.vector_index import VectorIndex, active_index
+from lyvure import vector_index
+from lyvure.db.connection import connection_lock
+from lyvure.vector_index import VectorIndex, active_index
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.test_vector_cache import _fact, _record_reads
 
@@ -155,7 +155,7 @@ async def test_word_index_has_its_own_budget_and_expires_with_oversize_sources(
     """
     from weakref import ref
 
-    from aura.retrieval.index_cache import LexicalIndexCache
+    from lyvure.retrieval.index_cache import LexicalIndexCache
 
     monkeypatch.setattr(vector_index, "_MAX_BYTES", 1)
     words = LexicalIndexCache()
@@ -193,7 +193,7 @@ async def test_word_budget_still_applies_to_oversize_sources(
     store: LocalStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Failing both admission checks must retain neither representation."""
-    from aura.retrieval.index_cache import LexicalIndexCache
+    from lyvure.retrieval.index_cache import LexicalIndexCache
 
     monkeypatch.setattr(vector_index, "_MAX_BYTES", 1)
     words = LexicalIndexCache(max_bytes=1)

@@ -1,4 +1,4 @@
-"""aura_web.billing_sync: the one path by which a plan changes, and the reconciler that heals lost events."""
+"""lyvure_web.billing_sync: the one path by which a plan changes, and the reconciler that heals lost events."""
 
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
-from aura_web.billing_sync import (
+from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
+from fake_stripe import FakeStripeState, create_fake_stripe
+from lyvure_web.billing_sync import (
     MAX_SYNC_ATTEMPTS,
     LivemodeMismatchError,
     ReconciliationReport,
@@ -23,11 +25,9 @@ from aura_web.billing_sync import (
     run_reconciler,
     sync_subscription,
 )
-from aura_web.bot_billing import BotBillingClient, BotBillingError
-from aura_web.price_plans import PriceCatalog
-from aura_web.stripe_api import StripeClient, StripeUnavailableError
-from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
-from fake_stripe import FakeStripeState, create_fake_stripe
+from lyvure_web.bot_billing import BotBillingClient, BotBillingError
+from lyvure_web.price_plans import PriceCatalog
+from lyvure_web.stripe_api import StripeClient, StripeUnavailableError
 
 NOW = 1_757_764_800
 
@@ -182,7 +182,7 @@ class TestSync:
 
 
 class TestReconciliation:
-    async def test_every_aura_subscription_is_re_synced_and_others_are_skipped(
+    async def test_every_lyvure_subscription_is_re_synced_and_others_are_skipped(
         self, clients, stripe_state, bot_billing_state
     ) -> None:
         paying = [
@@ -242,7 +242,7 @@ class TestReconciliation:
                 recovered.set()
             return ReconciliationReport()
 
-        with patch("aura_web.billing_sync.reconcile_subscriptions", flaky):
+        with patch("lyvure_web.billing_sync.reconcile_subscriptions", flaky):
             task = asyncio.create_task(
                 run_reconciler(
                     stripe=clients.stripe,
@@ -272,7 +272,7 @@ class TestWhatIsPushedAndWhatIsLogged:
             guild_id="1000", purchaser_user_id="5000", now=NOW, price_id="price_cheap"
         )
 
-        with caplog.at_level(logging.WARNING, logger="aura_web.billing_sync"):
+        with caplog.at_level(logging.WARNING, logger="lyvure_web.billing_sync"):
             outcome = await sync(clients, subscription.id)
 
         assert outcome is SyncOutcome.APPLIED
@@ -288,7 +288,7 @@ class TestWhatIsPushedAndWhatIsLogged:
             guild_id="1000", purchaser_user_id="5000", now=NOW
         )
 
-        with caplog.at_level(logging.WARNING, logger="aura_web.billing_sync"):
+        with caplog.at_level(logging.WARNING, logger="lyvure_web.billing_sync"):
             await sync(clients, subscription.id)
 
         assert bot_billing_state.snapshots[subscription.id]["on_pro_price"] is True
@@ -303,25 +303,25 @@ class TestWhatIsPushedAndWhatIsLogged:
         await sync(clients, subscription.id, event_id="evt_First")
         subscription.metadata = {}
 
-        with caplog.at_level(logging.INFO, logger="aura_web.billing_sync"):
+        with caplog.at_level(logging.INFO, logger="lyvure_web.billing_sync"):
             outcome = await sync(clients, subscription.id, event_id="evt_Stripped")
 
-        assert outcome is SyncOutcome.NOT_AURA
+        assert outcome is SyncOutcome.NOT_LYVURE
         (error,) = [r for r in caplog.records if r.levelno == logging.ERROR]
         assert "metadata" in error.getMessage()
         assert subscription.id not in error.getMessage()
         # No behaviour change beyond the log: nothing new is pushed.
         assert bot_billing_state.versions[subscription.id] == 1
 
-    async def test_a_subscription_that_was_never_aura_is_only_noted(
+    async def test_a_subscription_that_was_never_lyvure_is_only_noted(
         self, clients, stripe_state, bot_billing_state, caplog: pytest.LogCaptureFixture
     ) -> None:
         subscription = stripe_state.add_subscription(guild_id=None, purchaser_user_id=None, now=NOW)
 
-        with caplog.at_level(logging.INFO, logger="aura_web.billing_sync"):
+        with caplog.at_level(logging.INFO, logger="lyvure_web.billing_sync"):
             outcome = await sync(clients, subscription.id)
 
-        assert outcome is SyncOutcome.NOT_AURA
+        assert outcome is SyncOutcome.NOT_LYVURE
         assert [r.levelno for r in caplog.records] == [logging.INFO]
         assert bot_billing_state.applied_snapshots == []
 
@@ -332,7 +332,7 @@ async def test_partial_pass_affects_health_until_a_complete_pass(
     bot_billing_state: FakeBotBillingState,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from aura_web.health import WebHealth
+    from lyvure_web.health import WebHealth
 
     bad = stripe_state.add_subscription(
         guild_id="2000", purchaser_user_id="5000", now=NOW, status="from_the_future"
@@ -350,7 +350,7 @@ async def test_partial_pass_affects_health_until_a_complete_pass(
         else:
             recovered.set()
 
-    with caplog.at_level(logging.INFO, logger="aura_web.health"):
+    with caplog.at_level(logging.INFO, logger="lyvure_web.health"):
         task = asyncio.create_task(
             run_reconciler(
                 stripe=clients.stripe,
@@ -368,7 +368,9 @@ async def test_partial_pass_affects_health_until_a_complete_pass(
             with pytest.raises(asyncio.CancelledError):
                 await task
         assert passes[:2] == [False, True]
-        assert [r.message.split(".")[0] for r in caplog.records if r.name == "aura_web.health"] == [
+        assert [
+            r.message.split(".")[0] for r in caplog.records if r.name == "lyvure_web.health"
+        ] == [
             "OPERATOR ALARM",
             "OPERATOR recovered",
         ]

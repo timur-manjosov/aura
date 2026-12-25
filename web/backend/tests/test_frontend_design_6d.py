@@ -1,4 +1,4 @@
-"""Stufe 6d's web additions: the /aura-ask example, the history chain, the review keys.
+"""Stufe 6d's web additions: the /lyvure-ask example, the history chain, the review keys.
 
 The pure queue order of the review inbox runs through node as shipped, as the
 other frontend modules do; everything else is read out of the components and

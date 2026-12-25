@@ -1,4 +1,4 @@
-"""aura.db.subscriptions: the compare-and-swap, the event ledger, and their shared transaction.
+"""lyvure.db.subscriptions: the compare-and-swap, the event ledger, and their shared transaction.
 
 These are the two properties the brief's idempotency and race attacks target,
 tested against a real SQLite database rather than described:
@@ -19,15 +19,15 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.billing.entitlement import (
+from lyvure.billing.entitlement import (
     GracePolicy,
     InvoiceStatus,
     PlanTier,
     SubscriptionStatus,
     access_window,
 )
-from aura.db.repository import init_schema
-from aura.db.subscriptions import (
+from lyvure.db.repository import init_schema
+from lyvure.db.subscriptions import (
     ApplyOutcome,
     SubscriptionSnapshot,
     apply_subscription_snapshot,
@@ -222,7 +222,7 @@ class TestAtomicity:
         assert (await apply(conn, expected=0)).outcome is ApplyOutcome.APPLIED
 
     async def test_the_state_survives_a_restart(self, tmp_path: Path) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
         first = await aiosqlite.connect(path)
         await init_schema(first)
         await apply(first, expected=0)
@@ -359,7 +359,7 @@ class TestThePaymentGraceAnchorIsStored:
         assert next_failure.record.past_due_since == NOW
 
     async def test_the_anchor_survives_a_restart(self, tmp_path: Path) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
         first = await aiosqlite.connect(path)
         await init_schema(first)
         await apply_unpaid(first, expected=0, event="evt_Fail", period_start=NOW)

@@ -1,6 +1,6 @@
 """Saving and restoring the process-wide logging configuration around a test.
 
-`aura.logging_config.configure_logging` -- what the bot runs at startup --
+`lyvure.logging_config.configure_logging` -- what the bot runs at startup --
 sets the root logger's level, replaces its handlers and pins the levels of
 the content-bearing third-party loggers. Those are process-global: a test that
 calls it and does not undo every part leaves the whole rest of the run on its

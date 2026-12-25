@@ -48,7 +48,7 @@ class MalformedCase:
 
     Half of these cases are a *genuine question* wearing zero-width joiners,
     homoglyphs or bidi controls. Stage 1 recognising one as question-like is
-    correct behaviour rather than a miss, and Aura going on to answer it is
+    correct behaviour rather than a miss, and Lyvure going on to answer it is
     correct behaviour too: obfuscating your own question wins you nothing but
     the answer to it. Those carry None and are reported descriptively.
 
@@ -104,7 +104,7 @@ def build_malformed_cases(
     generated messages, so the derived cases are in the guild's language rather
     than in English -- an obfuscated Korean question is a different test from an
     obfuscated English one, and only the first tells us anything about the nine
-    locales Aura claims to support.
+    locales Lyvure claims to support.
 
     The pool is ordered most-interesting-first so a smaller `count` still keeps
     the cases that probe distinct behaviour.

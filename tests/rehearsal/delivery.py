@@ -11,14 +11,14 @@ from unittest.mock import Mock
 
 import discord
 
-from aura.commands.help import help_command
-from aura.config import CardStyle, MessageLook
-from aura.db.onboarding_state import count_onboarding_sends_on
-from aura.digest.scheduler import send_due_digests
-from aura.main import AuraClient
-from aura.onboarding import ClientOnboardingGateway
-from aura.plans.limits import Capability
 from discord_fakes import FakeGuild, _sent
+from lyvure.commands.help import help_command
+from lyvure.config import CardStyle, MessageLook
+from lyvure.db.onboarding_state import count_onboarding_sends_on
+from lyvure.digest.scheduler import send_due_digests
+from lyvure.main import LyvureClient
+from lyvure.onboarding import ClientOnboardingGateway
+from lyvure.plans.limits import Capability
 from tests.rehearsal.fleet import GUILDS, Community, Fleet
 from tests.rehearsal.invocation import Invocation
 
@@ -74,7 +74,7 @@ class Deliveries:
     """Keep the plan, schedule, web preview and prepared summaries on one clock."""
 
     run: Fleet
-    client: AuraClient
+    client: LyvureClient
     day: int
     boxes: dict[int, Mailbox] = field(default_factory=dict)
     disabled: set[int] = field(default_factory=set)

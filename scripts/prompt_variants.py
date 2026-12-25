@@ -2,7 +2,7 @@
 
 A finalist that wins only on the wording it was developed against has won on
 the wording, not on the task. This module swaps the shipped instruction block
-of aura.answer_contract for a variant, in the harness process only, so a
+of lyvure.answer_contract for a variant, in the harness process only, so a
 finalist can be run on the same contract phrased differently.
 """
 
@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from typing import Final
 
-import aura.answer_contract as answer_contract
+import lyvure.answer_contract as answer_contract
 
 # The same contract, worded independently: plain sentences, a different order,
 # no worked examples. Written once, before any finalist was known, and not tuned
 # against any model's output.
 _NEUTRAL: Final = """\
-Role: you answer one person's question about a Discord server for the bot Aura. \
+Role: you answer one person's question about a Discord server for the bot Lyvure. \
 Your only source is the numbered list of facts members recorded. Do not use any \
 other knowledge.
 
@@ -35,7 +35,7 @@ the same subject. kind is "complementary" when the details fit together, \
 "same_detail_conflict" when they give incompatible values for one detail of one \
 thing, and "unclear_if_same" when they give different values for something \
 that could be one thing or two and nothing settles whether both still hold. \
-Aura itself adds a note for the last two kinds. For "unclear_if_same", never \
+Lyvure itself adds a note for the last two kinds. For "unclear_if_same", never \
 claim the facts describe two different things, the same thing, or a change.
 not_covered_topics ({language}): at most 3 short noun phrases (no numbers, no \
 sentences, at most 6 words) naming parts of the question no fact answers. Often \
@@ -77,7 +77,7 @@ def apply_variant(name: str) -> None:
 
 
 # Alternative instruction blocks for the v2 answer check, for Part F's
-# development runs; the shipped prompt lives in aura.answer_check.
+# development runs; the shipped prompt lives in lyvure.answer_check.
 CHECK_VARIANTS: Final[dict[str, str]] = {}
 
 
@@ -89,6 +89,6 @@ def apply_check_variant(name: str) -> None:
     KeyError
         If no variant has that name.
     """
-    import aura.answer_check as answer_check
+    import lyvure.answer_check as answer_check
 
     answer_check._SYSTEM_PROMPT = CHECK_VARIANTS[name]  # type: ignore[misc]

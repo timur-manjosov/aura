@@ -28,7 +28,7 @@ export function KnowledgeError({ code, onRetry, live = false }: KnowledgeErrorPr
   return (
     <Notice tone={calm ? "info" : "danger"} live={live}>
       <span>{translate(knowledgeErrorKey(code))}</span>
-      {code === "aura_not_in_guild" && invite !== null ? (
+      {code === "lyvure_not_in_guild" && invite !== null ? (
         <LinkButton size="small" variant="secondary" href={invite} external>
           {translate("setup_invite_button")}
         </LinkButton>

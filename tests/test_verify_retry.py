@@ -1,6 +1,6 @@
 """A batch whose extraction verification failed is tried again later, never silently lost.
 
-Covers aura.extraction.verify_retry and both paths that use it: the live
+Covers lyvure.extraction.verify_retry and both paths that use it: the live
 extraction pipeline (the batch stays queued) and backfill (the cursor stays).
 """
 
@@ -14,16 +14,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiosqlite
 import pytest
 
-from aura.billing import PlanGate
-from aura.db.connection import utc_day
-from aura.db.extraction_queue import count_queued
-from aura.db.extraction_state import count_extraction_calls_on
-from aura.db.pending_facts import FactCategory, get_pending_facts
-from aura.db.repository import init_schema
-from aura.extraction import verify_retry
-from aura.extraction.distiller import DistilledFact
-from aura.extraction.pipeline import flush_due_batches, withdraw_message
-from aura.extraction.verify_retry import (
+from lyvure.billing import PlanGate
+from lyvure.db.connection import utc_day
+from lyvure.db.extraction_queue import count_queued
+from lyvure.db.extraction_state import count_extraction_calls_on
+from lyvure.db.pending_facts import FactCategory, get_pending_facts
+from lyvure.db.repository import init_schema
+from lyvure.extraction import verify_retry
+from lyvure.extraction.distiller import DistilledFact
+from lyvure.extraction.pipeline import flush_due_batches, withdraw_message
+from lyvure.extraction.verify_retry import (
     VERIFICATION_RETRIES,
     VerificationRetries,
     backfill_key,
@@ -139,8 +139,8 @@ class _Live:
     async def sweep(self, now: datetime, *verify_replies: object) -> int:
         self.verify.side_effect = list(verify_replies) or None
         with (
-            patch("aura.extraction.pipeline.distill_facts", self.distill),
-            patch("aura.extraction.verifier.litellm.acompletion", self.verify),
+            patch("lyvure.extraction.pipeline.distill_facts", self.distill),
+            patch("lyvure.extraction.verifier.litellm.acompletion", self.verify),
         ):
             return await flush_due_batches(
                 self.conn,
@@ -207,7 +207,7 @@ class TestTheLivePath:
         errors = [
             record
             for record in caplog.records
-            if record.levelno == logging.ERROR and record.name == "aura.extraction.pipeline"
+            if record.levelno == logging.ERROR and record.name == "lyvure.extraction.pipeline"
         ]
         assert len(errors) == 1
         assert "failed on all 4 attempt(s)" in errors[0].getMessage()
@@ -318,7 +318,7 @@ class TestTheLivePath:
         await _queue(conn, message_id=1, content="Morgen um 20 Uhr ist Spieleabend.")
 
         with patch(
-            "aura.extraction.pipeline.verify_if_configured",
+            "lyvure.extraction.pipeline.verify_if_configured",
             AsyncMock(side_effect=RuntimeError("bug")),
         ):
             await live.sweep(PIPELINE_NOW)
@@ -363,13 +363,13 @@ class TestTheBackfillPath:
         verify: AsyncMock,
         **overrides: object,
     ) -> int:
-        from aura.backfill.worker import advance_due_backfills
+        from lyvure.backfill.worker import advance_due_backfills
         from tests.test_backfill_worker import RecordingDistiller, _detector
         from tests.test_backfill_worker import _settings as backfill_settings
 
         with (
-            patch("aura.backfill.worker.distill_facts", RecordingDistiller()),
-            patch("aura.extraction.verifier.litellm.acompletion", verify),
+            patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()),
+            patch("lyvure.extraction.verifier.litellm.acompletion", verify),
         ):
             return await advance_due_backfills(
                 conn,
@@ -384,7 +384,7 @@ class TestTheBackfillPath:
     async def test_a_failed_verification_keeps_the_cursor_and_reads_nothing_during_the_pause(
         self, conn: aiosqlite.Connection, embedding_model: Any
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW
 
         gateway, channel = await self._setup(conn)
@@ -409,7 +409,7 @@ class TestTheBackfillPath:
     async def test_the_retried_batch_is_staged_and_counts_both_calls(
         self, conn: aiosqlite.Connection, embedding_model: Any
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW
 
         gateway, _ = await self._setup(conn)
@@ -435,7 +435,7 @@ class TestTheBackfillPath:
     async def test_a_verification_that_keeps_failing_moves_past_after_every_attempt_loudly(
         self, conn: aiosqlite.Connection, embedding_model: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW
 
         gateway, _ = await self._setup(conn)
@@ -459,7 +459,7 @@ class TestTheBackfillPath:
     async def test_an_unusable_reply_moves_past_without_a_retry(
         self, conn: aiosqlite.Connection, embedding_model: Any
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW
 
         gateway, _ = await self._setup(conn)

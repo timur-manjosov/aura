@@ -1,15 +1,15 @@
 """Real, paid verification of Multi-Representation Indexing Part 1's pipeline.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/variant_verification.py --dry-run
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/variant_verification.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/variant_verification.py --dry-run
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/variant_verification.py
 
 THIS SPENDS REAL MONEY. Same structural separation as every other measurement
 script here: deliberately not a pytest test, not under tests/, unreachable from
 a bare `pytest` (pytest.ini pins `testpaths = tests`), and it refuses to run at
-all unless AURA_RUN_REAL_LLM is set -- the one signal tests/conftest.py keys its
+all unless LYVURE_RUN_REAL_LLM is set -- the one signal tests/conftest.py keys its
 hermetic guard off, set by nothing but a human who means it.
 
-WHAT THIS IS. Drives the REAL aura.variants_service functions -- the same
+WHAT THIS IS. Drives the REAL lyvure.variants_service functions -- the same
 _generate_variants and _audit_variants the production pipeline calls, with the
 same prompts, the same parsing, the same fail-closed rules -- against nine
 hand-written canonical facts: three fact shapes (a channel-specific rule with
@@ -54,14 +54,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import numpy as np
 from fastembed import TextEmbedding
 
-from aura.config import load_settings
-from aura.embeddings import cosine_similarity, embed_texts
-from aura.variants_service import (
+from lyvure.config import load_settings
+from lyvure.embeddings import cosine_similarity, embed_texts
+from lyvure.variants_service import (
     _audit_variants,
     _generate_variants,
 )
 
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 # The shipped defaults (see .env.example): Haiku 4.5 generates, a different
 # vendor (GPT-4o-mini) audits. Not read from settings on purpose -- this

@@ -11,8 +11,8 @@ import discord
 import pytest
 from fastembed import TextEmbedding
 
-from aura.commands.data_admin import forget_command
-from aura.commands.fact_lookup import (
+from lyvure.commands.data_admin import forget_command
+from lyvure.commands.fact_lookup import (
     MAX_CHOICES,
     active_fact_autocomplete,
     any_fact_autocomplete,
@@ -23,11 +23,11 @@ from aura.commands.fact_lookup import (
     matching_facts,
     rank_fact_choices,
 )
-from aura.commands.facts import ReactivateView, list_facts_command
-from aura.commands.links import link_command, unlink_command
-from aura.commands.supersede import supersede_command
-from aura.config import Settings
-from aura.db.care import (
+from lyvure.commands.facts import ReactivateView, list_facts_command
+from lyvure.commands.links import link_command, unlink_command
+from lyvure.commands.supersede import supersede_command
+from lyvure.config import Settings
+from lyvure.db.care import (
     Resolution,
     SuggestionKind,
     SuggestionSource,
@@ -37,16 +37,16 @@ from aura.db.care import (
     record_suggestion,
     undo_accepted_suggestion,
 )
-from aura.db.deletion import forget_fact
-from aura.db.models import FactStatus
-from aura.db.repository import (
+from lyvure.db.deletion import forget_fact
+from lyvure.db.models import FactStatus
+from lyvure.db.repository import (
     create_fact,
     get_fact_by_id,
     init_schema,
     supersede_fact_with_existing_successor,
 )
-from aura.embeddings import embed_text, find_similar_facts
-from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
+from lyvure.embeddings import embed_text, find_similar_facts
+from lyvure.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 
 GUILD = 100000000000000001
 OTHER_GUILD = 200000000000000002

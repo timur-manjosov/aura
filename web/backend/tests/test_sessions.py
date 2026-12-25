@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from aura_web.sessions import (
+from lyvure_web.sessions import (
     DiscordTokens,
     DiscordUser,
     OAuthStateStore,

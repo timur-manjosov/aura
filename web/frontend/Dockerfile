@@ -16,8 +16,11 @@ COPY . .
 # to be known here rather than at container start -- see the comment in
 # next.config.mjs. The default is the compose service name, which is what any
 # deployment using web/docker-compose.yml wants.
-ARG AURA_WEB_BACKEND_ORIGIN=http://backend:8080
-ENV AURA_WEB_BACKEND_ORIGIN=$AURA_WEB_BACKEND_ORIGIN \
+# Expose stale build arguments only so next.config.mjs can reject them.
+# Docker silently ignores undeclared build arguments.
+ARG AURA_WEB_BACKEND_ORIGIN
+ARG LYVURE_WEB_BACKEND_ORIGIN=http://backend:8080
+ENV LYVURE_WEB_BACKEND_ORIGIN=$LYVURE_WEB_BACKEND_ORIGIN \
     NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 

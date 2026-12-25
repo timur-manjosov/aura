@@ -25,12 +25,6 @@ import pytest_asyncio
 from fastapi import FastAPI
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.internal_api import InternalApiServer, start_internal_api
-from aura.db.pending_facts import SupersessionRelationship
-from aura.db.repository import init_schema, link_facts, supersede_fact
-from aura.knowledge_api import KnowledgeApi
-from aura_web.bot_knowledge import BotKnowledgeClient, BotKnowledgeError, BotKnowledgeErrorCode
 from fake_bot_knowledge import (
     FakeBotKnowledgeState,
     FakeKnowledgeGuild,
@@ -38,6 +32,12 @@ from fake_bot_knowledge import (
 )
 from fake_bot_knowledge import candidate as fake_candidate
 from fake_bot_knowledge import fact as fake_fact
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.internal_api import InternalApiServer, start_internal_api
+from lyvure.db.pending_facts import SupersessionRelationship
+from lyvure.db.repository import init_schema, link_facts, supersede_fact
+from lyvure.knowledge_api import KnowledgeApi
+from lyvure_web.bot_knowledge import BotKnowledgeClient, BotKnowledgeError, BotKnowledgeErrorCode
 from tests.test_knowledge_api import (
     ADMIN,
     CHANNEL,
@@ -68,7 +68,7 @@ class Ends:
 
 @pytest_asyncio.fixture
 async def ends(tmp_path: Path) -> AsyncIterator[Ends]:
-    conn = await aiosqlite.connect(tmp_path / "aura.db")
+    conn = await aiosqlite.connect(tmp_path / "lyvure.db")
     await init_schema(conn)
     gate = PlanGate(enforced=False, policy=POLICY, complimentary_guild_ids=frozenset(), records=[])
     api = KnowledgeApi(
@@ -86,7 +86,7 @@ async def ends(tmp_path: Path) -> AsyncIterator[Ends]:
     fake_state.guilds[G] = FakeKnowledgeGuild(admins={str(ADMIN)}, members={str(MEMBER)})
     fake_app = FastAPI()
     add_fake_bot_knowledge_routes(fake_app, fake_state)
-    with patch("aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
+    with patch("lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
         async with (
             httpx.AsyncClient() as real_http,
             httpx.AsyncClient(

@@ -7,21 +7,21 @@ import re
 from pathlib import Path
 from typing import Final
 
-from aura.billing.entitlement import Standing
-from aura.commands.help import HELP_ENTRIES
-from aura.commands.operator import _PREVIEW_SETS, _PREVIEW_STYLES
-from aura.commands.proactive import _FAILURE_REASON_KEYS, _OUTCOME_REASON_KEYS
-from aura.db.backfill_runs import BackfillState
-from aura.db.care import SuggestionKind
-from aura.db.pending_facts import FactCategory, SupersessionRelationship
-from aura.db.proactive_signals import _DELIVERY_STOPS, WITHHELD_REASONS
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.onboarding.listener import WelcomeResult
-from aura.setup_flow import ChangeKind
-from aura.setup_health import Issue
+from lyvure.billing.entitlement import Standing
+from lyvure.commands.help import HELP_ENTRIES
+from lyvure.commands.operator import _PREVIEW_SETS, _PREVIEW_STYLES
+from lyvure.commands.proactive import _FAILURE_REASON_KEYS, _OUTCOME_REASON_KEYS
+from lyvure.db.backfill_runs import BackfillState
+from lyvure.db.care import SuggestionKind
+from lyvure.db.pending_facts import FactCategory, SupersessionRelationship
+from lyvure.db.proactive_signals import _DELIVERY_STOPS, WITHHELD_REASONS
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.onboarding.listener import WelcomeResult
+from lyvure.setup_flow import ChangeKind
+from lyvure.setup_health import Issue
 
 _ROOT: Final = Path(__file__).resolve().parents[1]
-_BOT: Final = _ROOT / "src/aura"
+_BOT: Final = _ROOT / "src/lyvure"
 _WEB: Final = _ROOT / "web/frontend"
 _LITERAL: Final = re.compile(r"""["'](\w+)["']""")
 _CALL: Final = re.compile(r"""\b(?:t|translate|command_text)\(\s*["'](\w+)["']""")
@@ -73,7 +73,7 @@ def test_web_catalogue_references() -> None:
         for directory in ("lib", "app", "components")
         for path in (_WEB / directory).rglob("*.ts*")
     ]
-    files.extend((_ROOT / "web/backend/aura_web").rglob("*.py"))
+    files.extend((_ROOT / "web/backend/lyvure_web").rglob("*.py"))
     sources = "\n".join(path.read_text(encoding="utf-8") for path in files)
     dynamic = _shared()
     for prefix in re.findall(r'key: "((?:moment|model)_\w+)"', sources):

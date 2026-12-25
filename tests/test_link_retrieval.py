@@ -35,24 +35,24 @@ import pytest
 import pytest_asyncio
 from fastembed import TextEmbedding
 
-from aura.commands.ask import ask_command
-from aura.config import CrossGuildBudgetMode, Settings
-from aura.db.models import Fact
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_signals import GateVerdict
-from aura.db.repository import (
+from lyvure.commands.ask import ask_command
+from lyvure.config import CrossGuildBudgetMode, Settings
+from lyvure.db.models import Fact
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_signals import GateVerdict
+from lyvure.db.repository import (
     create_fact,
     init_schema,
     link_facts,
     supersede_fact_with_existing_successor,
 )
-from aura.embeddings import EMBEDDING_DTYPE, embed_text, find_similar_facts
-from aura.grounding import GroundingOutcome
-from aura.links_service import expand_with_linked_facts
-from aura.proactive.gate import ProactiveGateConfig, evaluate_message
-from aura.proactive.question_detector import QuestionDetector
-from aura.proactive.responder import respond_with_synthesis
-from aura.synthesis import SynthesisResult
+from lyvure.embeddings import EMBEDDING_DTYPE, embed_text, find_similar_facts
+from lyvure.grounding import GroundingOutcome
+from lyvure.links_service import expand_with_linked_facts
+from lyvure.proactive.gate import ProactiveGateConfig, evaluate_message
+from lyvure.proactive.question_detector import QuestionDetector
+from lyvure.proactive.responder import respond_with_synthesis
+from lyvure.synthesis import SynthesisResult
 
 GUILD_A = 100000000000000001
 CHANNEL = 555
@@ -90,7 +90,7 @@ async def _add(
 ) -> Fact:
     """Insert a fact with a real embedding, without the variant-generation side trip.
 
-    Deliberately not aura.facts_service.add_fact: that schedules a background
+    Deliberately not lyvure.facts_service.add_fact: that schedules a background
     LLM call for variant generation, which these tests neither need nor may
     make. The row it writes is identical.
     """
@@ -142,7 +142,7 @@ class TestTheGapIsReal:
         # If they were, multi-representation indexing would already cover this
         # case and a link would be redundant. They are not: this is the
         # relationship only a human can assert.
-        from aura.embeddings import cosine_similarity
+        from lyvure.embeddings import cosine_similarity
 
         vector_a = await embed_text(embedding_model, FACT_A)
         vector_b = await embed_text(embedding_model, FACT_B)
@@ -174,7 +174,7 @@ class TestBeforeAndAfter:
     async def test_unlinking_returns_retrieval_to_its_previous_behaviour(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        from aura.db.repository import unlink_facts
+        from lyvure.db.repository import unlink_facts
 
         fact_a, fact_b = await _seed_scenario(conn, embedding_model)
         await link_facts(conn, guild_id=GUILD_A, fact_id_1=fact_a.id, fact_id_2=fact_b.id)
@@ -188,7 +188,7 @@ class TestBeforeAndAfter:
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         # The same before/after, one supersession later: the prize changed, a
-        # moderator ran /aura-supersede, and nobody touched the link. The
+        # moderator ran /lyvure-supersede, and nobody touched the link. The
         # answer must carry the CURRENT prize, not the retired one.
         fact_a, fact_b = await _seed_scenario(conn, embedding_model)
         await link_facts(conn, guild_id=GUILD_A, fact_id_1=fact_a.id, fact_id_2=fact_b.id)
@@ -211,7 +211,7 @@ class TestBeforeAndAfter:
 
 
 class TestTheGateIsNotWidened:
-    """A link may widen an answer Aura was already giving. It may never authorize one."""
+    """A link may widen an answer Lyvure was already giving. It may never authorize one."""
 
     async def test_a_link_does_not_make_an_unmatched_message_eligible(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding, detector: QuestionDetector
@@ -254,7 +254,7 @@ class TestTheGateIsNotWidened:
         import ast
         from pathlib import Path
 
-        import aura.proactive.gate as gate_module
+        import lyvure.proactive.gate as gate_module
 
         tree = ast.parse(Path(gate_module.__file__).read_text(encoding="utf-8"))
         imported = {
@@ -316,9 +316,9 @@ class TestLinkedFactsSurviveTheWholeAskPath:
         )
 
         with (
-            patch("aura.commands.ask.synthesize_answer", synth),
+            patch("lyvure.commands.ask.synthesize_answer", synth),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -343,7 +343,7 @@ class TestLinkedFactsSurviveTheWholeAskPath:
 
         with (
             patch(
-                "aura.commands.ask.synthesize_answer",
+                "lyvure.commands.ask.synthesize_answer",
                 AsyncMock(
                     return_value=SynthesisResult(
                         answer="The winner gets a month of Nitro.",
@@ -352,7 +352,7 @@ class TestLinkedFactsSurviveTheWholeAskPath:
                     )
                 ),
             ),
-            patch("aura.commands.ask.verify_answer_grounded", grounding),
+            patch("lyvure.commands.ask.verify_answer_grounded", grounding),
         ):
             await ask_command.callback(interaction, QUESTION)  # pyright: ignore[reportCallIssue]
 
@@ -370,7 +370,7 @@ class TestLinkedFactsSurviveTheWholeAskPath:
 
         with (
             patch(
-                "aura.commands.ask.synthesize_answer",
+                "lyvure.commands.ask.synthesize_answer",
                 AsyncMock(
                     return_value=SynthesisResult(
                         answer="The winner gets a month of Nitro.",
@@ -380,7 +380,7 @@ class TestLinkedFactsSurviveTheWholeAskPath:
                 ),
             ),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -431,9 +431,9 @@ class TestLinkedFactsSurviveTheWholeProactivePath:
         )
 
         with (
-            patch("aura.proactive.responder.synthesize_answer", synth),
+            patch("lyvure.proactive.responder.synthesize_answer", synth),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -458,7 +458,7 @@ class TestLinkedFactsSurviveTheWholeProactivePath:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(
                     return_value=SynthesisResult(
                         answer="Saturday at 18:00 UTC, and the winner gets a month of Nitro.",
@@ -467,7 +467,7 @@ class TestLinkedFactsSurviveTheWholeProactivePath:
                     )
                 ),
             ),
-            patch("aura.proactive.responder.verify_answer_grounded", grounding),
+            patch("lyvure.proactive.responder.verify_answer_grounded", grounding),
         ):
             outcome = await respond_with_synthesis(
                 message, db=conn, model=embedding_model, settings=self._settings()
@@ -493,7 +493,7 @@ class TestVariantsAndLinksDoNotInterfere:
         # Multi-representation indexing and links are different mechanisms on
         # the same read path; a fact found through a VARIANT must expand its
         # links exactly like one found through its canonical sentence.
-        from aura.db.fact_variants import store_fact_variants
+        from lyvure.db.fact_variants import store_fact_variants
 
         fact_a, fact_b = await _seed_scenario(conn, embedding_model)
         await link_facts(conn, guild_id=GUILD_A, fact_id_1=fact_a.id, fact_id_2=fact_b.id)

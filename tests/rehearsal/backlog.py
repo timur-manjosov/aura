@@ -13,13 +13,13 @@ from unittest.mock import patch
 
 import discord
 
-from aura.db import volatile
-from aura.db.connection import utc_day
-from aura.db.extraction_queue import QueuedMessage, count_queued
-from aura.db.pending_facts import get_pending_facts
-from aura.extraction import sources
-from aura.extraction.pipeline import flush_due_batches
 from discord_fakes import FakeMessage
+from lyvure.db import volatile
+from lyvure.db.connection import utc_day
+from lyvure.db.extraction_queue import QueuedMessage, count_queued
+from lyvure.db.pending_facts import get_pending_facts
+from lyvure.extraction import sources
+from lyvure.extraction.pipeline import flush_due_batches
 from tests.rehearsal.fleet import GUILDS, Community, Fleet
 from tests.rehearsal.traffic import ACTIVE, SOURCE_BLOCK, Work, traffic
 

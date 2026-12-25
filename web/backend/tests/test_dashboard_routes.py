@@ -50,7 +50,7 @@ class TestMe:
         assert response.json() == {"error": "not_authenticated"}
 
     async def test_a_forged_session_cookie_is_a_401(self, app_client: httpx.AsyncClient) -> None:
-        app_client.cookies.set("aura_session", "a" * 43, domain="testserver")
+        app_client.cookies.set("lyvure_session", "a" * 43, domain="testserver")
 
         response = await app_client.get("/api/me")
 
@@ -61,18 +61,18 @@ class TestMe:
     ) -> None:
         """Two logins, two identifiers, no crossover."""
         await complete_login(app_client, discord_state, "5000")
-        moderator_cookie = app_client.cookies["aura_session"]
+        moderator_cookie = app_client.cookies["lyvure_session"]
 
         app_client.cookies.clear()
         await complete_login(app_client, discord_state, "6000")
-        member_cookie = app_client.cookies["aura_session"]
+        member_cookie = app_client.cookies["lyvure_session"]
 
         assert moderator_cookie != member_cookie
         assert (await app_client.get("/api/me")).json()["id"] == "6000"
 
 
 class TestGuildFiltering:
-    async def test_shows_only_guilds_the_user_manages_and_aura_is_in(
+    async def test_shows_only_guilds_the_user_manages_and_lyvure_is_in(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
@@ -80,9 +80,9 @@ class TestGuildFiltering:
         response = await app_client.get("/api/guilds")
 
         assert response.status_code == 200
-        assert response.json() == [{"id": "1000", "name": "Aura Test Server", "icon": "a1b2c3"}]
+        assert response.json() == [{"id": "1000", "name": "Lyvure Test Server", "icon": "a1b2c3"}]
 
-    async def test_a_guild_the_user_manages_but_aura_is_absent_from_is_excluded(
+    async def test_a_guild_the_user_manages_but_lyvure_is_absent_from_is_excluded(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
@@ -91,7 +91,7 @@ class TestGuildFiltering:
 
         assert "2000" not in returned_ids
 
-    async def test_a_guild_aura_is_in_but_the_user_cannot_manage_is_excluded(
+    async def test_a_guild_lyvure_is_in_but_the_user_cannot_manage_is_excluded(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
@@ -166,7 +166,7 @@ class TestGuildFiltering:
         await complete_login(app_client, discord_state, "5000")
         names = [guild["name"] for guild in (await app_client.get("/api/guilds")).json()]
 
-        assert names == ["Alpha Server", "Aura Test Server", "zulu server"]
+        assert names == ["Alpha Server", "Lyvure Test Server", "zulu server"]
 
     async def test_without_a_session_the_guild_list_is_a_401(
         self, app_client: httpx.AsyncClient
@@ -179,7 +179,7 @@ class TestGuildFiltering:
     async def test_pagination_across_more_than_one_page_is_followed(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
-        """Aura in 250 guilds: the ``after`` cursor must fetch all of them.
+        """Lyvure in 250 guilds: the ``after`` cursor must fetch all of them.
 
         250 is chosen to straddle Discord's 200-per-page maximum, so the
         second page is a real page rather than a synthetic one.
@@ -205,7 +205,7 @@ class TestDiscordOutages:
     ) -> None:
         """The dangerous failure mode: showing every guild because we could not filter.
 
-        A 503 is correct; a 200 listing guild 2000 (which Aura is not in) would
+        A 503 is correct; a 200 listing guild 2000 (which Lyvure is not in) would
         be the bug this test exists to make impossible to ship.
         """
         await complete_login(app_client, discord_state, "5000")
@@ -293,7 +293,7 @@ class TestConcurrency:
                     await asyncio.gather(
                         *(run_login(client, discord_state, "5000") for client in clients)
                     )
-                    cookies = {client.cookies["aura_session"] for client in clients}
+                    cookies = {client.cookies["lyvure_session"] for client in clients}
                     assert len(cookies) == 8
                 finally:
                     await asyncio.gather(*(client.aclose() for client in clients))

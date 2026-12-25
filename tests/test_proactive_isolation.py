@@ -46,19 +46,19 @@ import pytest
 import pytest_asyncio
 from fastembed import TextEmbedding
 
-import aura.embeddings
-import aura.facts_service
-import aura.synthesis
-from aura.billing import PlanGate
-from aura.config import CrossGuildBudgetMode, Settings
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_signals import get_recent_signals
-from aura.db.repository import get_active_facts, init_schema
-from aura.facts_service import add_fact
-from aura.proactive.gate import ProactiveGateConfig, evaluate_message
-from aura.proactive.grace import GraceRegistry
-from aura.proactive.listener import handle_message
-from aura.proactive.question_detector import QuestionDetector
+import lyvure.embeddings
+import lyvure.facts_service
+import lyvure.synthesis
+from lyvure.billing import PlanGate
+from lyvure.config import CrossGuildBudgetMode, Settings
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_signals import get_recent_signals
+from lyvure.db.repository import get_active_facts, init_schema
+from lyvure.facts_service import add_fact
+from lyvure.proactive.gate import ProactiveGateConfig, evaluate_message
+from lyvure.proactive.grace import GraceRegistry
+from lyvure.proactive.listener import handle_message
+from lyvure.proactive.question_detector import QuestionDetector
 
 GUILD_A = 100000000000000001
 CHANNEL = 555
@@ -97,7 +97,7 @@ def _configured_settings() -> Settings:
     )
 
 
-_SOURCE_ROOT = Path(aura.embeddings.__file__).parent
+_SOURCE_ROOT = Path(lyvure.embeddings.__file__).parent
 
 # Word boundaries, not a substring search: the fact columns include
 # "created_at" and "superseded_at", so a naive `"CREATE" in statement` reads
@@ -118,7 +118,15 @@ _PHASE_MODULES = (
 
 # Reaching any of these means this phase can cost money or answer a user.
 _FORBIDDEN_MODULES = frozenset(
-    {"litellm", "aura.synthesis", "aura.facts_service", "openai", "anthropic", "httpx", "requests"}
+    {
+        "litellm",
+        "lyvure.synthesis",
+        "lyvure.facts_service",
+        "openai",
+        "anthropic",
+        "httpx",
+        "requests",
+    }
 )
 
 # Reaching any of these means this phase can *change* the knowledge model.
@@ -149,7 +157,7 @@ _FORBIDDEN_FACT_WRITERS = frozenset({"create_fact", "supersede_fact", "link_fact
 # must reach no part of this path -- INCLUDING the gate, which is the one
 # module the audit below exempts. That exemption exists because Stage 2 has to
 # rank facts by similarity; a link is not similarity, and letting one influence
-# eligibility would let a moderator's link decide when Aura speaks up
+# eligibility would let a moderator's link decide when Lyvure speaks up
 # unprompted and spends budget. The gate's own half of that guarantee is
 # asserted in tests/test_link_retrieval.py, which forbids exactly the module
 # this set exempts.
@@ -305,7 +313,7 @@ class TestStaticImportSurface:
         assert not any(module.split(".")[0] in {"aiosqlite", "sqlite3"} for module in modules)
 
     def test_the_audit_would_actually_catch_a_violation(self) -> None:
-        # A test that can only pass is worth nothing. aura.commands.ask is a
+        # A test that can only pass is worth nothing. lyvure.commands.ask is a
         # module that genuinely does reach synthesis, so it must fail the
         # audits above -- proving they discriminate.
         ask_imports = _imports_of("commands/ask.py")
@@ -323,14 +331,14 @@ class TestStaticImportSurface:
 
     @pytest.mark.parametrize("relative_path", [*_PHASE_MODULES, "proactive/responder.py"])
     def test_no_module_on_the_path_reaches_hybrid_retrieval(self, relative_path: str) -> None:
-        # /aura-ask's word matching admits facts below a similarity bar. Stage 2
+        # /lyvure-ask's word matching admits facts below a similarity bar. Stage 2
         # and the responder are calibrated on PROACTIVE_SIMILARITY_THRESHOLD
-        # alone; letting aura.retrieval in would loosen an unprompted gate
+        # alone; letting lyvure.retrieval in would loosen an unprompted gate
         # without recalibrating it.
         offending = [
             module
             for module, _ in _imports_of(relative_path)
-            if module == "aura.retrieval" or module.startswith("aura.retrieval.")
+            if module == "lyvure.retrieval" or module.startswith("lyvure.retrieval.")
         ]
         assert offending == [], f"{relative_path} imports {offending}"
 
@@ -351,13 +359,13 @@ class TestRuntimeCallSurface:
         # synthesis and no litellm: proactive relief is provably inert until an
         # operator configures a model. The tripwire on synthesize_answer patches
         # the responder's own reference (the one actually on the path), not just
-        # aura.synthesis's.
+        # lyvure.synthesis's.
         await _seed_fact(conn)
         tripwires = {
             "litellm.acompletion": patch("litellm.acompletion", side_effect=AssertionError),
-            "add_fact": patch.object(aura.facts_service, "add_fact", side_effect=AssertionError),
+            "add_fact": patch.object(lyvure.facts_service, "add_fact", side_effect=AssertionError),
             "synthesize_answer": patch(
-                "aura.proactive.responder.synthesize_answer", side_effect=AssertionError
+                "lyvure.proactive.responder.synthesize_answer", side_effect=AssertionError
             ),
         }
 
@@ -512,14 +520,14 @@ class TestDataSurface:
         message.channel.send = AsyncMock()
         message.guild.preferred_locale = "en-US"
         statements: list[str] = []
-        result = aura.synthesis.SynthesisResult(
+        result = lyvure.synthesis.SynthesisResult(
             answer="ans", used_fact_ids=[1], answers_question=True
         )
 
         await conn.set_trace_callback(statements.append)
         try:
             with patch(
-                "aura.proactive.responder.synthesize_answer", AsyncMock(return_value=result)
+                "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=result)
             ):
                 await _run_pipeline(
                     conn, detector, message=message, settings=_configured_settings()
@@ -539,39 +547,43 @@ class TestDataSurface:
         self, conn: aiosqlite.Connection, detector: QuestionDetector
     ) -> None:
         # The runtime half of the static check above: with every entry point of
-        # /aura-ask's hybrid retrieval armed, the whole proactive path -- gate,
+        # /lyvure-ask's hybrid retrieval armed, the whole proactive path -- gate,
         # responder, synthesis, post -- runs to the end, through
         # find_similar_facts and nothing else.
         await _seed_fact(conn)
         message = _make_message()
         message.channel.send = AsyncMock()
         message.guild.preferred_locale = "en-US"
-        result = aura.synthesis.SynthesisResult(
+        result = lyvure.synthesis.SynthesisResult(
             answer="ans", used_fact_ids=[1], answers_question=True
         )
-        find_spy = AsyncMock(wraps=aura.embeddings.find_similar_facts)
+        find_spy = AsyncMock(wraps=lyvure.embeddings.find_similar_facts)
         tripwires = {
             "retrieve_for_question": patch(
-                "aura.retrieval.hybrid.retrieve_for_question", side_effect=AssertionError
+                "lyvure.retrieval.hybrid.retrieve_for_question", side_effect=AssertionError
             ),
             "index_for": patch(
-                "aura.retrieval.index_cache.LexicalIndexCache.index_for",
+                "lyvure.retrieval.index_cache.LexicalIndexCache.index_for",
                 side_effect=AssertionError,
             ),
             "coverage": patch(
-                "aura.retrieval.lexical.LexicalIndex.coverage", side_effect=AssertionError
+                "lyvure.retrieval.lexical.LexicalIndex.coverage", side_effect=AssertionError
             ),
             "coverage_values": patch(
-                "aura.retrieval.lexical.LexicalIndex.coverage_values", side_effect=AssertionError
+                "lyvure.retrieval.lexical.LexicalIndex.coverage_values", side_effect=AssertionError
             ),
-            "build": patch("aura.retrieval.lexical.LexicalIndex.build", side_effect=AssertionError),
+            "build": patch(
+                "lyvure.retrieval.lexical.LexicalIndex.build", side_effect=AssertionError
+            ),
         }
         started = {name: cm.start() for name, cm in tripwires.items()}
         try:
             with (
-                patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=result)),
-                patch("aura.proactive.responder.find_similar_facts", find_spy),
-                patch("aura.proactive.gate.find_similar_facts", find_spy),
+                patch(
+                    "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=result)
+                ),
+                patch("lyvure.proactive.responder.find_similar_facts", find_spy),
+                patch("lyvure.proactive.gate.find_similar_facts", find_spy),
             ):
                 await _run_pipeline(
                     conn, detector, message=message, settings=_configured_settings()

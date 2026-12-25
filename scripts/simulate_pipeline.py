@@ -1,15 +1,15 @@
-"""Run Aura's real Stage 1/2/3 logic against the synthetic corpus and report.
+"""Run Lyvure's real Stage 1/2/3 logic against the synthetic corpus and report.
 
     .venv/bin/python scripts/simulate_pipeline.py
 
 Stages 1 and 2 are FREE -- local embeddings and numpy, no network, no provider
 -- so this is the part meant to be re-run at real scale as often as a threshold
-question comes up. It needs no API key and no AURA_RUN_REAL_LLM, and it makes
+question comes up. It needs no API key and no LYVURE_RUN_REAL_LLM, and it makes
 no LLM calls whatsoever.
 
 The two Stage 3 passes are opt-in, separately capped, and cost money:
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/simulate_pipeline.py \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/simulate_pipeline.py \\
         --stage3-adversarial --stage3-calibration
 
   --stage3-adversarial   puts every adversarial case straight to the live model,
@@ -49,9 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastembed import TextEmbedding
 
-from aura.config import ModelComponent, load_settings
-from aura.proactive.gate import ProactiveGateConfig
-from aura.proactive.question_detector import QuestionDetector
+from lyvure.config import ModelComponent, load_settings
+from lyvure.proactive.gate import ProactiveGateConfig
+from lyvure.proactive.question_detector import QuestionDetector
 from synthetic_corpus import report as report_sections
 from synthetic_corpus.budget import BudgetExceededError, CallBudget
 from synthetic_corpus.corpus_model import (
@@ -133,7 +133,7 @@ _SAMPLE_SEED = 20260725
 # why it was retired and is worth keeping visible -- and 0.0 is exactly
 # equivalent to "no gap check" for them: a gap is top-minus-runner-up over a
 # descending sort, so it is never negative, and `gap >= 0.0` is always true.
-# Every section that claims to describe what Aura actually does passes this,
+# Every section that claims to describe what Lyvure actually does passes this,
 # so no part of the report can quietly describe a gate that no longer exists.
 _SHIPPED_CONFIDENCE_GAP = 0.0
 
@@ -202,7 +202,7 @@ async def _run_stage3_pass(
         outcomes.append(outcome)
 
         # The real spend is booked from litellm's own accounting of the call in
-        # `aura.synthesis`; since that function does not surface usage, the
+        # `lyvure.synthesis`; since that function does not surface usage, the
         # budget here is charged the bake-off's measured per-call figure so the
         # dollar ceiling still bites. Deliberately an over-estimate rather than
         # an under-estimate.
@@ -582,7 +582,7 @@ def _build_report(
         "The sweep applies thresholds to raw scores itself, because it applies a",
         "hundred of them. That is a reimplementation of the gate's two comparisons, so",
         "a sample of cases was ALSO run through the genuine",
-        "aura.proactive.gate.evaluate_message at the configured values and the two",
+        "lyvure.proactive.gate.evaluate_message at the configured values and the two",
         "conclusions compared.",
         "",
         f"  agreements:    {agreements}",
@@ -596,7 +596,7 @@ def _build_report(
     lines += [
         "Every generated message compared against the 19 question and 19 statement",
         "exemplars Stage 1 is built around (read live from",
-        "aura.proactive.question_detector, not copied), semantically and lexically.",
+        "lyvure.proactive.question_detector, not copied), semantically and lexically.",
         "",
         f"  messages checked:      {len(leakage_similarities)}",
         f"  flagged as too close:  {len(leakage_findings)}",

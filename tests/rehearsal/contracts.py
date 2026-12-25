@@ -13,15 +13,15 @@ from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 from web.backend.tests.helpers import FRONTEND_BASE
 
-from aura.billing.internal_api import INTERNAL_API_PREFIX, create_internal_api_app
-from aura.db.pending_facts import count_pending_facts
-from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
-from aura.setup_api import SetupApi
+from lyvure.billing.internal_api import INTERNAL_API_PREFIX, create_internal_api_app
+from lyvure.db.pending_facts import count_pending_facts
+from lyvure.knowledge_api import KnowledgeApi, data_policy_from_settings
+from lyvure.setup_api import SetupApi
 from tests.rehearsal.fleet import GUILDS, MANAGERS, Community, Fleet
 from tests.test_knowledge_api import add_candidate, add_fact
 from tests.test_setup_api import _guild, desired
 
-_WRITES: Final = {"Origin": FRONTEND_BASE, "X-Aura-Request": "setup"}
+_WRITES: Final = {"Origin": FRONTEND_BASE, "X-Lyvure-Request": "setup"}
 _OVERVIEWS: Final = ("guilds", "billing/guilds", "setup/guilds")
 _ACCOUNT_ROUTES: Final = {
     "health",

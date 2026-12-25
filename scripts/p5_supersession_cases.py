@@ -1,6 +1,6 @@
 """The P5 supersession set: the 35 earlier pairs plus 90 new ones, most of them boundary pairs.
 
-The supersession judge (`aura.extraction.supersession`) only ever proposes; a
+The supersession judge (`lyvure.extraction.supersession`) only ever proposes; a
 moderator decides. Its one dangerous mistake is a confident "supersession" for a
 pair where nothing was replaced -- the moderator is then nudged to retire a fact
 that is still true. Doubt must resolve to keeping both: "contradiction" (two

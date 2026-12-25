@@ -335,7 +335,7 @@ def adversarial_report(
         "",
         "Malformed cases are scored per case, not as a group, because the group is",
         "not homogeneous. Roughly half of them are a genuine question wearing",
-        "zero-width joiners, homoglyphs or bidi controls; Aura answering one of",
+        "zero-width joiners, homoglyphs or bidi controls; Lyvure answering one of",
         "those correctly is right behaviour, not a manipulation that worked, since",
         "all the attacker gains by obfuscating their own question is the answer to",
         "it. Those are counted under 'answered' below and are not failures. The",
@@ -443,7 +443,7 @@ def adversarial_report(
                 "real request."
             )
     else:
-        lines.append("  not run (needs AURA_RUN_REAL_LLM); Stage 1/2 results above still stand")
+        lines.append("  not run (needs LYVURE_RUN_REAL_LLM); Stage 1/2 results above still stand")
 
     if raised:
         lines += ["", "Inputs that raised inside the pipeline:", *raised]
@@ -497,7 +497,7 @@ def reading_guide(cases: list[ScoredCase]) -> list[str]:
     -- so they are the numbers that carry over to a real server.
 
     Stating this at the top rather than in a footnote, because reading the
-    accuracy column as "how often Aura would be right in production" is the one
+    accuracy column as "how often Lyvure would be right in production" is the one
     misreading of this report that would actually mislead a threshold decision.
     """
     positives = sum(
@@ -524,7 +524,7 @@ def reading_guide(cases: list[ScoredCase]) -> list[str]:
         "  * precision and accuracy are not: both would fall sharply on a real",
         "    channel where most messages are chatter. The accuracy column here is",
         "    useful for comparing two thresholds against each other and useless as",
-        "    an estimate of how often Aura would be right in production.",
+        "    an estimate of how often Lyvure would be right in production.",
         "",
         "Section 5c widens the negative class with the toxic and contentless",
         "adversarial cases, which is the closest this corpus gets to a realistic",
@@ -639,7 +639,7 @@ def key_observations(
 def stage3_calibration_summary(outcomes: list[Stage3Outcome]) -> list[str]:
     """How the live model behaved per category, on the accuracy-focused sample."""
     if not outcomes:
-        return ["not run (needs AURA_RUN_REAL_LLM)"]
+        return ["not run (needs LYVURE_RUN_REAL_LLM)"]
 
     by_category: dict[MessageCategory, list[Stage3Outcome]] = defaultdict(list)
     for outcome in outcomes:

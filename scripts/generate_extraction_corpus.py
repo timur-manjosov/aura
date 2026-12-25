@@ -1,6 +1,6 @@
 """Generate the Phase 3a-1 fact-worthiness synthetic corpus.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/generate_extraction_corpus.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/generate_extraction_corpus.py
 
 THIS SPENDS REAL MONEY, and it is a one-off tooling cost, not a recurring one
 -- same framing as scripts/generate_synthetic_corpus.py, which this script is
@@ -34,10 +34,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastembed import TextEmbedding
 
-from aura.extraction.fact_worthiness import (
-    FACT_WORTHY_EXEMPLARS,
-    NOT_FACT_WORTHY_EXEMPLARS,
-)
 from extraction_corpus.corpus_model import SyntheticCorpus
 from extraction_corpus.corpus_store import write_corpus
 from extraction_corpus.generator import (
@@ -46,6 +42,10 @@ from extraction_corpus.generator import (
     generate_locale,
 )
 from extraction_corpus.scenarios import SCENARIOS, TOTAL_PER_LOCALE, describe_grid
+from lyvure.extraction.fact_worthiness import (
+    FACT_WORTHY_EXEMPLARS,
+    NOT_FACT_WORTHY_EXEMPLARS,
+)
 from synthetic_corpus.budget import BudgetExceededError, CallBudget, ModelPrice
 from synthetic_corpus.leakage import LeakageChecker
 from synthetic_corpus.llm import (

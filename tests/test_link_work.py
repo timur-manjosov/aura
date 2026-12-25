@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from aura.db import repository
+from lyvure.db import repository
 from tests.db_observers import watch_progress
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 

@@ -11,11 +11,11 @@ import aiosqlite
 import numpy as np
 import pytest
 
-from aura.care import pairs
-from aura.care.pairs import CareFact, FactPair, choose_pairs
-from aura.care.scan import scan_guild
-from aura.db.care import dismiss_suggestion, open_suggestions
-from aura.db.repository import create_fact, init_schema
+from lyvure.care import pairs
+from lyvure.care.pairs import CareFact, FactPair, choose_pairs
+from lyvure.care.scan import scan_guild
+from lyvure.db.care import dismiss_suggestion, open_suggestions
+from lyvure.db.repository import create_fact, init_schema
 from tests.test_care_scan import DONATE, GUILD, NOW, _settings
 
 

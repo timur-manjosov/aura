@@ -1,6 +1,6 @@
 """Stufe 6a: the monthly AI-answer quota, its calendar and the 1,000-character cut.
 
-The quota is a third ceiling inside /aura-ask's one guarded INSERT, so the
+The quota is a third ceiling inside /lyvure-ask's one guarded INSERT, so the
 race tests use real asyncio.gather on one connection and on several
 connections to one database file -- the statement, not a Python lock, must
 hold the line. Proactive posts count against the same month.
@@ -16,16 +16,16 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.db.ask_state import (
+from lyvure.db.ask_state import (
     AskCallAttempt,
     AskCallOutcome,
     count_month_answers,
     try_acquire_ask_call_slot,
 )
-from aura.db.proactive_posts import count_proactive_posts, record_proactive_post
-from aura.db.repository import init_schema
-from aura.plans.calendar import month_window, next_day_start
-from aura.plans.text_limit import ELLIPSIS, cut_message
+from lyvure.db.proactive_posts import count_proactive_posts, record_proactive_post
+from lyvure.db.repository import init_schema
+from lyvure.plans.calendar import month_window, next_day_start
+from lyvure.plans.text_limit import ELLIPSIS, cut_message
 
 GUILD = 100000000000000001
 OTHER = 200000000000000002
@@ -253,7 +253,7 @@ class TestConcurrency:
         assert await _month(conn) == 7
 
     async def test_separate_connections_cannot_pass_the_month(self, tmp_path: Path) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
         setup = await aiosqlite.connect(path)
         await init_schema(setup)
         await setup.close()

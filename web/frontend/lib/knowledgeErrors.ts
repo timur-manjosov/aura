@@ -9,7 +9,7 @@
 
 export const KNOWLEDGE_ERROR_KEYS: Readonly<Record<string, string>> = {
   guild_not_manageable: "knowledge_error_not_manageable",
-  aura_not_in_guild: "setup_aura_absent_hint",
+  lyvure_not_in_guild: "setup_lyvure_absent_hint",
   knowledge_disabled: "knowledge_error_disabled",
   review_disabled: "review_error_disabled",
   knowledge_unavailable: "knowledge_error_unavailable",
@@ -26,7 +26,7 @@ export const KNOWLEDGE_ERROR_KEYS: Readonly<Record<string, string>> = {
 export const CALM_CODES: ReadonlySet<string> = new Set([
   "knowledge_disabled",
   "review_disabled",
-  "aura_not_in_guild",
+  "lyvure_not_in_guild",
   "guild_not_manageable",
 ]);
 

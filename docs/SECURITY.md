@@ -1,6 +1,6 @@
 # Security
 
-How Aura is meant to resist misuse, where it deliberately stops, and how to
+How Lyvure is meant to resist misuse, where it deliberately stops, and how to
 report a problem. This is the overview; the reasoning behind each decision
 lives next to the code and in [CLAUDE.md](../CLAUDE.md).
 
@@ -23,9 +23,9 @@ model providers themselves, and denial of service by volume.
 
 | Part | Reachable from | Holds |
 |---|---|---|
-| The bot (`src/aura`) | Discord's gateway only; no public port | The knowledge-model database, the model and Discord keys |
-| The bot's internal billing API | Containers on the internal `aura-billing` Docker network (the web backend), and the host itself; no published port | Nothing beyond the bot's database; access needs the shared secret |
-| The web backend (`web/backend`) | The frontend container and the `aura-billing` network; no published port | Sessions in memory, the bot token, the Stripe key, the internal API secret |
+| The bot (`src/lyvure`) | Discord's gateway only; no public port | The knowledge-model database, the model and Discord keys |
+| The bot's internal billing API | Containers on the internal `lyvure-billing` Docker network (the web backend), and the host itself; no published port | Nothing beyond the bot's database; access needs the shared secret |
+| The web backend (`web/backend`) | The frontend container and the `lyvure-billing` network; no published port | Sessions in memory, the bot token, the Stripe key, the internal API secret |
 | The web frontend (`web/frontend`) | The host's reverse proxy (Caddy) | No secrets |
 
 ## The model in brief
@@ -67,12 +67,12 @@ Manage Server permission and wizard lifetime.
   existing settings commands use. Apply runs at most once.
 - The plan is checked again at Apply, for all changes at once: on a plan that
   does not allow switching on, nothing is switched on.
-- A channel Aura cannot read, or post in where it must post, is skipped with
+- A channel Lyvure cannot read, or post in where it must post, is skipped with
   the missing permission named, never switched on silently. A channel ID from
   outside the server, a thread or a voice channel is never switched on.
 - Its replies are private and mention nobody. Channel and server names never
   appear in its texts; channels are shown as Discord mentions.
-- The welcome button answers only on Aura's own message in that server, and is
+- The welcome button answers only on Lyvure's own message in that server, and is
   refused in DMs.
 - Opening is bounded per server and across servers, and every in-process
   record (the assistant's state, the welcomed servers, the opening cooldown)
@@ -84,14 +84,14 @@ that it is the member who opened the review, in the same server, still with
 Manage Server; the decision is one transaction that refuses when either fact
 changed since the suggestion was made, and Undo puts back exactly what the
 decision retired. Fact texts and the judge's reason are shown through
-`aura.display_safety`, so a fact cannot ping, link or format. The fact-number
+`lyvure.display_safety`, so a fact cannot ping, link or format. The fact-number
 autocomplete of the moderator commands answers only a member with Manage
 Server (Discord runs autocomplete without the command's own checks), and
 matching runs in a worker thread with bounded work per keystroke. An
 instruction written into a fact reaches the judge only as quoted data, and
 at worst produces a suggestion a moderator can decline.
 
-**`/aura-ask` has a hard deadline** on its answer call
+**`/lyvure-ask` has a hard deadline** on its answer call
 (`ASK_REQUEST_TIMEOUT_SECONDS`), so a hanging model call cannot hold the
 member's request open.
 

@@ -1,4 +1,4 @@
-"""Tests for aura.onboarding.gateway: turning a stored channel ID into
+"""Tests for lyvure.onboarding.gateway: turning a stored channel ID into
 somewhere to post a new member's summary.
 
 Structurally identical to tests/test_digest_gateway.py, for the module that
@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
-from aura.onboarding.gateway import ClientOnboardingGateway
+from lyvure.onboarding.gateway import ClientOnboardingGateway
 
 CHANNEL_A = 300000000000000003
 

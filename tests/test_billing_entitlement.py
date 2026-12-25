@@ -1,4 +1,4 @@
-"""aura.billing.entitlement: every standing, and every boundary proven to the microsecond.
+"""lyvure.billing.entitlement: every standing, and every boundary proven to the microsecond.
 
 The brief for Phase 4c asks for the grace periods to be verified "exactly --
 neither too early nor unbounded". Every boundary below is therefore tested as a
@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
-from aura.billing.entitlement import (
+from lyvure.billing.entitlement import (
     GracePolicy,
     InvoiceStatus,
     PlanBasis,

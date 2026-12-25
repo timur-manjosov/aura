@@ -1,4 +1,4 @@
-"""Tests for aura.db.proactive_state: the durable cooldown and daily cap.
+"""Tests for lyvure.db.proactive_state: the durable cooldown and daily cap.
 
 This is the file the whole sub-phase exists for. The mechanism it covers is
 the one that will stand between an incoming message and a metered API call, so
@@ -24,8 +24,8 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 import pytest
 
-from aura.config import Settings
-from aura.db.proactive_state import (
+from lyvure.config import Settings
+from lyvure.db.proactive_state import (
     MAX_COOLDOWN_SECONDS,
     MAX_DAILY_CAP,
     EscalationOutcome,
@@ -35,7 +35,7 @@ from aura.db.proactive_state import (
     try_acquire_escalation_slot,
     utc_day,
 )
-from aura.db.repository import get_active_facts, init_schema
+from lyvure.db.repository import get_active_facts, init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -640,7 +640,7 @@ class TestTheGuardLivesInTheWrite:
         async def always_clear(*_args: object, **_kwargs: object) -> _LedgerState:
             return clear_reading
 
-        monkeypatch.setattr("aura.db.proactive_state._read_state", always_clear)
+        monkeypatch.setattr("lyvure.db.proactive_state._read_state", always_clear)
 
     async def test_the_cooldown_is_enforced_by_the_insert_itself(
         self, conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
@@ -722,7 +722,7 @@ class TestRestartDurability:
         return connection
 
     async def test_a_cooldown_survives_a_restart_mid_window(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await self._open(database)
         try:
@@ -741,7 +741,7 @@ class TestRestartDurability:
             await second.close()
 
     async def test_the_daily_count_survives_a_restart_mid_day(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await self._open(database)
         try:
@@ -765,7 +765,7 @@ class TestRestartDurability:
         # The failure this whole design exists to prevent: with in-memory
         # state, a crash-looping container would grant one escalation per
         # restart while every log line still claimed the cap was enforced.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         for restart in range(10):
             connection = await self._open(database)
@@ -781,7 +781,7 @@ class TestRestartDurability:
             await connection.close()
 
     async def test_a_restart_after_the_cap_is_reached_stays_capped(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await self._open(database)
         try:
@@ -798,7 +798,7 @@ class TestRestartDurability:
             await second.close()
 
     async def test_a_restart_after_midnight_starts_the_new_day_clean(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await self._open(database)
         try:
@@ -938,7 +938,7 @@ class TestKnowledgeModelIsolation:
 
     async def test_the_ledger_stores_no_message_content(self, conn: aiosqlite.Connection) -> None:
         # Same rule as the signals table: origin is referenced by ID, raw text
-        # is never duplicated into Aura's database.
+        # is never duplicated into Lyvure's database.
         async with conn.execute("PRAGMA table_info(proactive_escalations)") as cursor:
             columns = {row[1] for row in await cursor.fetchall()}
 
@@ -971,7 +971,7 @@ class TestIsStillFreshestEscalation:
         # Only reachable with cooldown_seconds shorter than would normally be
         # configured relative to the grace period -- exactly the
         # misconfiguration this recheck exists to guard against (see
-        # aura.proactive.listener._still_fresh_enough_for_synthesis).
+        # lyvure.proactive.listener._still_fresh_enough_for_synthesis).
         await _acquire(conn, channel_id=CHANNEL_1, message_id=1, now=NOON)
         await _acquire(
             conn,

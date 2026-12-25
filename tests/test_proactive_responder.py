@@ -1,4 +1,4 @@
-"""Tests for aura.proactive.responder: Trigger 2's post/stay-silent policy.
+"""Tests for lyvure.proactive.responder: Trigger 2's post/stay-silent policy.
 
 This is where money is spent and a public message is posted, so it is the most
 important adversarial surface in Phase 2a-3. Every test mocks synthesize_answer
@@ -18,13 +18,13 @@ import discord
 import numpy as np
 import pytest
 
-from aura.config import Settings
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.repository import init_schema
-from aura.facts_service import add_fact
-from aura.grounding import GroundingOutcome
-from aura.proactive.responder import respond_with_synthesis
-from aura.synthesis import SynthesisResult
+from lyvure.config import Settings
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.repository import init_schema
+from lyvure.facts_service import add_fact
+from lyvure.grounding import GroundingOutcome
+from lyvure.proactive.responder import respond_with_synthesis
+from lyvure.synthesis import SynthesisResult
 
 GUILD_A = 100000000000000001
 CHANNEL = 555
@@ -148,7 +148,7 @@ class TestShortCircuitsBeforeSpending:
         await _enable(conn)
         message = _make_message()
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock()) as synth:
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock()) as synth:
             outcome = await _respond(conn, message, _unconfigured_settings())
 
         synth.assert_not_awaited()
@@ -161,7 +161,7 @@ class TestShortCircuitsBeforeSpending:
         await _enable(conn)
         message = _make_message()
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock()) as synth:
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock()) as synth:
             outcome = await _respond(conn, message, _configured_settings())
 
         synth.assert_not_awaited()
@@ -188,7 +188,7 @@ class TestShortCircuitsBeforeSpending:
         # identically to "the LLM call failed".
         #
         # So Trigger 2 now uses one bar end to end. It is NOT a loosening of
-        # Trigger 2 relative to Trigger 1: /aura-ask still answers from a single
+        # Trigger 2 relative to Trigger 1: /lyvure-ask still answers from a single
         # 0.40 bar with no other checks at all, while everything reaching this
         # function has already cleared question-likeness, cooldown, the daily
         # cap and the grace period, and still has to clear answers_question and
@@ -209,7 +209,7 @@ class TestShortCircuitsBeforeSpending:
         assert settings.proactive_similarity_threshold < 0.35 < settings.similarity_threshold
 
         with patch(
-            "aura.proactive.responder.synthesize_answer", AsyncMock(return_value=None)
+            "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=None)
         ) as synth:
             outcome = await respond_with_synthesis(
                 message,
@@ -246,7 +246,7 @@ class TestShortCircuitsBeforeSpending:
         settings = _configured_settings()
         assert settings.proactive_similarity_threshold > 0.10
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock()) as synth:
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock()) as synth:
             outcome = await respond_with_synthesis(
                 message,
                 db=conn,
@@ -269,7 +269,7 @@ class TestHardCodeGate:
         message = _make_message()
 
         with patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             AsyncMock(return_value=_confident(fact_id)),
         ):
             outcome = await _respond(conn, message, _configured_settings())
@@ -283,7 +283,7 @@ class TestHardCodeGate:
         await _enable(conn)
         message = _make_message()
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=None)):
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=None)):
             outcome = await _respond(conn, message, _configured_settings())
 
         message.channel.send.assert_not_called()
@@ -301,7 +301,7 @@ class TestHardCodeGate:
         )
 
         with patch(
-            "aura.proactive.responder.synthesize_answer", AsyncMock(return_value=unconfident)
+            "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=unconfident)
         ):
             outcome = await _respond(conn, message, _configured_settings())
 
@@ -320,7 +320,7 @@ class TestHardCodeGate:
         no_citation = SynthesisResult(answer="trust me", used_fact_ids=[], answers_question=True)
 
         with patch(
-            "aura.proactive.responder.synthesize_answer", AsyncMock(return_value=no_citation)
+            "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=no_citation)
         ):
             outcome = await _respond(conn, message, _configured_settings())
 
@@ -347,7 +347,7 @@ class TestFreshestSettingWins:
             return _confident(fact_id)
 
         with patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             AsyncMock(side_effect=disable_then_answer),
         ):
             outcome = await _respond(conn, message, _configured_settings())
@@ -370,7 +370,7 @@ class TestPostFailures:
 
         with caplog.at_level(logging.ERROR):
             with patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ):
                 outcome = await _respond(conn, message, _configured_settings())
@@ -388,7 +388,7 @@ class TestPostFailures:
         )
 
         with patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             AsyncMock(return_value=_confident(fact_id)),
         ):
             outcome = await _respond(conn, message, _configured_settings())
@@ -400,15 +400,15 @@ class TestDistinguishablePost:
     async def test_the_embed_is_coloured_authored_and_footered(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # Since nobody asked, members need an immediate cue that Aura volunteered
-        # this: an /aura-ask reply is a plain, uncoloured embed with no author or
+        # Since nobody asked, members need an immediate cue that Lyvure volunteered
+        # this: a /lyvure-ask reply is a plain, uncoloured embed with no author or
         # footer, so all three together are the distinguishing marks.
         fact_id = await _seed_fact(conn)
         await _enable(conn)
         message = _make_message()
 
         with patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             AsyncMock(return_value=_confident(fact_id)),
         ):
             await _respond(conn, message, _configured_settings())
@@ -424,7 +424,7 @@ class TestDistinguishablePost:
         message = _make_message()
 
         with patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             AsyncMock(return_value=_confident(fact_id)),
         ):
             await _respond(conn, message, _configured_settings())
@@ -441,7 +441,7 @@ class TestDistinguishablePost:
         message = _make_message()
         huge = SynthesisResult(answer="x" * 5000, used_fact_ids=[fact_id], answers_question=True)
 
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=huge)):
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=huge)):
             await _respond(conn, message, _configured_settings())
 
         embed = message.channel.send.call_args.kwargs["embed"]
@@ -457,7 +457,7 @@ class TestLocaleAndContent:
         message = _make_message(locale="de")
 
         synth = AsyncMock(return_value=_confident(fact_id))
-        with patch("aura.proactive.responder.synthesize_answer", synth):
+        with patch("lyvure.proactive.responder.synthesize_answer", synth):
             await _respond(conn, message, _configured_settings())
 
         # positional args: (facts, question, locale)
@@ -475,7 +475,7 @@ class TestLocaleAndContent:
         message = _make_message(content=content)
 
         synth = AsyncMock(return_value=_confident(fact_id))
-        with patch("aura.proactive.responder.synthesize_answer", synth):
+        with patch("lyvure.proactive.responder.synthesize_answer", synth):
             await _respond(conn, message, _configured_settings())
 
         assert synth.call_args[0][1] == content
@@ -495,7 +495,7 @@ class TestGroundingCheck:
 
     Trigger 2's policy for a rejection and for a failure is the same one it has
     for every other "no" on this path -- silence. That deliberately differs from
-    /aura-ask, which replies honestly in both cases: somebody asked it, and
+    /lyvure-ask, which replies honestly in both cases: somebody asked it, and
     nobody asked this. An unsolicited "I could not verify my own answer" carries
     nothing a reader can use and costs the same attention a real answer would,
     which is exactly the interruption CLAUDE.md's "deliberately conservative"
@@ -509,11 +509,11 @@ class TestGroundingCheck:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 _grounding(GroundingOutcome.GROUNDED),
             ),
         ):
@@ -534,10 +534,10 @@ class TestGroundingCheck:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
-            patch("aura.proactive.responder.verify_answer_grounded", _grounding(verdict)),
+            patch("lyvure.proactive.responder.verify_answer_grounded", _grounding(verdict)),
         ):
             outcome = await _respond(conn, message, _checked_settings())
 
@@ -565,10 +565,10 @@ class TestGroundingCheck:
         with caplog.at_level(logging.WARNING):
             with (
                 patch(
-                    "aura.proactive.responder.synthesize_answer",
+                    "lyvure.proactive.responder.synthesize_answer",
                     AsyncMock(return_value=_confident(fact_id)),
                 ),
-                patch("aura.proactive.responder.verify_answer_grounded", _grounding(verdict)),
+                patch("lyvure.proactive.responder.verify_answer_grounded", _grounding(verdict)),
             ):
                 await _respond(conn, message, _checked_settings())
 
@@ -583,11 +583,11 @@ class TestGroundingCheck:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 _grounding(GroundingOutcome.NOT_CONFIGURED),
             ),
         ):
@@ -608,8 +608,8 @@ class TestGroundingCheck:
 
         check = _grounding(GroundingOutcome.GROUNDED)
         with (
-            patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=result)),
-            patch("aura.proactive.responder.verify_answer_grounded", check),
+            patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.proactive.responder.verify_answer_grounded", check),
         ):
             await _respond(conn, message, _checked_settings())
 
@@ -635,10 +635,10 @@ class TestGroundingCheck:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=unconfident),
             ),
-            patch("aura.proactive.responder.verify_answer_grounded", check),
+            patch("lyvure.proactive.responder.verify_answer_grounded", check),
         ):
             await _respond(conn, message, _checked_settings())
 
@@ -661,11 +661,11 @@ class TestGroundingCheck:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(side_effect=disable_then_pass),
             ),
         ):
@@ -677,7 +677,7 @@ class TestGroundingCheck:
     async def test_the_proactive_path_uses_the_proactive_time_limit(
         self, conn: aiosqlite.Connection
     ) -> None:
-        from aura.grounding import PROACTIVE_GROUNDING_TIMEOUT_SECONDS
+        from lyvure.grounding import PROACTIVE_GROUNDING_TIMEOUT_SECONDS
 
         fact_id = await _seed_fact(conn)
         await _enable(conn)
@@ -686,10 +686,10 @@ class TestGroundingCheck:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
-            patch("aura.proactive.responder.verify_answer_grounded", check),
+            patch("lyvure.proactive.responder.verify_answer_grounded", check),
         ):
             await _respond(conn, message, _checked_settings())
 
@@ -701,7 +701,7 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
 
     Mirrors the assertions in TestHardCodeGate and TestDistinguishablePost, run
     through the new code path: with the check forced to "grounded", nothing
-    about what Aura posts may change.
+    about what Lyvure posts may change.
     """
 
     async def test_the_embed_is_still_coloured_authored_and_footered(
@@ -713,11 +713,11 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 _grounding(GroundingOutcome.GROUNDED),
             ),
         ):
@@ -736,9 +736,9 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
         huge = SynthesisResult(answer="x" * 5000, used_fact_ids=[fact_id], answers_question=True)
 
         with (
-            patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=huge)),
+            patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=huge)),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 _grounding(GroundingOutcome.GROUNDED),
             ),
         ):
@@ -757,10 +757,10 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=no_citation),
             ),
-            patch("aura.proactive.responder.verify_answer_grounded", check),
+            patch("lyvure.proactive.responder.verify_answer_grounded", check),
         ):
             outcome = await _respond(conn, message, _checked_settings())
 
@@ -780,11 +780,11 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 _grounding(GroundingOutcome.GROUNDED),
             ),
         ):

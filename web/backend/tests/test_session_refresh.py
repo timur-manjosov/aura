@@ -37,11 +37,11 @@ class TestAutomaticRefresh:
         """Rotating on refresh would log out every other tab of the same browser."""
         discord_state.token_lifetime_seconds = 10
         await complete_login(app_client, discord_state, "5000")
-        before = app_client.cookies["aura_session"]
+        before = app_client.cookies["lyvure_session"]
 
         await app_client.get("/api/me")
 
-        assert app_client.cookies["aura_session"] == before
+        assert app_client.cookies["lyvure_session"] == before
 
     async def test_a_refreshed_session_can_still_list_guilds(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState

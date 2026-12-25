@@ -1,4 +1,4 @@
-"""Tests for aura.answer_card, aura.theme and the display helpers of aura.rendering.
+"""Tests for lyvure.answer_card, lyvure.theme and the display helpers of lyvure.rendering.
 
 Pure rendering: a validated contract answer in, an AnswerCard and its Discord
 forms out. Every Discord limit is hit exactly and once over, every untrusted
@@ -18,7 +18,7 @@ from typing import Any
 import discord
 import pytest
 
-from aura.answer_card import (
+from lyvure.answer_card import (
     PLAIN_MESSAGE_LIMIT,
     AnswerCard,
     build_answer_card,
@@ -32,11 +32,11 @@ from aura.answer_card import (
     plain_answer_text,
     question_line,
 )
-from aura.answer_contract import validate_contract
-from aura.db.models import Fact, FactStatus
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.rendering import collapse_display_text, escape_display_markdown, link_label, shorten
-from aura.theme import (
+from lyvure.answer_contract import validate_contract
+from lyvure.db.models import Fact, FactStatus
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.rendering import collapse_display_text, escape_display_markdown, link_label, shorten
+from lyvure.theme import (
     ACCENT_COLORS,
     COMPONENTS_V2_COMPONENT_LIMIT,
     COMPONENTS_V2_TEXT_LIMIT,
@@ -58,7 +58,7 @@ from aura.theme import (
 )
 
 GUILD = 123456789012345678
-_LOCALES_DIR = Path(__file__).resolve().parent.parent / "src" / "aura" / "i18n" / "locales"
+_LOCALES_DIR = Path(__file__).resolve().parent.parent / "src" / "lyvure" / "i18n" / "locales"
 
 
 def _fact(fact_id: int, content: str = "The event starts at 18:00.", channel_id: int = 0) -> Fact:

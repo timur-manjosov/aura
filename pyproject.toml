@@ -1,11 +1,11 @@
 [project]
-name = "aura-bot"
+name = "lyvure-bot"
 description = "A Discord bot that maintains a continuously distilled knowledge model of a server."
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
 dynamic = ["version", "dependencies"]
 
-# Aura is run from source (Dockerfile + `python -m aura.main`), never installed as
+# Lyvure is run from source (Dockerfile + `python -m lyvure.main`), never installed as
 # a distribution, so this file exists for the tooling sections below and declares
 # no build backend. Runtime dependencies stay in requirements.txt; the linter and
 # type checker stay in requirements-dev.txt, out of the runtime image entirely.
@@ -35,7 +35,7 @@ ignore = [
     "E501",
     # "Ambiguous unicode character": Turkish dotless ı, the fullwidth Japanese
     # question mark and Korean/Cyrillic look-alikes are CORRECT here, not typos.
-    # Aura ships nine locales and its adversarial fixtures deliberately feed
+    # Lyvure ships nine locales and its adversarial fixtures deliberately feed
     # confusable and invisible characters through the pipeline; a rule that
     # calls those a mistake is wrong about this codebase, in every one of its
     # ~170 hits.
@@ -86,8 +86,8 @@ known-first-party = [
     "answer_contract_cases",
     "answer_contract_scoring",
     "ask_retrieval_eval",
-    "aura",
-    "aura_web",
+    "lyvure",
+    "lyvure_web",
     "bakeoff_arms",
     "bakeoff_cases",
     "bakeoff_stats",
@@ -126,7 +126,7 @@ skip-magic-trailing-comma = false
 [tool.mypy]
 python_version = "3.12"
 mypy_path = "src:scripts:web/backend"
-files = ["src", "web/backend/aura_web"]
+files = ["src", "web/backend/lyvure_web"]
 namespace_packages = true
 explicit_package_bases = true
 
@@ -137,10 +137,10 @@ explicit_package_bases = true
 # Two settings are deliberately OFF, both because this tree is checked by
 # pyright as well (see pyrightconfig.json) and by discord.py's stubs:
 #   warn_unused_ignores -- an ignore that only one of two checkers needs is not
-#     dead. aura.backfill.history's `error.response` ignore is exactly that.
+#     dead. lyvure.backfill.history's `error.response` ignore is exactly that.
 #   warn_unreachable -- discord.py types Guild.me as non-optional although it is
 #     genuinely None for an uncached guild. The `if me is None` guards in
-#     aura.commands.digest and .onboarding are defensive checks this project
+#     lyvure.commands.digest and .onboarding are defensive checks this project
 #     wants (both docstrings say so); a checker calling them dead is wrong, and
 #     silencing it line by line would bury the point.
 warn_redundant_casts = true
@@ -152,7 +152,7 @@ disallow_incomplete_defs = true
 
 [[tool.mypy.overrides]]
 # None ships type information; each is used through a narrow wrapper
-# (aura.embeddings, aura.synthesis, aura.db.encryption) that annotates its own
+# (lyvure.embeddings, lyvure.synthesis, lyvure.db.encryption) that annotates its own
 # surface.
 module = ["fastembed.*", "litellm.*", "sqlcipher3", "sqlcipher3.*"]
 ignore_missing_imports = true

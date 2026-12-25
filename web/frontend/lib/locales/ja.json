@@ -188,7 +188,7 @@
   "setup_overview_empty_title": "設定できるサーバーがありません",
   "setup_overview_empty_body": "このリストには、あなたが「サーバー管理」または「管理者」権限を持つサーバーが表示されます。",
   "setup_back_to_overview": "すべてのサーバー",
-  "setup_aura_absent_hint": "ここで設定するには、先に「サーバー管理」権限を持つ人が Aura をこのサーバーに追加する必要があります。",
+  "setup_lyvure_absent_hint": "ここで設定するには、先に「サーバー管理」権限を持つ人が Aura をこのサーバーに追加する必要があります。",
   "setup_invite_button": "Aura をこのサーバーに追加",
   "setup_open_button": "設定を開く",
   "setup_features_count": "4 つの機能のうち {count} つがオン",

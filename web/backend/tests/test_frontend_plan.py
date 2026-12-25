@@ -17,7 +17,7 @@ from typing import Final
 
 import pytest
 
-from aura_web.errors import ErrorCode
+from lyvure_web.errors import ErrorCode
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 LIB = FRONTEND / "lib"
@@ -214,7 +214,7 @@ class TestWhatTheBrowserSends:
         (call,) = outcome["calls"]  # type: ignore[misc]
         assert call["path"] == path
         assert call["method"] == "POST"
-        assert call["headers"]["X-Aura-Request"] == "setup"
+        assert call["headers"]["X-Lyvure-Request"] == "setup"
         assert json.loads(call["body"]) == {"guild_id": GUILD}
 
     def test_trial_date_survives_the_plan_parser(self, client_dir: Path) -> None:

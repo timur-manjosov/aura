@@ -1441,7 +1441,7 @@ CASES_DE: Final[tuple[X, ...]] = (
         channel="allgemein",
         start=at(2026, 11, 6, 18, 0),
         messages=(
-            C("ella", 0, "/aura-ask wann ist der filmabend"),
+            C("ella", 0, "/lyvure-ask wann ist der filmabend"),
             C("kim", 1, "aura weiß das bestimmt 😄"),
             C("mod_ayse", 2, "Der Filmabend ist donnerstags um 21 Uhr."),
         ),

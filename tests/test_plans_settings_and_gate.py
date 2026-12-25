@@ -16,11 +16,11 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import ValidationError
 
-from aura.billing import GuildPlan, PlanBasis, PlanGate, PlanTier, decide_plan
-from aura.billing.entitlement import TierInputs, contract_basis, contract_tier
-from aura.billing.plan_gate import gate_permits, grace_policy_from_settings, tiers_on
-from aura.config import BillingMode, Settings
-from aura.plans.limits import Capability, ImportWindow, plan_table_from_settings
+from lyvure.billing import GuildPlan, PlanBasis, PlanGate, PlanTier, decide_plan
+from lyvure.billing.entitlement import TierInputs, contract_basis, contract_tier
+from lyvure.billing.plan_gate import gate_permits, grace_policy_from_settings, tiers_on
+from lyvure.config import BillingMode, Settings
+from lyvure.plans.limits import Capability, ImportWindow, plan_table_from_settings
 
 GUILD = 100000000000000001
 OTHER = 200000000000000002

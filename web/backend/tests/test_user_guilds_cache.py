@@ -14,8 +14,8 @@ import logging
 
 import pytest
 
-from aura_web.discord_api import DiscordAuthError, DiscordUnavailableError, PartialGuild
-from aura_web.user_guilds import UserGuildCache
+from lyvure_web.discord_api import DiscordAuthError, DiscordUnavailableError, PartialGuild
+from lyvure_web.user_guilds import UserGuildCache
 
 MANAGE_GUILD = str(1 << 5)
 

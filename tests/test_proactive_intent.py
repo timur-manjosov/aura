@@ -7,9 +7,9 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db.proactive_signals import SynthesisOutcome
-from aura.db.repository import init_schema
-from aura.grounding import GroundingOutcome
+from lyvure.db.proactive_signals import SynthesisOutcome
+from lyvure.db.repository import init_schema
+from lyvure.grounding import GroundingOutcome
 from tests.test_answer_v2_paths import (
     _ask,
     _contract_for,
@@ -39,8 +39,8 @@ from tests.test_answer_v2_paths import (
         "誰がわざわざそんなことするの？",
         "누가 굳이 그런 걸 하겠어？",
         "누\u200b가굳이그런걸하겠어?",
-        "> Aura: The practice is cancelled.\nIs that right?",
-        "> **Aura**：上映会は中止です。\n本当？",
+        "> Lyvure: The practice is cancelled.\nIs that right?",
+        "> **Lyvure**：上映会は中止です。\n本当？",
     ],
 )
 async def test_no_unsolicited_answer_even_if_the_model_would_approve(message_text: str) -> None:
@@ -53,11 +53,12 @@ async def test_no_unsolicited_answer_even_if_the_model_would_approve(message_tex
         message.content = message_text
         with (
             patch(
-                "aura.proactive.responder.synthesize_contract_answer",
+                "lyvure.proactive.responder.synthesize_contract_answer",
                 return_value=_contract_for(fact, lead=content),
             ) as synthesis,
             patch(
-                "aura.proactive.responder.verify_answer_v2", return_value=GroundingOutcome.GROUNDED
+                "lyvure.proactive.responder.verify_answer_v2",
+                return_value=GroundingOutcome.GROUNDED,
             ) as check,
         ):
             result = await _respond(db, message, _settings(proactive_answer_format="v2"))
@@ -89,7 +90,7 @@ async def test_no_unsolicited_answer_even_if_the_model_would_approve(message_tex
         "誰が担当ですか？",
         "누가 매주 회의를 진행해요?",
         "> Ali: What's the rule?",
-        "Where does Aura list our rules?",
+        "Where does Lyvure list our rules?",
     ],
 )
 async def test_requests_for_people_still_reach_v2(message_text: str) -> None:
@@ -102,11 +103,12 @@ async def test_requests_for_people_still_reach_v2(message_text: str) -> None:
         message.content = message_text
         with (
             patch(
-                "aura.proactive.responder.synthesize_contract_answer",
+                "lyvure.proactive.responder.synthesize_contract_answer",
                 return_value=_contract_for(fact, lead=content),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_v2", return_value=GroundingOutcome.GROUNDED
+                "lyvure.proactive.responder.verify_answer_v2",
+                return_value=GroundingOutcome.GROUNDED,
             ) as check,
         ):
             result = await _respond(db, message, _settings(proactive_answer_format="v2"))
@@ -122,10 +124,10 @@ async def test_explicit_ask_retains_the_ordinary_contract() -> None:
         interaction = _interaction(db, _MatchingModel(), settings)
         with (
             patch(
-                "aura.commands.ask.synthesize_contract_answer",
+                "lyvure.commands.ask.synthesize_contract_answer",
                 return_value=_contract_for(fact, lead=fact.content),
             ),
-            patch("aura.commands.ask.verify_answer_v2", return_value=GroundingOutcome.GROUNDED),
+            patch("lyvure.commands.ask.verify_answer_v2", return_value=GroundingOutcome.GROUNDED),
         ):
             await _ask(interaction, "Who even needs an account, right?")
         assert fact.content in _sent(interaction)["embed"].description

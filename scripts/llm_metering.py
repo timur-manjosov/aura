@@ -35,7 +35,7 @@ ceiling spent, at the model's input and output price. A model with no known
 price is refused, never guessed at.
 
 Not a test and never imported by the bot: tests/conftest.py keeps the suite
-hermetic, and only a human who sets AURA_RUN_REAL_LLM runs a harness for real.
+hermetic, and only a human who sets LYVURE_RUN_REAL_LLM runs a harness for real.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-RUN_REAL_LLM_ENV: Final = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV: Final = "LYVURE_RUN_REAL_LLM"
 
 _SAFETY_TOKENS_PER_PROMPT_CHAR: Final = 1.0
 

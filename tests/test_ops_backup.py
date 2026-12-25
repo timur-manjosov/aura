@@ -11,15 +11,24 @@ from unittest.mock import patch
 
 import pytest
 
-from aura.db import encryption
-from aura.db.encryption import DatabaseOpenError, backup_database, open_sync
-from aura.db.maintenance import run
-from aura.privacy.requests import reapply_ledger
+from lyvure.db import encryption
+from lyvure.db.encryption import DatabaseOpenError, backup_database, open_sync
+from lyvure.db.maintenance import run
+from lyvure.privacy.history import Head
+from lyvure.privacy.requests import reapply_ledger
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import populate, snapshot
 from tests.test_privacy_recovery import remove_member
 
 CANARY = "synthetic restore record"
+
+
+def test_pre_rename_ledger_seed_is_stable() -> None:
+    """A synthetic journal opened on 041d160 must still have the same head."""
+    assert (
+        Head.empty("00" * 16).fingerprint
+        == "e568972de4724396db20e079a6841878d964552ac2b5e83bc199913c25e4652a"
+    )
 
 
 def test_invalid_references_refuse_publication(store: LocalStore) -> None:
@@ -78,7 +87,7 @@ def _release_on_exit(event: threading.Event) -> Iterator[None]:
 
 async def test_live_snapshot_has_one_commit_boundary(store: LocalStore) -> None:
     """Hold the first copy chunk until a WAL writer commits and starts another update."""
-    from aura.db import recovery
+    from lyvure.db import recovery
 
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
@@ -117,10 +126,10 @@ async def test_live_snapshot_has_one_commit_boundary(store: LocalStore) -> None:
                 await db.rollback()
         assert head.sequence == 0
         assert target.stat().st_mode & 0o777 == 0o700
-        assert sorted(f.name for f in target.iterdir()) == ["aura.db", "deletion-ledger.db"]
+        assert sorted(f.name for f in target.iterdir()) == ["deletion-ledger.db", "lyvure.db"]
         for file in target.iterdir():
             assert file.stat().st_mode & 0o777 == 0o600
-        with closing(open_sync(target / "aura.db", store.key)) as copied:
+        with closing(open_sync(target / "lyvure.db", store.key)) as copied:
             assert copied.execute("SELECT MIN(rev),MAX(rev),COUNT(*) FROM sample").fetchone() == (
                 1,
                 1,
@@ -130,8 +139,11 @@ async def test_live_snapshot_has_one_commit_boundary(store: LocalStore) -> None:
         assert await db.execute_fetchall("SELECT DISTINCT rev FROM sample") == [(2,)]
 
 
-async def test_deletion_between_copies_and_later_loss(store: LocalStore) -> None:
-    from aura.db import recovery
+@pytest.mark.parametrize("snapshot_name", ["aura.db", "lyvure.db"])
+async def test_deletion_between_copies_and_later_loss(
+    store: LocalStore, snapshot_name: str
+) -> None:
+    from lyvure.db import recovery
 
     target = store.directory / "snapshot"
     first = recovery.backup_database
@@ -155,10 +167,14 @@ async def test_deletion_between_copies_and_later_loss(store: LocalStore) -> None
     store.main.write_bytes(b"damage")
     with pytest.raises(DatabaseOpenError):
         open_sync(store.main, store.key)
+    # Older snapshots have a different filename but the same storage contract.
+    snapshot_main = target / snapshot_name
+    if snapshot_name != "lyvure.db":
+        (target / "lyvure.db").rename(snapshot_main)
     restored = store.directory / "staged"
     after = await asyncio.to_thread(
         recovery.restore_pair,
-        target / "aura.db",
+        snapshot_main,
         store.journal,
         restored,
         store.key,
@@ -167,7 +183,7 @@ async def test_deletion_between_copies_and_later_loss(store: LocalStore) -> None
     assert after == head
     for _ in range(2):
         async with (
-            store.open(restored / "aura.db") as db,
+            store.open(restored / "lyvure.db") as db,
             store.ledger(restored / "deletion-ledger.db") as ledger,
         ):
             assert (await reapply_ledger(db, ledger)).total == 0
@@ -180,7 +196,7 @@ async def test_deletion_between_copies_and_later_loss(store: LocalStore) -> None
     "problem", ["behind", "foreign", "edited", "missing", "rollback", "destination"]
 )
 async def test_invalid_pair_never_publishes(store: LocalStore, problem: str) -> None:
-    from aura.db import recovery
+    from lyvure.db import recovery
 
     target = store.directory / "copy"
     main = store.main
@@ -243,7 +259,7 @@ def test_encrypted_bootstrap_and_restore_cli(
     monkeypatch.setenv(encryption.DATABASE_KEY_ENV, store.key)
     assert run(["bootstrap", str(genesis)]) == 0
     assert run(["bootstrap", str(genesis)]) == 1
-    pair = [str(genesis / "aura.db"), str(genesis / "deletion-ledger.db")]
+    pair = [str(genesis / "lyvure.db"), str(genesis / "deletion-ledger.db")]
     assert run(["verify-pair", *pair]) == 0
     assert run(["backup-pair", *pair, str(d / "backup")]) == 0
     assert run(["verify-ledger", pair[1]]) == 0
@@ -253,7 +269,7 @@ def test_encrypted_bootstrap_and_restore_cli(
         run(
             [
                 "restore-pair",
-                str(d / "backup" / "aura.db"),
+                str(d / "backup" / "lyvure.db"),
                 pair[1],
                 str(d / "staged"),
                 "--expect-head",
@@ -264,7 +280,11 @@ def test_encrypted_bootstrap_and_restore_cli(
     )
     assert (
         run(
-            ["verify-pair", str(d / "staged" / "aura.db"), str(d / "staged" / "deletion-ledger.db")]
+            [
+                "verify-pair",
+                str(d / "staged" / "lyvure.db"),
+                str(d / "staged" / "deletion-ledger.db"),
+            ]
         )
         == 0
     )

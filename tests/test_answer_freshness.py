@@ -9,13 +9,13 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.answer_contract import validate_contract
-from aura.db.deletion import forget_fact
-from aura.db.models import Fact
-from aura.db.repository import init_schema, supersede_fact_with_existing_successor
-from aura.grounding import GroundingOutcome
-from aura.i18n import t
-from aura.synthesis import SynthesisResult
+from lyvure.answer_contract import validate_contract
+from lyvure.db.deletion import forget_fact
+from lyvure.db.models import Fact
+from lyvure.db.repository import init_schema, supersede_fact_with_existing_successor
+from lyvure.grounding import GroundingOutcome
+from lyvure.i18n import t
+from lyvure.synthesis import SynthesisResult
 from tests.test_answer_v2_paths import (
     GUILD,
     _add,
@@ -72,7 +72,7 @@ async def test_correction_during_the_final_check_withholds_the_answer(
         answer_format="v2" if v2 else "legacy", proactive_answer_format="v2" if v2 else "legacy"
     )
     interaction = _interaction(conn, _MatchingModel(), settings)
-    owner = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    owner = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     synth = "synthesize_contract_answer" if v2 else "synthesize_answer"
     checker = "verify_answer_v2" if v2 else "verify_answer_grounded"
     answer = (
@@ -134,7 +134,7 @@ async def test_unavailable_evidence_is_neither_a_public_claim_nor_an_invented_ga
 ) -> None:
     fact, message = await _proactive_setup(conn)
     settings = _settings(answer_format="v2", proactive_answer_format="v2")
-    owner = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    owner = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     with (
         patch(f"{owner}.synthesize_contract_answer", AsyncMock(return_value=_contract_for(fact))),
         patch(f"{owner}.verify_answer_v2", AsyncMock(return_value=GroundingOutcome.GROUNDED)),
@@ -176,11 +176,12 @@ async def test_discord_refusal_rechecks_the_sources_before_plain_text_fallback(
     interaction.followup.send.side_effect = send
     with (
         patch(
-            "aura.commands.ask.synthesize_contract_answer",
+            "lyvure.commands.ask.synthesize_contract_answer",
             AsyncMock(return_value=_contract_for(fact)),
         ),
         patch(
-            "aura.commands.ask.verify_answer_v2", AsyncMock(return_value=GroundingOutcome.GROUNDED)
+            "lyvure.commands.ask.verify_answer_v2",
+            AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ),
     ):
         await _ask(interaction)
@@ -203,7 +204,7 @@ async def test_proactive_container_fallback_does_not_send_a_retired_fact(
     message.channel.send.side_effect = send
     with (
         patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             AsyncMock(
                 return_value=SynthesisResult(
                     answer="Old answer.", used_fact_ids=[fact.id], answers_question=True
@@ -211,7 +212,7 @@ async def test_proactive_container_fallback_does_not_send_a_retired_fact(
             ),
         ),
         patch(
-            "aura.proactive.responder.verify_answer_grounded",
+            "lyvure.proactive.responder.verify_answer_grounded",
             AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ),
     ):
@@ -230,7 +231,7 @@ async def test_uncited_legacy_claim_is_replaced_by_an_honest_gap(
     interaction = _interaction(conn, model, _settings(answer_format="legacy"))
     with (
         patch(
-            "aura.commands.ask.synthesize_answer",
+            "lyvure.commands.ask.synthesize_answer",
             AsyncMock(
                 return_value=SynthesisResult(
                     answer="19:00", used_fact_ids=ids, answers_question=True
@@ -238,7 +239,7 @@ async def test_uncited_legacy_claim_is_replaced_by_an_honest_gap(
             ),
         ),
         patch(
-            "aura.commands.ask.verify_answer_grounded",
+            "lyvure.commands.ask.verify_answer_grounded",
             AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ) as check,
     ):
@@ -275,9 +276,9 @@ async def test_recognized_conflict_needs_both_sources_and_a_direct_request(
     )
     with (
         patch(
-            "aura.proactive.responder.synthesize_contract_answer", AsyncMock(return_value=answer)
+            "lyvure.proactive.responder.synthesize_contract_answer", AsyncMock(return_value=answer)
         ),
-        patch("aura.proactive.responder.verify_answer_v2", AsyncMock()) as check,
+        patch("lyvure.proactive.responder.verify_answer_v2", AsyncMock()) as check,
     ):
         outcome = await _respond(conn, message, settings)
         assert outcome.outcome.value == "conflict"
@@ -291,8 +292,8 @@ async def test_recognized_conflict_needs_both_sources_and_a_direct_request(
 
     interaction = _interaction(conn, model, settings)
     with (
-        patch("aura.commands.ask.synthesize_contract_answer", AsyncMock(return_value=answer)),
-        patch("aura.commands.ask.verify_answer_v2", verify),
+        patch("lyvure.commands.ask.synthesize_contract_answer", AsyncMock(return_value=answer)),
+        patch("lyvure.commands.ask.verify_answer_v2", verify),
     ):
         await _ask(interaction, message.content)
     sent = interaction.followup.send.await_args

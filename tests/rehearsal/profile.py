@@ -18,8 +18,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from aura import main as bot
-from aura.db.connection import utc_iso, write_transaction
+from lyvure import main as bot
+from lyvure.db.connection import utc_iso, write_transaction
 from tests.offline_storage import LocalStore
 from tests.rehearsal.backlog import drain_backlog
 from tests.rehearsal.budgets import shared_ceiling

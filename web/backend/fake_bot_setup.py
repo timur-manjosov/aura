@@ -6,7 +6,7 @@ backend depends on -- the shared secret first, the switch, the actor check, the
 revision, Pro, and the answer shapes -- and tests/test_setup_contract.py at the
 repository root drives the web backend's real client against the REAL bot API
 to prove the two agree. Deciding which change a desired state means is the
-bot's job (aura.setup_flow); the stand-in reports a simple per-setting diff and
+bot's job (lyvure.setup_flow); the stand-in reports a simple per-setting diff and
 leaves that logic to the bot's own tests.
 
 Failure switches let a test make the "bot" unreachable-looking (a status), say
@@ -42,7 +42,7 @@ def empty_state() -> dict[str, Any]:
 
 
 def revision_of(state: dict[str, Any]) -> str:
-    """The same canonical hash the bot uses (aura.setup_api.state_revision)."""
+    """The same canonical hash the bot uses (lyvure.setup_api.state_revision)."""
     revision_fields = dict(state)
     if revision_fields.get("locale") is None:
         revision_fields.pop("locale", None)
@@ -180,7 +180,7 @@ def add_fake_bot_setup_routes(app: FastAPI, state: FakeBotSetupState) -> None:
             return body
         guild = state.guilds.get(body["guild_id"])
         if guild is None:
-            return _refusal("aura_not_in_guild", 404)
+            return _refusal("lyvure_not_in_guild", 404)
         actor = body["actor_user_id"]
         if actor not in guild.admins:
             if actor in guild.members:

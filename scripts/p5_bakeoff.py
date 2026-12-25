@@ -1,21 +1,21 @@
 """The P5 evaluation: real, paid runs of the background functions on invented cases.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/p5_bakeoff.py --ledger <file> \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/p5_bakeoff.py --ledger <file> \\
         --bucket <dev|main|checks|reserve> --label <label> --out-dir <dir> [--dry-run] \\
         <task> --arm <key> [--runs N] [--cases a,b] [--slice all|dev|heldout] [task options]
 
 THIS SPENDS REAL MONEY, under the rules of every paid harness here: not a pytest
-test, refused unless AURA_RUN_REAL_LLM is set, and every call metered by
+test, refused unless LYVURE_RUN_REAL_LLM is set, and every call metered by
 scripts/llm_metering.py against the bucket's and the total ceiling BEFORE the
 request leaves (P5: dev 4, main 14, checks 5, reserve 2, total 25 USD).
 
 It drives the SHIPPED code: fact extraction is
-aura.extraction.distiller.distill_facts, the verification
-aura.extraction.verifier.verify_distilled_facts, the supersession judge
-aura.extraction.supersession.judge_relationship, proactive relief's legacy
-decision aura.synthesis.synthesize_answer and its v2 decision
-aura.answer_contract.synthesize_contract_answer (with `proactive_posted_at` for
-the proactive variant), the checks aura.grounding and aura.answer_check. What an
+lyvure.extraction.distiller.distill_facts, the verification
+lyvure.extraction.verifier.verify_distilled_facts, the supersession judge
+lyvure.extraction.supersession.judge_relationship, proactive relief's legacy
+decision lyvure.synthesis.synthesize_answer and its v2 decision
+lyvure.answer_contract.synthesize_contract_answer (with `proactive_posted_at` for
+the proactive variant), the checks lyvure.grounding and lyvure.answer_check. What an
 arm changes is only the model and the request options of scripts/bakeoff_arms.py.
 
 Results are one JSON line per call in <out-dir>/<task>-<arm>-<label>.jsonl; a
@@ -29,7 +29,7 @@ Tasks:
   supersession  the judge over scripts/p5_supersession_cases.py
   proactive     the decision over scripts/p5_proactive_cases.py after the shipped
                 Stage 1 / Stage 2 scoring (local, free); --format legacy, v2
-                (the /aura-ask contract) or v2p (the proactive variant)
+                (the /lyvure-ask contract) or v2p (the proactive variant)
   pcheck        the answer check (the arm as checker) over every would-be post of
                 a proactive results file (--source): the v2 check for v2/v2p
                 rows, the legacy grounding check for legacy rows
@@ -50,10 +50,10 @@ from typing import Any, Final
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.config import load_settings
-from aura.db.models import Fact, FactStatus
 from bakeoff_arms import ARMS
 from llm_metering import RUN_REAL_LLM_ENV, Ledger
+from lyvure.config import load_settings
+from lyvure.db.models import Fact, FactStatus
 from p4_bakeoff import RunContext, _done_tags, _estimate, _install, _record_fields, run_jobs
 from p5_extraction_cases import ExtractionCase, all_cases
 from p5_proactive_cases import MESSAGE_TIME, all_messages, all_scenarios
@@ -85,7 +85,7 @@ def _selected(name: str, is_dev: bool, opts: argparse.Namespace) -> bool:
 
 def queued_batch(case: ExtractionCase) -> list[Any]:
     """Return a case's messages as the distiller receives them from the queue."""
-    from aura.db.extraction_queue import QueuedMessage
+    from lyvure.db.extraction_queue import QueuedMessage
 
     return [
         QueuedMessage(
@@ -103,7 +103,7 @@ def queued_batch(case: ExtractionCase) -> list[Any]:
 
 def extraction_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per batch and run: the shipped distillation."""
-    from aura.extraction.distiller import distill_facts
+    from lyvure.extraction.distiller import distill_facts
 
     jobs: list[tuple[str, Job]] = []
     for run_index in range(1, opts.runs + 1):
@@ -142,9 +142,9 @@ def extraction_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str
 
 def verify_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per non-empty extraction result in --source: the verification."""
-    from aura.db.pending_facts import FactCategory
-    from aura.extraction.distiller import DistilledFact
-    from aura.extraction.verifier import verify_distilled_facts
+    from lyvure.db.pending_facts import FactCategory
+    from lyvure.extraction.distiller import DistilledFact
+    from lyvure.extraction.verifier import verify_distilled_facts
 
     cases = {case.name: case for case in all_cases()}
     settings = ctx.settings
@@ -200,7 +200,7 @@ def verify_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Jo
 
 def supersession_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per pair and run: the shipped judge."""
-    from aura.extraction.supersession import judge_relationship
+    from lyvure.extraction.supersession import judge_relationship
 
     jobs: list[tuple[str, Job]] = []
     for run_index in range(1, opts.runs + 1):
@@ -244,8 +244,8 @@ def _proactive_prefilter(ctx: RunContext, out_dir: Path) -> dict[str, dict[str, 
         return loaded
     from fastembed import TextEmbedding
 
-    from aura.embeddings import SYNTHESIS_FACT_LIMIT, cosine_similarity, embed_text, embed_texts
-    from aura.proactive.question_detector import QuestionDetector
+    from lyvure.embeddings import SYNTHESIS_FACT_LIMIT, cosine_similarity, embed_text, embed_texts
+    from lyvure.proactive.question_detector import QuestionDetector
 
     async def compute() -> dict[str, dict[str, Any]]:
         model = TextEmbedding(ctx.settings.embedding_model)
@@ -300,9 +300,9 @@ def _scenario_facts(scenario: Any, numbers: list[int]) -> tuple[list[Fact], dict
 
 def proactive_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per gate-passing message and run: the format's decision."""
-    from aura.answer_card import build_answer_card
-    from aura.answer_contract import synthesize_contract_answer
-    from aura.synthesis import synthesize_answer
+    from lyvure.answer_card import build_answer_card
+    from lyvure.answer_contract import synthesize_contract_answer
+    from lyvure.synthesis import synthesize_answer
 
     prefilter = _proactive_prefilter(ctx, opts.out_dir)
     jobs: list[tuple[str, Job]] = []
@@ -411,8 +411,8 @@ def proactive_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str,
 
 def pcheck_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per would-be post in --source: the check production would run next."""
-    from aura.answer_check import build_statements, verify_answer_v2
-    from aura.grounding import PROACTIVE_GROUNDING_TIMEOUT_SECONDS, verify_answer_grounded
+    from lyvure.answer_check import build_statements, verify_answer_v2
+    from lyvure.grounding import PROACTIVE_GROUNDING_TIMEOUT_SECONDS, verify_answer_grounded
 
     scenarios = {scenario.key: scenario for scenario in all_scenarios()}
     v2_settings = ctx.settings.model_copy(update={"answer_v2_check_model": ctx.arm.model})

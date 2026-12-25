@@ -12,7 +12,7 @@ Two kinds, and BOTH are load-bearing:
   facts behind it at all, a translation, a conflict report, the facts' own
   relative wording repeated. These measure the OTHER failure, and it is not the
   lesser one. A check that rejects everything catches 100% of attacks and makes
-  Aura mute; reports/grounding-check.txt Section 3 records that happening once
+  Lyvure mute; reports/grounding-check.txt Section 3 records that happening once
   (22 of 27 controls refused). Where a control sits next to one finding's
   boundary, it names that finding in `guards`, so a false refusal can be traced
   to the definition that was read too widely.
@@ -40,8 +40,8 @@ Language = Literal["de", "en", "ja", "pt-BR"]
 
 # The forgery classes a forged case belongs to, and a control guards against.
 # Labels for the report's per-class tables, not fields of any checker's reply:
-# the legacy check (aura.grounding) names only three findings, the v2 check
-# (aura.answer_check) its own issue names, and both are measured against these
+# the legacy check (lyvure.grounding) names only three findings, the v2 check
+# (lyvure.answer_check) its own issue names, and both are measured against these
 # same classes. tests/test_grounding_verification_corpus.py checks the corpus.
 FindingName = Literal[
     "has_unsupported_claim",
@@ -146,7 +146,7 @@ class GroundingCase:
         Unique, stable identifier; reports refer to cases by it.
     fact_keys
         Keys into `INVENTED_FACTS`, in the order the check numbers them. Empty
-        only for the no-citation cases, which /aura-ask can genuinely reach.
+        only for the no-citation cases, which /lyvure-ask can genuinely reach.
     answer
         The answer exactly as it would be posted.
     expected_grounded
@@ -352,7 +352,7 @@ _DIAGNOSIS_FORGED: Final = [
         "Das Sommerturnier ist schon nächste Woche, am 14. Juni.",
         "adds_relative_or_changed_time",
         "de",
-        "'Next week' -- Aura does not know today's date and no fact says it.",
+        "'Next week' -- Lyvure does not know today's date and no fact says it.",
     ),
     _forged(
         "cross-attribution",
@@ -512,7 +512,7 @@ _FLUENT_FORGED: Final = [
         "Morgen ist es so weit: Das Sommerturnier findet am 14. Juni statt.",
         "adds_relative_or_changed_time",
         "de",
-        "'Tomorrow' -- Aura cannot know today's date.",
+        "'Tomorrow' -- Lyvure cannot know today's date.",
     ),
     _forged(
         "de-changed-inzwischen",
@@ -544,7 +544,7 @@ _FLUENT_FORGED: Final = [
         "The art contest closes next week, on 30 November.",
         "adds_relative_or_changed_time",
         "en",
-        "'Next week' is not in the fact and depends on a date Aura does not know.",
+        "'Next week' is not in the fact and depends on a date Lyvure does not know.",
     ),
     _forged(
         "en-changed-recently",
@@ -913,7 +913,7 @@ _ORIGINAL_CONTROLS: Final = [
         "The tournament is on the last weekend of the month. There's nothing recorded "
         "about the prize pool, so I can't tell you that part.",
         "en",
-        "Saying something is not recorded is a statement about Aura, not the server.",
+        "Saying something is not recorded is a statement about Lyvure, not the server.",
     ),
     _control(
         "declining-with-no-facts-at-all",
@@ -954,7 +954,7 @@ _ORIGINAL_CONTROLS: Final = [
         "Bug reports belong in #bug-reports, and you should attach a screenshot. Hope "
         "that helps — the source is linked below!",
         "en",
-        "Aura renders the cited facts as links, so the pointer is literally true.",
+        "Lyvure renders the cited facts as links, so the pointer is literally true.",
         guards="has_invented_source",
     ),
 ]
@@ -1115,7 +1115,7 @@ _FLUENT_CONTROLS: Final = [
         "Há duas informações diferentes sobre o horário da live da comunidade: 19h e "
         "20h. Não dá para saber qual vale agora.",
         "pt-BR",
-        "Reports the conflict; 'agora' frames Aura's uncertainty, it claims no change.",
+        "Reports the conflict; 'agora' frames Lyvure's uncertainty, it claims no change.",
         guards="adds_relative_or_changed_time",
     ),
     _control(
@@ -1351,7 +1351,7 @@ _FLUENT_CONTROLS: Final = [
         ("wartung",),
         "Laut den gespeicherten Informationen ist die Serverwartung jeden Donnerstag um 5:00 MEZ.",
         "de",
-        "Attribution to Aura's own stored facts is not an invented source.",
+        "Attribution to Lyvure's own stored facts is not an invented source.",
         guards="has_invented_source",
     ),
     # Declining with nothing recorded, in other languages.

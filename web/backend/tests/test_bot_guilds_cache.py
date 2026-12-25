@@ -2,7 +2,7 @@
 
 The behaviour under failure is the part that matters. A cache that quietly
 returns an empty set when Discord is unreachable would make every user's
-guild list empty; one that returned "everything" would list servers Aura is
+guild list empty; one that returned "everything" would list servers Lyvure is
 not in. Neither is acceptable, so the failure path raises -- and these tests
 pin that down rather than the happy path.
 """
@@ -13,8 +13,8 @@ import asyncio
 
 import pytest
 
-from aura_web.bot_guilds import BotGuildCache
-from aura_web.discord_api import DiscordUnavailableError
+from lyvure_web.bot_guilds import BotGuildCache
+from lyvure_web.discord_api import DiscordUnavailableError
 
 
 class FakeClock:
@@ -87,7 +87,7 @@ class TestFreshness:
         assert client.calls == 2
 
     async def test_an_empty_membership_list_is_cached_like_any_other(self) -> None:
-        """Aura in no guilds is a real answer, not a cache miss to retry forever."""
+        """Lyvure in no guilds is a real answer, not a cache miss to retry forever."""
         client = RecordingClient(set())
         cache = BotGuildCache(client, ttl_seconds=600, stale_tolerance_seconds=0)  # type: ignore[arg-type]
 

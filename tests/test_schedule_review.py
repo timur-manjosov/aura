@@ -7,11 +7,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from aura.answer_dates import AnswerTime
-from aura.db.models import FactStatus
-from aura.db.pending_facts import FactCategory
-from aura.extraction.distiller import DistilledFact
-from aura.extraction.verifier import build_verification_messages, verify_if_configured
+from lyvure.answer_dates import AnswerTime
+from lyvure.db.models import FactStatus
+from lyvure.db.pending_facts import FactCategory
+from lyvure.extraction.distiller import DistilledFact
+from lyvure.extraction.verifier import build_verification_messages, verify_if_configured
 from multilingual_cases import groups
 from tests.test_answer_dates import FRIDAY, _fact
 from tests.test_extraction_verifier import MODEL, _check, _queued, _response, _settings
@@ -36,7 +36,7 @@ async def test_parallel_schedules_reach_review_together(
     if stage == "verified":
         checks[0] = _check(1, issues=["corrected_later"], verdict="drop")
     with patch(
-        "aura.extraction.verifier.litellm.acompletion",
+        "lyvure.extraction.verifier.litellm.acompletion",
         AsyncMock(return_value=_response({"checks": checks})),
     ):
         result = await verify_if_configured(

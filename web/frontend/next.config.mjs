@@ -13,7 +13,7 @@
  *   - the OAuth redirect_uri registered at Discord points at this origin,
  *     so the callback's Set-Cookie lands on the same origin the app runs on.
  *
- * AURA_WEB_BACKEND_ORIGIN is read at BUILD time for a production build, not
+ * LYVURE_WEB_BACKEND_ORIGIN is read at BUILD time for a production build, not
  * at server start. Next serialises rewrites into routes-manifest.json during
  * `next build`, so `next start` ignores a value set only in the runtime
  * environment -- verified by running exactly that and watching the proxy dial
@@ -31,7 +31,10 @@
  * `output: "standalone"` is what lets the Docker image ship a minimal server
  * bundle instead of the whole node_modules tree.
  */
-const backendOrigin = process.env.AURA_WEB_BACKEND_ORIGIN ?? "http://127.0.0.1:8080";
+if (Object.keys(process.env).some((key) => /^AURA_WEB_/i.test(key))) {
+  throw new Error("Replace every AURA_WEB_ key with LYVURE_WEB_ before building or starting.");
+}
+const backendOrigin = process.env.LYVURE_WEB_BACKEND_ORIGIN ?? "http://127.0.0.1:8080";
 
 /** How long a browser may reuse a brand image before asking again (see headers()). */
 const IMAGE_CACHE_CONTROL = "public, max-age=86400, must-revalidate";
@@ -108,7 +111,7 @@ const nextConfig = {
               "style-src 'self' 'unsafe-inline'",
               // Discord's CDN is the only external host: guild and user icons,
               // whose hash the backend has already validated against a strict
-              // alphabet (see aura_web.permissions.sanitize_icon_hash).
+              // alphabet (see lyvure_web.permissions.sanitize_icon_hash).
               "img-src 'self' data: https://cdn.discordapp.com",
               "connect-src 'self'",
               "form-action 'self'",

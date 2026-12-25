@@ -103,7 +103,7 @@ class TestNoTokenReachesTheBrowser:
     ) -> None:
         """Not equal, and not a prefix or suffix -- an encoding is still a leak."""
         await complete_login(app_client, discord_state, "5000")
-        cookie = app_client.cookies["aura_session"]
+        cookie = app_client.cookies["lyvure_session"]
 
         for secret in secrets_in_play(discord_state).values():
             assert secret not in cookie

@@ -9,7 +9,7 @@ import aiosqlite
 import numpy as np
 import pytest
 
-from aura.db.care import (
+from lyvure.db.care import (
     PairVerdict,
     Resolution,
     SuggestionDecisionError,
@@ -32,15 +32,15 @@ from aura.db.care import (
     try_acquire_care_call_slot,
     undo_accepted_suggestion,
 )
-from aura.db.models import FactStatus
-from aura.db.repository import (
+from lyvure.db.models import FactStatus
+from lyvure.db.repository import (
     create_fact,
     get_active_facts,
     get_fact_by_id,
     init_schema,
     supersede_fact_with_existing_successor,
 )
-from aura.db.supersession_state import try_acquire_supersession_call_slot
+from lyvure.db.supersession_state import try_acquire_supersession_call_slot
 
 GUILD = 111
 OTHER_GUILD = 222

@@ -22,7 +22,7 @@ from typing import Final
 import aiosqlite
 import pytest
 
-from aura.billing import (
+from lyvure.billing import (
     GracePolicy,
     PlanBasis,
     PlanGate,
@@ -31,13 +31,13 @@ from aura.billing import (
     SubscriptionRecord,
     SubscriptionStatus,
 )
-from aura.billing.apply import apply_snapshot
-from aura.billing.entitlement import InvoiceStatus
-from aura.billing.plan_gate import grace_policy_from_settings
-from aura.config import BillingMode, Settings
-from aura.db.connection import utc_now
-from aura.db.repository import init_schema
-from aura.db.subscriptions import SubscriptionSnapshot
+from lyvure.billing.apply import apply_snapshot
+from lyvure.billing.entitlement import InvoiceStatus
+from lyvure.billing.plan_gate import grace_policy_from_settings
+from lyvure.config import BillingMode, Settings
+from lyvure.db.connection import utc_now
+from lyvure.db.repository import init_schema
+from lyvure.db.subscriptions import SubscriptionSnapshot
 
 GUILD: Final = 100000000000000001
 OTHER_GUILD: Final = 200000000000000002
@@ -382,7 +382,7 @@ class TestDelayedFirstPayment:
         plan = gate.plan_for(GUILD)
 
         assert plan.is_pro is True
-        # /aura-plan and the dashboard say "payment pending", never "paid through".
+        # /lyvure-plan and the dashboard say "payment pending", never "paid through".
         assert plan.standing.standing is Standing.PAYMENT_PENDING
         assert plan.standing.paid_through is None
 

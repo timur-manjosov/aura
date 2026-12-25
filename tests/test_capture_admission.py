@@ -10,11 +10,14 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.billing.plan_gate import PlanGate
-from aura.config import Settings
-from aura.db.connection import utc_iso, write_transaction
-from aura.db.extraction_channel_config import set_extraction_channels_locked, set_extraction_enabled
-from aura.extraction.pipeline import handle_extraction_message
+from lyvure.billing.plan_gate import PlanGate
+from lyvure.config import Settings
+from lyvure.db.connection import utc_iso, write_transaction
+from lyvure.db.extraction_channel_config import (
+    set_extraction_channels_locked,
+    set_extraction_enabled,
+)
+from lyvure.extraction.pipeline import handle_extraction_message
 from tests.db_observers import trace_sql
 from tests.offline_storage import LocalStore
 from tests.offline_storage import local_store as local_store
@@ -109,7 +112,7 @@ async def test_trim_failure_rolls_back_both_working_sets(
     store: LocalStore, caplog: pytest.LogCaptureFixture
 ) -> None:
     """No checkpoint may expose more than a day of fair use after a failed trim."""
-    with patch("aura.extraction.pipeline.utc_now", return_value=NOW):
+    with patch("lyvure.extraction.pipeline.utc_now", return_value=NOW):
         async with store.open() as db:
             await _switch(db)
             await _intake(db, 1)
@@ -133,7 +136,7 @@ async def test_one_commit_per_admission_and_stable_order_under_ties(store: Local
         await _switch(db)
         events: list[str] = []
         async with trace_sql(db, lambda sql: events.append(sql.split(" ", 1)[0].strip().upper())):
-            with patch("aura.extraction.pipeline.utc_now", return_value=NOW):
+            with patch("lyvure.extraction.pipeline.utc_now", return_value=NOW):
                 await asyncio.gather(*(_intake(db, i) for i in [3, 5, 6, 2, 1, 4]))
         await _assert_rows(db, 6)
         assert events.count("COMMIT") == 6
@@ -144,7 +147,7 @@ async def test_capture_changes_have_an_identity_independent_of_wall_time(
     store: LocalStore, elsewhere: bool
 ) -> None:
     """A channel can leave and return within the same wall clock tick."""
-    with patch("aura.db.extraction_channel_config.utc_now_iso", return_value=utc_iso(NOW)):
+    with patch("lyvure.db.extraction_channel_config.utc_now_iso", return_value=utc_iso(NOW)):
         async with store.open() as db:
             await _switch(db)
             async with store.open() as other:
@@ -169,7 +172,7 @@ async def test_capture_survives_reopen_unrelated_updates_and_rollback(store: Loc
         async def edit() -> None:
             await _switch(db, CHANNEL_A + 1)
             with patch(
-                "aura.db.extraction_channel_config.utc_now_iso",
+                "lyvure.db.extraction_channel_config.utc_now_iso",
                 return_value=utc_iso(NOW + timedelta(days=1)),
             ):
                 await _switch(db)

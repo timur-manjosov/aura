@@ -31,9 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 import aiosqlite
 import numpy as np
 
-from aura.db.fact_variants import get_active_fact_variants
-from aura.db.repository import get_active_facts, init_schema
-from aura.embeddings import (
+from lyvure.db.fact_variants import get_active_fact_variants
+from lyvure.db.repository import get_active_facts, init_schema
+from lyvure.embeddings import (
     EMBEDDING_DTYPE,
     best_similarity,
     find_similar_facts,

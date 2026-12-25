@@ -1,4 +1,4 @@
-"""Tests for aura.db.extraction_queue: the durable batch collector.
+"""Tests for lyvure.db.extraction_queue: the durable batch collector.
 
 The headline requirement from the phase brief is durability -- "the collected,
 not-yet-processed batch must not be lost across a container restart" -- and the
@@ -20,7 +20,7 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.db.extraction_queue import (
+from lyvure.db.extraction_queue import (
     MAX_BATCH_WINDOW_SECONDS,
     clear_batch,
     count_queued,
@@ -30,7 +30,7 @@ from aura.db.extraction_queue import (
     read_batch,
     remove_queued_message,
 )
-from aura.db.repository import init_schema
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 CHANNEL_A = 500000000000000005
@@ -299,7 +299,7 @@ class TestRestartDurability:
     """
 
     async def test_a_half_filled_batch_survives_a_restart(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         # --- process 1: messages arrive, the window has not closed yet -------
         first = await aiosqlite.connect(database)
@@ -337,7 +337,7 @@ class TestRestartDurability:
         # The crash window that actually matters: the batch was read and
         # possibly distilled, but the rows were not cleared. It must be
         # retryable, which means still present.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -358,7 +358,7 @@ class TestRestartDurability:
     async def test_a_withdrawal_before_the_restart_stays_withdrawn(self, tmp_path: Path) -> None:
         # The opposite direction: durability must not resurrect a message the
         # author deleted.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -380,7 +380,7 @@ class TestQueuedMessageIds:
     """The live path's half of Phase 3b's boundary: what is queued right now.
 
     Backfill asks this to avoid paying for a message the live batch window is
-    already holding -- see aura.backfill.worker. What matters is that the answer
+    already holding -- see lyvure.backfill.worker. What matters is that the answer
     is exact in both directions: a message that is queued must be reported, and
     one that is not must not be.
     """

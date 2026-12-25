@@ -10,10 +10,10 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.commands.plan import plan_command
-from aura.db.plan_notices import configure_notices
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.plans.notices import private_target, report_usage
+from lyvure.commands.plan import plan_command
+from lyvure.db.plan_notices import configure_notices
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.plans.notices import private_target, report_usage
 from tests.test_plan_boundaries import END, NEW, DBPair, _seed, database_pair  # noqa: F401
 from tests.test_plans_cost_brakes import FREE_A, _gate, _settings
 

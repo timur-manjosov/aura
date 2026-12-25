@@ -1,4 +1,4 @@
-"""Tests for aura.commands.backfill: /aura-backfill start|status|pause|cancel.
+"""Tests for lyvure.commands.backfill: /lyvure-backfill start|status|pause|cancel.
 
 Command callbacks, permission checks and the group's error handler invoked
 directly against mocked discord objects and a real in-memory database, matching
@@ -23,7 +23,7 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.backfill import (
+from lyvure.commands.backfill import (
     _handle_backfill_error,
     _parse_since,
     _since_snowflake,
@@ -33,7 +33,7 @@ from aura.commands.backfill import (
     backfill_start,
     backfill_status,
 )
-from aura.db.backfill_runs import (
+from lyvure.db.backfill_runs import (
     BackfillState,
     advance_cursor,
     get_active_run,
@@ -41,10 +41,10 @@ from aura.db.backfill_runs import (
     set_run_state,
     start_backfill_run,
 )
-from aura.db.backfill_state import try_acquire_backfill_call_slot
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES, t
+from lyvure.db.backfill_state import try_acquire_backfill_call_slot
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES, t
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -165,12 +165,12 @@ class TestPermissionGate:
     async def test_any_other_error_is_logged_rather_than_disappearing(self, caplog) -> None:
         interaction = _make_interaction(db=None)
 
-        with caplog.at_level(logging.ERROR, logger="aura.commands.backfill"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.commands.backfill"):
             await _handle_backfill_error(
                 interaction, app_commands.AppCommandError("something broke")
             )
 
-        assert "Unhandled error in /aura-backfill" in caplog.text
+        assert "Unhandled error in /lyvure-backfill" in caplog.text
         interaction.response.send_message.assert_not_awaited()
 
     def test_the_group_has_the_error_handler_attached(self) -> None:
@@ -282,7 +282,7 @@ class TestStart:
         await _enable(conn)
         interaction = _make_interaction(db=conn)
 
-        with patch("aura.commands.backfill.utc_now", return_value=NOW):
+        with patch("lyvure.commands.backfill.utc_now", return_value=NOW):
             await _start(interaction, _make_channel())
 
         run = await get_active_run(conn, channel_id=CHANNEL_A)
@@ -298,7 +298,7 @@ class TestStart:
         await _enable(conn)
         interaction = _make_interaction(db=conn)
 
-        with patch("aura.commands.backfill.utc_now", return_value=NOW):
+        with patch("lyvure.commands.backfill.utc_now", return_value=NOW):
             await _start(interaction, _make_channel(), "2025-03-14")
 
         run = await get_active_run(conn, channel_id=CHANNEL_A)
@@ -613,7 +613,7 @@ class TestStatus:
             )
         interaction = _make_interaction(db=conn, backfill_daily_cap=3)
 
-        with patch("aura.commands.backfill.utc_now", return_value=NOW):
+        with patch("lyvure.commands.backfill.utc_now", return_value=NOW):
             await backfill_status.callback(interaction, None)  # pyright: ignore[reportCallIssue, reportArgumentType]
 
         embed = _embed(interaction)
@@ -670,7 +670,7 @@ class TestStatus:
         assert t("backfill_progress_not_started", "en-US") in value
 
     async def test_it_never_shows_a_percentage_it_cannot_know(self, conn) -> None:
-        """Aura cannot know a channel's length without reading it, so it says a date."""
+        """Lyvure cannot know a channel's length without reading it, so it says a date."""
         await _enable(conn)
         run = await start_backfill_run(
             conn,

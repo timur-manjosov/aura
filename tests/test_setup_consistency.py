@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
-from aura.db.connection import utc_now
-from aura.db.deletion import MemberDeletionMode, forget_member, purge_guild
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.guild_locale import guild_locale
-from aura.setup_flow import ApplyOutcome, ChangeKind, ChannelFacts, PlanRefusal, SetupChange
-from aura.setup_store import apply_setup, configure_channel, load_current_setup
+from lyvure.db.connection import utc_now
+from lyvure.db.deletion import MemberDeletionMode, forget_member, purge_guild
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.guild_locale import guild_locale
+from lyvure.setup_flow import ApplyOutcome, ChangeKind, ChannelFacts, PlanRefusal, SetupChange
+from lyvure.setup_store import apply_setup, configure_channel, load_current_setup
 from tests.test_plan_boundaries import DBPair, database_pair  # noqa: F401
 from tests.test_plans_cost_brakes import FREE_A, _gate, _settings
 

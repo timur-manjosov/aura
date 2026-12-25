@@ -3,7 +3,7 @@
     from knowledge_care_paid import open_ledger, install, ARMS
 
 THIS SPENDS REAL MONEY only through the harnesses that import it, under the
-rules of every paid harness here: refused unless AURA_RUN_REAL_LLM is set,
+rules of every paid harness here: refused unless LYVURE_RUN_REAL_LLM is set,
 every call metered by scripts/llm_metering.py against its bucket and the total
 ceiling BEFORE the request leaves (Stufe 6h: 15 USD in all).
 

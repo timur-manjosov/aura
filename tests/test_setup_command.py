@@ -1,4 +1,4 @@
-"""Tests for aura.commands.setup: /aura-setup's screens, clicks and apply.
+"""Tests for lyvure.commands.setup: /lyvure-setup's screens, clicks and apply.
 
 Driven exactly the way discord.py drives a view -- `interaction_check`, then
 the component's callback, `on_error` on an exception -- against stand-ins for
@@ -19,8 +19,8 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands import setup as setup_ui
-from aura.commands.setup import (
+from lyvure.commands import setup as setup_ui
+from lyvure.commands.setup import (
     SETUP_LOAD_CONCURRENCY,
     SETUP_OPEN_COOLDOWN_SECONDS,
     WIZARD_TIMEOUT_SECONDS,
@@ -35,14 +35,14 @@ from aura.commands.setup import (
     render_summary,
     setup_command,
 )
-from aura.db.digest_config import get_digest_config
-from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
-from aura.db.onboarding_config import get_onboarding_config
-from aura.db.proactive_channel_config import is_channel_enabled
-from aura.db.repository import init_schema
-from aura.digest.intervals import DigestInterval
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.setup_flow import (
+from lyvure.db.digest_config import get_digest_config
+from lyvure.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
+from lyvure.db.onboarding_config import get_onboarding_config
+from lyvure.db.proactive_channel_config import is_channel_enabled
+from lyvure.db.repository import init_schema
+from lyvure.digest.intervals import DigestInterval
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.setup_flow import (
     DEFAULT_DIGEST_INTERVAL_SECONDS,
     MAX_SELECTABLE_CHANNELS,
     ApplyOutcome,
@@ -64,7 +64,7 @@ ADMIN = 4242
 INTRUDER = 5353
 TEXT_IDS = (11, 12, 13, 14)
 VOICE_ID = 21
-DASHBOARD = "https://dashboard.example/aura"
+DASHBOARD = "https://dashboard.example/lyvure"
 
 _MESSAGE_LIMIT = 2000
 _EMBED_LIMIT = 4096
@@ -241,7 +241,7 @@ def _shown_text(interaction: MagicMock) -> str:
 
 class TestCommand:
     def test_is_guild_only_and_needs_manage_server(self) -> None:
-        assert setup_command.name == "aura-setup"
+        assert setup_command.name == "lyvure-setup"
         assert setup_command.guild_only is True
         with pytest.raises(app_commands.MissingPermissions):
             for check in setup_command.checks:
@@ -598,7 +598,7 @@ class TestApply:
         await _pick(view, client, guild, [11])
         await _walk_to_summary(view, client, guild)
         with patch(
-            "aura.setup_store.set_extraction_channels_locked",
+            "lyvure.setup_store.set_extraction_channels_locked",
             AsyncMock(side_effect=aiosqlite.OperationalError("locked")),
         ):
             apply = await _press(view, client, guild, "setup_button_apply")
@@ -622,7 +622,7 @@ class TestApply:
 
 
 class TestCaptureNotice:
-    async def test_posted_like_aura_config_for_each_newly_learned_channel(
+    async def test_posted_like_lyvure_config_for_each_newly_learned_channel(
         self, conn: aiosqlite.Connection
     ) -> None:
         view, client, guild = await _open(conn, privacy=True)
@@ -1017,7 +1017,7 @@ class TestOpeningIsBounded:
 
 @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
 async def test_language_only_setup_round_trip(conn: aiosqlite.Connection, locale: str) -> None:
-    from aura.db.guild_locale import guild_locale
+    from lyvure.db.guild_locale import guild_locale
 
     view, client, guild = await _open(conn, locale=locale)
     for _ in range(4):
@@ -1037,7 +1037,7 @@ async def test_language_only_setup_round_trip(conn: aiosqlite.Connection, locale
 
 
 async def test_large_server_edits_only_the_displayed_page(conn: aiosqlite.Connection) -> None:
-    from aura.setup_store import load_current_setup
+    from lyvure.setup_store import load_current_setup
 
     guild = _guild()
     permissions = discord.Permissions.all()
@@ -1103,7 +1103,7 @@ async def test_review_stays_stable_across_language_and_page_clicks(
 def test_first_answer_can_be_tried_before_capture_runs(locale: str) -> None:
     text = "\n".join(setup_ui.try_it_lines([SetupChange(ChangeKind.EXTRACTION_ON, 11)], locale))
     assert t("fact_add_modal_title", locale) in text
-    assert "/aura-pending" in text and "/aura-ask" in text
+    assert "/lyvure-pending" in text and "/lyvure-ask" in text
 
 
 async def test_failed_language_only_setup_does_not_offer_a_false_start(

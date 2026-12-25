@@ -1,20 +1,20 @@
 """The P4 model bake-off: real, paid runs of every LLM function on invented cases.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/p4_bakeoff.py --ledger <file> \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/p4_bakeoff.py --ledger <file> \\
         --bucket bakeoff --label <label> --out-dir <dir> [--dry-run] \\
         <task> --arm <key> [--runs N] [--cases a,b,c] [task options]
 
 THIS SPENDS REAL MONEY, under the rules of every paid harness here: not a pytest
-test, refused unless AURA_RUN_REAL_LLM is set, and every call metered by
+test, refused unless LYVURE_RUN_REAL_LLM is set, and every call metered by
 scripts/llm_metering.py against the bucket's and the total ceiling BEFORE the
 request leaves, with one ledger file shared by every invocation of the task.
 
 It drives the SHIPPED code, never a copy of a prompt: the v2 answer is
-aura.answer_contract.synthesize_contract_answer, the legacy answer and the
-proactive decision aura.synthesis.synthesize_answer, the legacy check
-aura.grounding.verify_answer_grounded, the v2 check aura.answer_check, fact
-extraction aura.extraction.distiller.distill_facts and the supersession judge
-aura.extraction.supersession.judge_relationship. What an arm changes is only the
+lyvure.answer_contract.synthesize_contract_answer, the legacy answer and the
+proactive decision lyvure.synthesis.synthesize_answer, the legacy check
+lyvure.grounding.verify_answer_grounded, the v2 check lyvure.answer_check, fact
+extraction lyvure.extraction.distiller.distill_facts and the supersession judge
+lyvure.extraction.supersession.judge_relationship. What an arm changes is only the
 model and the request options of scripts/bakeoff_arms.py (provider pinning,
 reasoning, the output ceiling of a reasoning model); a prompt variant, where a
 task offers one, replaces exactly one prompt constant for that run.
@@ -67,11 +67,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from answer_contract_cases import CASES, AnswerCase
 from answer_contract_scoring import score_contract, score_legacy
-from aura.answer_card import build_answer_card, plain_answer_text
-from aura.answer_contract import FIELD_ORDER, synthesize_contract_answer, validate_contract
-from aura.config import Settings, load_settings
-from aura.db.models import Fact, FactStatus
-from aura.synthesis import _parse_json_response, synthesize_answer
 from bakeoff_arms import ARMS, Arm, prices
 from llm_metering import (
     CURRENT_TAG,
@@ -81,6 +76,11 @@ from llm_metering import (
     Ledger,
     install_metering,
 )
+from lyvure.answer_card import build_answer_card, plain_answer_text
+from lyvure.answer_contract import FIELD_ORDER, synthesize_contract_answer, validate_contract
+from lyvure.config import Settings, load_settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.synthesis import _parse_json_response, synthesize_answer
 
 # The budget buckets of P4 and their ceilings (USD), and the total over all.
 BUCKET_CEILINGS: Final[dict[str, float]] = {"dev": 3.00, "bakeoff": 17.00, "checker": 5.00}
@@ -288,8 +288,8 @@ def _plain_fact(index: int, content: str, *, channel_id: int = 9000) -> Fact:
 
 def checker_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per corpus case and run: the legacy check with the arm as checker."""
-    from aura.grounding import ASK_GROUNDING_TIMEOUT_SECONDS, verify_answer_grounded
     from grounding_verification_cases import ALL_CASES
+    from lyvure.grounding import ASK_GROUNDING_TIMEOUT_SECONDS, verify_answer_grounded
 
     settings = ctx.settings.model_copy(update={"grounding_check_model": ctx.arm.model})
     jobs: list[tuple[str, Job]] = []
@@ -345,8 +345,8 @@ def _prefilter(ctx: RunContext, out_dir: Path) -> dict[str, dict[str, Any]]:
         return loaded
     from fastembed import TextEmbedding
 
-    from aura.embeddings import SYNTHESIS_FACT_LIMIT, cosine_similarity, embed_text, embed_texts
-    from aura.proactive.question_detector import QuestionDetector
+    from lyvure.embeddings import SYNTHESIS_FACT_LIMIT, cosine_similarity, embed_text, embed_texts
+    from lyvure.proactive.question_detector import QuestionDetector
     from proactive_decision_cases import all_messages
 
     async def compute() -> dict[str, dict[str, Any]]:
@@ -474,10 +474,10 @@ def extraction_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str
     """Return one job per extraction batch and run: distillation, scored per message."""
     from datetime import timedelta
 
-    from aura.db.extraction_queue import QueuedMessage
-    from aura.extraction.distiller import distill_facts
     from extraction_eval_cases import ALL_BATCHES
     from extraction_german_cases import GERMAN_BATCHES
+    from lyvure.db.extraction_queue import QueuedMessage
+    from lyvure.extraction.distiller import distill_facts
 
     batch_time = datetime(2026, 7, 30, 11, 0, tzinfo=UTC)
     jobs: list[tuple[str, Job]] = []
@@ -542,7 +542,7 @@ def extraction_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str
 
 def supersession_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per supersession pair and run: the judged category against the label."""
-    from aura.extraction.supersession import judge_relationship
+    from lyvure.extraction.supersession import judge_relationship
     from supersession_bakeoff_cases import ALL_CASES as PAIRS
 
     jobs: list[tuple[str, Job]] = []
@@ -606,7 +606,7 @@ def throughput_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str
 
 def earlycheck_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """Return one job per v2 answer in --source: today's check over its plain text."""
-    from aura.grounding import ASK_GROUNDING_TIMEOUT_SECONDS, verify_answer_grounded
+    from lyvure.grounding import ASK_GROUNDING_TIMEOUT_SECONDS, verify_answer_grounded
 
     settings = ctx.settings.model_copy(update={"grounding_check_model": ctx.arm.model})
     by_name = {case.name: case for case in CASES}
@@ -649,8 +649,8 @@ def v2check_jobs(ctx: RunContext, opts: argparse.Namespace) -> list[tuple[str, J
     real answers); otherwise the corpus of scripts/answer_check_cases.py.
     """
     from answer_check_cases import all_cases
-    from aura.answer_check import build_statements, verify_answer_v2
-    from aura.grounding import ASK_GROUNDING_TIMEOUT_SECONDS
+    from lyvure.answer_check import build_statements, verify_answer_v2
+    from lyvure.grounding import ASK_GROUNDING_TIMEOUT_SECONDS
 
     settings = ctx.settings.model_copy(update={"answer_v2_check_model": ctx.arm.model})
     items: list[dict[str, Any]] = []

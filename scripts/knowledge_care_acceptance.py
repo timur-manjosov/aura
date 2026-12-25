@@ -2,10 +2,10 @@
 
     .venv/bin/python scripts/knowledge_care_acceptance.py detect [--plan free|pro|pro_plus|trial] \\
         [--out-dir reports/p6h]
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/knowledge_care_acceptance.py detect \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/knowledge_care_acceptance.py detect \\
         --judge haiku --ledger reports/p6h-ledger.json --bucket timeline --label <label>
     .venv/bin/python scripts/knowledge_care_acceptance.py retrieval
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/knowledge_care_acceptance.py answer \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/knowledge_care_acceptance.py answer \\
         --ledger reports/p6h-ledger.json --bucket e2e --label <label> [--runs 3]
     .venv/bin/python scripts/knowledge_care_acceptance.py cost [--sizes 300 1000 2000]
 
@@ -27,15 +27,15 @@ its own day:
   match at or above 0.53, and nothing retired unless a moderator types two IDs.
 * ``retrieval`` asks the game-night question on 13 January, before and after
   the moderator accepted the suggestions, and lists which facts proactive
-  relief's Stage 2 and `/aura-ask`'s retrieval hand to the model (free).
-* ``answer`` drives `aura.proactive.listener.handle_message` with the
+  relief's Stage 2 and `/lyvure-ask`'s retrieval hand to the model (free).
+* ``answer`` drives `lyvure.proactive.listener.handle_message` with the
   production proactive route (scripts/game_night_acceptance.py, arm "prod")
   before and after: posted or silent, and whether the post names the 16th.
 * ``cost`` counts the judge's candidate pairs on invented servers of growing
   size (scripts/ask_retrieval_eval/scale_corpus.py) and prices them with the
   judge calls measured in this run's ledger.
 
-THE PAID MODES SPEND REAL MONEY: refused unless AURA_RUN_REAL_LLM is set, and
+THE PAID MODES SPEND REAL MONEY: refused unless LYVURE_RUN_REAL_LLM is set, and
 metered against the Stufe 6h ledger's bucket and total ceiling before each call
 leaves (scripts/knowledge_care_paid.py). Never imported by the bot; not a test.
 """
@@ -85,9 +85,9 @@ from knowledge_care_paid import (
 )
 
 if TYPE_CHECKING:
-    from aura.billing import PlanGate
-    from aura.care.scan import ScanReport
-    from aura.config import Settings
+    from lyvure.billing import PlanGate
+    from lyvure.care.scan import ScanReport
+    from lyvure.config import Settings
 
 _PLANS: Final = ("free", "pro", "pro_plus", "trial")
 GUILD: Final = 61_000
@@ -148,9 +148,9 @@ class Replay:
 
     async def add_day(self, day: int) -> list[str]:
         """Store every fact written on `day` (its message and stored time on that day)."""
-        from aura.db.connection import connection_lock
-        from aura.db.repository import insert_fact_within_transaction
-        from aura.embeddings import EMBEDDING_DTYPE, embed_text
+        from lyvure.db.connection import connection_lock
+        from lyvure.db.repository import insert_fact_within_transaction
+        from lyvure.embeddings import EMBEDDING_DTYPE, embed_text
 
         added = []
         for serial, fact in enumerate(TIMELINE):
@@ -177,8 +177,8 @@ class Replay:
 
 def _oracle_judge(replay: Replay) -> Any:
     """Return a judge that answers from the case labels (the free run)."""
-    from aura.db.pending_facts import SupersessionRelationship
-    from aura.extraction.supersession import RelationshipJudgement
+    from lyvure.db.pending_facts import SupersessionRelationship
+    from lyvure.extraction.supersession import RelationshipJudgement
 
     content = {fact.key: fact.content for fact in TIMELINE}
     by_text = {text: key for key, text in content.items()}
@@ -201,7 +201,7 @@ def _oracle_judge(replay: Replay) -> Any:
 
 
 def _settings(*, judge_model: str | None, plan: str) -> Settings:
-    from aura.config import Settings
+    from lyvure.config import Settings
 
     if plan not in _PLANS:
         raise ValueError("Unknown replay plan")
@@ -228,8 +228,8 @@ def _settings(*, judge_model: str | None, plan: str) -> Settings:
 
 def _gate(settings: Settings, plan: str, *, now: datetime = _START) -> PlanGate:
     """Replay an active paid period, a real expiring trial or a Free guild."""
-    from aura.billing import PlanGate
-    from aura.billing.entitlement import PlanTier, SubscriptionRecord, SubscriptionStatus
+    from lyvure.billing import PlanGate
+    from lyvure.billing.entitlement import PlanTier, SubscriptionRecord, SubscriptionStatus
 
     records: list[SubscriptionRecord] = []
     trials: dict[int, datetime] = {}
@@ -288,7 +288,7 @@ PROBLEMS: Final = {
 
 @dataclass
 class Tally:
-    """What the moderator met in /aura-pending over a replay."""
+    """What the moderator met in /lyvure-pending over a replay."""
 
     found: dict[tuple[str, str], str] = field(default_factory=dict)
     past_found: dict[str, str] = field(default_factory=dict)
@@ -303,8 +303,8 @@ async def moderate(replay: Replay, *, scan_day: date, now: datetime, tally: Tall
     A correct suggestion is accepted with the right button; anything else is
     kept ("Keep both" / "Keep") and counted as noise.
     """
-    from aura.care.dates import PAST_GRACE_DAYS
-    from aura.db.care import Resolution, accept_suggestion, dismiss_suggestion, open_suggestions
+    from lyvure.care.dates import PAST_GRACE_DAYS
+    from lyvure.db.care import Resolution, accept_suggestion, dismiss_suggestion, open_suggestions
 
     for suggestion in await open_suggestions(replay.conn, guild_id=GUILD):
         older = replay.key_of(suggestion.older_fact_id)
@@ -360,7 +360,7 @@ async def _scan_day(
     replay: Replay, scan_day: date, settings: Settings, plan: str, tally: Tally, **kwargs: Any
 ) -> tuple[ScanReport, PlanGate]:
     """Run one evening scan and moderator visit under the plan in effect then."""
-    from aura.care.scan import scan_guild
+    from lyvure.care.scan import scan_guild
 
     now = datetime.combine(scan_day, datetime.min.time(), tzinfo=UTC) + timedelta(hours=23)
     gate = _gate(settings, plan, now=now)
@@ -373,8 +373,8 @@ async def _scan_day(
 
 async def run_detect(opts: argparse.Namespace) -> dict[str, Any]:
     """Replay the timeline with the shipped scan and score its suggestions."""
-    from aura.care.dates import PAST_GRACE_DAYS
-    from aura.db.repository import init_schema
+    from lyvure.care.dates import PAST_GRACE_DAYS
+    from lyvure.db.repository import init_schema
 
     harness_environment()
     paid = opts.judge != "oracle"
@@ -474,9 +474,9 @@ def _before_column(
     Each new fact was compared with its single best active match; at or above
     0.53 that one pair was judged (within the daily cap) and shown as a hint.
     Confirming the candidate left both facts active; retiring the older one
-    took /aura-supersede with both IDs.
+    took /lyvure-supersede with both IDs.
     """
-    from aura.care.scan import judge_daily_cap
+    from lyvure.care.scan import judge_daily_cap
 
     order = sorted(TIMELINE, key=lambda fact: fact.day)
     seen: list[str] = []
@@ -514,10 +514,10 @@ def _before_column(
 
 async def run_retrieval(opts: argparse.Namespace) -> dict[str, Any]:
     """List the facts the two answering paths see for the game-night question."""
-    from aura.config import Settings
-    from aura.db.repository import init_schema
-    from aura.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
-    from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
+    from lyvure.config import Settings
+    from lyvure.db.repository import init_schema
+    from lyvure.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
+    from lyvure.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 
     del opts
     settings = Settings(_env_file=None, discord_token="harness")  # type: ignore[call-arg]
@@ -572,13 +572,6 @@ async def _prepare_question(replay: Replay, *, with_review: bool) -> None:
 
 async def run_answer(opts: argparse.Namespace) -> dict[str, Any]:
     """Ask the game-night question through proactive relief, before and after (paid)."""
-    from aura.db.proactive_channel_config import set_channel_enabled
-    from aura.db.proactive_signals import get_recent_signals
-    from aura.db.repository import init_schema
-    from aura.proactive.gate import ProactiveGateConfig
-    from aura.proactive.grace import GraceRegistry
-    from aura.proactive.listener import handle_message
-    from aura.proactive.question_detector import QuestionDetector
     from discord_fakes import FakeAuthor, FakeGuild, FakeMessage
     from game_night_acceptance import (
         _CAPTURES,
@@ -589,6 +582,13 @@ async def run_answer(opts: argparse.Namespace) -> dict[str, Any]:
     )
     from knowledge_care_paid import BUCKET_CEILINGS, TOTAL_CEILING, runtime_prices
     from llm_metering import CURRENT_TAG, CallRecord, Ledger, install_metering
+    from lyvure.db.proactive_channel_config import set_channel_enabled
+    from lyvure.db.proactive_signals import get_recent_signals
+    from lyvure.db.repository import init_schema
+    from lyvure.proactive.gate import ProactiveGateConfig
+    from lyvure.proactive.grace import GraceRegistry
+    from lyvure.proactive.listener import handle_message
+    from lyvure.proactive.question_detector import QuestionDetector
 
     if not require_opt_in():
         raise SystemExit(2)
@@ -696,9 +696,9 @@ async def run_answer(opts: argparse.Namespace) -> dict[str, Any]:
 async def run_cost(opts: argparse.Namespace) -> dict[str, Any]:
     """Count judge candidates on invented servers and price them from this run's ledger."""
     from ask_retrieval_eval.scale_corpus import build_scale_corpus
-    from aura.care.dates import is_past_event
-    from aura.care.pairs import CareFact, choose_pairs
-    from aura.config import Settings
+    from lyvure.care.dates import is_past_event
+    from lyvure.care.pairs import CareFact, choose_pairs
+    from lyvure.config import Settings
 
     settings = Settings(_env_file=None, discord_token="harness")  # type: ignore[call-arg]
     model = TextEmbedding(settings.embedding_model)

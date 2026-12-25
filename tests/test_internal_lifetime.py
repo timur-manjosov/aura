@@ -12,10 +12,10 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 
-from aura.billing import PlanGate
-from aura.billing.internal_api import INTERNAL_API_PREFIX, create_internal_api_app
-from aura.knowledge_api import KnowledgeApi, data_policy_from_settings
-from aura.setup_api import SetupApi
+from lyvure.billing import PlanGate
+from lyvure.billing.internal_api import INTERNAL_API_PREFIX, create_internal_api_app
+from lyvure.knowledge_api import KnowledgeApi, data_policy_from_settings
+from lyvure.setup_api import SetupApi
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.test_plans_cost_brakes import _settings
 from tests.test_setup_api import FakeDiscord

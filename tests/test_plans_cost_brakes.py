@@ -15,14 +15,14 @@ from typing import Any
 import aiosqlite
 import pytest
 
-from aura.billing import PlanGate
-from aura.config import BillingMode, Settings
-from aura.db.ask_state import try_acquire_ask_call_slot
-from aura.db.cross_guild_budget import Ledger, cost_per_call_usd
-from aura.db.proactive_posts import record_proactive_post
-from aura.db.repository import init_schema
-from aura.plans.answers import AnswerBrake, answer_brake, proactive_answer_allowed
-from aura.plans.cost_brake import (
+from lyvure.billing import PlanGate
+from lyvure.config import BillingMode, Settings
+from lyvure.db.ask_state import try_acquire_ask_call_slot
+from lyvure.db.cross_guild_budget import Ledger, cost_per_call_usd
+from lyvure.db.proactive_posts import record_proactive_post
+from lyvure.db.repository import init_schema
+from lyvure.plans.answers import AnswerBrake, answer_brake, proactive_answer_allowed
+from lyvure.plans.cost_brake import (
     MonthBrakeAlarm,
     free_daily_spend_usd,
     guild_month_cost_eur,
@@ -134,7 +134,7 @@ class TestTheMonthlyBrake:
     ) -> None:
         settings = _settings(plan_pro_full_use_cost_eur=0.01, plan_cost_brake_factor=1.0)
         await _asks(conn, PRO, 7)  # 7 x 0.00144 = 0.01008 > 0.01
-        with caplog.at_level(logging.ERROR, logger="aura.plans.cost_brake"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.plans.cost_brake"):
             assert await _brake(conn, settings, PRO) is AnswerBrake.MONTHLY_COST
         assert not any(str(PRO) in record.getMessage() for record in caplog.records)
 
@@ -147,7 +147,7 @@ class TestTheMonthlyBrake:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         alarm = MonthBrakeAlarm()
-        with caplog.at_level(logging.ERROR, logger="aura.plans.cost_brake"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.plans.cost_brake"):
             first = alarm.note(guild_id=PRO, month="2026-12-01", cost_eur=9.0, threshold_eur=6.8)
             again = alarm.note(guild_id=PRO, month="2026-12-01", cost_eur=9.5, threshold_eur=6.8)
             next_month = alarm.note(

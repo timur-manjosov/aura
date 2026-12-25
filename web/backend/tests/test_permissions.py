@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from aura_web.permissions import (
+from fake_discord import PERMISSION_ADMINISTRATOR, PERMISSION_MANAGE_GUILD
+from lyvure_web.permissions import (
     MANAGE_GUILD,
     MAX_PERMISSIONS_DIGITS,
     has_manage_guild,
@@ -18,7 +19,6 @@ from aura_web.permissions import (
     sanitize_guild_name,
     sanitize_icon_hash,
 )
-from fake_discord import PERMISSION_ADMINISTRATOR, PERMISSION_MANAGE_GUILD
 
 
 class TestBitValuesMatchDiscord:
@@ -137,7 +137,7 @@ class TestParseSnowflake:
 
 class TestSanitizeGuildName:
     def test_keeps_an_ordinary_name(self) -> None:
-        assert sanitize_guild_name("Aura Test Server", fallback="x") == "Aura Test Server"
+        assert sanitize_guild_name("Lyvure Test Server", fallback="x") == "Lyvure Test Server"
 
     def test_keeps_non_latin_names_intact(self) -> None:
         """Nine locales ship with this project; a name filter that mangles them is a bug."""

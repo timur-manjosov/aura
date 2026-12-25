@@ -1,6 +1,6 @@
 """A language-agnostic lexical relevance signal for the quality diagnosis (2026-10-02).
 
-Evaluation code only -- nothing in `src/aura` imports this, and it is not a
+Evaluation code only -- nothing in `src/lyvure` imports this, and it is not a
 proposal for the final production module's exact shape. It exists so the
 diagnosis can measure what a cheap, local, deterministic lexical signal adds to
 embedding retrieval, with every rule stated in one place and testable without

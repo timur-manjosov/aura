@@ -6,10 +6,10 @@ from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
-from aura.answer_check import build_check_messages, build_statements
-from aura.answer_contract import build_contract_messages, build_proactive_contract_messages
-from aura.answer_dates import AnswerTime
-from aura.db.models import Fact, FactStatus
+from lyvure.answer_check import build_check_messages, build_statements
+from lyvure.answer_contract import build_contract_messages, build_proactive_contract_messages
+from lyvure.answer_dates import AnswerTime
+from lyvure.db.models import Fact, FactStatus
 
 FRIDAY = datetime(2026, 12, 18, 23, 59, tzinfo=UTC)
 WRITTEN = datetime(2026, 11, 2, 12, tzinfo=UTC)
@@ -911,7 +911,7 @@ def test_the_next_event_expires_even_if_its_weekday_is_not_next_to_the_modifier(
     ],
 )
 def test_explicit_release_labels_are_not_calendar_days(label: str) -> None:
-    from aura.care.dates import read_dates
+    from lyvure.care.dates import read_dates
 
     statement = f"{label} 3.2."
     assert not read_dates(statement, WRITTEN).dates
@@ -946,7 +946,7 @@ def test_version_and_date_are_separate_restrictions() -> None:
 
 
 def test_release_labels_do_not_turn_current_facts_into_past_events() -> None:
-    from aura.care.dates import is_past_event
+    from lyvure.care.dates import is_past_event
 
     text = "Wersja 3.2."
     assert not is_past_event(text, written_at=WRITTEN, today=date(2027, 3, 1))
@@ -1074,7 +1074,7 @@ def test_modal_permission_in_a_translation_does_not_invent_a_calendar_day(questi
 )
 def test_a_recurrence_can_have_a_last_day(schedule: str, open_schedule: str) -> None:
     """An end limits repetition. It need not fall on the scheduled weekday."""
-    from aura.care.dates import current_for_welcome
+    from lyvure.care.dates import current_for_welcome
 
     end = date(2026, 12, 20)
     after = end + timedelta(days=1)

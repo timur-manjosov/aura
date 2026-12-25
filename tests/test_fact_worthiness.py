@@ -1,4 +1,4 @@
-"""Tests for aura.extraction.fact_worthiness: the free, local Phase 3a-1 first filter.
+"""Tests for lyvure.extraction.fact_worthiness: the free, local Phase 3a-1 first filter.
 
 Mirrors tests/test_question_detector.py's structure deliberately: this module
 reuses QuestionDetector unmodified (see fact_worthiness.py's docstring), so the
@@ -16,12 +16,12 @@ from __future__ import annotations
 
 from fastembed import TextEmbedding
 
-from aura.extraction.fact_worthiness import (
+from lyvure.extraction.fact_worthiness import (
     FACT_WORTHY_EXEMPLARS,
     NOT_FACT_WORTHY_EXEMPLARS,
     create_fact_worthiness_detector,
 )
-from aura.proactive.question_detector import QuestionDetector
+from lyvure.proactive.question_detector import QuestionDetector
 
 _SUPPORTED_LOCALES = {"en-US", "es-ES", "pt-BR", "de", "fr", "tr", "pl", "ja", "ko"}
 
@@ -55,7 +55,7 @@ class TestExemplarSets:
         # A sentence borrowed from question_detector.py would make this
         # filter's score partly a restatement of Stage 1's, rather than an
         # independent read on fact-worthiness.
-        from aura.proactive.question_detector import QUESTION_EXEMPLARS, STATEMENT_EXEMPLARS
+        from lyvure.proactive.question_detector import QUESTION_EXEMPLARS, STATEMENT_EXEMPLARS
 
         borrowed = (set(FACT_WORTHY_EXEMPLARS) | set(NOT_FACT_WORTHY_EXEMPLARS)) & (
             set(QUESTION_EXEMPLARS) | set(STATEMENT_EXEMPLARS)

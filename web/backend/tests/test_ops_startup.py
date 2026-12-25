@@ -8,8 +8,8 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 
-from aura_web import __main__ as process
-from aura_web.config import WebSettings
+from lyvure_web import __main__ as process
+from lyvure_web.config import WebSettings
 
 
 def test_unknown_severity_does_not_reach_logging(web_settings: WebSettings) -> None:
@@ -29,7 +29,7 @@ def test_unknown_severity_does_not_reach_logging(web_settings: WebSettings) -> N
 def test_invalid_listener_configuration_aborts_quietly(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, port: str
 ) -> None:
-    monkeypatch.setenv("AURA_WEB_PORT", port)
+    monkeypatch.setenv("LYVURE_WEB_PORT", port)
     with (
         patch.object(process, "build_app"),
         patch.object(process.uvicorn, "Server") as server,
@@ -39,4 +39,4 @@ def test_invalid_listener_configuration_aborts_quietly(
         process.main()
     server.assert_not_called()
     assert stopped.value.code == process.STARTUP_FAILURE_EXIT_CODE
-    assert "AURA_WEB_PORT" in caplog.text and "synthetic untrusted input" not in caplog.text
+    assert "LYVURE_WEB_PORT" in caplog.text and "synthetic untrusted input" not in caplog.text

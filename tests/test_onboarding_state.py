@@ -1,4 +1,4 @@
-"""Tests for aura.db.onboarding_state: the atomic claim behind onboarding's
+"""Tests for lyvure.db.onboarding_state: the atomic claim behind onboarding's
 two guarantees -- exactly one message per join, and a per-guild daily cap.
 
 Mirrors tests/test_digest_state.py's organisation (grouped by the promise
@@ -17,13 +17,13 @@ from datetime import UTC, datetime, timedelta
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_iso
-from aura.db.onboarding_state import (
+from lyvure.db.connection import utc_iso
+from lyvure.db.onboarding_state import (
     OnboardingSendOutcome,
     count_onboarding_sends_on,
     try_claim_onboarding_send,
 )
-from aura.db.repository import init_schema
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002

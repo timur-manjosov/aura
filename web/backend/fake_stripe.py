@@ -1,7 +1,7 @@
 """A stand-in for the Stripe API endpoints Phase 4c calls, shaped like API version 2026-08-26.dahlia.
 
 Not a mock of this project's code: a real ASGI application the real
-aura_web.stripe_api.StripeClient talks to over HTTP, with the real form
+lyvure_web.stripe_api.StripeClient talks to over HTTP, with the real form
 encoding, the real bearer authentication, the real Stripe-Version and
 Idempotency-Key headers, and the dahlia object shapes -- in particular the
 billing period on each subscription ITEM, which is exactly the kind of detail
@@ -44,10 +44,10 @@ DAY = 24 * 3600
 # The Pro price every stand-in subscription is on unless a test says otherwise.
 # The same value as FakeStripeState.price_id, which the web settings are
 # configured with, so a subscription created by a completed checkout counts.
-DEFAULT_PRICE_ID = "price_auraProMonthlyFake"
+DEFAULT_PRICE_ID = "price_lyvureProMonthlyFake"
 
 # Invented amounts (minor units) for the stand-in's prices. They are not
-# Aura's prices -- the real ones live in Stripe only -- and are chosen so that
+# Lyvure's prices -- the real ones live in Stripe only -- and are chosen so that
 # Pro Plus is above Pro, as the startup check requires.
 FAKE_PRO_MONTH_AMOUNT = 1234
 

@@ -12,12 +12,12 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.config import Settings
-from aura.db.connection import utc_iso
-from aura.db.repository import create_fact, init_schema
-from aura.i18n import SUPPORTED_LOCALES
-from aura.setup_flow import DEFAULT_DIGEST_INTERVAL_SECONDS, SetupState
-from aura.setup_health import ServerHealth, server_health
+from lyvure.config import Settings
+from lyvure.db.connection import utc_iso
+from lyvure.db.repository import create_fact, init_schema
+from lyvure.i18n import SUPPORTED_LOCALES
+from lyvure.setup_flow import DEFAULT_DIGEST_INTERVAL_SECONDS, SetupState
+from lyvure.setup_health import ServerHealth, server_health
 from tests.test_plans_cost_brakes import FREE_A, NOW, PRO, _asks, _gate, _settings
 from tests.test_setup_command import _guild, _text_channel
 
@@ -196,8 +196,8 @@ async def test_large_server_permission_reads_yield_and_use_constant_sql(
 
 @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
 async def test_every_reason_fits_and_keeps_all_channel_references(locale: str) -> None:
-    from aura.commands.health import HealthPages, health_pages
-    from aura.setup_health import Issue
+    from lyvure.commands.health import HealthPages, health_pages
+    from lyvure.setup_health import Issue
 
     ids = tuple(10**18 + i for i in range(500))
     status = ServerHealth(
@@ -211,7 +211,7 @@ async def test_every_reason_fits_and_keeps_all_channel_references(locale: str) -
     assert len(pages) > 1 and all(0 < len(p) <= 4096 for p in pages)
     assert all(text.count(str(cid)) == 2 for cid in ids)
     assert "health_" not in text and "{days}" not in text
-    assert "/aura-pending" in text and "14" in text
+    assert "/lyvure-pending" in text and "14" in text
     view = HealthPages(pages=pages, locale=locale, actor=1, guild_id=PRO)
     for i in range(len(pages)):
         view.page = i
@@ -250,7 +250,7 @@ async def test_budget_checks_are_observational(
 
 
 async def test_server_check_and_page_permissions(conn: aiosqlite.Connection) -> None:
-    from aura.commands.health import HealthPages, health_command
+    from lyvure.commands.health import HealthPages, health_command
     from tests.test_setup_command import _interaction
 
     guild = ready_guild()
@@ -267,7 +267,7 @@ async def test_server_check_and_page_permissions(conn: aiosqlite.Connection) -> 
         and response["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
     )
     assert "Add as Aura Fact" in response["embed"].description
-    assert "/aura-setup" in response["embed"].description
+    assert "/lyvure-setup" in response["embed"].description
     view = HealthPages(pages=("one", "two"), locale="en-US", actor=101, guild_id=PRO)
     assert await view.interaction_check(interaction)
     for actor, can_manage in ((101, False), (102, True)):
@@ -283,8 +283,8 @@ async def test_server_check_and_page_permissions(conn: aiosqlite.Connection) -> 
 async def test_capture_alone_never_recommends_a_proactive_question(
     conn: aiosqlite.Connection,
 ) -> None:
-    from aura.commands.health import health_pages
-    from aura.i18n import t
+    from lyvure.commands.health import health_pages
+    from lyvure.i18n import t
 
     settings = healthy_settings(proactive_follow_threads=False)
     await active(conn, FREE_A)
@@ -304,8 +304,8 @@ async def test_capture_alone_never_recommends_a_proactive_question(
 async def test_enabled_notices_need_a_working_private_destination(
     conn: aiosqlite.Connection,
 ) -> None:
-    from aura.db.plan_notices import configure_notices
-    from aura.setup_health import Issue
+    from lyvure.db.plan_notices import configure_notices
+    from lyvure.setup_health import Issue
     from tests.test_plan_notices import _guild
 
     guild, channel = _guild()
@@ -341,7 +341,7 @@ async def test_health_queues_once_for_all_database_readings(
     conn: aiosqlite.Connection, guild_id: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A busy writer must not make every individual counter wait its turn again."""
-    from aura.db.connection import connection_lock
+    from lyvure.db.connection import connection_lock
 
     settings = healthy_settings(cross_guild_budget_mode="hard")
     await active(conn, guild_id)

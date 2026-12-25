@@ -1,4 +1,4 @@
-"""aura.links_service: which linked facts join a synthesis call, and which never do.
+"""lyvure.links_service: which linked facts join a synthesis call, and which never do.
 
 This is the read side of CLAUDE.md's fourth knowledge-model component. The
 happy path is one assertion; almost everything here is the adversarial half --
@@ -17,14 +17,14 @@ from itertools import pairwise
 import aiosqlite
 import pytest
 
-from aura.db.models import Fact
-from aura.db.repository import (
+from lyvure.db.models import Fact
+from lyvure.db.repository import (
     create_fact,
     init_schema,
     link_facts,
     supersede_fact_with_existing_successor,
 )
-from aura.links_service import LINKED_FACT_LIMIT, expand_with_linked_facts
+from lyvure.links_service import LINKED_FACT_LIMIT, expand_with_linked_facts
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -135,7 +135,7 @@ class TestSparseAndEmptyInput:
 
     async def test_the_input_list_is_never_mutated(self, conn: aiosqlite.Connection) -> None:
         # The caller still uses its own list afterwards (for the fallback
-        # paths in /aura-ask); appending in place would corrupt it.
+        # paths in /lyvure-ask); appending in place would corrupt it.
         found = await _make_fact(conn, content="found")
         linked = await _make_fact(conn, content="linked")
         await _link(conn, found, linked)

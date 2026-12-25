@@ -1,4 +1,4 @@
-"""aura.retrieval.index_cache: the index always matches the facts asked about, within its bounds."""
+"""lyvure.retrieval.index_cache: the index always matches the facts asked about, within its bounds."""
 
 from __future__ import annotations
 
@@ -11,9 +11,9 @@ import tracemalloc
 
 import pytest
 
-from aura.retrieval.index_cache import LexicalIndexCache, fact_set_digest
-from aura.retrieval.lexical import LexicalIndex
-from aura.retrieval.stopwords import shipped_stopwords
+from lyvure.retrieval.index_cache import LexicalIndexCache, fact_set_digest
+from lyvure.retrieval.lexical import LexicalIndex
+from lyvure.retrieval.stopwords import shipped_stopwords
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -135,7 +135,7 @@ class TestBounds:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         cache = LexicalIndexCache(max_bytes=10)
-        with caplog.at_level(logging.WARNING, logger="aura.retrieval.index_cache"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.retrieval.index_cache"):
             first = cache.index_for(GUILD_A, FACTS)
             second = cache.index_for(GUILD_A, FACTS)
         assert covers(first, "Mentoriat")[2] == 1.0

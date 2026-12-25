@@ -8,7 +8,7 @@ import time
 import numpy as np
 import pytest
 
-from aura.care.pairs import (
+from lyvure.care.pairs import (
     DUPLICATE_MIN_SIMILARITY,
     MAX_COMPARED_CHARS,
     CareFact,

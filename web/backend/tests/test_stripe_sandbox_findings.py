@@ -14,7 +14,7 @@ Stripe itself. Three of its findings live on this side of the service:
     drift back without a test going red.
 
 Every test drives the real StripeClient (or the whole application) against the
-stand-in over HTTP; nothing in aura_web is mocked.
+stand-in over HTTP; nothing in lyvure_web is mocked.
 """
 
 from __future__ import annotations
@@ -31,17 +31,6 @@ import pytest_asyncio
 from fastapi import FastAPI
 from pydantic import SecretStr
 
-from aura_web.app import check_stripe_key
-from aura_web.config import WebSettings
-from aura_web.price_plans import PriceCatalog
-from aura_web.stripe_api import (
-    CHECKOUT_MANAGED_PAYMENTS_FIELD,
-    CheckoutSession,
-    KeyCheckResult,
-    StripeClient,
-    StripeRejectedError,
-    parse_subscription,
-)
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import FakeDiscordState, create_fake_discord
 from fake_stripe import (
@@ -53,6 +42,17 @@ from fake_stripe import (
     create_fake_stripe,
 )
 from helpers import FAKE_BOT_BASE, FAKE_STRIPE_BASE, FRONTEND_BASE, build_app, complete_login
+from lyvure_web.app import check_stripe_key
+from lyvure_web.config import WebSettings
+from lyvure_web.price_plans import PriceCatalog
+from lyvure_web.stripe_api import (
+    CHECKOUT_MANAGED_PAYMENTS_FIELD,
+    CheckoutSession,
+    KeyCheckResult,
+    StripeClient,
+    StripeRejectedError,
+    parse_subscription,
+)
 
 NOW: Final = 1_790_000_000
 CHECKOUT: Final = "/api/billing/checkout"
@@ -368,7 +368,7 @@ class TestTheKeyCheck:
         stripe_state: FakeStripeState,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        with caplog.at_level(logging.DEBUG, logger="aura_web"):
+        with caplog.at_level(logging.DEBUG, logger="lyvure_web"):
             result = await stripe_client.check_key_permissions()
 
         assert result is KeyCheckResult.PRESENT
@@ -403,7 +403,7 @@ class TestTheKeyCheck:
     ) -> None:
         stripe_state.invoice_read_permission = False
 
-        with caplog.at_level(logging.DEBUG, logger="aura_web"):
+        with caplog.at_level(logging.DEBUG, logger="lyvure_web"):
             result = await stripe_client.check_key_permissions()
 
         assert result is KeyCheckResult.INVOICES_READ_MISSING
@@ -421,7 +421,7 @@ class TestTheKeyCheck:
     ) -> None:
         wrong_key = "rk_test_revokedKey0000000000000000000000Zq9x"
         async with stripe_http(stripe_state) as http:
-            with caplog.at_level(logging.DEBUG, logger="aura_web"):
+            with caplog.at_level(logging.DEBUG, logger="lyvure_web"):
                 result = await client_for(http, stripe_state, key=wrong_key).check_key_permissions()
 
         assert result is KeyCheckResult.KEY_REJECTED
@@ -448,7 +448,7 @@ class TestTheKeyCheck:
             raise failure
 
         async with httpx.AsyncClient(transport=httpx.MockTransport(explode)) as http:
-            with caplog.at_level(logging.DEBUG, logger="aura_web"):
+            with caplog.at_level(logging.DEBUG, logger="lyvure_web"):
                 result = await client_for(http, stripe_state).check_key_permissions()
 
         assert result is KeyCheckResult.UNVERIFIED
@@ -463,7 +463,7 @@ class TestTheKeyCheck:
         async with httpx.AsyncClient(
             transport=httpx.MockTransport(lambda _: httpx.Response(status))
         ) as http:
-            with caplog.at_level(logging.DEBUG, logger="aura_web"):
+            with caplog.at_level(logging.DEBUG, logger="lyvure_web"):
                 result = await client_for(http, stripe_state).check_key_permissions()
 
         assert result is KeyCheckResult.UNVERIFIED
@@ -474,7 +474,7 @@ class TestTheKeyCheck:
     ) -> None:
         error = {"type": "invalid_request_error", "code": "weird", "message": "sk_test_secret"}
         async with rejecting_client(error, status=404) as http:
-            with caplog.at_level(logging.DEBUG, logger="aura_web"):
+            with caplog.at_level(logging.DEBUG, logger="lyvure_web"):
                 result = await client_for(http, stripe_state).check_key_permissions()
 
         assert result is KeyCheckResult.UNVERIFIED
@@ -490,7 +490,7 @@ class TestTheKeyCheck:
             async def check_key_permissions(self) -> KeyCheckResult:
                 raise RuntimeError("sk_test_mustNotAppear")
 
-        with caplog.at_level(logging.DEBUG, logger="aura_web"):
+        with caplog.at_level(logging.DEBUG, logger="lyvure_web"):
             await check_stripe_key(Exploding())  # type: ignore[arg-type]
 
         (line,) = caplog.records
@@ -525,7 +525,7 @@ class TestWithoutInvoicesReadEverySyncIsRefused:
         )
         stripe_state.invoice_read_permission = False
 
-        assert await stripe_client.list_aura_subscription_ids() == [subscription.id]
+        assert await stripe_client.list_lyvure_subscription_ids() == [subscription.id]
 
     async def test_listing_with_the_expansion_is_refused(
         self, stripe_state: FakeStripeState
@@ -859,7 +859,7 @@ class TestTestClockSubscriptionsAreNotListed:
             guild_id="1001", purchaser_user_id="5000", now=NOW, test_clock="clock_Abc"
         )
 
-        assert await stripe_client.list_aura_subscription_ids() == [plain.id]
+        assert await stripe_client.list_lyvure_subscription_ids() == [plain.id]
 
     async def test_asking_for_the_clock_lists_only_its_subscriptions(
         self, stripe_state: FakeStripeState

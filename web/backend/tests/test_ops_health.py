@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from aura_web.context import ServiceContext
 from fake_bot_billing import FakeBotBillingState
+from lyvure_web.context import ServiceContext
 
 
 def _ctx(client: httpx.AsyncClient) -> ServiceContext:
@@ -56,14 +56,14 @@ async def test_failed_reconciler_visible_until_success(
     app_client: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     ctx = _ctx(app_client)
-    with caplog.at_level(logging.INFO, logger="aura_web.health"):
+    with caplog.at_level(logging.INFO, logger="lyvure_web.health"):
         for _ in range(100):
             ctx.health.reconciled(False)
         assert (await app_client.get("/api/health?ready=1")).status_code == 503
         ctx.health.reconciled(True)
         ctx.health.reconciled(True)
         assert (await app_client.get("/api/health?ready=1")).status_code == 200
-    events = [r.message for r in caplog.records if r.name == "aura_web.health"]
+    events = [r.message for r in caplog.records if r.name == "lyvure_web.health"]
     assert len(events) == 2 and "recovered" in events[1]
 
 
@@ -87,7 +87,7 @@ async def test_malformed_probe_and_upstream_timeout(
 
 
 def test_warning_storm_has_one_content_free_reminder() -> None:
-    from aura_web.access_log import ServiceEvents
+    from lyvure_web.access_log import ServiceEvents
 
     clock = 1.0
     handler = ServiceEvents(monotonic=lambda: clock)

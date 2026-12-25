@@ -35,18 +35,18 @@ from tests.test_proactive_commands import ELIGIBLE_TRAIL, _invoke, _make_interac
 from tests.test_setup_api import FakeDiscord
 from tests.test_setup_health import active, healthy_settings
 
-from aura.commands.proactive import _MAX_SIGNAL_LIMIT
-from aura.db.connection import utc_now_iso
-from aura.db.repository import init_schema
-from aura.setup_api import (
+from lyvure.commands.proactive import _MAX_SIGNAL_LIMIT
+from lyvure.db.connection import utc_now_iso
+from lyvure.db.repository import init_schema
+from lyvure.setup_api import (
     MAX_SETUP_CHANNELS,
     SetupApi,
     channel_payloads,
     state_payload,
     state_revision,
 )
-from aura.setup_discord import read_channel_facts
-from aura.setup_store import load_current_setup
+from lyvure.setup_discord import read_channel_facts
+from lyvure.setup_store import load_current_setup
 
 REPEATS: Final = 31
 TICK: Final = 0.001
@@ -57,7 +57,7 @@ FIRST_CHANNEL: Final = 10_000
 def _guild(size: int) -> discord.Guild:
     """Build cached Discord objects locally, including an ordinary member role."""
     client = discord.Client(intents=discord.Intents.all())
-    member = {"id": "1", "username": "Aura", "discriminator": "0000", "avatar": None, "bot": True}
+    member = {"id": "1", "username": "Lyvure", "discriminator": "0000", "avatar": None, "bot": True}
     client._connection.user = SimpleNamespace(id=1)
     permissions = discord.Permissions(
         view_channel=True,

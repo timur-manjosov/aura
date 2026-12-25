@@ -3,7 +3,7 @@
     .venv/bin/python scripts/calibrate_extraction_filter.py
 
 Free and local: scores every corpus message through the real, shipped
-aura.extraction.fact_worthiness detector (fastembed inference only, no LLM
+lyvure.extraction.fact_worthiness detector (fastembed inference only, no LLM
 call), then sweeps candidate thresholds with the same confusion-matrix
 machinery scripts/synthetic_corpus.metrics already provides Phase 2b's own
 calibration. No network access needed once the corpus file exists.
@@ -31,7 +31,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastembed import TextEmbedding
 
-from aura.extraction.fact_worthiness import create_fact_worthiness_detector
 from extraction_corpus.corpus_model import (
     HARD_NEGATIVE_CATEGORIES,
     ORDINARY_NOT_FACT_WORTHY_CATEGORIES,
@@ -40,6 +39,7 @@ from extraction_corpus.corpus_model import (
 )
 from extraction_corpus.corpus_store import CorpusLoadError, read_corpus
 from extraction_corpus.scenarios import LOCALES
+from lyvure.extraction.fact_worthiness import create_fact_worthiness_detector
 from synthetic_corpus.metrics import (
     ConfusionCounts,
     confusion_at,

@@ -1,4 +1,4 @@
-"""Tests for aura.extraction.pipeline: the gates, the flush, and the isolation.
+"""Tests for lyvure.extraction.pipeline: the gates, the flush, and the isolation.
 
 The distillation call is mocked throughout (conftest's autouse guard fails the
 run if anything reaches a real one); what is exercised here is everything
@@ -21,34 +21,34 @@ import discord
 import pytest
 from fastembed import TextEmbedding
 
-from aura.billing import PlanGate
-from aura.config import CrossGuildBudgetMode, ModelComponent, Settings
-from aura.db.connection import utc_day, utc_now
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.extraction_queue import count_queued, enqueue_message
-from aura.db.extraction_state import count_extraction_calls_on
-from aura.db.fact_variants import store_fact_variants
-from aura.db.models import FactStatus
-from aura.db.pending_facts import (
+from lyvure.billing import PlanGate
+from lyvure.config import CrossGuildBudgetMode, ModelComponent, Settings
+from lyvure.db.connection import utc_day, utc_now
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.extraction_queue import count_queued, enqueue_message
+from lyvure.db.extraction_state import count_extraction_calls_on
+from lyvure.db.fact_variants import store_fact_variants
+from lyvure.db.models import FactStatus
+from lyvure.db.pending_facts import (
     FactCategory,
     PendingFactStatus,
     SupersessionRelationship,
     get_pending_facts,
 )
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.repository import get_active_facts, init_schema, supersede_fact
-from aura.db.supersession_state import count_supersession_calls_on
-from aura.embeddings import EMBEDDING_DTYPE, embed_text, embed_texts
-from aura.extraction.distiller import DistilledFact
-from aura.extraction.pipeline import (
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.repository import get_active_facts, init_schema, supersede_fact
+from lyvure.db.supersession_state import count_supersession_calls_on
+from lyvure.embeddings import EMBEDDING_DTYPE, embed_text, embed_texts
+from lyvure.extraction.distiller import DistilledFact
+from lyvure.extraction.pipeline import (
     flush_due_batches,
     handle_extraction_message,
     should_extract,
     sweep_interval_seconds,
     withdraw_message,
 )
-from aura.extraction.supersession import RelationshipJudgement
-from aura.facts_service import add_fact
+from lyvure.extraction.supersession import RelationshipJudgement
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 CHANNEL_A = 500000000000000005
@@ -138,7 +138,7 @@ class TestShouldExtract:
         assert should_extract(_message(guild=False)) is False
 
     def test_a_bot_message_is_rejected(self) -> None:
-        # Including Aura's own posts: extracting from its own proactive answers
+        # Including Lyvure's own posts: extracting from its own proactive answers
         # would let it launder synthesis back into the knowledge model as a new
         # fact, a loop that would eventually cite itself.
         assert should_extract(_message(bot=True)) is False
@@ -303,7 +303,7 @@ class TestIntakeGates:
     async def test_a_failure_anywhere_degrades_to_a_log_line(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
-        # This runs on every message Aura can see, and shares on_message with
+        # This runs on every message Lyvure can see, and shares on_message with
         # the proactive path; an exception escaping here would travel back into
         # the gateway's dispatch and take both paths down.
         await set_extraction_enabled(
@@ -392,7 +392,7 @@ class TestIndependenceFromTriggerTwo:
             plan_gate=PlanGate.unenforced(),
         )
         with patch(
-            "aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
         ) as distiller:
             await flush_due_batches(
                 conn,
@@ -456,7 +456,7 @@ class TestWithdrawal:
         await withdraw_message(conn, channel_id=CHANNEL_A, message_id=1)
 
         distiller = AsyncMock(return_value=[])
-        with patch("aura.extraction.pipeline.distill_facts", distiller):
+        with patch("lyvure.extraction.pipeline.distill_facts", distiller):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -483,7 +483,7 @@ class TestWithdrawal:
         )
         await withdraw_message(conn, channel_id=CHANNEL_A, message_id=1)
 
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
             assert (
                 await flush_due_batches(
                     conn,
@@ -501,7 +501,7 @@ class TestWithdrawal:
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
         with patch(
-            "aura.extraction.pipeline.remove_queued_message",
+            "lyvure.extraction.pipeline.remove_queued_message",
             AsyncMock(side_effect=RuntimeError("db is gone")),
         ):
             with caplog.at_level("ERROR"):
@@ -535,7 +535,7 @@ class TestFlush:
                 category=FactCategory.STATUS_CHANGE,
             )
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             assert (
                 await flush_due_batches(
                     conn,
@@ -565,7 +565,7 @@ class TestFlush:
                 message_id=1, content="Maintenance is today.", category=FactCategory.EVENT
             )
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -582,7 +582,7 @@ class TestFlush:
         # The common case: the pre-filter let a few things through and the
         # model correctly judged none of them fact-worthy.
         await _queue(conn, message_id=1, content="lol nice")
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -602,7 +602,7 @@ class TestFlush:
         # forever (which would spend a slot per sweep on a batch the model
         # cannot handle).
         await _queue(conn, message_id=1, content="something")
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=None)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=None)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -622,7 +622,7 @@ class TestFlush:
             await _queue(conn, message_id=message_id, content=f"announcement {message_id}")
 
         distiller = AsyncMock(return_value=[])
-        with patch("aura.extraction.pipeline.distill_facts", distiller):
+        with patch("lyvure.extraction.pipeline.distill_facts", distiller):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -640,7 +640,7 @@ class TestFlush:
     ) -> None:
         await _queue(conn, message_id=1, content="x")
         distiller = AsyncMock(return_value=[])
-        with patch("aura.extraction.pipeline.distill_facts", distiller):
+        with patch("lyvure.extraction.pipeline.distill_facts", distiller):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -658,7 +658,7 @@ class TestFlush:
         await _queue(conn, message_id=1, content="x")
         settings = _settings(extraction_batch_window_seconds=300.0)
 
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
             flushed = await flush_due_batches(
                 conn,
                 embedding_model,
@@ -678,7 +678,7 @@ class TestFlush:
         settings = _settings(extraction_batch_window_seconds=300.0)
 
         with patch(
-            "aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
         ) as distiller:
             flushed = await flush_due_batches(
                 conn,
@@ -713,7 +713,7 @@ class TestFlush:
             return []
 
         with patch(
-            "aura.extraction.pipeline.distill_facts",
+            "lyvure.extraction.pipeline.distill_facts",
             AsyncMock(side_effect=_explode_for_the_first_channel),
         ):
             await flush_due_batches(
@@ -737,7 +737,7 @@ class TestDailyCapBehaviour:
         # day and then release a flood of calls at midnight. "No more spend
         # today" has to mean today's batches are gone, not merely postponed.
         await _queue(conn, message_id=1, content="something")
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -756,7 +756,7 @@ class TestDailyCapBehaviour:
         settings = _settings(extraction_daily_cap=2)
         distiller = AsyncMock(return_value=[])
 
-        with patch("aura.extraction.pipeline.distill_facts", distiller):
+        with patch("lyvure.extraction.pipeline.distill_facts", distiller):
             for channel_id in range(900, 905):
                 await enqueue_message(
                     conn,
@@ -778,14 +778,14 @@ class TestDailyCapBehaviour:
 
 class TestExtractionCrossGuildBudget:
     """Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-    per-guild cap (see aura.db.cross_guild_budget)."""
+    per-guild cap (see lyvure.db.cross_guild_budget)."""
 
     async def test_hard_mode_refuses_once_a_prior_call_already_cleared_the_budget(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         # Establish prior spend in the default WARN mode.
         await _queue(conn, message_id=1, content="first batch")
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -797,7 +797,7 @@ class TestExtractionCrossGuildBudget:
 
         # The second batch would exceed the new HARD limit.
         await _queue(conn, message_id=2, content="second batch")
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock()) as distiller:
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -820,7 +820,7 @@ class TestExtractionCrossGuildBudget:
     ) -> None:
         await _queue(conn, message_id=1, content="something")
         distiller = AsyncMock(return_value=[])
-        with patch("aura.extraction.pipeline.distill_facts", distiller):
+        with patch("lyvure.extraction.pipeline.distill_facts", distiller):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -857,7 +857,7 @@ class TestDedupHint:
                 category=FactCategory.STATUS_CHANGE,
             )
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -892,7 +892,7 @@ class TestDedupHint:
                 category=FactCategory.EVENT,
             )
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -926,7 +926,7 @@ class TestDedupHint:
                 category=FactCategory.STATUS_CHANGE,
             )
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -948,7 +948,7 @@ class TestDedupHint:
                 message_id=1, content="A brand new fact.", category=FactCategory.ANNOUNCEMENT
             )
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -1011,7 +1011,7 @@ class TestDedupHintWithVariants:
         distilled = [
             DistilledFact(message_id=1, content=self._CANDIDATE_CONTENT, category=FactCategory.RULE)
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -1040,7 +1040,7 @@ class TestDedupHintWithVariants:
             DistilledFact(message_id=2, content=self._CANDIDATE_CONTENT, category=FactCategory.RULE)
         ]
         with patch(
-            "aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled_again)
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled_again)
         ):
             await flush_due_batches(
                 conn,
@@ -1095,7 +1095,7 @@ class TestDedupHintWithVariants:
         distilled = [
             DistilledFact(message_id=1, content=self._CANDIDATE_CONTENT, category=FactCategory.RULE)
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -1154,8 +1154,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1177,7 +1177,7 @@ class TestSupersessionJudgement:
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         # change_signal and shared_subject exist to make the model commit to its
-        # evidence before choosing a category. Storing them would imply Aura
+        # evidence before choosing a category. Storing them would imply Lyvure
         # relies on them afterwards; nothing does, and the whole row is checked
         # rather than the two columns that exist today.
         await self._maintenance_fact(conn, embedding_model)
@@ -1196,9 +1196,9 @@ class TestSupersessionJudgement:
             shared_subject="die Wartung des Servers",
         )
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
             patch(
-                "aura.extraction.pipeline.judge_relationship",
+                "lyvure.extraction.pipeline.judge_relationship",
                 AsyncMock(return_value=judgement),
             ),
         ):
@@ -1234,8 +1234,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1266,8 +1266,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock()
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1293,8 +1293,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock()
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1334,8 +1334,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1369,8 +1369,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1409,8 +1409,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1432,7 +1432,7 @@ class TestSupersessionJudgement:
         await self._maintenance_fact(conn, embedding_model)
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             for message_id in (1, 2, 3, 4):
                 await _queue(conn, message_id=message_id, content=f"wartung {message_id}")
@@ -1444,7 +1444,7 @@ class TestSupersessionJudgement:
                     )
                 ]
                 with patch(
-                    "aura.extraction.pipeline.distill_facts",
+                    "lyvure.extraction.pipeline.distill_facts",
                     AsyncMock(return_value=distilled),
                 ):
                     await flush_due_batches(
@@ -1488,8 +1488,8 @@ class TestSupersessionJudgement:
         )
         assert settings.resolve_model(ModelComponent.SUPERSESSION) is None
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn, embedding_model, settings=settings, now=NOW, plan_gate=PlanGate.unenforced()
@@ -1514,8 +1514,8 @@ class TestSupersessionJudgement:
             )
         ]
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", AsyncMock(return_value=None)),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", AsyncMock(return_value=None)),
         ):
             await flush_due_batches(
                 conn,
@@ -1547,9 +1547,9 @@ class TestSupersessionJudgement:
             )
         ]
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
             patch(
-                "aura.extraction.pipeline.judge_relationship",
+                "lyvure.extraction.pipeline.judge_relationship",
                 AsyncMock(side_effect=RuntimeError("boom")),
             ),
             caplog.at_level("ERROR"),
@@ -1584,8 +1584,8 @@ class TestSupersessionJudgement:
             )
         ]
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", AsyncMock(return_value=None)),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", AsyncMock(return_value=None)),
         ):
             await flush_due_batches(
                 conn,
@@ -1615,8 +1615,8 @@ class TestSupersessionJudgement:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await asyncio.gather(
                 flush_due_batches(
@@ -1665,8 +1665,8 @@ class TestSupersessionJudgement:
             return self._judgement()
 
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", _slow_judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", _slow_judge),
         ):
             flush = asyncio.create_task(
                 flush_due_batches(
@@ -1701,9 +1701,9 @@ class TestSupersessionJudgement:
             )
         ]
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
             patch(
-                "aura.extraction.pipeline.judge_relationship",
+                "lyvure.extraction.pipeline.judge_relationship",
                 AsyncMock(side_effect=asyncio.CancelledError()),
             ),
         ):
@@ -1732,9 +1732,9 @@ class TestSupersessionJudgement:
             )
         ]
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
             patch(
-                "aura.extraction.pipeline.judge_relationship",
+                "lyvure.extraction.pipeline.judge_relationship",
                 AsyncMock(return_value=self._judgement()),
             ),
         ):
@@ -1754,7 +1754,7 @@ class TestSupersessionJudgement:
 
 class TestSupersessionCrossGuildBudget:
     """Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-    per-guild cap (see aura.db.cross_guild_budget) -- the same gate
+    per-guild cap (see lyvure.db.cross_guild_budget) -- the same gate
     TestExtractionCrossGuildBudget covers one call site earlier."""
 
     @staticmethod
@@ -1783,7 +1783,7 @@ class TestSupersessionCrossGuildBudget:
 
         # Reserve one unrelated extraction in advance.
         await _queue(conn, message_id=1, content="unrelated batch")
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -1804,8 +1804,8 @@ class TestSupersessionCrossGuildBudget:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1841,8 +1841,8 @@ class TestSupersessionCrossGuildBudget:
         ]
         judge = AsyncMock(return_value=self._judgement())
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.pipeline.judge_relationship", judge),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.pipeline.judge_relationship", judge),
         ):
             await flush_due_batches(
                 conn,
@@ -1875,7 +1875,7 @@ class TestRetrySafety:
             )
         ]
 
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -1909,7 +1909,7 @@ class TestRetrySafety:
             DistilledFact(message_id=9999, content="From nowhere.", category=FactCategory.RULE),
             DistilledFact(message_id=1, content="A genuine fact.", category=FactCategory.RULE),
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await flush_due_batches(
                 conn,
                 embedding_model,
@@ -1948,7 +1948,7 @@ class TestConcurrentFlushes:
                 category=FactCategory.STATUS_CHANGE,
             )
         ]
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
+        with patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)):
             await asyncio.gather(
                 flush_due_batches(
                     conn,

@@ -1,4 +1,4 @@
-"""Why a model call failed, and the alarm when the shared key is refused (P5c, aura.llm_failures).
+"""Why a model call failed, and the alarm when the shared key is refused (P5c, lyvure.llm_failures).
 
 The classification decides two things: whether extraction holds a batch for a
 later attempt, and whether the operator's key alarm fires. Both are tested on
@@ -20,9 +20,9 @@ import litellm.main
 import openai
 import pytest
 
-from aura.config import Settings
-from aura.db.models import Fact, FactStatus
-from aura.llm_failures import (
+from lyvure.config import Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.llm_failures import (
     ALARM_LOG_INTERVAL,
     KEY_ALARM,
     CallFailureKind,
@@ -237,7 +237,7 @@ class TestTheAlarm:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         alarm = KeyAlarm(started_at=T0)
-        with caplog.at_level(logging.ERROR, logger="aura.llm_failures"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.llm_failures"):
             logged = alarm.note_refusal(
                 CallFailureKind.KEY_LIMIT, purpose="extraction", model=OPENROUTER, now=T0
             )
@@ -254,7 +254,7 @@ class TestTheAlarm:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         alarm = KeyAlarm(started_at=T0)
-        with caplog.at_level(logging.ERROR, logger="aura.llm_failures"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.llm_failures"):
             for minute in range(0, 60, 3):
                 alarm.note_refusal(
                     CallFailureKind.KEY_LIMIT,
@@ -270,7 +270,7 @@ class TestTheAlarm:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         alarm = KeyAlarm(started_at=T0)
-        with caplog.at_level(logging.ERROR, logger="aura.llm_failures"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.llm_failures"):
             for second in range(0, 3 * 3600, 30):
                 now = T0 + timedelta(seconds=second)
                 alarm.note_success(now)
@@ -282,7 +282,7 @@ class TestTheAlarm:
 
     def test_after_an_hour_the_line_is_logged_again(self, caplog: pytest.LogCaptureFixture) -> None:
         alarm = KeyAlarm(started_at=T0)
-        with caplog.at_level(logging.ERROR, logger="aura.llm_failures"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.llm_failures"):
             alarm.note_refusal(CallFailureKind.KEY_LIMIT, purpose="a", model="m", now=T0)
             alarm.note_refusal(
                 CallFailureKind.KEY_LIMIT, purpose="a", model="m", now=T0 + ALARM_LOG_INTERVAL
@@ -295,7 +295,7 @@ class TestTheAlarm:
         self, kind: CallFailureKind, caplog: pytest.LogCaptureFixture
     ) -> None:
         alarm = KeyAlarm(started_at=T0)
-        with caplog.at_level(logging.ERROR, logger="aura.llm_failures"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.llm_failures"):
             assert not alarm.note_refusal(kind, purpose="a", model="m", now=T0)
 
         assert caplog.records == []
@@ -303,7 +303,7 @@ class TestTheAlarm:
 
     def test_an_invalid_key_is_named_as_such(self, caplog: pytest.LogCaptureFixture) -> None:
         alarm = KeyAlarm(started_at=T0)
-        with caplog.at_level(logging.ERROR, logger="aura.llm_failures"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.llm_failures"):
             alarm.note_refusal(CallFailureKind.KEY_INVALID, purpose="a", model="m", now=T0)
 
         assert "invalid or revoked" in caplog.text
@@ -362,49 +362,49 @@ async def _call_site(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LLM_API_KEY", "test-key")
     settings = _settings()
     if name == "synthesis":
-        from aura.synthesis import synthesize_answer
+        from lyvure.synthesis import synthesize_answer
 
         await synthesize_answer([_fact()], "Wann?", "de", model="openrouter/a/synth")
     elif name == "answer-v2":
-        from aura.answer_contract import synthesize_contract_answer
+        from lyvure.answer_contract import synthesize_contract_answer
 
         await synthesize_contract_answer(
             [_fact()], "Wann?", "de", model="openrouter/a/synth", settings=settings
         )
     elif name == "grounding":
-        from aura.grounding import verify_answer_grounded
+        from lyvure.grounding import verify_answer_grounded
 
         await verify_answer_grounded(
             answer="Am 12.", cited_facts=[_fact()], settings=settings, timeout_seconds=5
         )
     elif name == "answer-v2-check":
-        from aura.answer_check import build_statements, verify_answer_v2
+        from lyvure.answer_check import build_statements, verify_answer_v2
 
         await verify_answer_v2(
             build_statements("Am 12.", [], (1,)), [_fact()], settings=settings, timeout_seconds=5
         )
     elif name == "extraction":
-        from aura.extraction.distiller import distill_facts
+        from lyvure.extraction.distiller import distill_facts
         from tests.test_distiller import _queued
 
         await distill_facts([_queued(1, "x")], channel_name="g", model="openrouter/a/extract")
     elif name == "extraction-verify":
-        from aura.extraction.verifier import verify_distilled_facts
+        from lyvure.extraction.verifier import verify_distilled_facts
         from tests.test_extraction_verifier import BATCH, DISTILLED
 
         await verify_distilled_facts(
             BATCH, DISTILLED, channel_name="g", model="openrouter/b/verify", settings=settings
         )
     elif name == "supersession":
-        from aura.extraction.supersession import judge_relationship
+        from lyvure.extraction.supersession import judge_relationship
 
         await judge_relationship(predecessor="A", candidate="B", model="openrouter/a/judge")
     elif name == "variants":
-        from aura.variants_service import _generate_variants
+        from lyvure.variants_service import _generate_variants
 
         await _generate_variants("A", count=2, model="openrouter/a/var")
     elif name == "variants-audit":
-        from aura.variants_service import _audit_variants
+        from lyvure.variants_service import _audit_variants
 
         await _audit_variants(canonical="A", variants=["B"], model="openrouter/a/var")
     else:
@@ -450,7 +450,7 @@ class TestEveryCallSiteFeedsTheAlarm:
 
         from litellm.types.utils import ModelResponse
 
-        from aura.llm_usage import log_llm_usage
+        from lyvure.llm_usage import log_llm_usage
 
         response = MagicMock(spec=ModelResponse)
         response.choices = []

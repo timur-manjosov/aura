@@ -13,18 +13,18 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.commands.help import help_command
-from aura.config import CardStyle, MessageLook, Settings
-from aura.db.connection import utc_day, utc_iso, write_transaction
-from aura.db.deletion import forget_fact
-from aura.db.guild_locale import set_locale_locked
-from aura.db.onboarding_state import count_onboarding_sends_on
-from aura.db.repository import init_schema, supersede_fact
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.onboarding.builder import build_onboarding_content
-from aura.onboarding.listener import handle_member_join
-from aura.setup_health import server_health
+from lyvure.billing import PlanGate
+from lyvure.commands.help import help_command
+from lyvure.config import CardStyle, MessageLook, Settings
+from lyvure.db.connection import utc_day, utc_iso, write_transaction
+from lyvure.db.deletion import forget_fact
+from lyvure.db.guild_locale import set_locale_locked
+from lyvure.db.onboarding_state import count_onboarding_sends_on
+from lyvure.db.repository import init_schema, supersede_fact
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.onboarding.builder import build_onboarding_content
+from lyvure.onboarding.listener import handle_member_join
+from lyvure.setup_health import server_health
 from tests.test_onboarding_listener import (
     CHANNEL_A,
     GUILD_A,
@@ -111,7 +111,7 @@ async def test_wave_of_one_hundred_joins_is_bounded_and_shared(pair: DBPair) -> 
     statements: list[str] = []
     await db.set_trace_callback(statements.append)
     try:
-        with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+        with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
             await asyncio.gather(
                 *(_deliver(db, gw, _member(user_id=i + 1), settings) for i in range(100))
             )
@@ -132,7 +132,7 @@ async def test_independent_connections_share_slots_and_reset_at_utc_midnight(pai
     gw = FakeGateway()
     await ready_guild(db, gw)
     settings = _settings()
-    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
         await asyncio.gather(
             *(
                 _deliver(pair[i % 2], gw, _member(user_id=i + 1, joined_at=TODAY), settings)
@@ -140,7 +140,7 @@ async def test_independent_connections_share_slots_and_reset_at_utc_midnight(pai
             )
         )
     assert len(gw.sent) == await _count(other) == 20
-    with patch("aura.onboarding.listener.utc_now", return_value=TOMORROW):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TOMORROW):
         await _deliver(db, gw, _member(user_id=101, joined_at=TOMORROW), settings)
     assert len(gw.sent) == 21
     assert await _count(db, TOMORROW) == 1
@@ -157,11 +157,11 @@ async def test_rejoin_is_quiet_even_across_midnight_and_out_of_order(
     if reverse:
         moments.reverse()
     for conn, moment in zip((db, other), moments, strict=True):
-        with patch("aura.onboarding.listener.utc_now", return_value=moment):
+        with patch("lyvure.onboarding.listener.utc_now", return_value=moment):
             await _deliver(conn, gw, _member(user_id=17, joined_at=moment))
     assert len(gw.sent) == 1
     later = TODAY + timedelta(days=2)
-    with patch("aura.onboarding.listener.utc_now", return_value=later):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=later):
         await _deliver(db, gw, _member(user_id=17, joined_at=later))
     assert len(gw.sent) == 2
 
@@ -183,7 +183,7 @@ async def test_exclusions_and_missing_channel_never_spend_a_slot(
     if kind == "foreign":
         channel.guild.id = GUILD_B
     with (
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
         caplog.at_level(logging.WARNING),
     ):
         await _deliver(db, gw, member)
@@ -242,7 +242,7 @@ async def test_handoff_does_not_use_a_stale_snapshot(pair: DBPair, change: str) 
 
     with (
         patch.object(gw, "resolve_channel", side_effect=resolve),
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
     ):
         await _deliver(db, gw, _member())
     if change in {"erase", "disable"}:
@@ -258,7 +258,7 @@ async def test_handoff_does_not_use_a_stale_snapshot(pair: DBPair, change: str) 
 
 @pytest.mark.parametrize("plan", ["free", "trial", "pro", "pro_plus"])
 async def test_real_gate_with_exhausted_answers(pair: DBPair, plan: str) -> None:
-    from aura.plans.trials import start_trial_if_eligible
+    from lyvure.plans.trials import start_trial_if_eligible
     from tests.test_plans_cost_brakes import FREE_A, PLUS, PRO, _asks, _gate
     from tests.test_plans_cost_brakes import NOW as trial_now
     from tests.test_plans_cost_brakes import _settings as plans
@@ -272,7 +272,7 @@ async def test_real_gate_with_exhausted_answers(pair: DBPair, plan: str) -> None
     gw = FakeGateway()
     await ready_guild(db, gw, guild_id=gid)
     await _asks(db, gid, 300, now=trial_now)
-    with patch("aura.onboarding.listener.utc_now", return_value=trial_now):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=trial_now):
         await _deliver(other, gw, _member(guild_id=gid), settings, gate)
     assert len(gw.sent) == 1
 
@@ -358,7 +358,7 @@ async def test_only_a_requested_private_copy_consumes_shared_capacity(
         return str(reply.args[0])
 
     with (
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
         caplog.at_level(logging.INFO),
     ):
         if outcome != "no_welcome":
@@ -422,9 +422,9 @@ async def test_previous_schema_reopens_without_replaying_welcomes(pair: DBPair) 
 async def test_long_welcome_survives_both_looks_and_client_limits(
     locale: str, privacy: bool
 ) -> None:
-    from aura.answer_card import card_to_embed, card_to_layout_view
-    from aura.cards import build_onboarding_card
-    from aura.onboarding.formatter import build_onboarding_embed
+    from lyvure.answer_card import card_to_embed, card_to_layout_view
+    from lyvure.cards import build_onboarding_card
+    from lyvure.onboarding.formatter import build_onboarding_embed
     from tests.test_digest_presentation import _units, _verify, _verify_text
     from tests.test_onboarding_formatter import CHANNEL, content, fact
 
@@ -449,12 +449,12 @@ async def test_long_welcome_survives_both_looks_and_client_limits(
     assert sum(map(_units, blocks)) <= 4000
     _verify_text("\n".join(blocks))
     for footer in [classic.footer.text, embed.footer.text, "\n".join(blocks)]:
-        assert ("/aura-privacy" in footer) == privacy
+        assert ("/lyvure-privacy" in footer) == privacy
         assert t("onboarding_capped_note", locale, count=9) in footer
 
 
 async def test_forgotten_source_and_truncation_have_no_broken_links() -> None:
-    from aura.onboarding.formatter import build_onboarding_embed
+    from lyvure.onboarding.formatter import build_onboarding_embed
     from tests.test_onboarding_formatter import content, fact
 
     text = "Rules apply. " + "elephant " * 2000
@@ -491,7 +491,7 @@ async def test_serial_handoff_keeps_database_available_and_rechecks_after_wait(
     clock = TODAY
     with (
         patch.object(channel, "send", side_effect=send),
-        patch("aura.onboarding.listener.utc_now", side_effect=lambda: clock),
+        patch("lyvure.onboarding.listener.utc_now", side_effect=lambda: clock),
     ):
         async with asyncio.timeout(10):
             joins = asyncio.gather(*(_deliver(db, gw, _member(user_id=i + 1)) for i in range(5)))
@@ -545,9 +545,9 @@ async def test_a_waiting_join_uses_the_current_ranking(
     await db.set_trace_callback(statements.append)
     try:
         with (
-            patch("aura.onboarding.listener.build_onboarding_content", new=selections),
+            patch("lyvure.onboarding.listener.build_onboarding_content", new=selections),
             patch.object(channel, "send", side_effect=send),
-            patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+            patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
         ):
             async with asyncio.timeout(10):
                 joins = asyncio.gather(*(_deliver(db, gw, _member(), settings) for _ in range(3)))
@@ -680,7 +680,7 @@ async def test_saturated_guild_skips_content_work_after_restart(pair: DBPair) ->
     settings = _settings(daily_cap=1)
     await _deliver(db, gw, _member(), settings)
     with patch(
-        "aura.onboarding.listener.build_onboarding_content", new_callable=AsyncMock
+        "lyvure.onboarding.listener.build_onboarding_content", new_callable=AsyncMock
     ) as select:
         await _deliver(other, gw, _member(), settings)
         select.assert_not_awaited()
@@ -688,7 +688,7 @@ async def test_saturated_guild_skips_content_work_after_restart(pair: DBPair) ->
 
 
 async def test_member_copy_and_automatic_delivery_race_for_the_last_slot(pair: DBPair) -> None:
-    from aura.onboarding.listener import WelcomeResult, request_welcome_copy
+    from lyvure.onboarding.listener import WelcomeResult, request_welcome_copy
 
     db, other = pair
     gw = FakeGateway()
@@ -697,7 +697,7 @@ async def test_member_copy_and_automatic_delivery_race_for_the_last_slot(pair: D
     settings = _settings(daily_cap=2)
     first = _member()
     first.send = AsyncMock()
-    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
         await _deliver(db, gw, first, settings)
         result, _ = await asyncio.gather(
             request_welcome_copy(
@@ -723,7 +723,7 @@ async def test_rejoin_becomes_eligible_exactly_at_one_day(pair: DBPair) -> None:
         TODAY + timedelta(days=1) - datetime.resolution,
         TODAY + timedelta(days=1),
     ):
-        with patch("aura.onboarding.listener.utc_now", return_value=moment):
+        with patch("lyvure.onboarding.listener.utc_now", return_value=moment):
             await _deliver(other, gw, _member(user_id=99, joined_at=moment))
     assert len(gw.sent) == 2
 
@@ -756,7 +756,7 @@ async def test_failed_reservation_rolls_back_before_a_send(
                         BEGIN SELECT RAISE(ABORT, 'fixture detail'); END""")
     with (
         caplog.at_level(logging.ERROR),
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
     ):
         await _deliver(db, gw, member)
     assert not db.in_transaction and not gw.sent
@@ -771,7 +771,7 @@ async def test_repeated_same_join_on_independent_connections(pair: DBPair) -> No
     gw = FakeGateway()
     await ready_guild(db, gw)
     who = _member(user_id=88)
-    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
         await asyncio.gather(*(_deliver(pair[i % 2], gw, who) for i in range(20)))
     assert len(gw.sent) == await _count(db) == 1
 
@@ -788,10 +788,10 @@ async def test_blocked_welcome_releases_its_turn(pair: DBPair, stage: str) -> No
     async def stalled(*args: object, **kwargs: object) -> None:
         await asyncio.Event().wait()
 
-    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
         async with asyncio.timeout(5):
             with (
-                patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
+                patch("lyvure.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
                 patch.object(target, operation, stalled),
             ):
                 await _deliver(db, gw, member)
@@ -805,7 +805,7 @@ async def test_blocked_welcome_releases_its_turn(pair: DBPair, stage: str) -> No
 
 async def test_a_waiting_private_request_can_expire_without_reserving(pair: DBPair) -> None:
     """A channel rate-limit wait must not consume the lifetime of a help interaction."""
-    from aura.onboarding.listener import WelcomeResult, request_welcome_copy
+    from lyvure.onboarding.listener import WelcomeResult, request_welcome_copy
 
     db, other = pair
     gw = FakeGateway()
@@ -817,14 +817,14 @@ async def test_a_waiting_private_request_can_expire_without_reserving(pair: DBPa
         await release.wait()
 
     with (
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
         patch.object(channel, "send", hold),
     ):
         task = asyncio.create_task(_deliver(db, gw, _member()))
         try:
             async with asyncio.timeout(5):
                 await stalled.wait()
-                with patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0):
+                with patch("lyvure.discord_transport.STEP_TIMEOUT_SECONDS", 0.0):
                     result = await request_welcome_copy(
                         _member(),
                         db=db,
@@ -837,7 +837,7 @@ async def test_a_waiting_private_request_can_expire_without_reserving(pair: DBPa
         finally:
             release.set()
             await task
-    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
         await _deliver(db, gw, _member())
     assert len(gw.sent) == 1
     assert await _count(other) == 2
@@ -858,14 +858,14 @@ async def test_a_wave_only_resolves_an_unavailable_target_once(pair: DBPair, loo
             raise OSError
 
     with (
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
         patch.object(gw, "resolve_channel", side_effect=unavailable) as resolve,
     ):
         settings = _settings()
         await asyncio.gather(*(_deliver(db, gw, _member(), settings) for _ in range(100)))
         assert await _count(other) == 0 and not gw.sent
         assert resolve.await_count == 1
-    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
         await _deliver(db, gw, _member())
     assert len(gw.sent) == await _count(other) == 1
 
@@ -886,7 +886,7 @@ async def test_a_channel_repair_during_lookup_reaches_the_waiting_members(pair: 
         return await original(channel_id)
 
     with (
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
         patch.object(gw, "resolve_channel", side_effect=repair),
     ):
         await asyncio.gather(*(_deliver(db, gw, _member()) for _ in range(3)))
@@ -896,7 +896,7 @@ async def test_a_channel_repair_during_lookup_reaches_the_waiting_members(pair: 
 
 async def test_a_fresh_arrival_can_recover_while_the_old_queue_is_draining(pair: DBPair) -> None:
     """A temporary channel lookup failure has no time-based cooldown."""
-    from aura.db.onboarding_config import OnboardingConfig, get_onboarding_config
+    from lyvure.db.onboarding_config import OnboardingConfig, get_onboarding_config
 
     db, other = pair
     gw = FakeGateway()
@@ -925,8 +925,8 @@ async def test_a_fresh_arrival_can_recover_while_the_old_queue_is_draining(pair:
         await _deliver(db, gw, _member())
 
     with (
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
-        patch("aura.onboarding.listener.get_onboarding_config", side_effect=read),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.get_onboarding_config", side_effect=read),
         patch.object(gw, "resolve_channel", side_effect=lookup) as resolve,
     ):
         async with asyncio.timeout(10), asyncio.TaskGroup() as group:
@@ -947,7 +947,7 @@ async def test_unrenderable_rules_do_not_hide_a_readable_welcome(pair: DBPair) -
     await ready_guild(db, gw, with_content=False)
     for value in ("\u200b\u200d", "\ufe0f", "…", "x" + "\u0301" * 10_000):
         await add_fact(db, content=value)
-    with patch("aura.onboarding.listener.utc_now", return_value=TODAY):
+    with patch("lyvure.onboarding.listener.utc_now", return_value=TODAY):
         await _deliver(db, gw, _member())
         assert not gw.sent and await _count(other) == 0
         await add_fact(db, content="목요일 독서 모임.", category="event")
@@ -958,7 +958,7 @@ async def test_unrenderable_rules_do_not_hide_a_readable_welcome(pair: DBPair) -
 
 async def test_busy_welcome_needs_two_writer_turns_per_reused_selection(pair: DBPair) -> None:
     """Reserve after fresh validation and settle every handoff. Share only the preflight."""
-    from aura.db.connection import connection_lock
+    from lyvure.db.connection import connection_lock
 
     db, _ = pair
     gateway = FakeGateway()
@@ -967,7 +967,7 @@ async def test_busy_welcome_needs_two_writer_turns_per_reused_selection(pair: DB
     size = 10
     first_selection_turns = 2  # settings with count, then the small projection
     with (
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
         patch.object(lock, "acquire", wraps=lock.acquire) as turns,
     ):
         await asyncio.gather(*(_deliver(db, gateway, _member(user_id=i + 1)) for i in range(size)))
@@ -994,7 +994,7 @@ async def test_waiting_joins_recheck_the_last_successful_route(pair: DBPair, rou
 
     with (
         patch.object(previous, "send", side_effect=hold),
-        patch("aura.onboarding.listener.utc_now", return_value=TODAY),
+        patch("lyvure.onboarding.listener.utc_now", return_value=TODAY),
     ):
         async with asyncio.timeout(10), asyncio.TaskGroup() as group:
             group.create_task(_deliver(db, gateway, _member()))

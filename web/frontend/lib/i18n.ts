@@ -1,7 +1,7 @@
 /**
  * Translation-key resolution for the web frontend.
  *
- * The same contract as the bot's `aura.i18n.Translator`, deliberately: keys
+ * The same contract as the bot's `lyvure.i18n.Translator`, deliberately: keys
  * resolve against a per-locale catalogue, a missing key falls back to en-US,
  * a key missing there too renders as `[key]`, and nothing in this path ever
  * throws. CLAUDE.md's i18n section makes that fallback mandatory because a

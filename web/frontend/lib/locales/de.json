@@ -188,7 +188,7 @@
   "setup_overview_empty_title": "Keine Server zum Einrichten",
   "setup_overview_empty_body": "Diese Liste zeigt Server, in denen du die Berechtigung „Server verwalten“ oder „Administrator“ hast.",
   "setup_back_to_overview": "Alle Server",
-  "setup_aura_absent_hint": "Jemand mit der Berechtigung „Server verwalten“ muss Aura erst zu diesem Server hinzufügen, bevor es hier eingerichtet werden kann.",
+  "setup_lyvure_absent_hint": "Jemand mit der Berechtigung „Server verwalten“ muss Aura erst zu diesem Server hinzufügen, bevor es hier eingerichtet werden kann.",
   "setup_invite_button": "Aura zu diesem Server hinzufügen",
   "setup_open_button": "Einrichtung öffnen",
   "setup_features_count": "{count} von 4 Funktionen an",

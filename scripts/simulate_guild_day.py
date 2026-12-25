@@ -8,7 +8,7 @@ channel (scripts/proactive_funnel.py's traffic generator, one day), billing
 enforced and the plan tiers on: one server has paid for Pro (an active
 subscription snapshot, as the web hands it to the bot), the other is on Free.
 Every message goes through the shipped proactive listener; every answerable
-question is then also asked with `/aura-ask` by one member. The paid stage is
+question is then also asked with `/lyvure-ask` by one member. The paid stage is
 an oracle (it posts for a question the cases label answerable, declines
 anything else), so the script is free; what it measures is everything around
 the model: the plan gate, the cooldowns, the caps, the quota, and whether every
@@ -16,7 +16,7 @@ silence left a reason.
 
 It reports, per server: what was posted, what stayed silent and with which
 recorded reason, what stayed silent WITHOUT a recorded reason (the "success
-without effect" rule 2 forbids), and what `/aura-ask` gave (a paid answer, the
+without effect" rule 2 forbids), and what `/lyvure-ask` gave (a paid answer, the
 free fact list at a limit, an honest refusal). For Free it checks rule 5: the
 same answer quality, less of it, and an honest note at the limit.
 
@@ -46,20 +46,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aiosqlite
 from fastembed import TextEmbedding
 
-from aura.billing import PlanGate
-from aura.billing.entitlement import PlanTier, SubscriptionRecord, SubscriptionStatus
-from aura.config import Settings
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_signals import get_recent_signals
-from aura.db.repository import init_schema
-from aura.grounding import GroundingOutcome
-from aura.proactive.gate import ProactiveGateConfig
-from aura.proactive.intake import IntakeCounter
-from aura.proactive.question_detector import QuestionDetector
-from aura.synthesis import SynthesisResult
 from discord_fakes import FakeAuthor, FakeMessage, fake_interaction
 from game_night_acceptance import World, build_world
 from game_night_cases import GERMAN
+from lyvure.billing import PlanGate
+from lyvure.billing.entitlement import PlanTier, SubscriptionRecord, SubscriptionStatus
+from lyvure.config import Settings
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_signals import get_recent_signals
+from lyvure.db.repository import init_schema
+from lyvure.grounding import GroundingOutcome
+from lyvure.proactive.gate import ProactiveGateConfig
+from lyvure.proactive.intake import IntakeCounter
+from lyvure.proactive.question_detector import QuestionDetector
+from lyvure.synthesis import SynthesisResult
 from proactive_funnel import START, TranscriptGrace, _oracle, generate_channel
 
 # build_world reserves 128 source IDs per guild in a 22-bit UTC millisecond.
@@ -104,7 +104,7 @@ def _pro_record(now: datetime) -> SubscriptionRecord:
 
 
 async def _ask_oracle(facts: list[Any], *_: Any, **__: Any) -> SynthesisResult:
-    """Stand in for the paid /aura-ask answer: cite the first retrieved fact."""
+    """Stand in for the paid /lyvure-ask answer: cite the first retrieved fact."""
     return SynthesisResult(
         answer=facts[0].content, used_fact_ids=[facts[0].id], answers_question=True
     )
@@ -149,8 +149,8 @@ async def _one_server(
     plan_gate: PlanGate,
     config: ProactiveGateConfig,
 ) -> dict[str, Any]:
-    from aura.commands.ask import ask_command
-    from aura.proactive.listener import handle_message
+    from lyvure.commands.ask import ask_command
+    from lyvure.proactive.listener import handle_message
 
     channel_id = world.guild.id * 10 + 1
     discord_channel = world.guild.add_channel(channel_id, GERMAN.channel)
@@ -173,8 +173,8 @@ async def _one_server(
             created_at=message.at,
         )
         with (
-            patch("aura.proactive.listener.utc_now", return_value=message.at),
-            patch("aura.proactive.listener.respond_with_synthesis", _oracle(answerable)),
+            patch("lyvure.proactive.listener.utc_now", return_value=message.at),
+            patch("lyvure.proactive.listener.respond_with_synthesis", _oracle(answerable)),
         ):
             await handle_message(
                 fake,  # type: ignore[arg-type]
@@ -240,20 +240,20 @@ async def _one_server(
         )
         synth = AsyncMock(side_effect=_ask_oracle)
         with (
-            patch("aura.commands.ask.synthesize_answer", synth),
+            patch("lyvure.commands.ask.synthesize_answer", synth),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=(GroundingOutcome.GROUNDED, [])),
             ),
-            patch("aura.commands.ask.utc_now", return_value=moment),
+            patch("lyvure.commands.ask.utc_now", return_value=moment),
         ):
             await ask_command.callback(interaction, question.text)  # type: ignore[call-arg,arg-type]
         if synth.await_count:
-            asked["/aura-ask: paid answer"] += 1
+            asked["/lyvure-ask: paid answer"] += 1
         elif replies:
-            asked["/aura-ask: free reply (fact list or note)"] += 1
+            asked["/lyvure-ask: free reply (fact list or note)"] += 1
         else:
-            asked["/aura-ask: NO REPLY"] += 1
+            asked["/lyvure-ask: NO REPLY"] += 1
     return {"proactive": dict(counts), "intake": intake, "ask": dict(asked)}
 
 

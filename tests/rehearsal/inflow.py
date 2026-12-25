@@ -10,12 +10,12 @@ from typing import Final
 
 from fastembed import TextEmbedding
 
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.main import MAX_PENDING_MESSAGES
-from aura.operations import Incident
-from aura.plans.capture import held_queue_bound
-from aura.plans.limits import Capability
-from aura.proactive.question_detector import QuestionDetector
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.main import MAX_PENDING_MESSAGES
+from lyvure.operations import Incident
+from lyvure.plans.capture import held_queue_bound
+from lyvure.plans.limits import Capability
+from lyvure.proactive.question_detector import QuestionDetector
 from tests.rehearsal.fleet import GUILDS, Fleet
 from tests.rehearsal.metrics import Distribution, Watch
 from tests.rehearsal.pressure import reconcile

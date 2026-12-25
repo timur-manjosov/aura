@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
-from aura.backfill.history import fetch_history_page
-from aura.commands.ask import _remove_public_deferral
-from aura.privacy.author_lookup import LookupFailed, LookupRateLimited
-from aura.privacy.gateway import ClientMessageAuthorSource
+from lyvure.backfill.history import fetch_history_page
+from lyvure.commands.ask import _remove_public_deferral
+from lyvure.privacy.author_lookup import LookupFailed, LookupRateLimited
+from lyvure.privacy.gateway import ClientMessageAuthorSource
 from tests import test_ask_command as direct
 from tests import test_backfill_history as history
 from tests import test_digest_delivery as digest
@@ -93,7 +93,7 @@ async def test_one_attempt_per_answer_on_transport_failure(
         msg = proactive._make_message()
         msg.channel.send.side_effect = _fault(kind)
         with patch(
-            "aura.proactive.responder.synthesize_answer",
+            "lyvure.proactive.responder.synthesize_answer",
             AsyncMock(return_value=proactive._confident(fact)),
         ):
             outcome = await proactive._respond(db, msg, proactive._configured_settings())
@@ -151,10 +151,10 @@ async def test_unresponsive_send_does_not_hold_the_handler(store: LocalStore) ->
         msg.channel.send.side_effect = stalled
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=proactive._confident(fact)),
             ),
-            patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
+            patch("lyvure.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
         ):
             outcome = await proactive._respond(db, msg, proactive._configured_settings())
             assert not outcome.posted
@@ -166,7 +166,7 @@ async def test_unresponsive_send_does_not_hold_the_handler(store: LocalStore) ->
 async def test_history_cursor_waits_for_a_transient_outage_only(
     store: LocalStore, kind: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from aura.backfill.gateway import ClientBackfillGateway
+    from lyvure.backfill.gateway import ClientBackfillGateway
     from tests import test_backfill_worker as worker
 
     client = MagicMock()
@@ -223,7 +223,7 @@ async def test_history_partial_page_is_deferred_without_exposing_its_contents(
     channel = MagicMock()
     channel.history.side_effect = interrupted
     async with asyncio.timeout(2):
-        with patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0):
+        with patch("lyvure.discord_transport.STEP_TIMEOUT_SECONDS", 0):
             assert (
                 await fetch_history_page(
                     channel, after_message_id=None, before_message_id=99, limit=4
@@ -239,15 +239,15 @@ async def test_settlement_takes_one_driver_request_and_resists_late_replies(
     store: LocalStore, sent: bool
 ) -> None:
     """A second, contradictory reply must not revise the first outcome."""
-    from aura.db.connection import utc_iso, write_transaction
-    from aura.db.digest_state import (
+    from lyvure.db.connection import utc_iso, write_transaction
+    from lyvure.db.digest_state import (
         DigestRunOutcome,
         confirm_digest_run,
         mark_digest_run_failed,
         try_claim_digest_run,
     )
-    from aura.db.onboarding_state import finish_welcome, reserve_welcome
-    from aura.db.proactive_posts import hold_post_locked, settle_post
+    from lyvure.db.onboarding_state import finish_welcome, reserve_welcome
+    from lyvure.db.proactive_posts import hold_post_locked, settle_post
     from tests.privacy_data import BEFORE, CHANNEL_A, GUILD_A, MEMBER, REQUEST
 
     async with store.open() as db:
@@ -299,8 +299,8 @@ async def test_shutdown_joins_an_acknowledgement_already_on_the_worker(store: Lo
     """A positive transport reply must survive cancellation inside its receipt write."""
     import threading
 
-    from aura.db.connection import connection_lock, write_transaction
-    from aura.db.proactive_posts import hold_post_locked, settle_post
+    from lyvure.db.connection import connection_lock, write_transaction
+    from lyvure.db.proactive_posts import hold_post_locked, settle_post
     from tests.privacy_data import GUILD_A, REQUEST
 
     async with store.open() as db:
@@ -338,8 +338,8 @@ async def test_an_acknowledged_reply_waits_for_a_busy_writer_during_shutdown(
     store: LocalStore,
 ) -> None:
     """A brief lock wait is part of recording the known result, too."""
-    from aura.db.connection import connection_lock, write_transaction
-    from aura.db.proactive_posts import hold_post_locked, settle_post
+    from lyvure.db.connection import connection_lock, write_transaction
+    from lyvure.db.proactive_posts import hold_post_locked, settle_post
     from tests.privacy_data import GUILD_A, REQUEST
 
     async with store.open() as db:

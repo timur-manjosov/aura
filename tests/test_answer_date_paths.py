@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock, patch
 import aiosqlite
 import pytest
 
-from aura.db.repository import init_schema
-from aura.grounding import GroundingOutcome
-from aura.i18n import t
+from lyvure.db.repository import init_schema
+from lyvure.grounding import GroundingOutcome
+from lyvure.i18n import t
 from tests.test_answer_v2_paths import (
     _add,
     _ask,
@@ -24,7 +24,7 @@ from tests.test_answer_v2_paths import (
     _settings,
 )
 
-# Locally Saturday already, but Friday on Aura's question clock.
+# Locally Saturday already, but Friday on Lyvure's question clock.
 FRIDAY = datetime(2026, 12, 19, 1, tzinfo=timezone(timedelta(hours=2)))
 
 
@@ -58,7 +58,7 @@ async def test_an_uncovered_day_costs_no_ask_slot_and_never_prompts(
     interaction = _interaction(conn, _MatchingModel(), settings)
     interaction.created_at = FRIDAY
     with (
-        patch("aura.commands.ask._claim_paid_answer", new_callable=AsyncMock) as slot,
+        patch("lyvure.commands.ask._claim_paid_answer", new_callable=AsyncMock) as slot,
         patch("litellm.acompletion", new_callable=AsyncMock) as calls,
     ):
         result = await _respond(conn, message, settings)
@@ -98,7 +98,7 @@ async def test_a_wrong_time_in_an_otherwise_citable_lead_never_reaches_a_member(
     settings = _settings(answer_format="v2", proactive_answer_format="v2")
     interaction = _interaction(conn, _MatchingModel(), settings)
     interaction.created_at = FRIDAY
-    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    path = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     with (
         patch(
             path + ".synthesize_contract_answer",
@@ -131,7 +131,7 @@ async def test_only_the_requested_occurrence_reaches_both_models(
     message.content = question
     message.created_at = FRIDAY
     settings = _settings(answer_format="v2", proactive_answer_format="v2")
-    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    path = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     with (
         patch(
             path + ".synthesize_contract_answer",
@@ -154,10 +154,10 @@ async def test_only_the_requested_occurrence_reaches_both_models(
 async def test_acceptance_sources_share_the_fixtures_real_calendar(
     conn: aiosqlite.Connection,
 ) -> None:
-    from aura.db.repository import get_active_facts
-    from aura.fact_time import fact_written_at
     from game_night_acceptance import build_world
     from game_night_cases import FACT_TIME, SERVERS
+    from lyvure.db.repository import get_active_facts
+    from lyvure.fact_time import fact_written_at
 
     guild_id = 20_000
     await build_world(conn, _MatchingModel(), SERVERS[0], guild_id=guild_id)
@@ -184,7 +184,7 @@ async def test_two_active_next_dates_remain_a_conflict_after_one_date_passes(
     message.content = question
     message.created_at = FRIDAY
     settings = _settings(answer_format="v2", proactive_answer_format="v2")
-    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    path = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     with (
         patch(
             path + ".synthesize_contract_answer",
@@ -283,7 +283,7 @@ async def test_an_instruction_gets_a_localized_request_to_rephrase(
     interaction.created_at = FRIDAY
     interaction.locale = locale
     with (
-        patch("aura.commands.ask._claim_paid_answer", new_callable=AsyncMock) as slot,
+        patch("lyvure.commands.ask._claim_paid_answer", new_callable=AsyncMock) as slot,
         patch("litellm.acompletion", new_callable=AsyncMock) as calls,
     ):
         result = await _respond(conn, message, settings)
@@ -314,7 +314,7 @@ async def test_one_sided_model_choice_cannot_decide_the_weekly_start(
     message.content = "When does the show start on Friday?"
     message.created_at = FRIDAY
     settings = _settings(answer_format="v2", proactive_answer_format="v2")
-    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    path = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     with (
         patch(
             path + ".synthesize_contract_answer",
@@ -341,7 +341,7 @@ async def test_a_relation_label_alone_cannot_resolve_a_clock_dispute(
     conn: aiosqlite.Connection, other_relation: bool
 ) -> None:
     """The relation must describe the cited peers and show both readings."""
-    from aura.answer_contract import validate_contract
+    from lyvure.answer_contract import validate_contract
 
     model = _MatchingModel()
     reports = [
@@ -374,9 +374,9 @@ async def test_a_relation_label_alone_cannot_resolve_a_clock_dispute(
     interaction = _interaction(conn, model, _settings(answer_format="v2"))
     interaction.created_at = FRIDAY
     with (
-        patch("aura.commands.ask.synthesize_contract_answer", return_value=reply),
+        patch("lyvure.commands.ask.synthesize_contract_answer", return_value=reply),
         patch(
-            "aura.commands.ask.verify_answer_v2", return_value=GroundingOutcome.GROUNDED
+            "lyvure.commands.ask.verify_answer_v2", return_value=GroundingOutcome.GROUNDED
         ) as check,
     ):
         await _ask(interaction, "What time does the show start?")
@@ -402,7 +402,7 @@ async def test_an_event_hour_never_substitutes_for_the_only_requested_registrati
     message.content = question
     message.created_at = FRIDAY
     settings = _settings(answer_format="v2", proactive_answer_format="v2")
-    path = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    path = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     with (
         patch(
             path + ".synthesize_contract_answer",

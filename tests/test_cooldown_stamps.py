@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from aura.cooldown_stamps import forget_expired
+from lyvure.cooldown_stamps import forget_expired
 
 
 def test_a_small_table_is_left_alone_even_with_expired_stamps() -> None:

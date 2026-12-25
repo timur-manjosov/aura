@@ -9,9 +9,9 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db.connection import connection_lock
-from aura.db.repository import get_fact_page
-from aura.knowledge_api import (
+from lyvure.db.connection import connection_lock
+from lyvure.db.repository import get_fact_page
+from lyvure.knowledge_api import (
     MAX_HISTORY_EACH_WAY,
     MAX_LINKED_FACTS,
     MAX_PREDECESSOR_IDS,
@@ -110,7 +110,7 @@ async def test_display_cost_tracks_page_size(store: LocalStore, detail: bool) ->
 
 async def test_review_neighbours_and_count_share_one_selection(store: LocalStore) -> None:
     """Even a cursor past the end must preserve the server's pending count."""
-    from aura.knowledge_api import CandidatePageRequest
+    from lyvure.knowledge_api import CandidatePageRequest
     from tests.test_knowledge_api import add_candidate, add_fact
 
     async with store.open() as db:
@@ -141,7 +141,7 @@ async def test_data_page_counts_one_commit_across_simultaneous_review(store: Loc
     """A proposal and its confirmed fact belong to opposite sides of a WAL commit."""
     from contextlib import closing
 
-    from aura.db.encryption import open_sync
+    from lyvure.db.encryption import open_sync
     from tests.test_knowledge_api import _guild, add_candidate
 
     guild = _guild(_OWNER)

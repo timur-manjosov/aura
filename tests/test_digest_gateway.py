@@ -1,8 +1,8 @@
-"""Tests for aura.digest.gateway: turning a stored channel ID into somewhere to post.
+"""Tests for lyvure.digest.gateway: turning a stored channel ID into somewhere to post.
 
 The one place the digest touches a live Discord client, so it is also the one
-place every "the moderator changed something behind Aura's back" case has to be
-absorbed: the channel was deleted, Aura's access to it was revoked, or it is no
+place every "the moderator changed something behind Lyvure's back" case has to be
+absorbed: the channel was deleted, Lyvure's access to it was revoked, or it is no
 longer a text channel. All three must come back as None with a logged reason,
 never as an exception escaping into the background task.
 """
@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 
-from aura.digest.gateway import ClientDigestGateway
+from lyvure.digest.gateway import ClientDigestGateway
 
 CHANNEL_A = 300000000000000003
 

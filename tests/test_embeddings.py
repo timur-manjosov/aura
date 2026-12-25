@@ -1,4 +1,4 @@
-"""Tests for aura.embeddings: semantic embedding and similarity search.
+"""Tests for lyvure.embeddings: semantic embedding and similarity search.
 
 Uses the real embedding model throughout (the session-scoped embedding_model
 fixture in conftest.py), not a mock: several of the tests below specifically
@@ -18,9 +18,9 @@ import numpy as np
 import pytest
 from fastembed import TextEmbedding
 
-from aura.db.fact_variants import get_active_fact_variants, store_fact_variants
-from aura.db.repository import init_schema, supersede_fact
-from aura.embeddings import (
+from lyvure.db.fact_variants import get_active_fact_variants, store_fact_variants
+from lyvure.db.repository import init_schema, supersede_fact
+from lyvure.embeddings import (
     EMBEDDING_DTYPE,
     best_similarity,
     cosine_similarity,
@@ -29,7 +29,7 @@ from aura.embeddings import (
     find_similar_facts,
     group_variants_by_fact,
 )
-from aura.facts_service import add_fact
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -362,7 +362,7 @@ async def _store_variant(
 ) -> None:
     """Store one real-embedded variant directly, bypassing the LLM generation/audit call.
 
-    aura.variants_service is tested on its own (with litellm mocked); what
+    lyvure.variants_service is tested on its own (with litellm mocked); what
     Part 2 needs here is a variant that already passed that pipeline and is
     sitting in fact_variants with a real embedding, so this writes straight to
     storage the way generate_variants_for_fact would have after a successful
@@ -420,7 +420,7 @@ class TestBestSimilarity:
     def test_non_finite_canonical_vector_is_skipped_not_allowed_to_win(self) -> None:
         from datetime import datetime
 
-        from aura.db.models import Fact, FactStatus
+        from lyvure.db.models import Fact, FactStatus
 
         nan_bytes = np.full(4, np.nan, dtype=EMBEDDING_DTYPE).tobytes()
         fact = Fact(
@@ -442,8 +442,8 @@ class TestBestSimilarity:
     def test_a_non_finite_variant_does_not_poison_a_finite_canonical_score(self) -> None:
         from datetime import datetime
 
-        from aura.db.fact_variants import FactVariant
-        from aura.db.models import Fact, FactStatus
+        from lyvure.db.fact_variants import FactVariant
+        from lyvure.db.models import Fact, FactStatus
 
         good = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32)
         nan_bytes = np.full(4, np.nan, dtype=EMBEDDING_DTYPE).tobytes()
@@ -572,7 +572,7 @@ class TestFindSimilarFactsWithVariants:
 
         # Querying with wording that matches the RETIRED fact's variant almost
         # exactly must not surface the retired fact -- the join against
-        # facts.status='active' (aura.db.fact_variants.get_active_fact_variants)
+        # facts.status='active' (lyvure.db.fact_variants.get_active_fact_variants)
         # has to actually exclude it here, not just be schema-possible.
         results = await find_similar_facts(
             conn, embedding_model, guild_id=GUILD_A, query=self._VARIANT, top_k=10

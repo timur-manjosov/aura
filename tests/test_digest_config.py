@@ -1,4 +1,4 @@
-"""Tests for aura.db.digest_config: the per-guild digest switch, channel and interval.
+"""Tests for lyvure.db.digest_config: the per-guild digest switch, channel and interval.
 
 Mirrors tests/test_extraction_channel_config.py where the shape is the same (an
 opt-in switch nobody configured is off, an upsert leaves one row, concurrent
@@ -19,15 +19,15 @@ import logging
 import aiosqlite
 import pytest
 
-from aura.db.digest_config import (
+from lyvure.db.digest_config import (
     MAX_INTERVAL_SECONDS,
     MIN_INTERVAL_SECONDS,
     get_digest_config,
     get_enabled_digest_configs,
     set_digest_config,
 )
-from aura.db.repository import init_schema
-from aura.digest.intervals import DigestInterval
+from lyvure.db.repository import init_schema
+from lyvure.digest.intervals import DigestInterval
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -300,7 +300,7 @@ class TestConcurrency:
     async def test_concurrent_writes_leave_exactly_one_coherent_row(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # Two moderators running /aura-digest at the same moment. Whichever
+        # Two moderators running /lyvure-digest at the same moment. Whichever
         # lands last wins, but there must be exactly one row and it must hold
         # one writer's values rather than a mix of both.
         await asyncio.gather(

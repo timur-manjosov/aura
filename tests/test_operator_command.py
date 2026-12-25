@@ -1,8 +1,8 @@
-"""Tests for aura.commands.operator: /aura-operator-budget.
+"""Tests for lyvure.commands.operator: /lyvure-operator-budget.
 
 Command callback, operator check and error handler invoked directly against
 mocked discord.Interaction objects and a real in-memory database, matching how
-test_proactive_commands.py exercises /aura-debug-signals.
+test_proactive_commands.py exercises /lyvure-debug-signals.
 
 What matters here is not the embed's exact wording but three things a
 misconfigured or hostile invocation could get wrong: that anyone who is NOT
@@ -26,14 +26,14 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.operator import (
+from lyvure.commands.operator import (
     _handle_operator_budget_error,
     _is_operator,
     operator_budget_command,
 )
-from aura.db.proactive_state import try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES, t
+from lyvure.db.proactive_state import try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES, t
 
 OPERATOR_ID = 999
 OTHER_USER_ID = 111
@@ -59,7 +59,7 @@ def _make_interaction(
     cross_guild_daily_budget_usd: float = 15.0,
     cross_guild_budget_mode: str = "warn",
 ) -> MagicMock:
-    """A mock Interaction exposing just what /aura-operator-budget actually touches."""
+    """A mock Interaction exposing just what /lyvure-operator-budget actually touches."""
     interaction = MagicMock(spec=discord.Interaction)
     interaction.locale = locale
     interaction.user = MagicMock()
@@ -150,7 +150,7 @@ class TestCommandBody:
 
         # The ledger row above is dated NOW; the command reads "today" from the
         # clock. Without pinning the clock this test only passed on 2026-09-12.
-        with patch("aura.commands.operator.utc_now", return_value=NOW):
+        with patch("lyvure.commands.operator.utc_now", return_value=NOW):
             await _invoke(interaction)
 
         embed = _embed(interaction)
@@ -171,7 +171,7 @@ class TestCommandBody:
         )
         interaction = _make_interaction(db=conn, cross_guild_daily_budget_usd=0.001)
 
-        with patch("aura.commands.operator.utc_now", return_value=NOW):
+        with patch("lyvure.commands.operator.utc_now", return_value=NOW):
             await _invoke(interaction)
 
         embed = _embed(interaction)
@@ -235,7 +235,7 @@ class TestTheKeyAlarmLine:
     ) -> None:
         from datetime import UTC, datetime
 
-        from aura.llm_failures import KEY_ALARM, CallFailureKind
+        from lyvure.llm_failures import KEY_ALARM, CallFailureKind
 
         refused_at = datetime(2026, 10, 5, 12, 0, tzinfo=UTC)
         KEY_ALARM.note_refusal(
@@ -262,8 +262,8 @@ class TestTheKeyAlarmLine:
     def test_an_invalid_key_is_named_as_such(self) -> None:
         from datetime import UTC, datetime
 
-        from aura.commands.operator import key_alarm_line
-        from aura.llm_failures import CallFailureKind, KeyAlarm
+        from lyvure.commands.operator import key_alarm_line
+        from lyvure.llm_failures import CallFailureKind, KeyAlarm
 
         alarm = KeyAlarm(started_at=datetime(2026, 10, 5, tzinfo=UTC))
         alarm.note_refusal(
