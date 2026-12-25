@@ -74,16 +74,43 @@ failures, process interruption and restore on SQLite and SQLCipher.
 model observations. Review the [remaining gates](STATUS.md) and repeat
 the affected scenarios after fixes.
 
-## Return to the main roadmap
+## Stage 6q · Lyvure identity and transition
+
+- [x] 6q.1 Choose Lyvure (LYVURE) and complete the preliminary brand
+  and trademark screen brought forward from 7b. Legal clearance remains open.
+- [x] 6q.2 Acquire both domains. The operator confirms that `lyvure.app`
+  (primary) and `lyvure.com` (redirect domain) are active at Cloudflare.
+- [x] 6q.3 Reserve the GitHub organization [@lyvure](https://github.com/lyvure).
+- [x] **6q.4 ✅ Complete** — The operator approved the cut Y and the revised
+  LYVURE wordmark. The [SVG masters](brand/lyvure/) and
+  [brand guidelines](brand/BRAND.md) cover dark, light and both monochrome
+  variants. The export includes icons at 16, 24, 32 and 1024 px.
+- [ ] **6q.5 Next** — Rename the codebase from Aura to Lyvure only after
+  separate operator approval. Map package, configuration, storage and
+  command identifiers and document compatibility and rollback.
+- [ ] 6q.6 Apply the identity to the public site, dashboard and metadata.
+- [ ] 6q.7 Integrate Discord artwork, embeds and copy across all nine locales.
+- [ ] 6q.8 Verify the complete transition, including links, redirect, responsive
+  layouts, accessibility, residual old names and the rehearsal gates below.
+
+## Stage 7 · Fixed decisions and release gates
+
+- **7a** Create the new Discord application under a Discord Developer Team
+  from day one to prepare for Premium Apps. Verify team ownership and access.
+- **7b** Business registration, taxes and banking stay here.
+- **7e** Switch [stripe_api.py](../web/backend/aura_web/stripe_api.py) to
+  Stripe Managed Payments. Block checkout for unsupported tax countries
+  and prevent completion if eligibility is unknown. Disable billing address
+  editing in the customer portal. Verify allowed and blocked checkouts and
+  portal restrictions in test mode before enabling live payments.
 
 1. **Targeted fixes.** Close reproducible frontend and backend issues from the
    rehearsal. Repeat the affected acceptance journeys. Verify dashboard and
    Discord parity, translation review, operator previews and the rollout
    checklist. Keep unrelated features out of the release.
 2. **Stage 7 — legal and business readiness.** The operator settles business
-   registration, taxes, the payment and invoicing model (including whether
-   to use Managed Payments), terms, imprint, privacy, processor obligations,
-   retention and access or export duties. Publish approved legal pages and
+   registration, taxes, the Managed Payments invoicing model, terms, imprint,
+   privacy, processor obligations, retention and access or export duties. Publish approved legal pages and
    connect their links. Confirm private reporting and support channels.
 3. **Stage 7 — beta and launch gates.** Validate OAuth redirects, application
    permissions, intents and the approved flags in a limited beta. Have the
