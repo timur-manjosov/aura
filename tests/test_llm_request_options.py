@@ -1,4 +1,4 @@
-"""Tests for aura.llm_request_options and its use by the two v2 calls.
+"""Tests for lyvure.llm_request_options and its use by the two v2 calls.
 
 What must hold: no option set means no extra field on the call at all (a call
 exactly as before); a model not routed through OpenRouter never gets
@@ -15,11 +15,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from litellm.types.utils import ModelResponse
 
-from aura.answer_check import build_statements, verify_answer_v2
-from aura.answer_contract import synthesize_contract_answer
-from aura.config import Settings
-from aura.db.models import Fact, FactStatus
-from aura.llm_request_options import openrouter_extra_body, parse_provider_list
+from lyvure.answer_check import build_statements, verify_answer_v2
+from lyvure.answer_contract import synthesize_contract_answer
+from lyvure.config import Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.llm_request_options import openrouter_extra_body, parse_provider_list
 
 FACT = Fact(
     id=1,
@@ -124,7 +124,7 @@ class TestTheOptions:
 class TestTheCalls:
     async def test_without_options_the_contract_call_carries_no_extra_body(self) -> None:
         completion = AsyncMock(return_value=_response(CONTRACT))
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             await synthesize_contract_answer(
                 [FACT], "q", "en-US", model="openrouter/a/synth", settings=_settings()
             )
@@ -139,7 +139,7 @@ class TestTheCalls:
             answer_v2_reasoning="off",
             answer_v2_deny_data_collection=True,
         )
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             await synthesize_contract_answer(
                 [FACT],
                 "q",
@@ -166,7 +166,7 @@ class TestTheCalls:
             answer_v2_reasoning="off",
             answer_v2_deny_data_collection=True,
         )
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             await synthesize_contract_answer(
                 [FACT], "q", "en-US", model="openrouter/other/model", settings=settings
             )
@@ -182,7 +182,7 @@ class TestTheCalls:
             answer_v2_check_providers="Together",
             answer_v2_check_reasoning="low",
         )
-        with patch("aura.answer_check.litellm.acompletion", completion):
+        with patch("lyvure.answer_check.litellm.acompletion", completion):
             await verify_answer_v2(
                 build_statements("The cup starts at 18:00.", [], (1,)),
                 [FACT],
@@ -198,7 +198,7 @@ class TestTheCalls:
 
     async def test_without_options_the_check_call_carries_no_extra_body(self) -> None:
         completion = AsyncMock(return_value=_response(VERDICT))
-        with patch("aura.answer_check.litellm.acompletion", completion):
+        with patch("lyvure.answer_check.litellm.acompletion", completion):
             await verify_answer_v2(
                 build_statements("The cup starts at 18:00.", [], (1,)),
                 [FACT],

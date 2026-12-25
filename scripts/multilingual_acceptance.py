@@ -32,13 +32,13 @@ import aiosqlite
 from fastembed import TextEmbedding
 from pydantic import SecretStr
 
-from aura.answer_dates import AnswerTime
-from aura.config import Settings
-from aura.db.repository import get_facts_by_ids, init_schema
-from aura.embeddings import SYNTHESIS_FACT_LIMIT, score_active_facts
-from aura.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 from game_night_acceptance import World, build_world
 from game_night_cases import QUESTION_TIME
+from lyvure.answer_dates import AnswerTime
+from lyvure.config import Settings
+from lyvure.db.repository import get_facts_by_ids, init_schema
+from lyvure.embeddings import SYNTHESIS_FACT_LIMIT, score_active_facts
+from lyvure.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 from multilingual_cases import OUT_OF_SCOPE, REQUIRED, groups
 
 _DEPTH: Final = 5

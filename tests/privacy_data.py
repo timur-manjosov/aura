@@ -15,10 +15,10 @@ from typing import Final
 
 import aiosqlite
 
-from aura.db.connection import utc_day, utc_iso
-from aura.db.deletion import DISCORD_EPOCH_MS
-from aura.db.privacy_schema import verify_data_obligations_schema
-from aura.db.repository import init_schema
+from lyvure.db.connection import utc_day, utc_iso
+from lyvure.db.deletion import DISCORD_EPOCH_MS
+from lyvure.db.privacy_schema import verify_data_obligations_schema
+from lyvure.db.repository import init_schema
 
 GUILD_A: Final = 111_000_000_000_000_001
 GUILD_B: Final = 222_000_000_000_000_002

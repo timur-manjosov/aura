@@ -16,7 +16,7 @@ combination is missing by accident:
                 core principle rules out.
 
 `en-US` appears twice because five community types times two sizes is ten
-guilds and there are nine locales. It gets the extra slot as Aura's mandatory
+guilds and there are nine locales. It gets the extra slot as Lyvure's mandatory
 fallback locale -- the one every deployment can end up using regardless of what
 its members speak.
 """

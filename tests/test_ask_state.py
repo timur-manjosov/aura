@@ -1,4 +1,4 @@
-"""Tests for aura.db.ask_state: /aura-ask's per-guild and per-member daily caps.
+"""Tests for lyvure.db.ask_state: /lyvure-ask's per-guild and per-member daily caps.
 
 Mirrors tests/test_variant_state.py case for case -- the sixth twin of the same
 ledger shape gets the same tests -- plus what is new here: a second ceiling
@@ -21,15 +21,15 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 import pytest
 
-from aura.db.ask_state import (
+from lyvure.db.ask_state import (
     MAX_DAILY_CAP,
     AskCallAttempt,
     AskCallOutcome,
     count_ask_calls_on,
     try_acquire_ask_call_slot,
 )
-from aura.db.connection import utc_day
-from aura.db.repository import init_schema
+from lyvure.db.connection import utc_day
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -297,7 +297,7 @@ class TestCapRaces:
         # Each connection has its own in-process lock, so nothing but the
         # guarded INSERT stands between these twenty callers and the cap --
         # the shape of a second process sharing the database file.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
         setup = await aiosqlite.connect(database)
         await init_schema(setup)
         await setup.close()
@@ -319,7 +319,7 @@ class TestCapRaces:
 
 class TestRestartDurability:
     async def test_a_spent_budget_survives_a_restart(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -337,7 +337,7 @@ class TestRestartDurability:
             await second.close()
 
     async def test_a_slot_claimed_before_a_crash_is_not_refunded(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -355,7 +355,7 @@ class TestRestartDurability:
             await second.close()
 
     async def test_the_next_day_starts_empty_after_a_restart(self, tmp_path: Path) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
         first = await aiosqlite.connect(database)
         await init_schema(first)
         await _acquire(first, guild_cap=1)

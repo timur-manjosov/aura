@@ -8,21 +8,21 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_day, utc_iso
-from aura.db.deletion import (
+from lyvure.db.connection import utc_day, utc_iso
+from lyvure.db.deletion import (
     MemberDeletionMode,
     RetentionPolicy,
     apply_retention,
     forget_member,
     purge_guild,
 )
-from aura.db.onboarding_state import (
+from lyvure.db.onboarding_state import (
     OnboardingSendOutcome,
     count_onboarding_sends_on,
     finish_welcome,
     reserve_welcome,
 )
-from aura.db.repository import init_schema
+from lyvure.db.repository import init_schema
 from tests.test_plan_boundaries import DBPair, database_pair  # noqa: F401
 
 DAY = datetime(2026, 12, 31, 16, tzinfo=UTC)
@@ -102,7 +102,7 @@ async def test_migration_protects_today_even_if_the_first_action_is_erasure(pair
         (GUILD, MEMBER, utc_iso(DAY), utc_day(DAY), utc_iso(DAY)),
     )
     await db.commit()
-    with patch("aura.db.onboarding_state.utc_now", return_value=DAY):
+    with patch("lyvure.db.onboarding_state.utc_now", return_value=DAY):
         await init_schema(db)
         await init_schema(other)
     await forget_member(

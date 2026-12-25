@@ -1,7 +1,7 @@
 /**
  * The review list of the setup page: which changes a desired setup makes.
  *
- * A mirror of the bot's `aura.setup_flow.compute_changes`, `requires_pro` and
+ * A mirror of the bot's `lyvure.setup_flow.compute_changes`, `requires_pro` and
  * `check_changes`, kept to the same order and the same rules so the list an
  * admin reviews here reads exactly like the bot wizard's summary. It decides
  * nothing: the bot computes the changes again from its own current state when

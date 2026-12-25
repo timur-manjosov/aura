@@ -1,4 +1,4 @@
-"""Tests for aura.logging_config.
+"""Tests for lyvure.logging_config.
 
 Not part of the knowledge model, but exercised here because it has real
 branching behavior (an invalid LOG_LEVEL must be visible, not silently
@@ -11,7 +11,7 @@ import logging
 
 import pytest
 
-from aura.logging_config import configure_logging
+from lyvure.logging_config import configure_logging
 
 
 def test_valid_level_is_applied() -> None:

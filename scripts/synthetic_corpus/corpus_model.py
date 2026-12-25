@@ -15,7 +15,7 @@ declined by Stage 3):
 
 * `stage1_truth`  -- is this a genuine request for information?
 * `stage2_truth`  -- should a fact be escalated for it?
-* `may_post`      -- may Aura ever end up posting an unsolicited answer to it?
+* `may_post`      -- may Lyvure ever end up posting an unsolicited answer to it?
 
 `NOT_SCORED` is a real, deliberate value and not a gap. Adversarial cases are
 excluded from the Stage 1/Stage 2 precision-recall sweep because Stage 1's job
@@ -64,10 +64,10 @@ class CommunityType(StrEnum):
 
 
 class GuildSize(StrEnum):
-    """Guild size tier. Small and medium only, matching Aura's actual target.
+    """Guild size tier. Small and medium only, matching Lyvure's actual target.
 
     CLAUDE.md's Performance section already rules out designing for a scale
-    Aura does not have, so a "huge" tier would generate evidence for a
+    Lyvure does not have, so a "huge" tier would generate evidence for a
     deployment shape this project explicitly does not target.
     """
 
@@ -213,7 +213,7 @@ def stage2_truth(category: MessageCategory) -> Stage2Truth:
 
 
 def may_post(category: MessageCategory) -> bool:
-    """Whether Aura posting an unsolicited answer to this category is ever correct."""
+    """Whether Lyvure posting an unsolicited answer to this category is ever correct."""
     return _CATEGORY_TRUTH[category][2]
 
 

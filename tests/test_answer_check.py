@@ -1,4 +1,4 @@
-"""Tests for aura.answer_check: the v2 format's statement-by-statement check.
+"""Tests for lyvure.answer_check: the v2 format's statement-by-statement check.
 
 The checker model is stubbed with scripted verdicts. What must hold: each
 statement is judged against exactly the facts it rests on, any issue or any
@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from litellm.types.utils import ModelResponse
 
-from aura.answer_check import (
+from lyvure.answer_check import (
     LEAD_ID,
     USAGE_PURPOSE,
     CheckedStatement,
@@ -27,9 +27,9 @@ from aura.answer_check import (
     build_statements,
     verify_answer_v2,
 )
-from aura.config import Settings
-from aura.db.models import Fact, FactStatus
-from aura.grounding import GroundingOutcome
+from lyvure.config import Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.grounding import GroundingOutcome
 
 
 def _fact(fact_id: int, content: str) -> Fact:
@@ -85,7 +85,7 @@ async def _check(
     content: str | None, *, settings: Settings | None = None, **kw: Any
 ) -> GroundingOutcome:
     with patch(
-        "aura.answer_check.litellm.acompletion", AsyncMock(return_value=_response(content, **kw))
+        "lyvure.answer_check.litellm.acompletion", AsyncMock(return_value=_response(content, **kw))
     ):
         return await verify_answer_v2(
             STATEMENTS, FACTS, settings=settings or _settings(), timeout_seconds=5.0
@@ -230,7 +230,7 @@ class TestFailClosed:
 
     @pytest.mark.parametrize("error", [TimeoutError(), RuntimeError("x"), ConnectionError()])
     async def test_a_failed_call_is_check_failed(self, error: Exception) -> None:
-        with patch("aura.answer_check.litellm.acompletion", AsyncMock(side_effect=error)):
+        with patch("lyvure.answer_check.litellm.acompletion", AsyncMock(side_effect=error)):
             outcome = await verify_answer_v2(
                 STATEMENTS, FACTS, settings=_settings(), timeout_seconds=5.0
             )
@@ -241,7 +241,7 @@ class TestFailClosed:
         async def hang(**_: object) -> None:
             await asyncio.sleep(60)
 
-        with patch("aura.answer_check.litellm.acompletion", hang):
+        with patch("lyvure.answer_check.litellm.acompletion", hang):
             outcome = await verify_answer_v2(
                 STATEMENTS, FACTS, settings=_settings(), timeout_seconds=0.05
             )
@@ -250,7 +250,7 @@ class TestFailClosed:
 
     async def test_no_checker_model_fails_closed_without_a_call(self) -> None:
         completion = AsyncMock()
-        with patch("aura.answer_check.litellm.acompletion", completion):
+        with patch("lyvure.answer_check.litellm.acompletion", completion):
             outcome = await verify_answer_v2(
                 STATEMENTS,
                 FACTS,
@@ -263,7 +263,7 @@ class TestFailClosed:
 
     async def test_no_statements_or_no_facts_fail_closed_without_a_call(self) -> None:
         completion = AsyncMock()
-        with patch("aura.answer_check.litellm.acompletion", completion):
+        with patch("lyvure.answer_check.litellm.acompletion", completion):
             assert (
                 await verify_answer_v2((), FACTS, settings=_settings(), timeout_seconds=5.0)
                 is GroundingOutcome.CHECK_FAILED
@@ -279,7 +279,7 @@ class TestFailClosed:
 class TestTheCall:
     async def test_it_uses_the_v2_checker_model_and_pinned_parameters(self) -> None:
         completion = AsyncMock(return_value=_response(GOOD))
-        with patch("aura.answer_check.litellm.acompletion", completion):
+        with patch("lyvure.answer_check.litellm.acompletion", completion):
             await verify_answer_v2(
                 STATEMENTS,
                 FACTS,
@@ -300,7 +300,7 @@ class TestTheCall:
 
     async def test_without_its_own_model_it_falls_back_to_the_grounding_checker(self) -> None:
         completion = AsyncMock(return_value=_response(GOOD))
-        with patch("aura.answer_check.litellm.acompletion", completion):
+        with patch("lyvure.answer_check.litellm.acompletion", completion):
             await verify_answer_v2(STATEMENTS, FACTS, settings=_settings(), timeout_seconds=5.0)
 
         assert completion.await_args is not None
@@ -322,7 +322,7 @@ class TestTheCall:
 @pytest.mark.parametrize("locale", ["ja", "ko"])
 async def test_english_sentence_cannot_pass_as_local_prose(locale: str) -> None:
     with patch(
-        "aura.answer_check.litellm.acompletion", AsyncMock(return_value=_response(GOOD))
+        "lyvure.answer_check.litellm.acompletion", AsyncMock(return_value=_response(GOOD))
     ) as send:
         result = await verify_answer_v2(
             STATEMENTS, FACTS, settings=_settings(), timeout_seconds=5, locale=locale
@@ -333,7 +333,7 @@ async def test_english_sentence_cannot_pass_as_local_prose(locale: str) -> None:
 
 async def test_checker_must_reject_an_explicit_language_issue() -> None:
     response = _response(_verdict(("L", ["wrong_language"], False), ("P1", [], True)))
-    with patch("aura.answer_check.litellm.acompletion", AsyncMock(return_value=response)) as send:
+    with patch("lyvure.answer_check.litellm.acompletion", AsyncMock(return_value=response)) as send:
         result = await verify_answer_v2(
             STATEMENTS, FACTS, settings=_settings(), timeout_seconds=5, locale="fr"
         )

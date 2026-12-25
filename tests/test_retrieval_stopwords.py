@@ -1,4 +1,4 @@
-"""aura.retrieval.stopwords: one data file per locale, applied as one set, and what IDF does instead."""
+"""lyvure.retrieval.stopwords: one data file per locale, applied as one set, and what IDF does instead."""
 
 from __future__ import annotations
 
@@ -7,11 +7,11 @@ from typing import ClassVar
 
 import pytest
 
-import aura
-import aura.retrieval.stopwords as stopwords_module
-from aura.i18n.translator import SUPPORTED_LOCALES
-from aura.retrieval.lexical import LexicalIndex, tokenize
-from aura.retrieval.stopwords import (
+import lyvure
+import lyvure.retrieval.stopwords as stopwords_module
+from lyvure.i18n.translator import SUPPORTED_LOCALES
+from lyvure.retrieval.lexical import LexicalIndex, tokenize
+from lyvure.retrieval.stopwords import (
     STOPWORD_DIRECTORY,
     StopwordLoadError,
     load_stopword_lists,
@@ -42,7 +42,7 @@ class TestTheShippedLists:
     def test_the_files_live_inside_the_package_the_image_copies(self) -> None:
         # The Dockerfile copies src/; a list outside the package would be
         # missing from the image without anything failing at build time.
-        package = Path(aura.__file__).parent
+        package = Path(lyvure.__file__).parent
         assert STOPWORD_DIRECTORY.is_relative_to(package)
         assert all(path.is_file() for path in STOPWORD_DIRECTORY.glob("*.txt"))
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import unicodedata
 from unittest.mock import patch
 
-from aura.text_normalization import comparable, normalize
+from lyvure.text_normalization import comparable, normalize
 from tests.test_retrieval_lexical import reference_normalize
 
 _RANGES = ((0, 0x250), (0x1E00, 0x1F00), (0x2000, 0x2070))

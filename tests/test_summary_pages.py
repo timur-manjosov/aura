@@ -10,9 +10,9 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db import care, summary_facts
-from aura.db.connection import connection_lock
-from aura.db.deletion import forget_fact
+from lyvure.db import care, summary_facts
+from lyvure.db.connection import connection_lock
+from lyvure.db.deletion import forget_fact
 from tests.db_observers import watch_progress
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 

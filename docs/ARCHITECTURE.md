@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes how Aura is put together. The rules behind it (one
+This page describes how Lyvure is put together. The rules behind it (one
 mechanism with four triggers, the four-part knowledge model, no moderation
 authority) are in [CLAUDE.md](../CLAUDE.md); the deployment is in
 [DEPLOYMENT.md](../DEPLOYMENT.md).
@@ -13,11 +13,11 @@ flowchart LR
         G[Gateway events]
         I[Slash commands]
     end
-    subgraph Bot["Bot process (src/aura)"]
-        C[AuraClient<br/>aura.main]
-        CMD[aura.commands]
+    subgraph Bot["Bot process (src/lyvure)"]
+        C[LyvureClient<br/>lyvure.main]
+        CMD[lyvure.commands]
         BG[Background tasks]
-        DB[(SQLite / SQLCipher<br/>data/aura.db)]
+        DB[(SQLite / SQLCipher<br/>data/lyvure.db)]
         L[(Deletion ledger<br/>data/deletion-ledger.db)]
         E[fastembed model<br/>in process]
         API[Internal billing API<br/>aiohttp]
@@ -47,29 +47,29 @@ flowchart LR
 
 | Component | Where | What it does |
 |---|---|---|
-| `AuraClient` | `aura.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_raw_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_raw_bulk_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
-| Commands | `aura.commands` | One module per command or group; every module exposes one `register_*` function. |
-| Setup | `aura.setup_flow`, `aura.setup_store`, `aura.setup_health`, `aura.commands.setup`, `aura.setup_api` | Shared decisions, transactional saves and diagnostics for Discord and web |
+| `LyvureClient` | `lyvure.main` | The discord.py client. Before it registers and syncs the commands, `setup_hook` opens the database and the deletion ledger, re-applies the ledger, builds the plan gate from the stored subscriptions, loads the embedding model, and starts the background tasks and (with a secret) the internal API. Event handlers: `on_message`, `on_message_edit`, `on_raw_message_edit`, `on_message_delete`, `on_raw_message_delete`, `on_raw_bulk_message_delete`, `on_member_join`, `on_ready`, `on_guild_join`, `on_guild_remove`. |
+| Commands | `lyvure.commands` | One module per command or group; every module exposes one `register_*` function. |
+| Setup | `lyvure.setup_flow`, `lyvure.setup_store`, `lyvure.setup_health`, `lyvure.commands.setup`, `lyvure.setup_api` | Shared decisions, transactional saves and diagnostics for Discord and web |
 | Background tasks | created in `setup_hook` with `asyncio.create_task` | The extraction and care sweepers, digest scheduler, backfill worker and purge sweeper run until shutdown. With `DATA_DELETION_ENABLED`, a separate legacy author lookup can finish normally and resume unfinished work on a later startup. |
-| Knowledge care | `aura.care` (`dates`, `pairs`, `scan`, `wake`), `aura.db.care`, `aura.commands.care_review`, `aura.commands.fact_lookup` | Finds active facts that replace, contradict or repeat each other, and one-off events that are over, and stores them as suggestions for `/aura-pending` (Stufe 6h). Dates and duplicates are code; only the supersession judge is a model call. Nothing changes until a moderator presses a button. |
-| Knowledge model | `aura.db.repository`, `aura.db.models`, `schema.sql` | Facts, supersession and links. |
-| Ledgers | `aura.db.*_state`, `aura.db.care`, `aura.db.cross_guild_budget` | One durable daily cap per paid call type (proactive, extraction, supersession, variants, backfill, `/aura-ask`, knowledge care) and the cross-guild budget over all seven. Knowledge care shares the guild's daily supersession budget with extraction. |
-| Retrieval | `aura.embeddings`, `aura.retrieval`, `aura.links_service` | Similarity search (all triggers) and hybrid word matching (`/aura-ask` only). |
-| Answering | `aura.synthesis`, `aura.grounding` (legacy); `aura.answer_contract`, `aura.answer_check`, `aura.answer_card` (v2) | The model call that writes an answer and the second model that checks it. |
-| Rendering | `aura.rendering`, `aura.theme`, `aura.cards`, `aura.card_delivery`, `aura.display_safety`, `aura.glyphs` | Every fact line, embed and card. Since Stufe 6d every member-written text in a new look passes `aura.display_safety` exactly once (no markup, mention or clickable address survives), and every symbol Aura draws is on `aura.glyphs`' list of characters no client turns into a colour emoji. |
-| i18n | `aura.i18n`, `src/aura/i18n/locales/*.json` | `t(key, locale, **kwargs)` with `en-US` as fallback; nine locales. |
-| Service lifecycle | `aura.main.serve`, `aura.readiness`, `aura.operations` | Readiness, recurring worker and disk checks, deduplicated incidents and shutdown. |
-| Recovery | `aura.db.maintenance`, `aura.db.recovery`, `aura.db.bootstrap` | Private online snapshots, integrity checks, initialization and offline restore with replay. |
-| Billing (bot side) | `aura.billing` | Entitlement rules, the plan gate and the internal API. |
-| Data obligations | `aura.privacy`, `aura.db.deletion`, `aura.db.encryption` | Deletion rules, the ledger, the purge job, export, encryption at rest. |
-| Web backend | `web/backend/aura_web` | Discord OAuth2, the dashboard API, Stripe checkout/portal/webhook and reconciliation. Opens no database. |
+| Knowledge care | `lyvure.care` (`dates`, `pairs`, `scan`, `wake`), `lyvure.db.care`, `lyvure.commands.care_review`, `lyvure.commands.fact_lookup` | Finds active facts that replace, contradict or repeat each other, and one-off events that are over, and stores them as suggestions for `/lyvure-pending` (Stufe 6h). Dates and duplicates are code; only the supersession judge is a model call. Nothing changes until a moderator presses a button. |
+| Knowledge model | `lyvure.db.repository`, `lyvure.db.models`, `schema.sql` | Facts, supersession and links. |
+| Ledgers | `lyvure.db.*_state`, `lyvure.db.care`, `lyvure.db.cross_guild_budget` | One durable daily cap per paid call type (proactive, extraction, supersession, variants, backfill, `/lyvure-ask`, knowledge care) and the cross-guild budget over all seven. Knowledge care shares the guild's daily supersession budget with extraction. |
+| Retrieval | `lyvure.embeddings`, `lyvure.retrieval`, `lyvure.links_service` | Similarity search (all triggers) and hybrid word matching (`/lyvure-ask` only). |
+| Answering | `lyvure.synthesis`, `lyvure.grounding` (legacy); `lyvure.answer_contract`, `lyvure.answer_check`, `lyvure.answer_card` (v2) | The model call that writes an answer and the second model that checks it. |
+| Rendering | `lyvure.rendering`, `lyvure.theme`, `lyvure.cards`, `lyvure.card_delivery`, `lyvure.display_safety`, `lyvure.glyphs` | Every fact line, embed and card. Since Stufe 6d every member-written text in a new look passes `lyvure.display_safety` exactly once (no markup, mention or clickable address survives), and every symbol Lyvure draws is on `lyvure.glyphs`' list of characters no client turns into a colour emoji. |
+| i18n | `lyvure.i18n`, `src/lyvure/i18n/locales/*.json` | `t(key, locale, **kwargs)` with `en-US` as fallback; nine locales. |
+| Service lifecycle | `lyvure.main.serve`, `lyvure.readiness`, `lyvure.operations` | Readiness, recurring worker and disk checks, deduplicated incidents and shutdown. |
+| Recovery | `lyvure.db.maintenance`, `lyvure.db.recovery`, `lyvure.db.bootstrap` | Private online snapshots, integrity checks, initialization and offline restore with replay. |
+| Billing (bot side) | `lyvure.billing` | Entitlement rules, the plan gate and the internal API. |
+| Data obligations | `lyvure.privacy`, `lyvure.db.deletion`, `lyvure.db.encryption` | Deletion rules, the ledger, the purge job, export, encryption at rest. |
+| Web backend | `web/backend/lyvure_web` | Discord OAuth2, the dashboard API, Stripe checkout/portal/webhook and reconciliation. Opens no database. |
 | Web frontend | `web/frontend` | One Next.js page; rewrites `/api/*` to the backend. |
 
 ## Data model
 
 The database is one SQLite file (`DATABASE_PATH`), optionally encrypted with
-SQLCipher. The schema is `src/aura/db/schema.sql` plus the additive P7a
-migration in `aura.db.privacy_schema`.
+SQLCipher. The schema is `src/lyvure/db/schema.sql` plus the additive P7a
+migration in `lyvure.db.privacy_schema`.
 
 ```mermaid
 erDiagram
@@ -108,7 +108,7 @@ tables are bookkeeping:
 | `proactive_channel_config`, `extraction_channel_config`, `digest_config`, `onboarding_config` | Per-channel and per-guild switches set by moderators. |
 | `proactive_escalations`, `extraction_calls`, `supersession_calls`, `variant_calls`, `ask_calls`, `backfill_calls`, `care_calls` | The daily-cap ledgers. |
 | `care_suggestions`, `care_pair_verdicts`, `care_scan_state` | Knowledge care: open and decided suggestions (a decided one is never shown again for the same texts), the judge's verdict per pair of fact texts (never paid for twice), and how each server's last scan ended. Derived from facts; none of it is a fifth part of the knowledge model. |
-| `proactive_signals` | Content-free delivery outcomes, retry causes and reasons behind `/aura-debug-signals`. |
+| `proactive_signals` | Content-free delivery outcomes, retry causes and reasons behind `/lyvure-debug-signals`. |
 | `proactive_posts` | Pending and confirmed handoffs in the shared monthly allowance. |
 | `guild_locale`, `plan_notices` | Server language, optional private notice destination and monthly threshold. |
 | `checkout_leases` | One expiring reservation per guild across web workers and restarts. |
@@ -116,7 +116,7 @@ tables are bookkeeping:
 | `onboarding_sends`, `onboarding_daily` | Join receipts, optional copy reservations and separate per-server UTC attempt totals without member identifiers. |
 | `backfill_runs` | Progress through channel history. |
 | `guild_subscriptions`, `stripe_processed_events` | Stripe subscription snapshots and applied events. Never deleted by any rule. |
-| `guild_departures` | Servers Aura has left, for the purge job. |
+| `guild_departures` | Servers Lyvure has left, for the purge job. |
 | `privacy_checkpoint` | Last applied prefix of the separate deletion ledger. |
 | `detached_calls` | Paid slots with no remaining candidate or variant source. |
 
@@ -160,7 +160,7 @@ reply still leaves the handoff uncertain. Recheck the worker adapter in
 
 ```mermaid
 flowchart TD
-    Q["/aura-ask question"] --> R1[Hybrid retrieval:<br/>similarity OR word coverage]
+    Q["/lyvure-ask question"] --> R1[Hybrid retrieval:<br/>similarity OR word coverage]
     R1 --> LX1[Link expansion]
     LX1 --> CAP1{Ask cap and<br/>cross-guild budget}
     CAP1 -->|refused| FREE[Free answer: matching facts,<br/>no model call]
@@ -191,7 +191,7 @@ flowchart TD
 ```
 
 The knowledge model is filled by moderators ("Add as Aura Fact",
-`/aura-pending`) and by automatic extraction and backfill, which only ever
+`/lyvure-pending`) and by automatic extraction and backfill, which only ever
 stage candidates:
 
 ```mermaid
@@ -206,7 +206,7 @@ flowchart LR
     DD --> P[(pending_facts)]
     DD -->|similar fact found| SJ[Supersession judge:<br/>a proposal only]
     SJ --> P
-    P --> MOD["/aura-pending: Confirm, Confirm and replace, or Discard"]
+    P --> MOD["/lyvure-pending: Confirm, Confirm and replace, or Discard"]
     MOD -->|Confirm| FACT[(facts)]
     FACT --> VAR[Variants, if configured]
     FACT -->|wakes| CS[Knowledge-care scan]
@@ -226,7 +226,7 @@ flowchart LR
     JU -->|replaces or conflicts| SG
     A --> PD{One-off event<br/>over?}
     PD -->|yes| SG
-    SG --> PEN["/aura-pending: one button<br/>retires the chosen fact; Undo"]
+    SG --> PEN["/lyvure-pending: one button<br/>retires the chosen fact; Undo"]
     PEN --> A
 ```
 
@@ -235,11 +235,11 @@ flowchart LR
 The two processes share no code, no configuration file and no database. They
 use the following interfaces.
 
-1. **The bot token.** The web backend holds `AURA_WEB_DISCORD_BOT_TOKEN` to ask
-   Discord which guilds Aura is in; the bot's database cannot answer that
+1. **The bot token.** The web backend holds `LYVURE_WEB_DISCORD_BOT_TOKEN` to ask
+   Discord which guilds Lyvure is in; the bot's database cannot answer that
    question (see `web/README.md`).
 2. **The internal billing API.** The bot listens on
-   `INTERNAL_API_HOST:INTERNAL_API_PORT` (on the internal `aura-billing` Docker
+   `INTERNAL_API_HOST:INTERNAL_API_PORT` (on the internal `lyvure-billing` Docker
    network in production). Under `/internal/v1` it accepts `POST` requests
    for `/subscriptions/sync-state`, `/subscriptions/apply`, `/guilds/plans`,
    `/guilds/plan-usage`, `/guilds/billing/authorize` and `/guilds/billing/checkout`.
@@ -253,7 +253,7 @@ use the following interfaces.
    Overview uses one bounded batch of up to twelve guilds. Detail and apply
    check the actor again and return the shared per-server health assessment
    when available.
-4. **The internal knowledge and review routes** (Stufe 5, `aura.knowledge_api`,
+4. **The internal knowledge and review routes** (Stufe 5, `lyvure.knowledge_api`,
    dark behind `INTERNAL_KNOWLEDGE_API_ENABLED` and
    `INTERNAL_REVIEW_API_ENABLED`): `POST /internal/v1/guilds/knowledge/facts`,
    `/fact`, `/data` read a server's facts (keyset pages by ID, at most 50),
@@ -261,9 +261,9 @@ use the following interfaces.
    saved settings for the dashboard when both setup and knowledge reads
    are enabled. `/guilds/review/candidates` lists open candidates.
    `/confirm` and `/discard` decide one with the
-   same functions as `/aura-pending` (`confirm_fact`, `discard_pending_fact`)
+   same functions as `/lyvure-pending` (`confirm_fact`, `discard_pending_fact`)
    under the per-server lock. The permission check is shared with the setup
-   routes (`aura.internal_access`). No member ID and no original message text
+   routes (`lyvure.internal_access`). No member ID and no original message text
    leaves the bot; reads run on the bot's own connection, at most four at a
    time.
 
@@ -272,7 +272,7 @@ use the following interfaces.
 - **No moderation authority.** No code path kicks, bans, deletes messages or
   manages roles.
 - **Permissions.** Moderator commands check "Manage Server" at run time.
-  `/aura-ask`, `/aura-privacy` and `/ping` are open to every member. Operator
+  `/lyvure-ask`, `/lyvure-privacy` and `/ping` are open to every member. Operator
   commands check the invoker against `OPERATOR_DISCORD_USER_ID`.
 - **Guild isolation.** Every query takes the guild ID explicitly; links are
   checked to lie within one guild when written and again when read.
@@ -282,10 +282,10 @@ use the following interfaces.
 - **Spend.** Every paid call claims a slot in a durable daily ledger first;
   the cross-guild budget bounds the sum.
 - **Rendering.** Fact text is escaped before it becomes a public line
-  (`aura.rendering`).
+  (`lyvure.rendering`).
 - **Logs** hold no message content and no member IDs (swept by
   `tests/test_p7a_surface.py::TestLogsHoldNoContent`).
-- **Deletion** lives in one module (`aura.db.deletion`) and is recorded in the
+- **Deletion** lives in one module (`lyvure.db.deletion`) and is recorded in the
   ledger before it runs.
 - **Web.** OAuth2 state cookie and server-side sessions in memory; per-client
   rate limits before a body is read; `X-Forwarded-For` believed only from the
@@ -300,19 +300,19 @@ use the following interfaces.
 
 ## Design decisions
 
-- **Linear cosine search.** `aura.vector_index` groups each fact with its
+- **Linear cosine search.** `lyvure.vector_index` groups each fact with its
   variants. Building the matrix and its norms costs O(VD) time and space
   for V representations of dimension D. A warm search uses one SQLite
   version read, O(VD) scoring and O(F log F) sorting of F facts in a
   worker. Different vector lengths are skipped. Same-length model
   changes still require re-embedding. Invalid scores rank last.
-  `aura.db.vector_sources` invalidates the bounded, connection-local cache
+  `lyvure.db.vector_sources` invalidates the bounded, connection-local cache
   on changes. No index file or message history is stored.
 - **Message dispatch.** Classification, proactive search and extraction
   intake reuse only identical embedding inputs within one dispatch.
   Retrieval consults the current index again after grace. A separate
   guild-scoped read validates the cited facts at the point of dispatch.
-- **Hybrid retrieval for `/aura-ask` only.** Word matching and cosine ranking
+- **Hybrid retrieval for `/lyvure-ask` only.** Word matching and cosine ranking
   share an immutable set of IDs and texts. Only selected facts are copied.
   Proactive relief and extraction dedup use similarity alone.
 - **Summary delivery.** The asyncio digest sweep shares a schedule read and
@@ -332,8 +332,8 @@ use the following interfaces.
   explicit fallbacks in `Settings.resolve_model`.
 - **Dark switches** for every finished feature that changes behaviour, each
   reversible on its own.
-- **One setup decision.** `aura.setup_flow` computes changes and evaluates
-  channel and plan rules without Discord imports. `aura.setup_store` reads
+- **One setup decision.** `lyvure.setup_flow` computes changes and evaluates
+  channel and plan rules without Discord imports. `lyvure.setup_store` reads
   the settings with one indexed query. Both surfaces compare the reviewed
   revision and recheck channels and plan inside an immediate transaction.
   Unusable channels are reported. Accepted writes, including language,
@@ -343,7 +343,7 @@ use the following interfaces.
   view (`timeout=None`) is registered in `setup_hook` with `add_view`, so the
   button keeps working after a restart. It holds no state: every click checks
   that it came from the bot's own message in that same server and that the
-  member has Manage Server, then opens the same assistant as `/aura-setup`.
+  member has Manage Server, then opens the same assistant as `/lyvure-setup`.
   Whether a server was already welcomed is remembered in a bounded in-process
   cache (a join after a departure mark is a return and is not welcomed), so no
   new table and no migration were needed.

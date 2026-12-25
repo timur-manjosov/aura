@@ -16,11 +16,11 @@ from unittest.mock import AsyncMock, patch
 import aiosqlite
 import pytest
 
-from aura.db.extraction_queue import count_queued
-from aura.db.pending_facts import get_pending_facts
-from aura.db.repository import init_schema
-from aura.extraction.distiller import DISTILLATION_UNAVAILABLE, distill_facts
-from aura.extraction.verify_retry import VERIFICATION_RETRIES, backfill_key, live_key
+from lyvure.db.extraction_queue import count_queued
+from lyvure.db.pending_facts import get_pending_facts
+from lyvure.db.repository import init_schema
+from lyvure.extraction.distiller import DISTILLATION_UNAVAILABLE, distill_facts
+from lyvure.extraction.verify_retry import VERIFICATION_RETRIES, backfill_key, live_key
 from tests.test_extraction_pipeline import CHANNEL_A, GUILD_A, _queue
 from tests.test_extraction_pipeline import NOW as PIPELINE_NOW
 from tests.test_verify_retry import TIMEOUT, _distilled, _keep_all, _Live
@@ -195,12 +195,12 @@ class TestTheBackfillPath:
         distiller: Any,
         **overrides: object,
     ) -> int:
-        from aura.backfill.worker import advance_due_backfills
-        from aura.billing import PlanGate
+        from lyvure.backfill.worker import advance_due_backfills
+        from lyvure.billing import PlanGate
         from tests.test_backfill_worker import _detector
         from tests.test_backfill_worker import _settings as backfill_settings
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             return await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -224,7 +224,7 @@ class TestTheBackfillPath:
     async def test_a_failed_extraction_call_keeps_the_cursor_and_reads_nothing_while_waiting(
         self, conn: aiosqlite.Connection, embedding_model: Any
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW
 
         gateway, channel = await self._setup(conn)
@@ -243,7 +243,7 @@ class TestTheBackfillPath:
     async def test_the_retried_batch_is_staged_and_both_calls_are_counted(
         self, conn: aiosqlite.Connection, embedding_model: Any
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW, RecordingDistiller
 
         gateway, _ = await self._setup(conn)
@@ -262,7 +262,7 @@ class TestTheBackfillPath:
     async def test_an_outage_that_lasts_moves_past_the_batch_loudly_and_counts_every_call(
         self, conn: aiosqlite.Connection, embedding_model: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW
 
         gateway, _ = await self._setup(conn)
@@ -284,7 +284,7 @@ class TestTheBackfillPath:
     async def test_an_unusable_reply_moves_past_at_once(
         self, conn: aiosqlite.Connection, embedding_model: Any
     ) -> None:
-        from aura.db.backfill_runs import get_recent_runs
+        from lyvure.db.backfill_runs import get_recent_runs
         from tests.test_backfill_worker import NOW
 
         gateway, _ = await self._setup(conn)

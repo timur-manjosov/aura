@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 import aiosqlite
 
-from aura.db import repository
-from aura.links_service import LINKED_FACT_LIMIT, expand_with_linked_facts
+from lyvure.db import repository
+from lyvure.links_service import LINKED_FACT_LIMIT, expand_with_linked_facts
 from tests.db_observers import trace_sql
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 

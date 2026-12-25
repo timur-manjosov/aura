@@ -1,4 +1,4 @@
-# Working on Aura
+# Working on Lyvure
 
 Read [the quality standard](docs/QUALITY_STANDARD.md) before changing any flow.
 Check the code, migrations, tests and current Git history against the docs.
@@ -9,7 +9,7 @@ Treat old reports, example settings and deployment claims as hypotheses.
 - Ask which of **direct query, proactive relief, onboarding, digest** uses
   which **fact, timestamp, status, link**. Capture, review and care maintain
   that model. Reject unrelated functionality, chat archives and moderation
-  powers. Aura cannot kick, ban, assign roles or delete members' messages.
+  powers. Lyvure cannot kick, ban, assign roles or delete members' messages.
 - No bullshit. Give a clear answer promptly when current server evidence
   supports it. Cite the sources. Never guess, embellish or present retired
   facts as current. On a gap, tell the asker what is missing and stay silent
@@ -33,9 +33,9 @@ Treat old reports, example settings and deployment claims as hypotheses.
    before handing an answer to Discord.
 2. Keep the bot the sole writer of its SQLite database. Route web mutations
    through the bot's internal APIs with permission checks on both sides.
-   Use `aura.facts_service` and the existing `aura.db` transactions for knowledge,
-   `aura.billing.plan_gate` and `aura.plans` for entitlements and limits, and
-   `aura.db.deletion` for erasure. Include derived data, caches and restore
+   Use `lyvure.facts_service` and the existing `lyvure.db` transactions for knowledge,
+   `lyvure.billing.plan_gate` and `lyvure.plans` for entitlements and limits, and
+   `lyvure.db.deletion` for erasure. Include derived data, caches and restore
    paths. Care suggests changes. A moderator decides.
 3. State time, space and I/O costs for hot paths. Batch reads, bound work and
    caches, invalidate on every relevant change. Use async I/O and move CPU
@@ -60,7 +60,7 @@ Treat old reports, example settings and deployment claims as hypotheses.
 
 Use the repository environment and the Python 3.12 floor in `pyproject.toml`.
 Point `FASTEMBED_CACHE_PATH` at a populated local cache and set
-`HF_HUB_OFFLINE=1` for offline verification. Leave `AURA_RUN_REAL_LLM` unset.
+`HF_HUB_OFFLINE=1` for offline verification. Leave `LYVURE_RUN_REAL_LLM` unset.
 Run the relevant acceptance scripts with synthetic fixtures and the full checks.
 
 ```sh

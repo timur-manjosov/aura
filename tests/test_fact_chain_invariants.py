@@ -25,8 +25,8 @@ from collections.abc import AsyncIterator
 import aiosqlite
 import pytest
 
-from aura.db.deletion import forget_fact
-from aura.db.repository import (
+from lyvure.db.deletion import forget_fact
+from lyvure.db.repository import (
     RepositoryError,
     create_fact,
     supersede_fact,

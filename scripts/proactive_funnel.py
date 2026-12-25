@@ -8,7 +8,7 @@ The acceptance run (scripts/game_night_acceptance.py) asks every question on
 its own; here the same questions arrive inside invented multi-speaker chat --
 banter, statements, keyword-heavy jokes, people answering each other -- in
 four channels of four languages, over several virtual days, and every message
-goes through the SHIPPED listener (`aura.proactive.listener.handle_message`):
+goes through the SHIPPED listener (`lyvure.proactive.listener.handle_message`):
 the channel switch, Stage 1, Stage 2, the cooldown and the daily cap, the
 grace period, the freshness recheck, the paid stage, the watch until the post.
 
@@ -19,7 +19,7 @@ Free: no model is called. Three stand-ins replace what cannot run offline:
 * the grace period and the watch until the post -- decided from the
   transcript with production's rule (`TranscriptGrace`): a different human
   writing in the channel within the grace period, or within the time the
-  answer takes after it, stands Aura down;
+  answer takes after it, stands Lyvure down;
 * the paid stage -- an oracle that posts for a question the cases label
   answerable and declines everything else (the acceptance run measures how
   often the real model does that; this script measures everything around it).
@@ -53,17 +53,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import aiosqlite
 from fastembed import TextEmbedding
 
-from aura.billing import PlanGate
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_signals import SynthesisOutcome, get_recent_signals
-from aura.db.repository import init_schema
-from aura.proactive.gate import ProactiveGateConfig
-from aura.proactive.grace import GraceWaitOutcome
-from aura.proactive.question_detector import QuestionDetector
-from aura.proactive.responder import ProactiveResponseOutcome
 from discord_fakes import FakeAuthor, FakeMessage
 from game_night_acceptance import World, build_settings, build_world
 from game_night_cases import ENGLISH, GERMAN, JAPANESE, SPANISH, GameNightServer
+from lyvure.billing import PlanGate
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_signals import SynthesisOutcome, get_recent_signals
+from lyvure.db.repository import init_schema
+from lyvure.proactive.gate import ProactiveGateConfig
+from lyvure.proactive.grace import GraceWaitOutcome
+from lyvure.proactive.question_detector import QuestionDetector
+from lyvure.proactive.responder import ProactiveResponseOutcome
 
 START: Final = datetime(2026, 12, 14, 7, 0, tzinfo=UTC)
 
@@ -266,7 +266,7 @@ class TranscriptGrace:
     grace_seconds, answer_seconds
         The grace period, and how long the answer and its check take after it.
     rule
-        "any" -- production: any different human's message stands Aura down;
+        "any" -- production: any different human's message stands Lyvure down;
         "reply" -- only a message that answers the question does (the
         transcript knows which ones do).
     """
@@ -365,7 +365,7 @@ async def run_once(
     daily_cap: int,
 ) -> dict[str, Any]:
     """Run every channel's transcript through the listener once; return the counts."""
-    from aura.proactive.listener import handle_message
+    from lyvure.proactive.listener import handle_message
 
     settings = build_settings({}, configured=False).model_copy(
         update={
@@ -408,8 +408,8 @@ async def run_once(
                 created_at=message.at,
             )
             with (
-                patch("aura.proactive.listener.utc_now", return_value=message.at),
-                patch("aura.proactive.listener.respond_with_synthesis", _oracle(answerable_ids)),
+                patch("lyvure.proactive.listener.utc_now", return_value=message.at),
+                patch("lyvure.proactive.listener.respond_with_synthesis", _oracle(answerable_ids)),
             ):
                 await handle_message(
                     fake,  # type: ignore[arg-type]

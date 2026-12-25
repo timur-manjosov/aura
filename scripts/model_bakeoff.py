@@ -1,16 +1,16 @@
 """Run the PROACTIVE_MODEL / SYNTHESIS_MODEL bake-off against real, paid models.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/model_bakeoff.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/model_bakeoff.py
 
 THIS SPENDS REAL MONEY. It is deliberately not a pytest test and does not live
 under tests/: pytest.ini pins `testpaths = tests`, so nothing here is reachable
 by a bare `pytest` invocation even by accident. On top of that structural
-separation it refuses to run at all unless AURA_RUN_REAL_LLM is set -- the same
+separation it refuses to run at all unless LYVURE_RUN_REAL_LLM is set -- the same
 one signal, set by nothing but a human who means it, that tests/conftest.py
 keys its hermetic guard off.
 
 Why a script rather than an opt-in test: a bake-off is not a pass/fail
-assertion about Aura's code, it is a measurement of third-party models whose
+assertion about Lyvure's code, it is a measurement of third-party models whose
 results are an input to a config decision. Expressing it as a test would mean
 either asserting a specific model wins (which bakes today's catalog into the
 suite) or asserting nothing (a test that cannot fail). It belongs next to the
@@ -18,7 +18,7 @@ data it produces instead.
 
 It drives the real production synthesize_answer, not a copy of its prompt, so
 what gets measured is the schema, system prompt and parsing that actually ship.
-The failure-mode breakdown comes from capturing aura.synthesis's own log
+The failure-mode breakdown comes from capturing lyvure.synthesis's own log
 records, because synthesize_answer deliberately collapses every failure into
 None for its callers -- useful in production, not specific enough to choose a
 model on.
@@ -43,11 +43,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.db.models import Fact, FactStatus
-from aura.synthesis import synthesize_answer
 from bakeoff_cases import CASES, BakeOffCase
+from lyvure.db.models import Fact, FactStatus
+from lyvure.synthesis import synthesize_answer
 
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 CANDIDATES = [
     "openrouter/google/gemini-3.1-flash-lite-preview",
@@ -108,7 +108,7 @@ def _language_ok(answer: str, locale: str) -> bool | None:
 
 
 class _FailureCapture(logging.Handler):
-    """Collects aura.synthesis's log records so a None can be attributed to a cause."""
+    """Collects lyvure.synthesis's log records so a None can be attributed to a cause."""
 
     def __init__(self) -> None:
         super().__init__(level=logging.ERROR)
@@ -291,7 +291,7 @@ async def main() -> int:
         return 1
 
     capture = _FailureCapture()
-    logging.getLogger("aura.synthesis").addHandler(capture)
+    logging.getLogger("lyvure.synthesis").addHandler(capture)
     # litellm is chatty at INFO and would bury the per-case lines.
     logging.getLogger("LiteLLM").setLevel(logging.WARNING)
 

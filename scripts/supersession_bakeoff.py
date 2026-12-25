@@ -1,23 +1,23 @@
 """Bake-off: which model should judge Phase 3a-2's dedup-flagged fact pairs.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_bakeoff.py --dry-run
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_bakeoff.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_bakeoff.py --dry-run
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_bakeoff.py
 
 THIS SPENDS REAL MONEY. Same structural separation as scripts/model_bakeoff.py
 and scripts/evaluate_extraction.py: deliberately not a pytest test, does not
 live under tests/, pytest.ini pins `testpaths = tests` so a bare `pytest`
-cannot reach it, and it refuses to run at all unless AURA_RUN_REAL_LLM is set
+cannot reach it, and it refuses to run at all unless LYVURE_RUN_REAL_LLM is set
 -- the one signal tests/conftest.py keys its hermetic guard off, set by
 nothing but a human who means it.
 
 WHAT THIS IS NOT: Phase 3a-3 (the pipeline that acts on a supersession
-judgement -- wiring it into extraction, /aura-supersede, or anything under
-src/aura) does not exist yet. There is therefore no shipped call to drive, the
+judgement -- wiring it into extraction, /lyvure-supersede, or anything under
+src/lyvure) does not exist yet. There is therefore no shipped call to drive, the
 way scripts/model_bakeoff.py drives the real synthesize_answer and
 scripts/evaluate_extraction.py drives the real distill_facts. The prompt and
 schema below are a CANDIDATE for that future call, built only to be evaluated
 here -- picking a model for a call site that does not exist yet is exactly
-what this script is for, and nothing here is imported by src/aura.
+what this script is for, and nothing here is imported by src/lyvure.
 
 Model selection reasoning for what the candidate prompt asks of the model
 (see CLAUDE.md's LLM Usage & Model Selection): this judgement needs real
@@ -55,15 +55,15 @@ from pydantic import BaseModel, ValidationError
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.config import load_settings
-from aura.synthesis import _parse_json_response
+from lyvure.config import load_settings
+from lyvure.synthesis import _parse_json_response
 from supersession_bakeoff_cases import (
     ALL_CASES,
     ALL_CATEGORIES,
     SupersessionCase,
 )
 
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 CANDIDATES = [
     "openrouter/anthropic/claude-sonnet-4.5",

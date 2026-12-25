@@ -1,4 +1,4 @@
-"""Labelled questions and the metrics /aura-ask's retrieval is judged by.
+"""Labelled questions and the metrics /lyvure-ask's retrieval is judged by.
 
 The labels and metrics are the quality diagnosis' (2026-10-02, Section 4.1):
 
@@ -8,7 +8,7 @@ The labels and metrics are the quality diagnosis' (2026-10-02, Section 4.1):
 * an **adjacent** question shares a word or topic with some facts (its
   neighbours) but asks about something else.
 
-Imports nothing from aura.
+Imports nothing from lyvure.
 """
 
 from __future__ import annotations

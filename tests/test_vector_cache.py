@@ -16,20 +16,20 @@ import aiosqlite
 import numpy as np
 import pytest
 
-from aura import vector_index
-from aura.db.care import (
+from lyvure import vector_index
+from lyvure.db.care import (
     Resolution,
     SuggestionDecisionError,
     SuggestionKind,
     accept_suggestion,
     undo_accepted_suggestion,
 )
-from aura.db.connection import utc_iso
-from aura.db.deletion import forget_fact
-from aura.db.fact_variants import store_fact_variants
-from aura.db.models import Fact
-from aura.db.pending_facts import FactCategory, confirm_pending_fact, stage_pending_fact
-from aura.db.repository import (
+from lyvure.db.connection import utc_iso
+from lyvure.db.deletion import forget_fact
+from lyvure.db.fact_variants import store_fact_variants
+from lyvure.db.models import Fact
+from lyvure.db.pending_facts import FactCategory, confirm_pending_fact, stage_pending_fact
+from lyvure.db.repository import (
     create_fact,
     facts_still_current,
     init_schema,
@@ -37,10 +37,10 @@ from aura.db.repository import (
     supersede_fact,
     supersede_fact_with_existing_successor,
 )
-from aura.embeddings import best_matches, embed_text, find_similar_facts, message_embeddings
-from aura.proactive.grace import GraceRegistry, GraceWaitOutcome
-from aura.proactive.question_detector import QuestionDetector
-from aura.synthesis import SynthesisResult
+from lyvure.embeddings import best_matches, embed_text, find_similar_facts, message_embeddings
+from lyvure.proactive.grace import GraceRegistry, GraceWaitOutcome
+from lyvure.proactive.question_detector import QuestionDetector
+from lyvure.synthesis import SynthesisResult
 from tests.test_care_db import NOW, _suggest
 from tests.test_proactive_listener import (
     GUILD_A,
@@ -214,7 +214,7 @@ async def test_one_embedding_per_effective_input_through_grace(
     detector = QuestionDetector(model, [question], [-question])
     message = _make_postable_message(content=text, channel_id=11, message_id=22)
     result = SynthesisResult(answer="Rules.", used_fact_ids=[1], answers_question=True)
-    with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=result)):
+    with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=result)):
         await _handle(
             message,
             db=conn,
@@ -250,7 +250,7 @@ async def test_reusing_the_query_never_reuses_pre_grace_evidence(
     )
     with (
         patch.object(registry, "wait", replace),
-        patch("aura.proactive.responder.synthesize_answer", synth),
+        patch("lyvure.proactive.responder.synthesize_answer", synth),
     ):
         await _handle(
             message, db=conn, model=model, registry=registry, settings=_configured_settings()
@@ -359,7 +359,9 @@ async def test_an_old_undo_cannot_reopen_a_later_replacement_by_the_same_success
         now=NOW,
     )
     await reinstate_fact(conn, guild_id=1, fact_id=old.id)
-    with patch("aura.db.repository.utc_now_iso", return_value=utc_iso(NOW + timedelta(seconds=1))):
+    with patch(
+        "lyvure.db.repository.utc_now_iso", return_value=utc_iso(NOW + timedelta(seconds=1))
+    ):
         await supersede_fact_with_existing_successor(
             conn, guild_id=1, old_fact_id=old.id, new_fact_id=new.id
         )

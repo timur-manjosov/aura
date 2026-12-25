@@ -8,14 +8,14 @@ layouts. The operator chooses which features to enable.
 |---|---|---|---|
 | `DIGEST_LOOK` | `classic` | `classic`, `card` | the periodic digest is drawn as a card |
 | `ONBOARDING_LOOK` | `classic` | `classic`, `card` | the onboarding welcome for new members is drawn as a card |
-| `PLAN_LOOK` | `classic` | `classic`, `card` | `/aura-plan` is drawn as a card |
+| `PLAN_LOOK` | `classic` | `classic`, `card` | `/lyvure-plan` is drawn as a card |
 | `NOTICE_LOOK` | `classic` | `classic`, `card` | command confirmations, the fact confirmations and the Pro-only refusal are drawn as cards |
-| `ANSWER_FORMAT` | `legacy` | `legacy`, `v2` | `/aura-ask` answers in the structured, point-by-point checked v2 format |
+| `ANSWER_FORMAT` | `legacy` | `legacy`, `v2` | `/lyvure-ask` answers in the structured, point-by-point checked v2 format |
 | `PROACTIVE_ANSWER_FORMAT` | `legacy` | `legacy`, `v2` | proactive relief answers in the v2 format |
-| `ANSWER_LOOK` | `classic` | `classic`, `card` | a legacy `/aura-ask` reply is drawn as an answer card with source buttons (Stufe 6d) |
+| `ANSWER_LOOK` | `classic` | `classic`, `card` | a legacy `/lyvure-ask` reply is drawn as an answer card with source buttons (Stufe 6d) |
 | `PROACTIVE_LOOK` | `classic` | `classic`, `card` | a legacy proactive answer is drawn as an answer card with source buttons (Stufe 6d) |
 
-The values are case-sensitive enums in `src/aura/config.py` (`MessageLook`,
+The values are case-sensitive enums in `src/lyvure/config.py` (`MessageLook`,
 `AnswerFormat`). Any other value stops the bot at startup with a validation
 error naming the setting, so a typo never silently selects something.
 
@@ -177,12 +177,12 @@ python scripts/rehearsal_acceptance.py --profile --days 2 --archive-rows 50000 -
    the current UTC count when upgrading. Existing welcomes remain historical.
 3. **Check a test server.** Verify command sync, View Channel, Send Messages,
    Embed Links and the Server Members intent. On Pro or trial, save a digest
-   channel and confirm a new fact. Compare `/aura-digest preview:true` with
+   channel and confirm a new fact. Compare `/lyvure-digest preview:true` with
    the saved dashboard preview. The dashboard needs both setup and knowledge
    reads. A preview never sends the digest or changes the period.
 4. **Inspect delivery.** With welcoming enabled, check the selected rules,
    source links and privacy text as a new member. Request a copy only from
-   that account. Compare `/aura-health` and the dashboard. Repair a missing
+   that account. Compare `/lyvure-health` and the dashboard. Repair a missing
    permission before the next join or digest check. Record no member text.
 5. **Review languages.** Compare UI, summaries, dates, source labels, gap
    notes and a question in a different language from its facts. Confirm the
@@ -217,9 +217,9 @@ problem always has exactly one cause.
    `PROACTIVE_LOOK`. They change only how a legacy answer is arranged -- the
    same text, the sources as "`1` #channel · date" lines and up to three
    buttons that open the source messages -- never what it says, and they make
-   no model call of their own. `/aura-ask` goes first because only the asker's
+   no model call of their own. `/lyvure-ask` goes first because only the asker's
    channel sees it; a proactive answer appears unasked.
-2. **Then `ANSWER_FORMAT=v2`** for `/aura-ask`. It needs a checker model:
+2. **Then `ANSWER_FORMAT=v2`** for `/lyvure-ask`. It needs a checker model:
    `ANSWER_V2_CHECK_MODEL` (or, unset, `GROUNDING_CHECK_MODEL`). Without one the
    bot refuses to start rather than send unchecked answers. **The checker must
    come from a different vendor than the model that writes the answer**
@@ -228,14 +228,14 @@ problem always has exactly one cause.
    this is the operator's check, not the bot's. The measured model choices are
    in the private P4 report.
 3. **Last, `PROACTIVE_ANSWER_FORMAT=v2`.** Proactive relief posts without being
-   asked, so it goes only after `/aura-ask` has run on v2 without surprises.
+   asked, so it goes only after `/lyvure-ask` has run on v2 without surprises.
    The same checker requirement applies, and the checker must be a different
    vendor from `PROACTIVE_MODEL` (or `SYNTHESIS_MODEL` when that is unset). The
    proactive calibration and its model choices are in the private P5 report.
 
 ## Before each step: look at it
 
-Run `/aura-operator-preview` in a test server. It is only available to the user
+Run `/lyvure-operator-preview` in a test server. It is only available to the user
 set in `OPERATOR_DISCORD_USER_ID`, its replies are visible only to that user,
 and it makes no model call, writes no ledger row and reads no database. It
 shows thirteen samples from invented facts, whatever the switches say:
@@ -244,13 +244,13 @@ shows thirteen samples from invented facts, whatever the switches say:
   conflict, an "unclear whether both apply" answer with the "Not recorded"
   line, the possibly-related reply, the daily-limit reply, an error, a
   proactive answer);
-* six card looks (digest, onboarding, `/aura-plan` on Free and on Pro, the
+* six card looks (digest, onboarding, `/lyvure-plan` on Free and on Pro, the
   Pro-only refusal, a confirmation).
 
 With its option `samples:6d` it shows the Stufe 6d samples instead: four
-answer looks (a legacy `/aura-ask` answer with its source buttons, a legacy
+answer looks (a legacy `/lyvure-ask` answer with its source buttons, a legacy
 proactive answer, the possibly-related reply, an error), then five screens that
-are not cards and have no switch (`/aura-help` for an admin and for a member,
+are not cards and have no switch (`/lyvure-help` for an admin and for a member,
 the first setup screen, the setup summary, a setup result with a skipped
 channel). Channels in the setup samples are invented IDs and show as Discord's
 placeholder for an unknown channel.
@@ -273,23 +273,23 @@ and both styles and holds each message to Discord's limits
    `NOTICE_LOOK=card`, or, for the answer format, `ANSWER_FORMAT=v2` together
    with `ANSWER_V2_CHECK_MODEL=<checker>` and, where the P4 report says so, the
    provider and reasoning lines. Keep only key names in any note or log.
-3. Restart the bot only: `docker compose up -d --force-recreate --no-deps aura`.
+3. Restart the bot only: `docker compose up -d --force-recreate --no-deps lyvure`.
    Settings are read once at startup; nothing changes until this restart.
 
 ## Checks after each step
 
-* The log shows `Aura is ready` and no `Traceback` or `CRITICAL`. A refused
+* The log shows `Lyvure is ready` and no `Traceback` or `CRITICAL`. A refused
   value (a typo, `v2` without a checker) shows up here as a validation error
   and the bot does not start; roll back as below.
 * `grep -E '^(DIGEST_LOOK|ONBOARDING_LOOK|PLAN_LOOK|NOTICE_LOOK|ANSWER_FORMAT|PROACTIVE_ANSWER_FORMAT|ANSWER_CARD_STYLE)=' ~/projects/aura/.env`
   shows exactly the lines you meant to set.
 * Trigger the changed message once in the test server and compare it with the
-  preview: a setting confirmation (`/aura-config`) for `NOTICE_LOOK`,
-  `/aura-plan` for `PLAN_LOOK`, a new member joining a server with onboarding
+  preview: a setting confirmation (`/lyvure-config`) for `NOTICE_LOOK`,
+  `/lyvure-plan` for `PLAN_LOOK`, a new member joining a server with onboarding
   on for `ONBOARDING_LOOK`, the next digest for `DIGEST_LOOK`.
-* For `ANSWER_FORMAT=v2`: ask a few questions with `/aura-ask`. Each answer
+* For `ANSWER_FORMAT=v2`: ask a few questions with `/lyvure-ask`. Each answer
   writes one log line with counts only, for example
-  `/aura-ask v2 answer in guild 1000…: grounded (2 point(s), 3 source(s), answers_question=True)`.
+  `/lyvure-ask v2 answer in guild 1000…: grounded (2 point(s), 3 source(s), answers_question=True)`.
   `ungrounded` or `check_failed` means the asker got the honest "couldn't
   verify" notice instead of the answer; many of them mean the checker and the
   answer model do not fit together.
@@ -307,10 +307,10 @@ needs no migration and loses nothing: a v2 answer writes the same single
 
 ## Web setup (Stufe 4): `INTERNAL_SETUP_API_ENABLED`
 
-The dashboard and `/aura-setup` share four feature choices and the
+The dashboard and `/lyvure-setup` share four feature choices and the
 language of automatic posts. The bot serves `overview`, `state` and `apply`
 on its internal API. The web switch defaults to `false` and depends on
-`INTERNAL_API_SECRET`. It does not disable Discord setup or `/aura-health`.
+`INTERNAL_API_SECRET`. It does not disable Discord setup or `/lyvure-health`.
 
 **6j verification**
 
@@ -324,7 +324,7 @@ on its internal API. The web switch defaults to `false` and depends on
    welcome button and a second through the dashboard. Review a channel and
    language, confirm the first fact and ask a question with a known source.
    Proactive answers also need access, sufficient evidence and a quiet chat.
-4. Compare `/aura-health` with the web server check. Inspect channel permissions,
+4. Compare `/lyvure-health` with the web server check. Inspect channel permissions,
    Message Content, Server Members, any paused feature and the effective
    language. The check sees the bot’s current Discord state. Verify settings
    in the Developer Portal separately.
@@ -340,7 +340,7 @@ the new diagnostic and language fields. Keep the backup for recovery.
 
 Inside a server, the web dashboard can show the server's knowledge, its open
 candidates and a data overview, and confirm or discard candidates -- the same
-decisions as `/aura-pending`. Two bot settings, both `false` by default:
+decisions as `/lyvure-pending`. Two bot settings, both `false` by default:
 
 - `INTERNAL_KNOWLEDGE_API_ENABLED` -- the reads (facts, a fact's history and
   links, the candidate list, the data overview). Off: every area shows a calm
@@ -353,7 +353,7 @@ Both need `INTERNAL_API_SECRET`. Switch them on in this order, each step
 checked before the next:
 
 1. **Deploy the bot with both switches off.** The new routes exist and answer
-   `knowledge_disabled` / `review_disabled`. `/aura-pending`, `/aura-facts`
+   `knowledge_disabled` / `review_disabled`. `/lyvure-pending`, `/lyvure-facts`
    and every other command behave as before. The log line reads `Internal
    billing API listening on ... (web dashboard setup ..., knowledge off,
    review off)`.
@@ -368,18 +368,18 @@ checked before the next:
    the bot's `.env` and restart the bot only, as in "Switching one setting
    on". The log line now ends `knowledge on, review off)`. Run the read part
    of the pull request's click checklist: compare the Knowledge list with
-   `/aura-facts list`, open a fact's history, read the Data page, try as a
+   `/lyvure-facts list`, open a fact's history, read the Data page, try as a
    non-admin.
 5. **Switch decisions on**: append `INTERNAL_REVIEW_API_ENABLED=true` and
    restart the bot only. The log line ends `knowledge on, review on)`. Run the
-   rest of the checklist: confirm one candidate and find it in `/aura-facts
+   rest of the checklist: confirm one candidate and find it in `/lyvure-facts
    list`, discard one, decide the same candidate in two tabs, and confirm a
    contradiction candidate through its second step.
 
 **Rollback:** remove the review line to stop decisions while keeping the
 reads, or both lines to close everything; restart the bot. The web needs no
 change. Nothing in the database depends on either switch; candidates already
-decided stay decided, as they would after `/aura-pending`.
+decided stay decided, as they would after `/lyvure-pending`.
 
 ## Plans and quotas (Stufe 6a): `PLAN_TIERS_ENABLED`
 
@@ -424,33 +424,33 @@ Switch it on in this order, each step checked before the next:
    trial -- only servers whose knowledge base is empty and that never had one
    get it; each start logs `Started a 14-day trial for a new server`.
 4. **Run the test matrix** on test servers:
-   - **Free:** a server in neither list. `/aura-plan` shows Free, this month's
-     and today's AI answers with their reset dates; `/aura-config` refuses
+   - **Free:** a server in neither list. `/lyvure-plan` shows Free, this month's
+     and today's AI answers with their reset dates; `/lyvure-config` refuses
      proactive relief and a third capture channel; the digest cannot be
-     switched on; `/aura-ask` still answers.
+     switched on; `/lyvure-ask` still answers.
    - **Pro:** put the server ID in `BILLING_COMPLIMENTARY_GUILD_IDS`, restart.
-     `/aura-plan` shows Pro and 750 answers a month.
+     `/lyvure-plan` shows Pro and 750 answers a month.
    - **Pro Plus:** put the server ID in `BILLING_COMPLIMENTARY_PLUS_GUILD_IDS`,
-     restart. `/aura-plan` shows Pro Plus and 2,500 answers a month.
-   - **Trial:** invite the bot to a fresh, empty server. `/aura-plan` shows Pro
+     restart. `/lyvure-plan` shows Pro Plus and 2,500 answers a month.
+   - **Trial:** invite the bot to a fresh, empty server. `/lyvure-plan` shows Pro
      with the trial's end date. Kick and re-invite it: no second trial.
    - **Limits:** set deliberately low values on the test server for one
      restart, for example `PLAN_FREE_MONTHLY_ANSWERS=2`,
      `PLAN_FREE_MEMBER_DAILY_ANSWERS=1` and `PLAN_FREE_CAPTURE_DAILY_BATCHES=1`.
-     The third `/aura-ask` answers privately with the stored facts and the
+     The third `/lyvure-ask` answers privately with the stored facts and the
      date answers come back; a second question by the same member that day
      the same with "tomorrow"; extraction holds further batches and
-     `/aura-plan` names the messages waiting. Remove the low values afterwards
+     `/lyvure-plan` names the messages waiting. Remove the low values afterwards
      and restart.
    - **Optional notices:** in a manager-only text channel, deny View
-     Channel to everyone by default and allow only managers and Aura.
-     Use `/aura-plan notices:true` there. At most one 80% and one 100%
+     Channel to everyone by default and allow only managers and Lyvure.
+     Use `/lyvure-plan notices:true` there. At most one 80% and one 100%
      notice per UTC month can be sent. A failed send is never retried.
-   Each `/aura-ask` writes one count-only log line naming the plan, for
-   example `/aura-ask in guild 1000…: granted (free plan; month 1 of 100, ...)`.
+   Each `/lyvure-ask` writes one count-only log line naming the plan, for
+   example `/lyvure-ask in guild 1000…: granted (free plan; month 1 of 100, ...)`.
 
 **Rollback:** remove the `PLAN_TIERS_ENABLED` line and recreate the bot
-(`docker compose up -d --force-recreate --no-deps aura`). Nothing is lost and
+(`docker compose up -d --force-recreate --no-deps lyvure`). Nothing is lost and
 nothing needs a migration: the new tables stay and are read again the next
 time the switch is on, so a trial already given is never given twice and the
 once-per-server import stays used.
@@ -471,10 +471,10 @@ adds, empty or by `ALTER TABLE`, two columns to `proactive_signals`
 (counts per server, UTC day and reason of messages stopped before the gate)
 and six day indexes on the spend ledgers. Only the bot is redeployed.
 
-**Reading why Aura stays silent.** On the host, with the bot running:
+**Reading why Lyvure stays silent.** On the host, with the bot running:
 
 ```
-docker compose exec aura python -m aura.db.proactive_diagnosis data/aura.db --days 14
+docker compose exec lyvure python -m lyvure.db.proactive_diagnosis data/lyvure.db --days 14
 ```
 
 It reads `DATABASE_ENCRYPTION_KEY` from the container's environment (never
@@ -488,7 +488,7 @@ prints the numbers for a script. Rows from before 6c show as "not recorded".
 public thread of a switched-on channel reach the gate under its parent's
 switch and its parent's cooldown; private threads are never followed. Switch
 it on only after the diagnosis shows `thread_not_followed` counts, then
-watch `/aura-debug-signals` and the diagnosis for a day. Rollback: set it back
+watch `/lyvure-debug-signals` and the diagnosis for a day. Rollback: set it back
 to `false` and restart the bot; nothing is stored differently.
 
 ## Proactive relief answers more often (Stufe 6g)
@@ -508,7 +508,7 @@ What changes with the defaults:
 - **A silent escalation holds its channel for `PROACTIVE_SILENT_COOLDOWN_SECONDS`
   (60), not for the whole `PROACTIVE_COOLDOWN_SECONDS`.** An escalation that
   ended without a post (declined, refused by the check, a failed call, the
-  conversation moved on) used to block the channel as if Aura had answered.
+  conversation moved on) used to block the channel as if Lyvure had answered.
   A post still holds it for the full cooldown, and the daily cap still counts
   every escalation. The setting may not exceed the cooldown; the bot refuses
   to start otherwise.
@@ -520,16 +520,16 @@ What changes with the defaults:
   whose first reply ran out of output tokens.
 - **The proactive v2 prompt reads values with a named period as
   complementary** (a summer place next to the usual place) and leaves a
-  conflict about an unasked detail out of the answer. `/aura-ask`'s contract
+  conflict about an unasked detail out of the answer. `/lyvure-ask`'s contract
   is byte for byte unchanged.
 
-**Checking it.** `/aura-debug-signals` now ends every paid attempt that did not
+**Checking it.** `/lyvure-debug-signals` now ends every paid attempt that did not
 post with its reason, in the server's language (for example "reason: answer
 cut off", "reason: check refused (after a retry)"). The
 diagnosis counts cut-offs and retried calls:
 
 ```
-docker compose exec aura python -m aura.db.proactive_diagnosis data/aura.db --days 14
+docker compose exec lyvure python -m lyvure.db.proactive_diagnosis data/lyvure.db --days 14
 ```
 
 **Rollback**, each on its own, then restart the bot:
@@ -561,7 +561,7 @@ A bare weekday includes today and “next”
 means the first subsequent occurrence. A source's relative day uses the
 original Discord timestamp, with creation time as a fallback. Only resolved
 calendar information from the question reaches the checker. A missing day
-costs no direct answer slot. Expect a localized gap on `/aura-ask` and silence
+costs no direct answer slot. Expect a localized gap on `/lyvure-ask` and silence
 in chat. Check this with different weekdays, midnight UTC, overlapping dates,
 seasonal windows and dated exceptions. An unanchored alternating schedule
 can describe a routine but cannot confirm a specific occurrence. Test two
@@ -577,7 +577,7 @@ model selection, defaults or schema.
 
 Knowledge care is on with the defaults (`CARE_SCAN_ENABLED=true`), because it
 only proposes: nothing about a server's knowledge changes until a moderator
-presses a button in `/aura-pending`. Only the bot is redeployed; the web is
+presses a button in `/lyvure-pending`. Only the bot is redeployed; the web is
 unchanged. At start the bot creates four tables (`care_suggestions`,
 `care_pair_verdicts`, `care_calls`, `care_scan_state`) with
 `CREATE TABLE IF NOT EXISTS`; nothing existing is altered or rewritten, and an
@@ -601,7 +601,7 @@ What changes with the defaults:
 - **A server with existing facts has a backlog.** The newest facts are judged
   first, so new problems are found the day they arrive; older pairs follow at
   the daily number. On an invented server, about 1.5 candidate pairs per fact.
-- **`/aura-pending` shows the suggestions after the candidates**, one at a
+- **`/lyvure-pending` shows the suggestions after the candidates**, one at a
   time, each with one button that retires the right fact and an Undo. A
   candidate that looks like a replacement gets "Confirm and replace #N".
   When the last scan paused (today's number used up, the budget, a failed
@@ -609,17 +609,17 @@ What changes with the defaults:
   pairs waiting.
 - **The digest names how many suggestions wait** (`DIGEST_CARE_LINE`), never a
   fact, and makes no model call.
-- **The moderator commands take facts by text**: `/aura-supersede`,
-  `/aura-link`, `/aura-unlink`, `/aura-forget` and `/aura-facts fact:` offer
-  the matching facts as you type (Manage Server only); `/aura-facts page:`
-  pages the list; `/aura-facts fact:` shows a fact's status, history and links
+- **The moderator commands take facts by text**: `/lyvure-supersede`,
+  `/lyvure-link`, `/lyvure-unlink`, `/lyvure-forget` and `/lyvure-facts fact:` offer
+  the matching facts as you type (Manage Server only); `/lyvure-facts page:`
+  pages the list; `/lyvure-facts fact:` shows a fact's status, history and links
   and can reactivate a retired one.
 
 **Checking it.** After the restart the log shows one line
 `Care sweeper started: on, every 900s, up to 20 judge call(s) and 10
 suggestion(s) per guild per UTC day`, and per scanned server one content-free
 line `Care scan of guild <id>: <n> facts, <n> new suggestion(s), <n> judge
-call(s), <n> pair(s) waiting, outcome <outcome>`. In Discord, `/aura-pending`
+call(s), <n> pair(s) waiting, outcome <outcome>`. In Discord, `/lyvure-pending`
 lists the suggestions after the candidates, or names why the check paused.
 Review the private pending queue on that server. Use the paired backup and
 inspection procedure in [DEPLOYMENT.md](../DEPLOYMENT.md) for storage drills.
@@ -630,5 +630,5 @@ stops new scans and calls (open suggestions stay decidable);
 `CARE_DAILY_JUDGEMENTS=0` keeps only the free code checks;
 `DIGEST_CARE_LINE=false` removes the digest line. The tables stay and are
 harmless to older code; a decision a moderator made stays made (its Undo button
-works while the review message is open; afterwards `/aura-facts fact:`
+works while the review message is open; afterwards `/lyvure-facts fact:`
 reactivates a retired fact).

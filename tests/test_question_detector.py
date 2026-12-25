@@ -1,4 +1,4 @@
-"""Tests for aura.proactive.question_detector: contrastive question-likeness scoring.
+"""Tests for lyvure.proactive.question_detector: contrastive question-likeness scoring.
 
 Uses the real embedding model (the session-scoped embedding_model fixture in
 conftest.py) wherever real semantic behaviour is what's under test -- that
@@ -28,9 +28,9 @@ import pytest
 import pytest_asyncio
 from fastembed import TextEmbedding
 
-from aura.config import Settings
-from aura.embeddings import cosine_similarity, embed_text
-from aura.proactive.question_detector import (
+from lyvure.config import Settings
+from lyvure.embeddings import cosine_similarity, embed_text
+from lyvure.proactive.question_detector import (
     _MAX_CLASSIFIED_CHARACTERS,
     _NO_QUESTION_EVIDENCE,
     QUESTION_EXEMPLARS,
@@ -469,7 +469,7 @@ class TestDegenerateEmbeddings:
     async def test_a_failing_embedding_call_propagates_for_the_caller_to_handle(self) -> None:
         # question_likeness deliberately does not swallow this: the listener
         # is the layer that decides a failed classification is survivable
-        # (see aura.proactive.listener.handle_message), and a detector that
+        # (see lyvure.proactive.listener.handle_message), and a detector that
         # silently returned a score on an inference failure would be
         # indistinguishable from one that scored a real non-question.
         detector = QuestionDetector(

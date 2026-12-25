@@ -1,9 +1,9 @@
-"""Tests for aura.onboarding.formatter: one assembled onboarding summary as
+"""Tests for lyvure.onboarding.formatter: one assembled onboarding summary as
 one Discord embed.
 
 Pure rendering, mirroring tests/test_digest_formatter.py's structure. The
 security-critical rendering itself (link-hijack escaping, truncation) is
-shared with the digest through aura.rendering and is exercised again here
+shared with the digest through lyvure.rendering and is exercised again here
 rather than assumed inherited, because a regression in the shared module
 should be caught by every caller's own suite, not just the first one written.
 """
@@ -16,10 +16,10 @@ from unittest.mock import MagicMock
 import discord
 import pytest
 
-from aura.db.models import Fact, FactStatus
-from aura.i18n import SUPPORTED_LOCALES
-from aura.onboarding.builder import OnboardingContent
-from aura.onboarding.formatter import build_onboarding_embed, onboarding_locale
+from lyvure.db.models import Fact, FactStatus
+from lyvure.i18n import SUPPORTED_LOCALES
+from lyvure.onboarding.builder import OnboardingContent
+from lyvure.onboarding.formatter import build_onboarding_embed, onboarding_locale
 
 GUILD_A = 100000000000000001
 CHANNEL = 300000000000000003
@@ -283,7 +283,7 @@ class TestHostileFactText:
 
     def test_at_everyone_in_fact_text_is_shown_but_defused(self) -> None:
         # Suppression stays the SEND-time responsibility (allowed_mentions=none()
-        # in aura.onboarding.listener); the text itself is also defused, so it
+        # in lyvure.onboarding.listener); the text itself is also defused, so it
         # reads as written and cannot ping even if that ever changed.
         embed = build_onboarding_embed(
             content(rules=[fact(1, "@everyone read the rules")]), locale="en-US"

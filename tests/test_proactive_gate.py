@@ -1,4 +1,4 @@
-"""Tests for aura.proactive.gate: the staged decision between silence and spending.
+"""Tests for lyvure.proactive.gate: the staged decision between silence and spending.
 
 Two kinds of test live here, deliberately mixed:
 
@@ -29,23 +29,23 @@ import pytest
 from fastembed import TextEmbedding
 from pydantic import ValidationError
 
-from aura.config import CrossGuildBudgetMode, Settings
-from aura.db.fact_variants import store_fact_variants
-from aura.db.proactive_signals import GateVerdict
-from aura.db.proactive_state import (
+from lyvure.config import CrossGuildBudgetMode, Settings
+from lyvure.db.fact_variants import store_fact_variants
+from lyvure.db.proactive_signals import GateVerdict
+from lyvure.db.proactive_state import (
     EscalationOutcome,
     count_escalations_on,
     try_acquire_escalation_slot,
 )
-from aura.db.repository import init_schema
-from aura.embeddings import EMBEDDING_DTYPE, embed_texts
-from aura.facts_service import add_fact
-from aura.proactive.gate import (
+from lyvure.db.repository import init_schema
+from lyvure.embeddings import EMBEDDING_DTYPE, embed_texts
+from lyvure.facts_service import add_fact
+from lyvure.proactive.gate import (
     _ESCALATION_VERDICTS,
     ProactiveGateConfig,
     evaluate_message,
 )
-from aura.proactive.question_detector import QuestionDetector
+from lyvure.proactive.question_detector import QuestionDetector
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -325,8 +325,8 @@ class TestTheConfidenceGapNoLongerGates:
         self, conn: aiosqlite.Connection
     ) -> None:
         # The live case in miniature: two facts both clearly about the question,
-        # 0.02 apart. Through Phase 2b-3 this was AMBIGUOUS_FACTS and Aura said
-        # nothing -- while /aura-ask, given the same pair, combined them.
+        # 0.02 apart. Through Phase 2b-3 this was AMBIGUOUS_FACTS and Lyvure said
+        # nothing -- while /lyvure-ask, given the same pair, combined them.
         model = await _seed_scored_facts(conn, [0.92, 0.9])
 
         decision = await _evaluate(conn, model, _stub_detector(0.5))
@@ -546,7 +546,7 @@ class TestBudgetIsClaimedAtTheRightMoment:
 
 class TestCrossGuildBudget:
     """Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-    per-guild daily_cap -- see aura.db.cross_guild_budget."""
+    per-guild daily_cap -- see lyvure.db.cross_guild_budget."""
 
     @pytest.mark.parametrize(
         ("budget", "grants"), [(0, 0), (0.0172999, 0), (0.0173, 1), (0.0346, 2)]
@@ -930,7 +930,7 @@ class TestBlankAndDegenerateContent:
     ) -> None:
         # Reachable by changing EMBEDDING_MODEL on a database that already has
         # facts, or by one corrupted row. Until 6c the comparison raised and
-        # took every search of the guild down with it (/aura-ask too). Now the
+        # took every search of the guild down with it (/lyvure-ask too). Now the
         # unusable vector is skipped like a non-finite one: it can never win,
         # the rest of the guild's facts are still scored, and a WARNING names
         # the count so the operator sees the misconfiguration.

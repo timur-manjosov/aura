@@ -1,4 +1,4 @@
-"""Tests for aura.facts_service: the seam between Discord commands and the repository."""
+"""Tests for lyvure.facts_service: the seam between Discord commands and the repository."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ import numpy as np
 import pytest
 from fastembed import TextEmbedding
 
-from aura.db.models import FactStatus
-from aura.db.pending_facts import FactCategory, confirm_pending_fact, stage_pending_fact
-from aura.db.repository import get_active_facts, init_schema
-from aura.embeddings import EMBEDDING_DTYPE
-from aura.facts_service import add_fact, confirm_fact
+from lyvure.db.models import FactStatus
+from lyvure.db.pending_facts import FactCategory, confirm_pending_fact, stage_pending_fact
+from lyvure.db.repository import get_active_facts, init_schema
+from lyvure.embeddings import EMBEDDING_DTYPE
+from lyvure.facts_service import add_fact, confirm_fact
 
 GUILD_A = 100000000000000001
 CHANNEL = 500000000000000005
@@ -102,7 +102,7 @@ class TestVariantGenerationTrigger:
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         with patch(
-            "aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
+            "lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
         ) as generate:
             fact = await add_fact(
                 conn, embedding_model, guild_id=GUILD_A, channel_id=1, message_id=1, content="x"
@@ -128,7 +128,7 @@ class TestVariantGenerationTrigger:
         assert staged is not None
 
         with patch(
-            "aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
+            "lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
         ) as generate:
             fact = await confirm_fact(
                 conn,
@@ -157,7 +157,7 @@ class TestVariantGenerationTrigger:
         )
         assert staged is not None
 
-        with patch("aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
+        with patch("lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
             fact = await confirm_fact(
                 conn,
                 embedding_model,
@@ -176,7 +176,7 @@ class TestVariantGenerationTrigger:
     async def test_confirm_fact_propagates_already_resolved_without_scheduling_anything(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        from aura.db.pending_facts import PendingFactAlreadyResolvedError
+        from lyvure.db.pending_facts import PendingFactAlreadyResolvedError
 
         staged = await stage_pending_fact(
             conn,
@@ -193,7 +193,7 @@ class TestVariantGenerationTrigger:
         )
 
         with patch(
-            "aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
+            "lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
         ) as generate:
             with pytest.raises(PendingFactAlreadyResolvedError):
                 await confirm_fact(
@@ -220,7 +220,8 @@ class TestVariantGenerationTrigger:
             return []
 
         with patch(
-            "aura.facts_service.generate_variants_for_fact", AsyncMock(side_effect=_slow_generation)
+            "lyvure.facts_service.generate_variants_for_fact",
+            AsyncMock(side_effect=_slow_generation),
         ):
             fact = await asyncio.wait_for(
                 add_fact(

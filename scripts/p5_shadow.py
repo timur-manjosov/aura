@@ -1,6 +1,6 @@
 """The P5 shadow runs: candidate models over REAL data of the operator's own two servers.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/p5_shadow.py --shadow-dir <private dir> \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/p5_shadow.py --shadow-dir <private dir> \\
         --ledger <file> --label <label> --out-dir <private dir> \\
         <extraction|verify|supersession|proactive> --arm <key> [--runs N] [--format legacy|v2p] [--source F]
 
@@ -36,10 +36,10 @@ from typing import Any, Final
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.config import load_settings
-from aura.db.models import Fact, FactStatus
 from bakeoff_arms import ARMS
 from llm_metering import RUN_REAL_LLM_ENV, Ledger
+from lyvure.config import load_settings
+from lyvure.db.models import Fact, FactStatus
 from p4_bakeoff import RunContext, _done_tags, _install, _record_fields, run_jobs
 from p5_bakeoff import BUCKET_CEILINGS, TOTAL_CEILING, _install_retry
 
@@ -136,8 +136,8 @@ def extraction_jobs(
     ctx: RunContext, shadow: Shadow, opts: argparse.Namespace
 ) -> list[tuple[str, Job]]:
     """One job per reconstructed batch and run: the shipped distillation."""
-    from aura.db.extraction_queue import QueuedMessage
-    from aura.extraction.distiller import distill_facts
+    from lyvure.db.extraction_queue import QueuedMessage
+    from lyvure.extraction.distiller import distill_facts
 
     jobs: list[tuple[str, Job]] = []
     for run_index in range(1, opts.runs + 1):
@@ -185,10 +185,10 @@ def extraction_jobs(
 
 def verify_jobs(ctx: RunContext, shadow: Shadow, opts: argparse.Namespace) -> list[tuple[str, Job]]:
     """One job per non-empty shadow extraction result in --source: the verification."""
-    from aura.db.extraction_queue import QueuedMessage
-    from aura.db.pending_facts import FactCategory
-    from aura.extraction.distiller import DistilledFact
-    from aura.extraction.verifier import verify_distilled_facts
+    from lyvure.db.extraction_queue import QueuedMessage
+    from lyvure.db.pending_facts import FactCategory
+    from lyvure.extraction.distiller import DistilledFact
+    from lyvure.extraction.verifier import verify_distilled_facts
 
     batches = {key: (channel, messages) for key, channel, messages in shadow.batches()}
     jobs: list[tuple[str, Job]] = []
@@ -241,7 +241,7 @@ def supersession_jobs(
     ctx: RunContext, shadow: Shadow, opts: argparse.Namespace
 ) -> list[tuple[str, Job]]:
     """One job per real judged pair and run: the shipped judge."""
-    from aura.extraction.supersession import judge_relationship
+    from lyvure.extraction.supersession import judge_relationship
 
     jobs: list[tuple[str, Job]] = []
     for run_index in range(1, opts.runs + 1):
@@ -277,10 +277,10 @@ def proactive_jobs(
     """One job per real signal (gate recomputed on the facts active then) and run."""
     from fastembed import TextEmbedding
 
-    from aura.answer_contract import synthesize_contract_answer
-    from aura.embeddings import SYNTHESIS_FACT_LIMIT, cosine_similarity, embed_text, embed_texts
-    from aura.proactive.question_detector import QuestionDetector
-    from aura.synthesis import synthesize_answer
+    from lyvure.answer_contract import synthesize_contract_answer
+    from lyvure.embeddings import SYNTHESIS_FACT_LIMIT, cosine_similarity, embed_text, embed_texts
+    from lyvure.proactive.question_detector import QuestionDetector
+    from lyvure.synthesis import synthesize_answer
 
     async def gate() -> dict[str, dict[str, Any]]:
         model = TextEmbedding(ctx.settings.embedding_model)

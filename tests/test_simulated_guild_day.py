@@ -7,10 +7,10 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db.repository import get_active_facts, init_schema
-from aura.fact_time import fact_written_at
 from game_night_acceptance import build_world
 from game_night_cases import FACT_TIME, GERMAN
+from lyvure.db.repository import get_active_facts, init_schema
+from lyvure.fact_time import fact_written_at
 from simulate_guild_day import FREE_GUILD, PRO_GUILD, simulate
 from tests.test_answer_v2_paths import _MatchingModel
 
@@ -59,4 +59,4 @@ async def test_last_classification_and_plan_pause_are_reported() -> None:
     assert result["free"]["intake"] == {"plan_excludes": 1}
     assert result["pro"]["intake"] == {"classified": 1}
     assert "proactive: SILENT WITHOUT A REASON" not in result["pro"]["proactive"]
-    assert all("/aura-ask: NO REPLY" not in row["ask"] for row in result.values())
+    assert all("/lyvure-ask: NO REPLY" not in row["ask"] for row in result.values())

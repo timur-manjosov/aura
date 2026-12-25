@@ -28,13 +28,14 @@ import pytest_asyncio
 from pydantic import SecretStr, ValidationError
 from test_no_token_leakage import raw_response_bytes
 
-from aura_web.config import WebConfigurationError, WebSettings, load_web_settings
-from aura_web.routes.billing import checkout_idempotency_key
-from aura_web.routes.stripe_webhook import MAX_WEBHOOK_BODY_BYTES
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import FakeDiscordState, create_fake_discord
 from fake_stripe import FakeStripeState, create_fake_stripe, sign_webhook
 from helpers import FAKE_BOT_BASE, FAKE_STRIPE_BASE, FRONTEND_BASE, build_app, complete_login
+from lyvure_web.config import WebConfigurationError, WebSettings, load_web_settings
+from lyvure_web.routes.billing import checkout_idempotency_key
+from lyvure_web.routes.plans import plan_change_idempotency_key
+from lyvure_web.routes.stripe_webhook import MAX_WEBHOOK_BODY_BYTES
 
 WEBHOOK: Final = "/api/stripe/webhook"
 CHECKOUT: Final = "/api/billing/checkout"
@@ -463,7 +464,7 @@ class TestCsrfTheBillingRoutes:
         session_cookie = next(
             value
             for value in response.headers.get_list("set-cookie")
-            if value.startswith("aura_session=")
+            if value.startswith("lyvure_session=")
         ).lower()
         assert "samesite=lax" in session_cookie
         assert "httponly" in session_cookie
@@ -619,7 +620,7 @@ class TestSecretLeakScanOverFailurePaths:
             "checkout_success_url": "not a url",
         }
         for name, value in values.items():
-            monkeypatch.setenv(f"AURA_WEB_{name.upper()}", str(value))
+            monkeypatch.setenv(f"LYVURE_WEB_{name.upper()}", str(value))
         monkeypatch.chdir("/")
 
         with caplog.at_level(logging.DEBUG), pytest.raises(WebConfigurationError) as raised:
@@ -699,8 +700,21 @@ class TestInterruptedCheckouts:
                 expires_at=3600,
             )
 
-        assert key(1) == key(1)
+        # Synthetic pre-rename retry from 041d160.
+        assert key(1) == "e4eb9bd7482275f8378fc8859486a3754b6ba9d9aa664f33f7564cb089f00d39"
         assert key(1) != key(2)
+
+    def test_a_plan_change_reuses_the_pre_rename_invoice_key(self) -> None:
+        key = plan_change_idempotency_key(
+            change="upgrade",
+            user_id="5000",
+            guild_id="1000",
+            subscription_id="sub_x",
+            target="price_y",
+            now=3600,
+            invoice_id="in_x",
+        )
+        assert key == "7af8169e1d691bd2fc9315c61dd18618ee8b02195fdefc758328a5022d508e41"
 
 
 class TestWhatASubscriptionMustBeToCount:

@@ -1,4 +1,4 @@
-"""Tests for aura.backfill.worker: the cursor, the order, the boundary, the cap.
+"""Tests for lyvure.backfill.worker: the cursor, the order, the boundary, the cap.
 
 End to end over a real in-memory database, the real embedding model and a fake
 channel that paginates a fixed corpus exactly the way Discord does. Only the two
@@ -32,35 +32,35 @@ import discord
 import pytest
 from fastembed import TextEmbedding
 
-from aura.backfill.history import ChannelUnreadable, is_strictly_increasing
-from aura.backfill.worker import advance_due_backfills, run_backfill_worker
-from aura.billing import PlanGate
-from aura.config import Settings
-from aura.db.backfill_runs import (
+from lyvure.backfill.history import ChannelUnreadable, is_strictly_increasing
+from lyvure.backfill.worker import advance_due_backfills, run_backfill_worker
+from lyvure.billing import PlanGate
+from lyvure.config import Settings
+from lyvure.db.backfill_runs import (
     BackfillState,
     get_active_run,
     get_recent_runs,
     set_run_state,
     start_backfill_run,
 )
-from aura.db.backfill_state import count_backfill_calls_on
-from aura.db.connection import utc_day
-from aura.db.extraction_queue import count_queued, enqueue_message
-from aura.db.extraction_state import count_extraction_calls_on
-from aura.db.models import FactStatus
-from aura.db.pending_facts import (
+from lyvure.db.backfill_state import count_backfill_calls_on
+from lyvure.db.connection import utc_day
+from lyvure.db.extraction_queue import count_queued, enqueue_message
+from lyvure.db.extraction_state import count_extraction_calls_on
+from lyvure.db.models import FactStatus
+from lyvure.db.pending_facts import (
     FactCategory,
     SupersessionRelationship,
     confirm_pending_fact,
     get_pending_facts,
 )
-from aura.db.proactive_state import try_acquire_escalation_slot
-from aura.db.repository import get_active_facts, init_schema
-from aura.db.supersession_state import count_supersession_calls_on
-from aura.embeddings import embed_text
-from aura.extraction.distiller import DistilledFact
-from aura.extraction.supersession import RelationshipJudgement
-from aura.facts_service import add_fact
+from lyvure.db.proactive_state import try_acquire_escalation_slot
+from lyvure.db.repository import get_active_facts, init_schema
+from lyvure.db.supersession_state import count_supersession_calls_on
+from lyvure.embeddings import embed_text
+from lyvure.extraction.distiller import DistilledFact
+from lyvure.extraction.supersession import RelationshipJudgement
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -361,7 +361,7 @@ class TestChronologicalOrder:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.seen_message_ids == [message.id for message in corpus]
@@ -376,7 +376,7 @@ class TestChronologicalOrder:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.seen_message_ids == [message.id for message in corpus]
@@ -397,7 +397,7 @@ class TestChronologicalOrder:
             gateway.add(FakeChannel(corpus, shuffle_pages=shuffle))
             distiller = RecordingDistiller()
             await _start(connection)
-            with patch("aura.backfill.worker.distill_facts", distiller):
+            with patch("lyvure.backfill.worker.distill_facts", distiller):
                 await _drain(
                     connection, embedding_model, gateway, _detector(), settings=_settings()
                 )
@@ -419,7 +419,7 @@ class TestChronologicalOrder:
         await _start(conn)
 
         positions: list[int] = []
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             for _ in range(50):
                 advanced = await advance_due_backfills(
                     conn,
@@ -445,7 +445,7 @@ class TestChronologicalOrder:
         channel = gateway.add(FakeChannel(corpus))
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -465,7 +465,7 @@ class TestRestartMidRun:
     async def test_a_restart_mid_run_neither_repeats_nor_skips_a_candidate(
         self, tmp_path, embedding_model
     ) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
         corpus = [_message(FIRST_ID + index) for index in range(37)]
         settings = _settings()
 
@@ -475,7 +475,7 @@ class TestRestartMidRun:
         gateway_before = FakeGateway()
         gateway_before.add(FakeChannel(corpus))
         distiller_before = RecordingDistiller()
-        with patch("aura.backfill.worker.distill_facts", distiller_before):
+        with patch("lyvure.backfill.worker.distill_facts", distiller_before):
             # Exactly three batches, then the process dies.
             for _ in range(3):
                 await advance_due_backfills(
@@ -502,7 +502,7 @@ class TestRestartMidRun:
             gateway_after = FakeGateway()
             gateway_after.add(FakeChannel(corpus))
             distiller_after = RecordingDistiller()
-            with patch("aura.backfill.worker.distill_facts", distiller_after):
+            with patch("lyvure.backfill.worker.distill_facts", distiller_after):
                 await _drain(second, embedding_model, gateway_after, _detector(), settings=settings)
             seen_after = distiller_after.seen_message_ids
 
@@ -546,7 +546,7 @@ class TestRestartMidRun:
         run = await _start(conn)
         distiller = RecordingDistiller()
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -600,8 +600,8 @@ class TestRestartMidRun:
         await _start(conn)
 
         crashing = AsyncMock(side_effect=RuntimeError("died before staging"))
-        with patch("aura.backfill.worker.stage_distilled_candidates", crashing):
-            with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.stage_distilled_candidates", crashing):
+            with patch("lyvure.backfill.worker.distill_facts", distiller):
                 await advance_due_backfills(
                     conn,
                     embedding_model,
@@ -613,7 +613,7 @@ class TestRestartMidRun:
                 )
         assert await get_pending_facts(conn, guild_id=GUILD_A, limit=10) == []
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -658,7 +658,7 @@ class TestRestartMidRun:
                 for queued in candidates
             ]
 
-        with patch("aura.backfill.worker.distill_facts", cancel_mid_call):
+        with patch("lyvure.backfill.worker.distill_facts", cancel_mid_call):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -686,7 +686,7 @@ class TestRestartMidRun:
         run = await _start(conn)
         distiller = RecordingDistiller()
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -744,7 +744,7 @@ class TestLiveExtractionBoundary:
         distiller = RecordingDistiller()
         await _start(conn, until_message_id=UNTIL_ID)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.seen_message_ids == [message.id for message in past]
@@ -770,7 +770,7 @@ class TestLiveExtractionBoundary:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert contested.id not in distiller.seen_message_ids
@@ -785,7 +785,7 @@ class TestLiveExtractionBoundary:
     ) -> None:
         corpus = [_message(FIRST_ID + index) for index in range(5)]
         already = corpus[1]
-        from aura.db.pending_facts import stage_pending_fact
+        from lyvure.db.pending_facts import stage_pending_fact
 
         embedding = await embed_text(embedding_model, already.content)
         await stage_pending_fact(
@@ -802,7 +802,7 @@ class TestLiveExtractionBoundary:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert already.id not in distiller.seen_message_ids
@@ -814,7 +814,7 @@ class TestLiveExtractionBoundary:
         """The one that would actively annoy: work someone already decided on."""
         corpus = [_message(FIRST_ID + index) for index in range(4)]
         resolved = corpus[0]
-        from aura.db.pending_facts import (
+        from lyvure.db.pending_facts import (
             discard_pending_fact,
             stage_pending_fact,
         )
@@ -844,7 +844,7 @@ class TestLiveExtractionBoundary:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert resolved.id not in distiller.seen_message_ids
@@ -858,7 +858,7 @@ class TestLiveExtractionBoundary:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.calls > 0, "the run did nothing, so the check is vacuous"
@@ -874,7 +874,7 @@ class TestLiveExtractionBoundary:
         distiller = RecordingDistiller()
         await _start(conn, after_message_id=corpus[5].id)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.seen_message_ids == [message.id for message in corpus[6:]]
@@ -897,7 +897,7 @@ class TestGatesAreTheLivePaths:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.seen_message_ids == [FIRST_ID + 0, FIRST_ID + 5]
@@ -918,7 +918,7 @@ class TestGatesAreTheLivePaths:
         await _start(conn)
         detector = _scored_detector({worthy: 0.5, chatter: -0.9})
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -939,7 +939,7 @@ class TestGatesAreTheLivePaths:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -963,7 +963,7 @@ class TestGatesAreTheLivePaths:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -983,7 +983,7 @@ class TestGatesAreTheLivePaths:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.channel_names == ["announcements"]
@@ -997,7 +997,7 @@ class TestCompletion:
         gateway.add(FakeChannel([_message(FIRST_ID + index) for index in range(3)]))
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         run = (await get_recent_runs(conn, guild_id=GUILD_A, limit=1))[0]
@@ -1009,7 +1009,7 @@ class TestCompletion:
         channel = gateway.add(FakeChannel([_message(FIRST_ID)]))
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
             requests_when_done = channel.page_requests
             for _ in range(5):
@@ -1033,7 +1033,7 @@ class TestCompletion:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         run = (await get_recent_runs(conn, guild_id=GUILD_A, limit=1))[0]
@@ -1049,7 +1049,7 @@ class TestCompletion:
         gateway.unreadable.add(CHANNEL_A)
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -1073,7 +1073,7 @@ class TestCompletion:
         settings = _settings()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -1113,7 +1113,7 @@ class TestCapIndependence:
         settings = _settings(backfill_daily_cap=3, extraction_batch_max_messages=5)
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=settings)
 
         assert distiller.calls == 3
@@ -1132,7 +1132,7 @@ class TestCapIndependence:
         settings = _settings(backfill_daily_cap=2, extraction_batch_max_messages=5)
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=settings, now=NOW)
             day_one = list(distiller.seen_message_ids)
             await _drain(
@@ -1166,7 +1166,7 @@ class TestCapIndependence:
         assert run.state is BackfillState.RUNNING
         assert run.cursor_message_id == corpus[-1].id
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -1189,7 +1189,7 @@ class TestCapIndependence:
         settings = _settings(backfill_daily_cap=1, extraction_batch_max_messages=5)
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await _drain(conn, embedding_model, gateway, _detector(), settings=settings)
             requests_after_cap = channel.page_requests
             for _ in range(5):
@@ -1214,7 +1214,7 @@ class TestCapIndependence:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -1235,8 +1235,8 @@ class TestCapIndependence:
         flushed -- so if the two budgets shared a number, the live batch would be
         the thing that got refused.
         """
-        from aura.db.extraction_channel_config import set_extraction_enabled
-        from aura.extraction.pipeline import flush_due_batches
+        from lyvure.db.extraction_channel_config import set_extraction_enabled
+        from lyvure.extraction.pipeline import flush_due_batches
 
         await set_extraction_enabled(
             conn, guild_id=GUILD_A, channel_id=CHANNEL_B, enabled=True, updated_by_id=MODERATOR
@@ -1260,11 +1260,11 @@ class TestCapIndependence:
         )
 
         live_distiller = RecordingDistiller()
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await _drain(conn, embedding_model, gateway, _detector(), settings=settings)
         assert await count_backfill_calls_on(conn, guild_id=GUILD_A, day=utc_day(NOW)) == 2
 
-        with patch("aura.extraction.pipeline.distill_facts", live_distiller):
+        with patch("lyvure.extraction.pipeline.distill_facts", live_distiller):
             flushed = await flush_due_batches(
                 conn,
                 embedding_model,
@@ -1280,7 +1280,7 @@ class TestCapIndependence:
 
 class TestCrossGuildBudget:
     """Phase 4a-2's operator-wide brake, checked ahead of this guild's own
-    backfill_daily_cap -- see aura.db.cross_guild_budget."""
+    backfill_daily_cap -- see lyvure.db.cross_guild_budget."""
 
     async def test_hard_mode_over_budget_pauses_the_run_with_its_cursor_unchanged(
         self, conn, embedding_model
@@ -1303,7 +1303,7 @@ class TestCrossGuildBudget:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -1338,7 +1338,7 @@ class TestCrossGuildBudget:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -1394,9 +1394,9 @@ class TestSupersessionChainOverHistory:
         offered: list[str] = []
 
         with (
-            patch("aura.backfill.worker.distill_facts", distiller),
+            patch("lyvure.backfill.worker.distill_facts", distiller),
             patch(
-                "aura.extraction.pipeline.judge_relationship",
+                "lyvure.extraction.pipeline.judge_relationship",
                 AsyncMock(return_value=judgement),
             ),
         ):
@@ -1426,7 +1426,7 @@ class TestSupersessionChainOverHistory:
                         predecessor_id is not None
                         and relationship is SupersessionRelationship.SUPERSESSION
                     ):
-                        from aura.db.repository import supersede_fact_with_existing_successor
+                        from lyvure.db.repository import supersede_fact_with_existing_successor
 
                         await supersede_fact_with_existing_successor(
                             conn,
@@ -1500,11 +1500,11 @@ class TestSupersessionChainOverHistory:
 
         with (
             patch(
-                "aura.backfill.worker.distill_facts",
+                "lyvure.backfill.worker.distill_facts",
                 RecordingDistiller(transform=lambda queued: queued.content),
             ),
             patch(
-                "aura.extraction.pipeline.judge_relationship",
+                "lyvure.extraction.pipeline.judge_relationship",
                 AsyncMock(return_value=judgement),
             ),
         ):
@@ -1553,10 +1553,10 @@ class TestSupersessionChainOverHistory:
 
         with (
             patch(
-                "aura.backfill.worker.distill_facts",
+                "lyvure.backfill.worker.distill_facts",
                 RecordingDistiller(transform=lambda queued: queued.content),
             ),
-            patch("aura.extraction.pipeline.judge_relationship", AsyncMock()) as judge,
+            patch("lyvure.extraction.pipeline.judge_relationship", AsyncMock()) as judge,
         ):
             await _drain(
                 conn,
@@ -1598,7 +1598,7 @@ class TestLargeHistory:
         await _start(conn)
 
         started = time.perf_counter()
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(
                 conn,
                 embedding_model,
@@ -1638,7 +1638,7 @@ class TestLargeHistory:
         expected = [message.id for message in corpus if message.id % 10 == FIRST_ID % 10]
         settings = _settings(backfill_daily_cap=1000, extraction_batch_max_messages=20)
         detector = _scored_detector({worthy: 0.5, chatter: -0.9})
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
 
         seen: list[int] = []
         first = await aiosqlite.connect(path)
@@ -1647,7 +1647,7 @@ class TestLargeHistory:
         gateway = FakeGateway()
         gateway.add(FakeChannel(corpus))
         distiller = RecordingDistiller()
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             for _ in range(2):
                 await advance_due_backfills(
                     first,
@@ -1667,7 +1667,7 @@ class TestLargeHistory:
             gateway = FakeGateway()
             gateway.add(FakeChannel(corpus))
             distiller = RecordingDistiller()
-            with patch("aura.backfill.worker.distill_facts", distiller):
+            with patch("lyvure.backfill.worker.distill_facts", distiller):
                 await _drain(
                     second, embedding_model, gateway, detector, settings=settings, max_ticks=500
                 )
@@ -1694,7 +1694,7 @@ class TestFailureIsolation:
         await _start(conn, channel_id=CHANNEL_B)
         distiller = RecordingDistiller()
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.calls > 0, "the healthy run was starved by the broken one"
@@ -1712,7 +1712,7 @@ class TestFailureIsolation:
         await _start(conn)
 
         with patch(
-            "aura.backfill.worker.distill_facts",
+            "lyvure.backfill.worker.distill_facts",
             AsyncMock(side_effect=RuntimeError("boom")),
         ):
             advanced = await advance_due_backfills(
@@ -1738,7 +1738,9 @@ class TestFailureIsolation:
         gateway.add(FakeChannel([_message(FIRST_ID + index) for index in range(3)]))
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", AsyncMock(return_value=None)) as distiller:
+        with patch(
+            "lyvure.backfill.worker.distill_facts", AsyncMock(return_value=None)
+        ) as distiller:
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.await_count == 1
@@ -1754,7 +1756,7 @@ class TestFailureIsolation:
         gateway.add(FakeChannel([_message(FIRST_ID + index) for index in range(3)]))
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", AsyncMock(return_value=[])):
+        with patch("lyvure.backfill.worker.distill_facts", AsyncMock(return_value=[])):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         run = (await get_recent_runs(conn, guild_id=GUILD_A, limit=1))[0]
@@ -1777,8 +1779,8 @@ class TestFailureIsolation:
         await _start(conn)
 
         with (
-            patch("aura.backfill.worker.distill_facts", RecordingDistiller()),
-            patch("aura.backfill.history.asyncio.sleep", AsyncMock()),
+            patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()),
+            patch("lyvure.backfill.history.asyncio.sleep", AsyncMock()),
         ):
             advanced = await advance_due_backfills(
                 conn,
@@ -1796,7 +1798,7 @@ class TestFailureIsolation:
         assert run.cursor_message_id is None
 
         channel.raises = None
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()) as distiller:
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()) as distiller:
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
         assert distiller.seen_message_ids == [message.id for message in corpus]
 
@@ -1807,7 +1809,7 @@ class TestFailureIsolation:
         channel = gateway.add(FakeChannel([_message(FIRST_ID)]))
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             advanced = await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -1843,10 +1845,10 @@ class TestGuildIsolation:
 
         with (
             patch(
-                "aura.backfill.worker.distill_facts",
+                "lyvure.backfill.worker.distill_facts",
                 RecordingDistiller(transform=lambda queued: queued.content),
             ),
-            patch("aura.extraction.pipeline.judge_relationship", AsyncMock()) as judge,
+            patch("lyvure.extraction.pipeline.judge_relationship", AsyncMock()) as judge,
         ):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
@@ -1881,8 +1883,8 @@ class TestWorkerLoop:
 
         try:
             with (
-                patch("aura.backfill.worker.advance_due_backfills", flaky),
-                patch("aura.backfill.worker.asyncio.sleep", instant),
+                patch("lyvure.backfill.worker.advance_due_backfills", flaky),
+                patch("lyvure.backfill.worker.asyncio.sleep", instant),
             ):
                 task = asyncio.create_task(
                     run_backfill_worker(
@@ -1947,7 +1949,7 @@ class TestCrossGuildIsolation:
 
     A run reads MESSAGE CONTENT. A stored channel id that now resolves into a
     different server -- a deleted channel whose id Discord reused, or a
-    hand-edited row -- would have Aura reading that server's conversations and
+    hand-edited row -- would have Lyvure reading that server's conversations and
     staging candidates under this guild's id. That is a data leak, not a
     rendering bug, so it is checked in the worker rather than left to the slash
     command's own guild scoping.
@@ -1965,7 +1967,7 @@ class TestCrossGuildIsolation:
         distiller = RecordingDistiller()
         await _start(conn, guild_id=GUILD_A)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -1990,7 +1992,7 @@ class TestCrossGuildIsolation:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -2021,7 +2023,7 @@ class TestCrossGuildIsolation:
         gateway = FakeGateway()
         gateway.unreadable.add(CHANNEL_A)
 
-        with patch("aura.backfill.worker.distill_facts", RecordingDistiller()):
+        with patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()):
             await advance_due_backfills(
                 conn,
                 embedding_model,
@@ -2054,7 +2056,7 @@ class TestConcurrentTicks:
         await _start(conn)
         distiller = RecordingDistiller()
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await asyncio.gather(
                 *(
                     advance_due_backfills(
@@ -2076,7 +2078,7 @@ class TestConcurrentTicks:
         assert run.cursor_message_id is not None
 
         # And the rest of the history is still reachable: nothing was skipped.
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=settings)
         final = await get_pending_facts(conn, guild_id=GUILD_A, limit=100)
         assert {fact.message_id for fact in final} == {message.id for message in corpus}
@@ -2090,7 +2092,7 @@ class TestConcurrentTicks:
         await _start(conn)
 
         with patch(
-            "aura.backfill.worker.distill_facts",
+            "lyvure.backfill.worker.distill_facts",
             AsyncMock(side_effect=asyncio.CancelledError()),
         ):
             with pytest.raises(asyncio.CancelledError):
@@ -2123,7 +2125,7 @@ class TestDegenerateInput:
         distiller = RecordingDistiller(transform=lambda queued: queued.content)
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         staged = await get_pending_facts(conn, guild_id=GUILD_A, limit=10)
@@ -2138,7 +2140,7 @@ class TestDegenerateInput:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.batches == [[FIRST_ID]]
@@ -2155,7 +2157,7 @@ class TestDegenerateInput:
         distiller = RecordingDistiller()
         await _start(conn)
 
-        with patch("aura.backfill.worker.distill_facts", distiller):
+        with patch("lyvure.backfill.worker.distill_facts", distiller):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
 
         assert distiller.channel_names == [str(CHANNEL_A)]
@@ -2172,7 +2174,7 @@ class TestDegenerateInput:
         await _start(conn)
 
         with patch(
-            "aura.backfill.worker.distill_facts",
+            "lyvure.backfill.worker.distill_facts",
             RecordingDistiller(transform=lambda queued: queued.content),
         ):
             await _drain(conn, embedding_model, gateway, _detector(), settings=_settings())
@@ -2212,7 +2214,7 @@ class TestTheConnectionLockIsNotHeldAcrossThePaidCall:
                 for queued in candidates
             ]
 
-        with patch("aura.backfill.worker.distill_facts", blocking_distill):
+        with patch("lyvure.backfill.worker.distill_facts", blocking_distill):
             sweep = asyncio.create_task(
                 advance_due_backfills(
                     conn,
@@ -2237,7 +2239,7 @@ class TestTheConnectionLockIsNotHeldAcrossThePaidCall:
 
     async def test_the_assertion_above_is_not_vacuous(self, conn, embedding_model) -> None:
         """A genuinely held lock DOES block that read, so the test can actually fail."""
-        from aura.db.connection import connection_lock
+        from lyvure.db.connection import connection_lock
 
         async with connection_lock(conn):
             with pytest.raises(asyncio.TimeoutError):

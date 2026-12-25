@@ -17,22 +17,22 @@ import numpy as np
 from fastembed import TextEmbedding
 from litellm.types.utils import ModelResponse
 
-from aura.backfill.worker import advance_due_backfills
-from aura.care.scan import scan_guild
-from aura.commands.ask import ask_command
-from aura.db.backfill_runs import get_running_runs, start_backfill_run
-from aura.db.care import SuggestionKind, open_suggestions
-from aura.db.extraction_queue import read_batch
-from aura.db.pending_facts import confirm_pending_fact, discard_pending_fact, get_pending_facts
-from aura.db.repository import create_fact, link_facts
-from aura.extraction.pipeline import _flush_channel
-from aura.main import AuraClient, build_intents
-from aura.plans.imports import import_batches_left
-from aura.plans.limits import Capability
-from aura.proactive import QuestionDetector
-from aura.proactive.gate import ProactiveGateConfig
-from aura.vector_index import active_index
 from discord_fakes import FakeAuthor, FakeGuild, FakeMessage
+from lyvure.backfill.worker import advance_due_backfills
+from lyvure.care.scan import scan_guild
+from lyvure.commands.ask import ask_command
+from lyvure.db.backfill_runs import get_running_runs, start_backfill_run
+from lyvure.db.care import SuggestionKind, open_suggestions
+from lyvure.db.extraction_queue import read_batch
+from lyvure.db.pending_facts import confirm_pending_fact, discard_pending_fact, get_pending_facts
+from lyvure.db.repository import create_fact, link_facts
+from lyvure.extraction.pipeline import _flush_channel
+from lyvure.main import LyvureClient, build_intents
+from lyvure.plans.imports import import_batches_left
+from lyvure.plans.limits import Capability
+from lyvure.proactive import QuestionDetector
+from lyvure.proactive.gate import ProactiveGateConfig
+from lyvure.vector_index import active_index
 from multilingual_cases import groups
 from tests.rehearsal.fleet import GUILDS, Community, Fleet
 from tests.rehearsal.invocation import Invocation
@@ -105,7 +105,7 @@ class Detector:
 @dataclass
 class Work:
     run: Fleet
-    client: AuraClient
+    client: LyvureClient
     vectors: TextEmbedding
     lockers: dict[int, int]
     day: int = 0
@@ -452,7 +452,7 @@ class History:
 @contextmanager
 def traffic(run: Fleet) -> Iterator[Work]:
     """Use real callbacks. Replace service boundaries and the simulated UTC clock."""
-    client = AuraClient(intents=build_intents(), settings=run.settings)
+    client = LyvureClient(intents=build_intents(), settings=run.settings)
     client.db = run.db
     client.deletion_ledger = run.ledger
     client.plan_gate = run.gate
@@ -475,7 +475,7 @@ def traffic(run: Fleet) -> Iterator[Work]:
             "proactive.listener",
             "proactive.responder",
         ):
-            stack.enter_context(patch(f"aura.{module}.utc_now", new=run.now))
+            stack.enter_context(patch(f"lyvure.{module}.utc_now", new=run.now))
         for module in ("extraction.distiller", "extraction.supersession", "synthesis"):
-            stack.enter_context(patch(f"aura.{module}.load_settings", new=lambda: run.settings))
+            stack.enter_context(patch(f"lyvure.{module}.load_settings", new=lambda: run.settings))
         yield work

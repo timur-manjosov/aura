@@ -25,7 +25,7 @@ modifier and their head noun both occur in it ("Herbstturnier" when only
 **Deterministic.** The same seed and size give the same facts and questions on
 every machine; a smaller corpus is a prefix of a larger one.
 
-Imports nothing from aura.
+Imports nothing from lyvure.
 """
 
 from __future__ import annotations

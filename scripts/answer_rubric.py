@@ -1,6 +1,6 @@
 """Score posted answers of the acceptance run against the quality rubric.
 
-    AURA_RUN_REAL_LLM=1 python scripts/answer_rubric.py FILE.jsonl [FILE.jsonl ...]
+    LYVURE_RUN_REAL_LLM=1 python scripts/answer_rubric.py FILE.jsonl [FILE.jsonl ...]
         [--judge openrouter/google/gemini-3.8-flash] [--limit 120] [--seed 6]
 
 docs/QUALITY_STANDARD.md, rule 4. Every row of a game-night acceptance result

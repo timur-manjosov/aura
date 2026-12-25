@@ -1,4 +1,4 @@
-"""aura.retrieval.lexical: every rule of the word-matching scorer, its boundaries, and attacks on it."""
+"""lyvure.retrieval.lexical: every rule of the word-matching scorer, its boundaries, and attacks on it."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import ClassVar
 
 import pytest
 
-from aura.retrieval.lexical import (
+from lyvure.retrieval.lexical import (
     MAX_QUERY_TOKENS,
     MAX_TOKEN_LENGTH,
     MIN_TYPO_LENGTH,
@@ -26,7 +26,7 @@ from aura.retrieval.lexical import (
     within_one_edit,
     word_match,
 )
-from aura.retrieval.stopwords import shipped_stopwords
+from lyvure.retrieval.stopwords import shipped_stopwords
 
 STOPWORDS = shipped_stopwords()
 NO_STOPWORDS: frozenset[str] = frozenset()

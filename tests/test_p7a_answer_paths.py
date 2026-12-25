@@ -9,9 +9,9 @@ import aiosqlite
 import pytest
 from fastembed import TextEmbedding
 
-from aura.db.repository import init_schema
-from aura.grounding import GroundingOutcome
-from aura.synthesis import SynthesisResult
+from lyvure.db.repository import init_schema
+from lyvure.grounding import GroundingOutcome
+from lyvure.synthesis import SynthesisResult
 from tests.test_answer_v2_paths import (
     _add,
     _ask,
@@ -48,11 +48,12 @@ async def _ask_v2(
     fact = await _add(conn, model, "The event starts on Saturday at 18:00.")
     with (
         patch(
-            "aura.commands.ask.synthesize_contract_answer",
+            "lyvure.commands.ask.synthesize_contract_answer",
             AsyncMock(return_value=_contract_for(fact)),
         ),
         patch(
-            "aura.commands.ask.verify_answer_v2", AsyncMock(return_value=GroundingOutcome.GROUNDED)
+            "lyvure.commands.ask.verify_answer_v2",
+            AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ),
     ):
         interaction = _interaction(conn, model, _v2(**overrides))
@@ -67,14 +68,14 @@ class TestAskV2:
         embed = (await _ask_v2(conn, embedding_model, **LABELS))["embed"]
         # Stufe 6d: the card looks carry the label without the colour emoji.
         assert embed.author.name.startswith("AI-generated · ")  # type: ignore[attr-defined]
-        assert embed.footer.text.endswith(" · Privacy: /aura-privacy")  # type: ignore[attr-defined]
+        assert embed.footer.text.endswith(" · Privacy: /lyvure-privacy")  # type: ignore[attr-defined]
 
     async def test_switched_off_neither_appears(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         embed = (await _ask_v2(conn, embedding_model))["embed"]
         assert "AI-generated" not in (embed.author.name or "")  # type: ignore[attr-defined]
-        assert "aura-privacy" not in (embed.footer.text or "")  # type: ignore[attr-defined]
+        assert "lyvure-privacy" not in (embed.footer.text or "")  # type: ignore[attr-defined]
 
 
 class TestAskLegacy:
@@ -84,9 +85,9 @@ class TestAskLegacy:
         fact = await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         result = SynthesisResult(answer="Saturday.", used_fact_ids=[fact.id], answers_question=True)
         with (
-            patch("aura.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
+            patch("lyvure.commands.ask.synthesize_answer", AsyncMock(return_value=result)),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -94,7 +95,7 @@ class TestAskLegacy:
             await _ask(interaction)
         embed = _sent(interaction)["embed"]
         assert embed.author.name == "🤖 AI-generated"  # type: ignore[attr-defined]
-        assert embed.footer.text == "Privacy: /aura-privacy"  # type: ignore[attr-defined]
+        assert embed.footer.text == "Privacy: /lyvure-privacy"  # type: ignore[attr-defined]
 
 
 class TestProactive:
@@ -102,11 +103,11 @@ class TestProactive:
         fact, message = await _proactive_setup(conn)
         with (
             patch(
-                "aura.proactive.responder.synthesize_contract_answer",
+                "lyvure.proactive.responder.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact, lead="The rules are in #welcome.")),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -118,7 +119,7 @@ class TestProactive:
         assert outcome.posted is True
         embed = message.channel.send.await_args.kwargs["embed"]  # type: ignore[union-attr]
         assert embed.author.name.startswith("AI-generated · ◎ Aura noticed")
-        assert embed.footer.text.endswith("Privacy: /aura-privacy")
+        assert embed.footer.text.endswith("Privacy: /lyvure-privacy")
 
     async def test_legacy_embed_is_labelled_when_switched_on(
         self, conn: aiosqlite.Connection
@@ -128,14 +129,14 @@ class TestProactive:
             answer="In #welcome.", used_fact_ids=[fact.id], answers_question=True
         )
         with (
-            patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
+            patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.proactive.responder.synthesize_contract_answer", _tripwire("v2")),
+            patch("lyvure.proactive.responder.synthesize_contract_answer", _tripwire("v2")),
         ):
             await _respond(conn, message, _settings(**LABELS))
         embed = message.channel.send.await_args.kwargs["embed"]  # type: ignore[union-attr]
         assert embed.author.name.startswith("🤖 AI-generated · ")
-        assert embed.footer.text.endswith(" · Privacy: /aura-privacy")
+        assert embed.footer.text.endswith(" · Privacy: /lyvure-privacy")

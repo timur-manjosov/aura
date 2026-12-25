@@ -1,9 +1,9 @@
 # Configuration reference
 
-Aura is configured entirely through environment variables. This page lists
+Lyvure is configured entirely through environment variables. This page lists
 every one of them, grouped by what it controls. The tables are generated from
-the settings classes themselves (`aura.config.Settings` and
-`aura_web.config.WebSettings`), so the type, default and bounds columns are what
+the settings classes themselves (`lyvure.config.Settings` and
+`lyvure_web.config.WebSettings`), so the type, default and bounds columns are what
 the code enforces. The `.env.example` column shows what the example files
 ship, which is not always the code default (see
 [Deviations](#deviations-between-the-code-and-the-example-files)).
@@ -16,9 +16,9 @@ them is switched on by default.
 
 | Process | Read by | Sources, highest priority first |
 |---|---|---|
-| Bot | `aura.config.Settings` (`load_settings()`) | process environment, then `.env` in the working directory |
-| Web backend | `aura_web.config.WebSettings` (prefix `AURA_WEB_`) | process environment, then `web/.env` |
-| Web frontend | `web/frontend/next.config.mjs` | `AURA_WEB_BACKEND_ORIGIN` at **build** time |
+| Bot | `lyvure.config.Settings` (`load_settings()`) | process environment, then `.env` in the working directory |
+| Web backend | `lyvure_web.config.WebSettings` (prefix `LYVURE_WEB_`) | process environment, then `web/.env` |
+| Web frontend | `web/frontend/next.config.mjs` | `LYVURE_WEB_BACKEND_ORIGIN` at **build** time |
 
 An invalid bot setting stops startup with one plain-text `ConfigurationError`
 naming the problem. Several settings are also checked against each other:
@@ -40,7 +40,7 @@ naming the problem. Several settings are also checked against each other:
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
 | `DISCORD_TOKEN` | secret string | empty | — | empty | The bot token. Startup fails if it is missing or blank. |
-| `DATABASE_PATH` | string | `data/aura.db` | — | `data/aura.db` | The SQLite (or SQLCipher) database file. |
+| `DATABASE_PATH` | string | `data/lyvure.db` | — | `data/lyvure.db` | The SQLite (or SQLCipher) database file. |
 | `EMBEDDING_MODEL` | string | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | — | `sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2` | The fastembed model loaded at startup. Changing it makes every stored embedding incompatible; the Docker image bakes in the default. |
 | `LOG_LEVEL` | string | `INFO` | — | `INFO` | Application log level. SDK payloads and exception traces are excluded from service logs. |
 
@@ -52,30 +52,30 @@ Every model setting is a litellm model string. `Settings.resolve_model` applies 
 |---|---|---|---|---|---|
 | `LLM_PROVIDER` | string (optional) | unset | — | `anthropic` | Read and validated, but no runtime code reads it: litellm takes the provider from the model string. |
 | `LLM_API_KEY` | secret string (optional) | unset | — | empty | The one API key for every model call. Unset = every LLM feature reports itself as not configured; everything else runs. |
-| `SYNTHESIS_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Writes `/aura-ask` answers in the legacy format. The fallback for `PROACTIVE_MODEL`, `EXTRACTION_MODEL`, `SUPERSESSION_MODEL`, `VARIANT_MODEL` and `ANSWER_V2_MODEL`. |
+| `SYNTHESIS_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Writes `/lyvure-ask` answers in the legacy format. The fallback for `PROACTIVE_MODEL`, `EXTRACTION_MODEL`, `SUPERSESSION_MODEL`, `VARIANT_MODEL` and `ANSWER_V2_MODEL`. |
 | `PROACTIVE_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Writes proactive answers (either format). Unset = `SYNTHESIS_MODEL`. |
 | `EXTRACTION_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | The distillation call of live extraction and backfill. Unset = `SYNTHESIS_MODEL`. |
 | `SUPERSESSION_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Judges what a dedup hit means (successor, complement, conflict, false positive). Unset = `SYNTHESIS_MODEL`. |
 | `VARIANT_MODEL` | string (optional) | unset | — | `openrouter/anthropic/claude-haiku-4.5` | Writes paraphrased variants of a new fact. Unset = `SYNTHESIS_MODEL`. |
 | `VARIANT_AUDIT_MODEL` | string (optional) | unset | — | `openrouter/openai/gpt-4o-mini` | Audits every variant before it is stored. No fallback: unset = no variants. |
-| `GROUNDING_CHECK_MODEL` | string (optional) | unset | — | `openrouter/openai/gpt-4o-mini` | The legacy answer check before `/aura-ask` replies and before a proactive post. No fallback: unset = answers are sent unchecked (logged at every send). |
-| `ANSWER_V2_MODEL` | string (optional) | unset | — | commented out (`openrouter/anthropic/claude-haiku-4.5`) | Writes v2 `/aura-ask` answers. Unset = `SYNTHESIS_MODEL`. |
+| `GROUNDING_CHECK_MODEL` | string (optional) | unset | — | `openrouter/openai/gpt-4o-mini` | The legacy answer check before `/lyvure-ask` replies and before a proactive post. No fallback: unset = answers are sent unchecked (logged at every send). |
+| `ANSWER_V2_MODEL` | string (optional) | unset | — | commented out (`openrouter/anthropic/claude-haiku-4.5`) | Writes v2 `/lyvure-ask` answers. Unset = `SYNTHESIS_MODEL`. |
 | `ANSWER_V2_CHECK_MODEL` | string (optional) | unset | — | commented out (`openrouter/openai/gpt-4o-mini`) | Checks v2 answers of both triggers. Unset = `GROUNDING_CHECK_MODEL`; selecting v2 without either refuses to start. |
 | `EXTRACTION_VERIFY_MODEL` | string (optional) | unset | — | commented out (`openrouter/z-ai/glm-5.3-flash`) | **Dark switch.** The extraction verification: drops candidates their batch does not support. Unset = no verification. No fallback. |
 
-### /aura-ask: retrieval, caps and output ceilings
+### /lyvure-ask: retrieval, caps and output ceilings
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `SIMILARITY_THRESHOLD` | float | `0.4` | — | `0.4` | Minimum cosine similarity at which a fact qualifies for `/aura-ask` on similarity alone. |
-| `ASK_LEXICAL_COVERAGE_THRESHOLD` | float | `0.5` | > 0.0, ≤ 1.0 | `0.5` | Lexical coverage at which a fact below `SIMILARITY_THRESHOLD` still qualifies for `/aura-ask`. |
+| `SIMILARITY_THRESHOLD` | float | `0.4` | — | `0.4` | Minimum cosine similarity at which a fact qualifies for `/lyvure-ask` on similarity alone. |
+| `ASK_LEXICAL_COVERAGE_THRESHOLD` | float | `0.5` | > 0.0, ≤ 1.0 | `0.5` | Lexical coverage at which a fact below `SIMILARITY_THRESHOLD` still qualifies for `/lyvure-ask`. |
 | `ASK_LEXICAL_SIMILARITY_FLOOR` | float | `0.05` | ≥ -1.0, ≤ 1.0 | `0.05` | The similarity a fact still needs to qualify by its words. |
 | `ASK_LEXICAL_RANKING_WEIGHT` | float | `0.5` | ≥ 0.0, ≤ 10.0 | `0.5` | Weight of coverage in the ranking (similarity + weight × coverage). |
-| `ASK_DAILY_CAP_FREE` | int | `10` | ≥ 0, ≤ 1000000 | `10` | Paid `/aura-ask` answers per guild per UTC day on Free. |
+| `ASK_DAILY_CAP_FREE` | int | `10` | ≥ 0, ≤ 1000000 | `10` | Paid `/lyvure-ask` answers per guild per UTC day on Free. |
 | `ASK_DAILY_CAP_PRO` | int | `25` | ≥ 0, ≤ 1000000 | `25` | The same on Pro (also with `BILLING_MODE=disabled` and for complimentary guilds). |
 | `ASK_USER_DAILY_CAP_FREE` | int | `5` | ≥ 0, ≤ 1000000 | `5` | Paid answers per member per UTC day on Free. |
-| `ASK_SYNTHESIS_MAX_OUTPUT_TOKENS` | int | `700` | ≥ 256, ≤ 8192 | `700` | Output ceiling of every legacy synthesis call (`/aura-ask` and proactive relief). A reply cut off is not sent. |
-| `ASK_REQUEST_TIMEOUT_SECONDS` | float | `60` | ≥ 5, ≤ 300 | `60` | Hard deadline on `/aura-ask`'s answer call (both formats), enforced with `asyncio.wait_for` because litellm's `timeout` limits each read, not the call. On expiry the member gets a short ephemeral notice; the ask ledger slot already claimed stays counted. |
+| `ASK_SYNTHESIS_MAX_OUTPUT_TOKENS` | int | `700` | ≥ 256, ≤ 8192 | `700` | Output ceiling of every legacy synthesis call (`/lyvure-ask` and proactive relief). A reply cut off is not sent. |
+| `ASK_REQUEST_TIMEOUT_SECONDS` | float | `60` | ≥ 5, ≤ 300 | `60` | Hard deadline on `/lyvure-ask`'s answer call (both formats), enforced with `asyncio.wait_for` because litellm's `timeout` limits each read, not the call. On expiry the member gets a short ephemeral notice; the ask ledger slot already claimed stays counted. |
 | `GROUNDING_MAX_OUTPUT_TOKENS` | int | `300` | ≥ 128, ≤ 4096 | `300` | Output ceiling of every legacy grounding check. A check cut off fails closed. |
 
 ### Proactive relief
@@ -124,7 +124,7 @@ Every model setting is a litellm model string. `Settings.resolve_model` applies 
 
 ### Knowledge care (Stufe 6h)
 
-The care scan compares a server's active facts with each other and stores suggestions for `/aura-pending`; it never retires a fact itself. Judge calls share the guild's supersession number (`SUPERSESSION_DAILY_CAP`, or the plan's `PLAN_*_SUPERSESSION_DAILY_HINTS`) with extraction.
+The care scan compares a server's active facts with each other and stores suggestions for `/lyvure-pending`; it never retires a fact itself. Judge calls share the guild's supersession number (`SUPERSESSION_DAILY_CAP`, or the plan's `PLAN_*_SUPERSESSION_DAILY_HINTS`) with extraction.
 
 | Variable | Type | Default | Bounds | `.env.example` | Meaning |
 |---|---|---|---|---|---|
@@ -139,7 +139,7 @@ The care scan compares a server's active facts with each other and stores sugges
 | `CARE_SCAN_INTERVAL_SECONDS` | float | `900.0` | ≥ 60.0, ≤ 86400.0 | `900` | How often the sweeper looks for servers whose facts changed. A fact becoming active wakes it sooner (30 s debounce). |
 | `CARE_JUDGE_TIMEOUT_SECONDS` | float | `90.0` | ≥ 5.0, ≤ 600.0 | `90` | Hard deadline on one judge call (`asyncio.wait_for`). |
 | `CARE_MAX_FACTS` | int | `5000` | ≥ 10, ≤ 50000 | `5000` | The newest this many active facts are scanned. |
-| `DIGEST_CARE_LINE` | bool | `true` | — | `true` | Adds the number of open suggestions and `/aura-pending` to a nonempty digest. |
+| `DIGEST_CARE_LINE` | bool | `true` | — | `true` | Adds the number of open suggestions and `/lyvure-pending` to a nonempty digest. |
 
 ### Backfill
 
@@ -166,13 +166,13 @@ Dark by default: with both format switches on `legacy`, none of these settings c
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `ANSWER_FORMAT` | `legacy` / `v2` | `legacy` | — | `legacy` | **Dark switch.** `/aura-ask`'s answer format. `v2` = structured contract, checked statement by statement, rendered as a card. |
+| `ANSWER_FORMAT` | `legacy` / `v2` | `legacy` | — | `legacy` | **Dark switch.** `/lyvure-ask`'s answer format. `v2` = structured contract, checked statement by statement, rendered as a card. |
 | `PROACTIVE_ANSWER_FORMAT` | `legacy` / `v2` | `legacy` | — | `legacy` | **Dark switch.** The same for proactive relief. |
 | `ANSWER_CARD_STYLE` | `embed` / `container` | `embed` | — | `embed` | How v2 cards and card looks are drawn: embed or Components V2 container. |
 | `ANSWER_V2_MAX_OUTPUT_TOKENS` | int | `1000` | ≥ 256, ≤ 8192 | `1000` | Output ceiling of one v2 answer. |
 | `ANSWER_V2_CHECK_MAX_OUTPUT_TOKENS` | int | `600` | ≥ 128, ≤ 4096 | `600` | Output ceiling of one v2 check. |
-| `ANSWER_V2_PROVIDERS` | string | empty | — | commented out (`DeepInfra`) | OpenRouter providers for `/aura-ask`'s v2 answer. |
-| `ANSWER_V2_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`off`) | OpenRouter reasoning effort for `/aura-ask`'s v2 answer. |
+| `ANSWER_V2_PROVIDERS` | string | empty | — | commented out (`DeepInfra`) | OpenRouter providers for `/lyvure-ask`'s v2 answer. |
+| `ANSWER_V2_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`off`) | OpenRouter reasoning effort for `/lyvure-ask`'s v2 answer. |
 | `ANSWER_V2_CHECK_PROVIDERS` | string | empty | — | commented out (`Together`) | OpenRouter providers for the v2 check (both triggers). |
 | `ANSWER_V2_CHECK_REASONING` | `""` / `off` / `low` / `medium` / `high` | empty | — | commented out (`low`) | OpenRouter reasoning effort for the v2 check. |
 | `ANSWER_V2_DENY_DATA_COLLECTION` | bool | `false` | — | `false` | Data policy for both v2 calls. |
@@ -186,16 +186,16 @@ the same delivery, source, privacy and length rules.
 |---|---|---|---|---|---|
 | `DIGEST_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = the digest in the card look. |
 | `ONBOARDING_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = the onboarding message in the card look. |
-| `PLAN_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = `/aura-plan` in the card look. |
+| `PLAN_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = `/lyvure-plan` in the card look. |
 | `NOTICE_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch.** `card` = command confirmations and the Pro refusal in the card look. |
-| `ANSWER_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch (Stufe 6d).** `card` = a legacy-format `/aura-ask` reply (answer, nothing recorded, possibly related, limit, error) as an answer card with source buttons. Read only while `ANSWER_FORMAT=legacy`. |
+| `ANSWER_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch (Stufe 6d).** `card` = a legacy-format `/lyvure-ask` reply (answer, nothing recorded, possibly related, limit, error) as an answer card with source buttons. Read only while `ANSWER_FORMAT=legacy`. |
 | `PROACTIVE_LOOK` | `classic` / `card` | `classic` | — | `classic` | **Dark switch (Stufe 6d).** `card` = a legacy-format proactive answer as an answer card with source buttons. Read only while `PROACTIVE_ANSWER_FORMAT=legacy`. |
 
 ### Digest and onboarding
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `DIGEST_CHECK_INTERVAL_SECONDS` | float | `3600.0` | ≥ 1.0, ≤ 86400.0 | `3600` | How often the scheduler asks which guilds are due. Not the digest interval, which each guild sets with `/aura-digest`. |
+| `DIGEST_CHECK_INTERVAL_SECONDS` | float | `3600.0` | ≥ 1.0, ≤ 86400.0 | `3600` | How often the scheduler asks which guilds are due. Not the digest interval, which each guild sets with `/lyvure-digest`. |
 | `ONBOARDING_FACT_LIMIT` | int | `15` | ≥ 1, ≤ 100 | `15` | Most facts in one onboarding message. |
 | `ONBOARDING_DAILY_CAP` | int | `20` | ≥ 0, ≤ 1000000 | `20` | Maximum delivery attempts per server and UTC day, including requested private copies. Zero pauses delivery. |
 
@@ -210,16 +210,16 @@ copy request can also wait one minute for its turn in a join wave.
   uses the first check after the interval elapses, including an exact match.
   A daylight-saving transition can move local delivery by an hour. The first
   window begins at activation. A restart combines overdue changes into one
-  window. `/aura-digest preview:true` is private and reads saved settings.
+  window. `/lyvure-digest preview:true` is private and reads saved settings.
   Dashboard preview requires both `INTERNAL_SETUP_API_ENABLED` and
   `INTERNAL_KNOWLEDGE_API_ENABLED`. It does not require web review.
 - **Welcome.** Configure one channel and enable Server Members Intent.
-  Aura skips bot and system accounts, unreadable selections and repeat joins
+  Lyvure skips bot and system accounts, unreadable selections and repeat joins
   less than 24 hours apart while the receipt exists. Only current rules,
   status changes and general facts qualify. The privacy line follows
   `PRIVACY_INFO_ENABLED`.
   Only the recipient of an acknowledged welcome can request a private copy
-  with `/aura-help welcome_dm:true`. A declined DM consumes that attempt.
+  with `/lyvure-help welcome_dm:true`. A declined DM consumes that attempt.
   Receipt availability follows `ONBOARDING_SEND_RETENTION_DAYS`. A separate
   daily count has no member ID. Retention removes counts before today.
 
@@ -258,17 +258,17 @@ wording once the original week has changed.
 | `INTERNAL_API_SECRET` | secret string (optional) | unset | — | empty | Shared secret of the internal billing API (at least 32 characters). Unset = the API does not start. |
 | `INTERNAL_API_HOST` | string | `127.0.0.1` | — | commented out (`127.0.0.1`) | Listen address of the internal billing API (`docker-compose.yml` sets `0.0.0.0`). |
 | `INTERNAL_API_PORT` | int | `8081` | ≥ 1, ≤ 65535 | commented out (`8081`) | Listen port of the internal billing API. |
-| `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Enables setup overview, state with health and apply. Off returns `setup_disabled` from the bot. Discord setup and `/aura-health` remain available. See ROLLOUT.md. |
+| `INTERNAL_SETUP_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Enables setup overview, state with health and apply. Off returns `setup_disabled` from the bot. Discord setup and `/lyvure-health` remain available. See ROLLOUT.md. |
 | `INTERNAL_KNOWLEDGE_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard read a server's facts, its open candidates and its data overview through the internal API. Off = those routes answer `knowledge_disabled`. See ROLLOUT.md. |
-| `INTERNAL_REVIEW_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard confirm or discard candidates, the same decisions as `/aura-pending`. Effective only together with `INTERNAL_KNOWLEDGE_API_ENABLED`. Off = `review_disabled`. See ROLLOUT.md. |
+| `INTERNAL_REVIEW_API_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Lets the web dashboard confirm or discard candidates, the same decisions as `/lyvure-pending`. Effective only together with `INTERNAL_KNOWLEDGE_API_ENABLED`. Off = `review_disabled`. See ROLLOUT.md. |
 | `BILLING_RENEWAL_GRACE_HOURS` | float | `72.0` | ≥ 0.0, ≤ 720.0 | `72` | How long Pro survives past the paid-through date while a renewal is unconfirmed. |
 | `BILLING_PAYMENT_GRACE_DAYS` | float | `7.0` | ≥ 0.0, ≤ 60.0 | `7` | How long Pro survives a failed renewal payment. |
 | `BILLING_COMPLIMENTARY_GUILD_IDS` | string | empty | — | empty | Comma-separated guild IDs on Pro without a subscription. |
-| `BILLING_DASHBOARD_URL` | string (optional) | unset | — | empty | Absolute URL shown in `/aura-plan` and in the Pro refusal. |
+| `BILLING_DASHBOARD_URL` | string (optional) | unset | — | empty | Absolute URL shown in `/lyvure-plan` and in the Pro refusal. |
 
 ### Plans and quotas (Stufe 6a)
 
-`/aura-plan notices:true` opts into private usage notices in the selected manager channel. Use `/aura-plan notices:false` to disable them.
+`/lyvure-plan notices:true` opts into private usage notices in the selected manager channel. Use `/lyvure-plan notices:false` to disable them.
 
 With `PLAN_TIERS_ENABLED=true`, enforced billing selects the applicable plan. Disabled billing uses Pro limits and starts no trial. Every integer is bounded ≥ 0, ≤ 1,000,000 unless noted; every float rejects NaN and infinity.
 
@@ -276,9 +276,9 @@ With `PLAN_TIERS_ENABLED=true`, enforced billing selects the applicable plan. Di
 |---|---|---|---|---|---|
 | `PLAN_TIERS_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Off uses the earlier Free/Pro gates without tier quotas. On = Free, Pro and Pro Plus with the limits below, the trial and the cost brakes. See ROLLOUT.md, "Plans and quotas (Stufe 6a)". |
 | `BILLING_COMPLIMENTARY_PLUS_GUILD_IDS` | string | empty | guild IDs only | empty | Comma-separated guild IDs on Pro Plus without a subscription. Spaces are tolerated; anything else is refused at start. |
-| `PLAN_FREE_MONTHLY_ANSWERS` / `PLAN_PRO_MONTHLY_ANSWERS` / `PLAN_PRO_PLUS_MONTHLY_ANSWERS` | int | `100` / `750` / `2500` | as above | same | AI answers per calendar month (UTC): `/aura-ask` answers when their paid slot is claimed, plus proactive posts. An in-flight proactive reservation holds capacity until delivery or known failure. An uncertain handoff remains charged through reset. |
-| `PLAN_FREE_DAILY_ANSWERS` / `PLAN_PRO_DAILY_ANSWERS` / `PLAN_PRO_PLUS_DAILY_ANSWERS` | int | `10` / `100` / `300` | as above | same | `/aura-ask` answers per server per UTC day (replace `ASK_DAILY_CAP_FREE` / `_PRO` while plans are on). |
-| `PLAN_FREE_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_PLUS_MEMBER_DAILY_ANSWERS` | int | `5` / `20` / `30` | as above | same | `/aura-ask` answers per member per UTC day, counted by Discord user ID. |
+| `PLAN_FREE_MONTHLY_ANSWERS` / `PLAN_PRO_MONTHLY_ANSWERS` / `PLAN_PRO_PLUS_MONTHLY_ANSWERS` | int | `100` / `750` / `2500` | as above | same | AI answers per calendar month (UTC): `/lyvure-ask` answers when their paid slot is claimed, plus proactive posts. An in-flight proactive reservation holds capacity until delivery or known failure. An uncertain handoff remains charged through reset. |
+| `PLAN_FREE_DAILY_ANSWERS` / `PLAN_PRO_DAILY_ANSWERS` / `PLAN_PRO_PLUS_DAILY_ANSWERS` | int | `10` / `100` / `300` | as above | same | `/lyvure-ask` answers per server per UTC day (replace `ASK_DAILY_CAP_FREE` / `_PRO` while plans are on). |
+| `PLAN_FREE_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_MEMBER_DAILY_ANSWERS` / `PLAN_PRO_PLUS_MEMBER_DAILY_ANSWERS` | int | `5` / `20` / `30` | as above | same | `/lyvure-ask` answers per member per UTC day, counted by Discord user ID. |
 | `PLAN_FREE_CAPTURE_CHANNELS` / `PLAN_PRO_CAPTURE_CHANNELS` / `PLAN_PRO_PLUS_CAPTURE_CHANNELS` | int (optional) | `2` / unset / unset | ≥ 0, ≤ 10,000; blank = unlimited | `2` / empty / empty | Channels in which automatic fact extraction runs. More channels can stay switched on; only the first N by channel ID run. |
 | `PLAN_FREE_CAPTURE_DAILY_BATCHES` / `PLAN_PRO_CAPTURE_DAILY_BATCHES` / `PLAN_PRO_PLUS_CAPTURE_DAILY_BATCHES` | int | `5` / `12` / `35` | as above | same | Extraction batches (up to 20 candidate messages each) per server per UTC day; replace `EXTRACTION_DAILY_CAP` while plans are on. Further batches wait for the next day. |
 | `PLAN_FREE_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_SUPERSESSION_DAILY_HINTS` / `PLAN_PRO_PLUS_SUPERSESSION_DAILY_HINTS` | int | `2` / `3` / `8` | as above | same | Shared extraction and care judge calls per server per UTC day. Replace `SUPERSESSION_DAILY_CAP` while plans are on. |
@@ -315,12 +315,12 @@ Keep the latest matching ledger when restoring an older main snapshot.
 | `GUILD_PURGE_GRACE_DAYS` | int | `30` | ≥ 1, ≤ 365 | `30` | Days between leaving a server and purging its data. |
 | `DATA_PURGE_CHECK_INTERVAL_SECONDS` | float | `3600.0` | ≥ 60.0, ≤ 86400.0 | `3600` | How often the purge job runs. |
 | `PROACTIVE_SIGNAL_RETENTION_DAYS` | int | `90` | ≥ 1, ≤ 3650 | `90` | Age limit for diagnostics. Keep detached current-month escalation charges until the month ends. |
-| `ASK_MEMBER_ID_RETENTION_DAYS` | int | `2` | ≥ 1, ≤ 3650 | `2` | Days after which the member ID on `/aura-ask` counters is replaced by 0. |
+| `ASK_MEMBER_ID_RETENTION_DAYS` | int | `2` | ≥ 1, ≤ 3650 | `2` | Days after which the member ID on `/lyvure-ask` counters is replaced by 0. |
 | `ONBOARDING_SEND_RETENTION_DAYS` | int | `30` | ≥ 1, ≤ 3650 | `30` | Retention of the welcome records. |
-| `DATA_DELETION_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-forget`, `/aura-delete-server-data`, `/aura-operator-privacy` and the member's delete button. Requires `PRIVACY_INFO_ENABLED`. |
-| `DATA_EXPORT_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/aura-export`. |
+| `DATA_DELETION_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/lyvure-forget`, `/lyvure-delete-server-data`, `/lyvure-operator-privacy` and the member's delete button. Requires `PRIVACY_INFO_ENABLED`. |
+| `DATA_EXPORT_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers `/lyvure-export`. |
 | `EXPORT_COOLDOWN_SECONDS` | float | `600.0` | ≥ 60.0, ≤ 86400.0 | `600` | Cooldown between two exports. |
-| `PRIVACY_INFO_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers private counts and pause/resume in `/aura-privacy` and shows the privacy line under answers, the capture notice and the welcome line. Requires `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`. |
+| `PRIVACY_INFO_ENABLED` | bool | `false` | — | `false` | **Dark switch.** Registers private counts and pause/resume in `/lyvure-privacy` and shows the privacy line under answers, the capture notice and the welcome line. Requires `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`. |
 | `PRIVACY_POLICY_URL` | string (optional) | unset | — | commented out (`https://example.org/privacy`) | Absolute https URL of the privacy policy. |
 | `PRIVACY_CONTACT` | string (optional) | unset | — | commented out (`privacy@example.org`) | One short line naming the privacy contact. |
 | `AI_LABEL_ENABLED` | bool | `false` | — | `false` | **Dark switch.** "🤖 AI-generated" on both answer types. |
@@ -368,8 +368,8 @@ Keep the latest matching ledger when restoring an older main snapshot.
 ## Web backend settings (`web/.env`)
 
 The web service shares no configuration with the bot. Only two values must
-match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
-`DISCORD_TOKEN`, and `AURA_WEB_BOT_INTERNAL_API_SECRET` equals the bot's
+match across the two files: `LYVURE_WEB_DISCORD_BOT_TOKEN` equals the bot's
+`DISCORD_TOKEN`, and `LYVURE_WEB_BOT_INTERNAL_API_SECRET` equals the bot's
 `INTERNAL_API_SECRET`. Refused values are never echoed into an error
 (`hide_input_in_errors`).
 
@@ -377,64 +377,64 @@ match across the two files: `AURA_WEB_DISCORD_BOT_TOKEN` equals the bot's
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_DISCORD_CLIENT_ID` | string | empty | — | empty | The Discord application's OAuth2 client ID. |
-| `AURA_WEB_DISCORD_CLIENT_SECRET` | secret string | empty | — | empty | Its client secret. |
-| `AURA_WEB_DISCORD_BOT_TOKEN` | secret string | empty | — | empty | The bot's own token, used only to list the guilds Aura is in. |
-| `AURA_WEB_OAUTH_REDIRECT_URI` | string | `http://localhost:3000/api/auth/callback` | — | `http://localhost:3000/api/auth/callback` | OAuth2 redirect URI; must match the one registered on the application byte for byte. |
-| `AURA_WEB_POST_LOGIN_REDIRECT_URL` | string | `http://localhost:3000/` | — | `http://localhost:3000/` | Where the browser goes after login. Config only, never a query parameter. |
-| `AURA_WEB_DISCORD_API_BASE` | string | `https://discord.com/api/v10` | — | commented out (`https://discord.com/api/v10`) | Discord API base URL. |
-| `AURA_WEB_HTTP_TIMEOUT_SECONDS` | float | `10.0` | > 0 | commented out (`10.0`) | Timeout of every outbound HTTP call. |
+| `LYVURE_WEB_DISCORD_CLIENT_ID` | string | empty | — | empty | The Discord application's OAuth2 client ID. |
+| `LYVURE_WEB_DISCORD_CLIENT_SECRET` | secret string | empty | — | empty | Its client secret. |
+| `LYVURE_WEB_DISCORD_BOT_TOKEN` | secret string | empty | — | empty | The bot's own token, used only to list the guilds Lyvure is in. |
+| `LYVURE_WEB_OAUTH_REDIRECT_URI` | string | `http://localhost:3000/api/auth/callback` | — | `http://localhost:3000/api/auth/callback` | OAuth2 redirect URI; must match the one registered on the application byte for byte. |
+| `LYVURE_WEB_POST_LOGIN_REDIRECT_URL` | string | `http://localhost:3000/` | — | `http://localhost:3000/` | Where the browser goes after login. Config only, never a query parameter. |
+| `LYVURE_WEB_DISCORD_API_BASE` | string | `https://discord.com/api/v10` | — | commented out (`https://discord.com/api/v10`) | Discord API base URL. |
+| `LYVURE_WEB_HTTP_TIMEOUT_SECONDS` | float | `10.0` | > 0 | commented out (`10.0`) | Timeout of every outbound HTTP call. |
 
 ### Sessions and cookies
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_SESSION_COOKIE_SECURE` | bool | `true` | — | commented out (`true`) | `Secure` flag on the session cookie. |
-| `AURA_WEB_SESSION_COOKIE_SAMESITE` | `lax` / `strict` / `none` | `lax` | — | commented out (`lax`) | `SameSite` of the cookies; `strict` breaks the OAuth2 state check. |
-| `AURA_WEB_SESSION_COOKIE_NAME` | string | `aura_session` | — | commented out (`aura_session`) | Session cookie name. |
-| `AURA_WEB_OAUTH_STATE_COOKIE_NAME` | string | `aura_oauth_state` | — | commented out (`aura_oauth_state`) | OAuth2 state cookie name. |
-| `AURA_WEB_SESSION_TTL_SECONDS` | int | `604800` | > 0 | commented out (`604800`) | Session lifetime (sessions are in memory only). |
-| `AURA_WEB_OAUTH_STATE_TTL_SECONDS` | int | `600` | > 0 | commented out (`600`) | Lifetime of a pending OAuth2 state. |
-| `AURA_WEB_MAX_SESSIONS` | int | `10000` | > 0 | commented out (`10000`) | Most sessions kept; the oldest is evicted first. |
-| `AURA_WEB_MAX_PENDING_STATES` | int | `10000` | > 0 | commented out (`10000`) | Most pending OAuth2 states kept. |
+| `LYVURE_WEB_SESSION_COOKIE_SECURE` | bool | `true` | — | commented out (`true`) | `Secure` flag on the session cookie. |
+| `LYVURE_WEB_SESSION_COOKIE_SAMESITE` | `lax` / `strict` / `none` | `lax` | — | commented out (`lax`) | `SameSite` of the cookies; `strict` breaks the OAuth2 state check. |
+| `LYVURE_WEB_SESSION_COOKIE_NAME` | string | `lyvure_session` | — | commented out (`lyvure_session`) | Session cookie name. |
+| `LYVURE_WEB_OAUTH_STATE_COOKIE_NAME` | string | `lyvure_oauth_state` | — | commented out (`lyvure_oauth_state`) | OAuth2 state cookie name. |
+| `LYVURE_WEB_SESSION_TTL_SECONDS` | int | `604800` | > 0 | commented out (`604800`) | Session lifetime (sessions are in memory only). |
+| `LYVURE_WEB_OAUTH_STATE_TTL_SECONDS` | int | `600` | > 0 | commented out (`600`) | Lifetime of a pending OAuth2 state. |
+| `LYVURE_WEB_MAX_SESSIONS` | int | `10000` | > 0 | commented out (`10000`) | Most sessions kept; the oldest is evicted first. |
+| `LYVURE_WEB_MAX_PENDING_STATES` | int | `10000` | > 0 | commented out (`10000`) | Most pending OAuth2 states kept. |
 
 ### Guild-list caches
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_BOT_GUILDS_CACHE_TTL_SECONDS` | float | `60.0` | > 0 | commented out (`60`) | How long Aura's own guild list is reused. |
-| `AURA_WEB_BOT_GUILDS_STALE_TOLERANCE_SECONDS` | float | `300.0` | ≥ 0 | commented out (`300`) | How long past that it may be served while a refresh fails. |
-| `AURA_WEB_USER_GUILDS_CACHE_TTL_SECONDS` | float | `30.0` | > 0 | commented out (`30`) | How long a user's guild list is reused. |
-| `AURA_WEB_USER_GUILDS_STALE_TOLERANCE_SECONDS` | float | `60.0` | ≥ 0 | commented out (`60`) | How long past that it may be served while a refresh fails. |
+| `LYVURE_WEB_BOT_GUILDS_CACHE_TTL_SECONDS` | float | `60.0` | > 0 | commented out (`60`) | How long Lyvure's own guild list is reused. |
+| `LYVURE_WEB_BOT_GUILDS_STALE_TOLERANCE_SECONDS` | float | `300.0` | ≥ 0 | commented out (`300`) | How long past that it may be served while a refresh fails. |
+| `LYVURE_WEB_USER_GUILDS_CACHE_TTL_SECONDS` | float | `30.0` | > 0 | commented out (`30`) | How long a user's guild list is reused. |
+| `LYVURE_WEB_USER_GUILDS_STALE_TOLERANCE_SECONDS` | float | `60.0` | ≥ 0 | commented out (`60`) | How long past that it may be served while a refresh fails. |
 
 ### Stripe
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_STRIPE_SECRET_KEY` | secret string | empty | — | empty | Stripe API key (a restricted test key). A live key refuses to start unless live mode is allowed. |
-| `AURA_WEB_STRIPE_WEBHOOK_SECRET` | secret string | empty | — | empty | Webhook signing secret; every webhook is verified against it before its body is read. |
-| `AURA_WEB_STRIPE_PRICES` | string | empty | `plan:interval=price_…`, comma-separated, exactly the four slots `pro:month`, `pro:year`, `pro_plus:month`, `pro_plus:year` | empty | Stufe 6b: the price of every plan and interval. A subscription has a plan only while every item is on that plan's prices at quantity ≥ 1. Checked against Stripe at startup (interval, EUR base, USD option all or none, Pro Plus above Pro). |
-| `AURA_WEB_STRIPE_PRICE_ID` | string | empty | — | commented out | Phase 4c's single Pro price; read as Pro monthly only while `AURA_WEB_STRIPE_PRICES` is empty. Both set refuses to start. |
-| `AURA_WEB_STRIPE_FOUNDER_PRICES` | string | empty | `pro:month=…,pro:year=…` only | commented out | Stufe 6b: founder prices for Pro. Off without `AURA_WEB_FOUNDER_UNTIL`; both or neither. |
-| `AURA_WEB_FOUNDER_UNTIL` | ISO 8601 instant with offset | empty | — | commented out | End of the founder window (exclusive). Founder prices are sold only before it; existing founder subscriptions keep their price. |
-| `AURA_WEB_STRIPE_PRICE_CACHE_TTL_SECONDS` | float | `300.0` | ≥ 10, ≤ 3600 | commented out (`300`) | How long the prices read from Stripe are reused before a refresh. |
-| `AURA_WEB_STRIPE_PRICE_MAX_AGE_SECONDS` | float | `900.0` | ≥ 10, ≤ 86400 | commented out (`900`) | Oldest price copy still shown while Stripe cannot be read; older, nothing is sold. |
-| `AURA_WEB_CHECKOUT_SESSION_MINUTES` | int | `30` | ≥ 30, ≤ 1430 | commented out (`30`) | Hosted session and bot lease minimum. The deadline rounds up to the next ten-minute boundary. |
-| `AURA_WEB_CHECKOUT_INTENT_MAX_ENTRIES` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Accepted for compatibility. Live checkout leases persist on the bot until activation or expiry. |
-| `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID` | string (optional) | unset | — | commented out | Customer-portal configuration every portal session opens with. Unset = the account default. |
-| `AURA_WEB_STRIPE_ALLOW_LIVE_MODE` | bool | `false` | — | commented out (`false`) | **Dark switch.** Allows a live Stripe key. |
-| `AURA_WEB_STRIPE_API_BASE` | string | `https://api.stripe.com` | — | commented out (`https://api.stripe.com`) | Stripe API base URL. |
-| `AURA_WEB_CHECKOUT_SUCCESS_URL` | string | `http://localhost:3000/?checkout=success` | — | commented out (`http://localhost:3000/?checkout=success`) | Return URL after a completed checkout. |
-| `AURA_WEB_CHECKOUT_CANCEL_URL` | string | `http://localhost:3000/?checkout=cancelled` | — | commented out (`http://localhost:3000/?checkout=cancelled`) | Return URL after a cancelled checkout. |
-| `AURA_WEB_BILLING_PORTAL_RETURN_URL` | string | `http://localhost:3000/` | — | commented out (`http://localhost:3000/`) | Return URL from the billing portal. |
-| `AURA_WEB_STRIPE_RECONCILE_INTERVAL_SECONDS` | float | `21600.0` | ≥ 60.0, ≤ 604800.0 | commented out (`21600`) | How often every subscription is re-fetched from Stripe, independent of webhooks. |
+| `LYVURE_WEB_STRIPE_SECRET_KEY` | secret string | empty | — | empty | Stripe API key (a restricted test key). A live key refuses to start unless live mode is allowed. |
+| `LYVURE_WEB_STRIPE_WEBHOOK_SECRET` | secret string | empty | — | empty | Webhook signing secret; every webhook is verified against it before its body is read. |
+| `LYVURE_WEB_STRIPE_PRICES` | string | empty | `plan:interval=price_…`, comma-separated, exactly the four slots `pro:month`, `pro:year`, `pro_plus:month`, `pro_plus:year` | empty | Stufe 6b: the price of every plan and interval. A subscription has a plan only while every item is on that plan's prices at quantity ≥ 1. Checked against Stripe at startup (interval, EUR base, USD option all or none, Pro Plus above Pro). |
+| `LYVURE_WEB_STRIPE_PRICE_ID` | string | empty | — | commented out | Phase 4c's single Pro price; read as Pro monthly only while `LYVURE_WEB_STRIPE_PRICES` is empty. Both set refuses to start. |
+| `LYVURE_WEB_STRIPE_FOUNDER_PRICES` | string | empty | `pro:month=…,pro:year=…` only | commented out | Stufe 6b: founder prices for Pro. Off without `LYVURE_WEB_FOUNDER_UNTIL`; both or neither. |
+| `LYVURE_WEB_FOUNDER_UNTIL` | ISO 8601 instant with offset | empty | — | commented out | End of the founder window (exclusive). Founder prices are sold only before it; existing founder subscriptions keep their price. |
+| `LYVURE_WEB_STRIPE_PRICE_CACHE_TTL_SECONDS` | float | `300.0` | ≥ 10, ≤ 3600 | commented out (`300`) | How long the prices read from Stripe are reused before a refresh. |
+| `LYVURE_WEB_STRIPE_PRICE_MAX_AGE_SECONDS` | float | `900.0` | ≥ 10, ≤ 86400 | commented out (`900`) | Oldest price copy still shown while Stripe cannot be read; older, nothing is sold. |
+| `LYVURE_WEB_CHECKOUT_SESSION_MINUTES` | int | `30` | ≥ 30, ≤ 1430 | commented out (`30`) | Hosted session and bot lease minimum. The deadline rounds up to the next ten-minute boundary. |
+| `LYVURE_WEB_CHECKOUT_INTENT_MAX_ENTRIES` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Accepted for compatibility. Live checkout leases persist on the bot until activation or expiry. |
+| `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID` | string (optional) | unset | — | commented out | Customer-portal configuration every portal session opens with. Unset = the account default. |
+| `LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE` | bool | `false` | — | commented out (`false`) | **Dark switch.** Allows a live Stripe key. |
+| `LYVURE_WEB_STRIPE_API_BASE` | string | `https://api.stripe.com` | — | commented out (`https://api.stripe.com`) | Stripe API base URL. |
+| `LYVURE_WEB_CHECKOUT_SUCCESS_URL` | string | `http://localhost:3000/?checkout=success` | — | commented out (`http://localhost:3000/?checkout=success`) | Return URL after a completed checkout. |
+| `LYVURE_WEB_CHECKOUT_CANCEL_URL` | string | `http://localhost:3000/?checkout=cancelled` | — | commented out (`http://localhost:3000/?checkout=cancelled`) | Return URL after a cancelled checkout. |
+| `LYVURE_WEB_BILLING_PORTAL_RETURN_URL` | string | `http://localhost:3000/` | — | commented out (`http://localhost:3000/`) | Return URL from the billing portal. |
+| `LYVURE_WEB_STRIPE_RECONCILE_INTERVAL_SECONDS` | float | `21600.0` | ≥ 60.0, ≤ 604800.0 | commented out (`21600`) | How often every subscription is re-fetched from Stripe, independent of webhooks. |
 
 ### The bot's internal billing API
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_BOT_INTERNAL_API_URL` | string | empty | — | `http://aura-bot:8081` | URL of the bot's internal billing API. |
-| `AURA_WEB_BOT_INTERNAL_API_SECRET` | secret string | empty | — | empty | Must equal the bot's `INTERNAL_API_SECRET`. |
+| `LYVURE_WEB_BOT_INTERNAL_API_URL` | string | empty | — | `http://lyvure-bot:8081` | URL of the bot's internal billing API. |
+| `LYVURE_WEB_BOT_INTERNAL_API_SECRET` | secret string | empty | — | empty | Must equal the bot's `INTERNAL_API_SECRET`. |
 
 ### Client address and rate limits
 
@@ -447,51 +447,51 @@ and user guild lists. Readiness reports cleanup failures and stopped jobs.
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_TRUSTED_PROXY_ADDRESSES` | string | empty | — | commented out | Peer addresses whose `X-Forwarded-For` is believed (single IPs). `web/docker-compose.yml` sets it. |
-| `AURA_WEB_RATE_LIMIT_AUTH_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Burst of the sign-in / callback / sign-out bucket. |
-| `AURA_WEB_RATE_LIMIT_AUTH_PER_MINUTE` | float | `10.0` | > 0, ≤ 60000.0 | commented out (`10`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_BILLING_BURST` | int | `6` | ≥ 1, ≤ 10000 | commented out (`6`) | Burst of the checkout / portal bucket. |
-| `AURA_WEB_RATE_LIMIT_BILLING_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_WEBHOOK_BURST` | int | `60` | ≥ 1, ≤ 10000 | commented out (`60`) | Burst of the webhook bucket (only failed verifications count). |
-| `AURA_WEB_RATE_LIMIT_WEBHOOK_PER_MINUTE` | float | `60.0` | > 0, ≤ 60000.0 | commented out (`60`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_GLOBAL_BURST` | int | `60` | ≥ 1, ≤ 10000 | commented out (`60`) | Burst of the bucket for every other route. |
-| `AURA_WEB_RATE_LIMIT_GLOBAL_PER_MINUTE` | float | `60.0` | > 0, ≤ 60000.0 | commented out (`60`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_MAX_TRACKED_CLIENTS` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Clients each bucket remembers before forgetting the least recently seen. |
-| `AURA_WEB_RATE_LIMIT_SETUP_USER_BURST` | int | `10` | ≥ 1, ≤ 10000 | commented out (`10`) | Setup changes one signed-in user may make in a burst. |
-| `AURA_WEB_RATE_LIMIT_SETUP_USER_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_SETUP_GUILD_BURST` | int | `10` | ≥ 1, ≤ 10000 | commented out (`10`) | Setup changes one server may receive in a burst, whoever makes them. |
-| `AURA_WEB_RATE_LIMIT_SETUP_GUILD_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_SETUP_READ_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Setup reads one signed-in user may make in a burst (each is a member lookup by the bot). |
-| `AURA_WEB_RATE_LIMIT_SETUP_READ_PER_MINUTE` | float | `30.0` | > 0, ≤ 60000.0 | commented out (`30`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Knowledge, review-list and data reads one signed-in user may make in a burst (each is a member lookup by the bot). |
-| `AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_PER_MINUTE` | float | `30.0` | > 0, ≤ 60000.0 | commented out (`30`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_REVIEW_USER_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Candidate decisions one signed-in user may make in a burst. |
-| `AURA_WEB_RATE_LIMIT_REVIEW_USER_PER_MINUTE` | float | `10.0` | > 0, ≤ 60000.0 | commented out (`10`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_REVIEW_GUILD_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Candidate decisions one server may receive in a burst, whoever makes them. |
-| `AURA_WEB_RATE_LIMIT_REVIEW_GUILD_PER_MINUTE` | float | `15.0` | > 0, ≤ 60000.0 | commented out (`15`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_USER_BURST` | int | `4` | ≥ 1, ≤ 10000 | commented out (`4`) | Stufe 6b: plan changes (upgrade, downgrade, take back) one signed-in user may make in a burst. |
-| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_USER_PER_MINUTE` | float | `1.0` | > 0, ≤ 60000.0 | commented out (`1.0`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_BURST` | int | `6` | ≥ 1, ≤ 10000 | commented out (`6`) | Plan changes one server may receive in a burst, whoever makes them. |
-| `AURA_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2.0`) | Its refill rate. |
-| `AURA_WEB_RATE_LIMIT_PLAN_READ_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Plan-page reads one signed-in user may make in a burst. |
-| `AURA_WEB_RATE_LIMIT_PLAN_READ_PER_MINUTE` | float | `20.0` | > 0, ≤ 60000.0 | commented out (`20`) | Its refill rate. |
-| `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Permission age limit for web candidate decisions. Setup and billing actions request fresh permission data independently of this setting. |
+| `LYVURE_WEB_TRUSTED_PROXY_ADDRESSES` | string | empty | — | commented out | Peer addresses whose `X-Forwarded-For` is believed (single IPs). `web/docker-compose.yml` sets it. |
+| `LYVURE_WEB_RATE_LIMIT_AUTH_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Burst of the sign-in / callback / sign-out bucket. |
+| `LYVURE_WEB_RATE_LIMIT_AUTH_PER_MINUTE` | float | `10.0` | > 0, ≤ 60000.0 | commented out (`10`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_BILLING_BURST` | int | `6` | ≥ 1, ≤ 10000 | commented out (`6`) | Burst of the checkout / portal bucket. |
+| `LYVURE_WEB_RATE_LIMIT_BILLING_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_WEBHOOK_BURST` | int | `60` | ≥ 1, ≤ 10000 | commented out (`60`) | Burst of the webhook bucket (only failed verifications count). |
+| `LYVURE_WEB_RATE_LIMIT_WEBHOOK_PER_MINUTE` | float | `60.0` | > 0, ≤ 60000.0 | commented out (`60`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_GLOBAL_BURST` | int | `60` | ≥ 1, ≤ 10000 | commented out (`60`) | Burst of the bucket for every other route. |
+| `LYVURE_WEB_RATE_LIMIT_GLOBAL_PER_MINUTE` | float | `60.0` | > 0, ≤ 60000.0 | commented out (`60`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_MAX_TRACKED_CLIENTS` | int | `10000` | ≥ 1, ≤ 1000000 | commented out (`10000`) | Clients each bucket remembers before forgetting the least recently seen. |
+| `LYVURE_WEB_RATE_LIMIT_SETUP_USER_BURST` | int | `10` | ≥ 1, ≤ 10000 | commented out (`10`) | Setup changes one signed-in user may make in a burst. |
+| `LYVURE_WEB_RATE_LIMIT_SETUP_USER_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_SETUP_GUILD_BURST` | int | `10` | ≥ 1, ≤ 10000 | commented out (`10`) | Setup changes one server may receive in a burst, whoever makes them. |
+| `LYVURE_WEB_RATE_LIMIT_SETUP_GUILD_PER_MINUTE` | float | `4.0` | > 0, ≤ 60000.0 | commented out (`4`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_SETUP_READ_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Setup reads one signed-in user may make in a burst (each is a member lookup by the bot). |
+| `LYVURE_WEB_RATE_LIMIT_SETUP_READ_PER_MINUTE` | float | `30.0` | > 0, ≤ 60000.0 | commented out (`30`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_KNOWLEDGE_READ_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Knowledge, review-list and data reads one signed-in user may make in a burst (each is a member lookup by the bot). |
+| `LYVURE_WEB_RATE_LIMIT_KNOWLEDGE_READ_PER_MINUTE` | float | `30.0` | > 0, ≤ 60000.0 | commented out (`30`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_REVIEW_USER_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Candidate decisions one signed-in user may make in a burst. |
+| `LYVURE_WEB_RATE_LIMIT_REVIEW_USER_PER_MINUTE` | float | `10.0` | > 0, ≤ 60000.0 | commented out (`10`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_REVIEW_GUILD_BURST` | int | `30` | ≥ 1, ≤ 10000 | commented out (`30`) | Candidate decisions one server may receive in a burst, whoever makes them. |
+| `LYVURE_WEB_RATE_LIMIT_REVIEW_GUILD_PER_MINUTE` | float | `15.0` | > 0, ≤ 60000.0 | commented out (`15`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_PLAN_CHANGE_USER_BURST` | int | `4` | ≥ 1, ≤ 10000 | commented out (`4`) | Stufe 6b: plan changes (upgrade, downgrade, take back) one signed-in user may make in a burst. |
+| `LYVURE_WEB_RATE_LIMIT_PLAN_CHANGE_USER_PER_MINUTE` | float | `1.0` | > 0, ≤ 60000.0 | commented out (`1.0`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_BURST` | int | `6` | ≥ 1, ≤ 10000 | commented out (`6`) | Plan changes one server may receive in a burst, whoever makes them. |
+| `LYVURE_WEB_RATE_LIMIT_PLAN_CHANGE_GUILD_PER_MINUTE` | float | `2.0` | > 0, ≤ 60000.0 | commented out (`2.0`) | Its refill rate. |
+| `LYVURE_WEB_RATE_LIMIT_PLAN_READ_BURST` | int | `20` | ≥ 1, ≤ 10000 | commented out (`20`) | Plan-page reads one signed-in user may make in a burst. |
+| `LYVURE_WEB_RATE_LIMIT_PLAN_READ_PER_MINUTE` | float | `20.0` | > 0, ≤ 60000.0 | commented out (`20`) | Its refill rate. |
+| `LYVURE_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` | float | `5.0` | > 0, ≤ 30.0 | commented out (`5`) | Permission age limit for web candidate decisions. Setup and billing actions request fresh permission data independently of this setting. |
 
 ### Logging
 
 | Variable | Type | Default | Bounds | `.env.example` | Effect |
 |---|---|---|---|---|---|
-| `AURA_WEB_LOG_LEVEL` | string | `INFO` | — | commented out (`INFO`) | Python logging level name. Access events use route categories, method, HTTP version and status without URL parameters or client addresses. |
+| `LYVURE_WEB_LOG_LEVEL` | string | `INFO` | — | commented out (`INFO`) | Python logging level name. Access events use route categories, method, HTTP version and status without URL parameters or client addresses. |
 
 ## Variables read outside the settings classes
 
 | Variable | Read by | Default | Effect |
 |---|---|---|---|
-| `AURA_WEB_HOST` | `aura_web.__main__` (`os.environ`) | `0.0.0.0` | Listen address of the web backend. |
-| `AURA_WEB_PORT` | `aura_web.__main__` (`os.environ`) | `8080` | Web listen port. Use one to five decimal digits, 1–65535. |
-| `AURA_WEB_BACKEND_ORIGIN` | `web/frontend/next.config.mjs`, at build time | `http://127.0.0.1:8080` (the frontend Dockerfile passes `http://backend:8080`) | Where the frontend proxies `/api/*`. Baked into the build. |
-| `AURA_WEB_FRONTEND_PORT` | `web/docker-compose.yml` only | `3000` | Host port the frontend is published on (`127.0.0.1` only). |
-| `DATABASE_ENCRYPTION_NEW_KEY` | `python -m aura.db.maintenance rekey` | — | The new key when re-encrypting a file. |
+| `LYVURE_WEB_HOST` | `lyvure_web.__main__` (`os.environ`) | `0.0.0.0` | Listen address of the web backend. |
+| `LYVURE_WEB_PORT` | `lyvure_web.__main__` (`os.environ`) | `8080` | Web listen port. Use one to five decimal digits, 1–65535. |
+| `LYVURE_WEB_BACKEND_ORIGIN` | `web/frontend/next.config.mjs`, at build time | `http://127.0.0.1:8080` (the frontend Dockerfile passes `http://backend:8080`) | Where the frontend proxies `/api/*`. Baked into the build. |
+| `LYVURE_WEB_FRONTEND_PORT` | `web/docker-compose.yml` only | `3000` | Host port the frontend is published on (`127.0.0.1` only). |
+| `DATABASE_ENCRYPTION_NEW_KEY` | `python -m lyvure.db.maintenance rekey` | — | The new key when re-encrypting a file. |
 | `LITELLM_MODE` | litellm, set in the bot's `Dockerfile` | `PRODUCTION` in the image | litellm's runtime mode. |
 
 ## Deviations between the code and the example files
@@ -499,7 +499,7 @@ and user guild lists. Readiness reports cleanup failures and stopped jobs.
 Checked mechanically: every `Settings` field appears in `.env.example` and every
 `WebSettings` field in `web/.env.example` (active or commented out), and
 neither example file names a variable the code does not read, except
-`AURA_WEB_FRONTEND_PORT`, which is a compose variable (above). The variables in
+`LYVURE_WEB_FRONTEND_PORT`, which is a compose variable (above). The variables in
 the table above are not in either example file.
 
 Where an **active** line in an example file differs from the code default:
@@ -509,9 +509,4 @@ Where an **active** line in an example file differs from the code default:
 | `LLM_PROVIDER` | unset | `anthropic` | No runtime code reads this setting. |
 | `SYNTHESIS_MODEL`, `PROACTIVE_MODEL`, `EXTRACTION_MODEL`, `SUPERSESSION_MODEL`, `VARIANT_MODEL` | unset | `openrouter/anthropic/claude-haiku-4.5` | Model defaults stay unset in code on purpose (a model without a key must not look configured); the example ships the measured choice. |
 | `VARIANT_AUDIT_MODEL`, `GROUNDING_CHECK_MODEL` | unset | `openrouter/openai/gpt-4o-mini` | As above. |
-| `AURA_WEB_BOT_INTERNAL_API_URL` | empty | `http://aura-bot:8081` | The example points at the bot's alias on the `aura-billing` network. |
-
-One comment in `.env.example` is out of date: the `DATA_DELETION_ENABLED`
-comment names `/aura-operator-forget`; the command is
-`/aura-operator-privacy forget-member` (and `forget-server`). The example file
-is left unchanged in this pull request.
+| `LYVURE_WEB_BOT_INTERNAL_API_URL` | empty | `http://lyvure-bot:8081` | The example points at the bot's alias on the `lyvure-billing` network. |

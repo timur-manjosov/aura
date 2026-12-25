@@ -1,4 +1,4 @@
-"""Tests for aura.commands.supersede: the manual /aura-supersede command.
+"""Tests for lyvure.commands.supersede: the manual /lyvure-supersede command.
 
 Phase 1c left this command out entirely, so nothing has ever actually been
 marked superseded in production despite Phase 1b's supersede_fact existing
@@ -20,15 +20,15 @@ import pytest
 from discord import app_commands
 from fastembed import TextEmbedding
 
-from aura.commands.facts import list_facts_command
-from aura.commands.supersede import (
+from lyvure.commands.facts import list_facts_command
+from lyvure.commands.supersede import (
     SupersedeConfirmView,
     _handle_supersede_command_error,
     supersede_command,
 )
-from aura.db.repository import get_active_facts, get_fact_by_id, init_schema
-from aura.embeddings import find_similar_facts
-from aura.facts_service import add_fact
+from lyvure.db.repository import get_active_facts, get_fact_by_id, init_schema
+from lyvure.embeddings import find_similar_facts
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -349,7 +349,7 @@ class TestSupersedeConfirmView:
             locale="en-US",
             invoker_id=1,
         )
-        from aura.db.repository import supersede_fact_with_existing_successor
+        from lyvure.db.repository import supersede_fact_with_existing_successor
 
         await supersede_fact_with_existing_successor(
             conn, old_fact_id=old.id, new_fact_id=first_new.id, guild_id=GUILD_A
@@ -380,7 +380,7 @@ class TestSupersedeConfirmView:
             locale="en-US",
             invoker_id=1,
         )
-        from aura.db.repository import supersede_fact_with_existing_successor
+        from lyvure.db.repository import supersede_fact_with_existing_successor
 
         # chosen_new gets superseded itself before the confirm click lands.
         await supersede_fact_with_existing_successor(
@@ -506,10 +506,10 @@ class TestEndToEndExclusionFromSimilaritySearch:
         assert old.id not in after_ids
         assert new.id in after_ids
 
-    async def test_aura_facts_listing_reflects_the_supersession_afterward(
+    async def test_lyvure_facts_listing_reflects_the_supersession_afterward(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        """Deliverable 6: /aura-facts still shows exactly the active fact, per Phase 1b's
+        """Deliverable 6: /lyvure-facts still shows exactly the active fact, per Phase 1b's
         "nothing is ever deleted, only marked superseded" principle -- the old fact's row
         must still exist (proven by get_fact_by_id elsewhere), just no longer listed as active.
         """

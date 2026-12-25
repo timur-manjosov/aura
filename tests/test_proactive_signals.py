@@ -1,4 +1,4 @@
-"""Tests for aura.db.proactive_signals: the Phase 2 decision-trail table.
+"""Tests for lyvure.db.proactive_signals: the Phase 2 decision-trail table.
 
 Real in-memory SQLite throughout -- the behaviour under test (the uniqueness
 constraint that absorbs a redelivered gateway event, LIMIT's treatment of a
@@ -15,7 +15,7 @@ import aiosqlite
 import pytest
 from pydantic import ValidationError
 
-from aura.db.proactive_signals import (
+from lyvure.db.proactive_signals import (
     DecisionTrail,
     GateVerdict,
     GracePeriodOutcome,
@@ -26,7 +26,7 @@ from aura.db.proactive_signals import (
     update_synthesis_outcome,
     verify_signal_schema,
 )
-from aura.db.repository import get_active_facts, init_schema
+from lyvure.db.repository import get_active_facts, init_schema
 
 # A Phase 2a-2-shaped proactive_signals table: has `verdict`, but not the
 # Phase 2a-3 synthesis columns. Used to prove the additive migration.
@@ -881,7 +881,7 @@ class TestKnowledgeModelIsolation:
         self, conn: aiosqlite.Connection
     ) -> None:
         # CLAUDE.md's Fact definition: origin is referenced by ID, raw text
-        # is never duplicated into Aura's database. The same rule applies to
+        # is never duplicated into Lyvure's database. The same rule applies to
         # scaffolding that references messages.
         async with conn.execute("PRAGMA table_info(proactive_signals)") as cursor:
             columns = {row[1] for row in await cursor.fetchall()}

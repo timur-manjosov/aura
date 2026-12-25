@@ -11,17 +11,17 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.config import DataPurgeMode
-from aura.db.connection import utc_iso
-from aura.db.deletion import DATA_TABLES_WITH_GUILD
-from aura.db.encryption import create_encrypted_database, open_sync
-from aura.db.guild_departures import get_departures, mark_departed, reconcile_departures
-from aura.main import AuraClient, build_intents
-from aura.privacy.gateway import ClientGuildPresence
-from aura.privacy.ledger import DeletionKind, DeletionLedger
-from aura.privacy.requests import reapply_ledger
-from aura.privacy.sweeper import run_purge_cycle
-from aura.vector_index import active_index
+from lyvure.config import DataPurgeMode
+from lyvure.db.connection import utc_iso
+from lyvure.db.deletion import DATA_TABLES_WITH_GUILD
+from lyvure.db.encryption import create_encrypted_database, open_sync
+from lyvure.db.guild_departures import get_departures, mark_departed, reconcile_departures
+from lyvure.main import LyvureClient, build_intents
+from lyvure.privacy.gateway import ClientGuildPresence
+from lyvure.privacy.ledger import DeletionKind, DeletionLedger
+from lyvure.privacy.requests import reapply_ledger
+from lyvure.privacy.sweeper import run_purge_cycle
+from lyvure.vector_index import active_index
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import (
     BEFORE,
@@ -67,7 +67,7 @@ async def _no_live_copy(db: aiosqlite.Connection, directory: Path) -> None:
 async def test_member_erasure_covers_files_and_caches(
     store: LocalStore, caplog: pytest.LogCaptureFixture
 ) -> None:
-    caplog.set_level(logging.INFO, logger="aura")
+    caplog.set_level(logging.INFO, logger="lyvure")
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
         await add_candidate(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE, content=MARK)
@@ -136,7 +136,7 @@ async def test_thirty_day_cycle_with_reinvite_and_exact_boundary(store: LocalSto
 
 
 async def test_disconnect_freezes_presence_until_resumed() -> None:
-    client = AuraClient(settings=_settings(), intents=build_intents())
+    client = LyvureClient(settings=_settings(), intents=build_intents())
     gateway = ClientGuildPresence(client)
     with patch.object(client, "is_ready", return_value=True):
         assert not gateway.is_ready()
@@ -223,7 +223,7 @@ async def test_previous_journal_keeps_intents_and_completion(store: LocalStore) 
 
 async def test_busy_wal_requires_a_completed_checkpoint(store: LocalStore) -> None:
     """A pinned snapshot prevents a success receipt, even with no rows left to retry."""
-    from aura.db.encryption import connect_database
+    from lyvure.db.encryption import connect_database
 
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)

@@ -1,19 +1,19 @@
 """Re-verify the bake-off's findings against the SHIPPED supersession prompt.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_reverify.py --dry-run
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_reverify.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_reverify.py --dry-run
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/supersession_reverify.py
 
 THIS SPENDS REAL MONEY. Same structural separation as every other measurement
 script here: deliberately not a pytest test, not under tests/, unreachable from
 a bare `pytest` (pytest.ini pins `testpaths = tests`), and it refuses to run at
-all unless AURA_RUN_REAL_LLM is set -- the one signal tests/conftest.py keys its
+all unless LYVURE_RUN_REAL_LLM is set -- the one signal tests/conftest.py keys its
 hermetic guard off, set by nothing but a human who means it.
 
 WHAT THIS IS, AND HOW IT DIFFERS FROM THE BAKE-OFF. scripts/
 supersession_bakeoff.py chose a model, using a prompt written only to be
 measured and never shipped (reports/supersession-model-bakeoff.txt Section 7
 says so explicitly). This script drives the REAL judge_relationship from
-aura.extraction.supersession -- the same function the pipeline calls, with the
+lyvure.extraction.supersession -- the same function the pipeline calls, with the
 same prompt, the same parsing, and the same Rule 1 enforcement. If the shipped
 prompt regresses, this catches it; if this script passes, the thing that passed
 is the thing that ships.
@@ -56,8 +56,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.config import load_settings
-from aura.extraction.supersession import (
+from lyvure.config import load_settings
+from lyvure.extraction.supersession import (
     RelationshipJudgement,
     has_change_signal,
     judge_relationship,
@@ -68,7 +68,7 @@ from supersession_bakeoff_cases import (
     SupersessionCase,
 )
 
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 # The model reports/supersession-model-bakeoff.txt chose, and the shipped
 # default of SUPERSESSION_MODEL. Not read from settings on purpose: this script
@@ -190,7 +190,7 @@ def _estimate() -> tuple[int, float]:
 
 async def _run_case(case: SupersessionCase, run_index: int) -> RunResult:
     watcher = _DowngradeWatcher()
-    logger = logging.getLogger("aura.extraction.supersession")
+    logger = logging.getLogger("lyvure.extraction.supersession")
     logger.addHandler(watcher)
     started = time.monotonic()
     try:
@@ -318,7 +318,7 @@ async def main() -> int:
             {
                 "generated_at": datetime.now(UTC).isoformat(),
                 "model": MODEL,
-                "prompt": "shipped (aura.extraction.supersession)",
+                "prompt": "shipped (lyvure.extraction.supersession)",
                 "estimated_cost_usd": cost,
                 "cases": [
                     {

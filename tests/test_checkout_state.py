@@ -12,8 +12,8 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.billing.apply import apply_snapshot
-from aura.db.subscriptions import (
+from lyvure.billing.apply import apply_snapshot
+from lyvure.db.subscriptions import (
     ApplyOutcome,
     ApplyResult,
     apply_subscription_snapshot,
@@ -88,7 +88,7 @@ async def test_cancel_during_commit_publishes_the_committed_plan(pair: DBPair) -
 async def test_checkout_is_exclusive_repeatable_and_time_limited(
     pair: DBPair, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from aura.db.checkout import CheckoutLease, reserve_checkout
+    from lyvure.db.checkout import CheckoutLease, reserve_checkout
 
     gate = _gate(_settings())
     ttl = timedelta(minutes=35)
@@ -106,7 +106,7 @@ async def test_checkout_is_exclusive_repeatable_and_time_limited(
             available=lambda: not gate.allows_pro(FREE_A),
         )
 
-    with caplog.at_level(logging.WARNING, logger="aura.db.checkout"):
+    with caplog.at_level(logging.WARNING, logger="lyvure.db.checkout"):
         both = await asyncio.gather(claim(pair[0], 11), claim(pair[1], 12))
         assert sum(lease.granted for lease in both) == 1
         winner = 11 if both[0].granted else 12
@@ -117,13 +117,13 @@ async def test_checkout_is_exclusive_repeatable_and_time_limited(
             blocked = await claim(pair[0], 23 - winner, now)
             assert not blocked.granted and blocked.minutes_left == 35 - minutes
         assert not (await claim(pair[1], winner, END, "b")).granted
-        assert len([r for r in caplog.records if r.name == "aura.db.checkout"]) == 1
+        assert len([r for r in caplog.records if r.name == "lyvure.db.checkout"]) == 1
         renewed = await claim(pair[1], 23 - winner, END + ttl)
         assert renewed.granted and renewed.attempt != selected.attempt
 
 
 async def test_subscription_supersedes_the_checkout_even_after_a_web_restart(pair: DBPair) -> None:
-    from aura.db.checkout import reserve_checkout
+    from lyvure.db.checkout import reserve_checkout
 
     gate = _gate(_settings())
 
@@ -159,9 +159,9 @@ async def test_subscription_supersedes_the_checkout_even_after_a_web_restart(pai
 
 
 async def test_tier_tables_follow_member_and_guild_retention(pair: DBPair) -> None:
-    from aura.db.checkout import reserve_checkout
-    from aura.db.deletion import MemberDeletionMode, forget_member, purge_guild
-    from aura.db.plan_notices import configure_notices, notice_channel
+    from lyvure.db.checkout import reserve_checkout
+    from lyvure.db.deletion import MemberDeletionMode, forget_member, purge_guild
+    from lyvure.db.plan_notices import configure_notices, notice_channel
 
     db, other = pair
     await configure_notices(db, FREE_A, 3, now=END)
@@ -191,9 +191,9 @@ async def test_existing_month_survives_additive_reservation_migration(
     tmp_path: Path, engine: str
 ) -> None:
     """Open the previous post layout twice, with a fresh bot process each time."""
-    from aura.db.encryption import connect_database, create_encrypted_database
-    from aura.db.proactive_posts import count_proactive_posts, record_proactive_post
-    from aura.db.repository import init_schema
+    from lyvure.db.encryption import connect_database, create_encrypted_database
+    from lyvure.db.proactive_posts import count_proactive_posts, record_proactive_post
+    from lyvure.db.repository import init_schema
     from tests.test_plan_boundaries import _month
 
     path = str(tmp_path / "old.db")

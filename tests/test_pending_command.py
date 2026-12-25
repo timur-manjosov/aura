@@ -1,4 +1,4 @@
-"""Tests for aura.commands.pending: the human gate in front of automatic extraction.
+"""Tests for lyvure.commands.pending: the human gate in front of automatic extraction.
 
 Exercises the command callback, the review view's buttons, the permission
 check and the shared error handler directly against mocked
@@ -24,12 +24,12 @@ import pytest
 from discord import app_commands
 from fastembed import TextEmbedding
 
-from aura.commands.pending import (
+from lyvure.commands.pending import (
     PendingReviewView,
     _handle_pending_command_error,
     pending_command,
 )
-from aura.db.pending_facts import (
+from lyvure.db.pending_facts import (
     FactCategory,
     PendingFactStatus,
     SupersessionRelationship,
@@ -37,8 +37,8 @@ from aura.db.pending_facts import (
     record_relationship_judgement,
     stage_pending_fact,
 )
-from aura.db.repository import get_active_facts, init_schema
-from aura.facts_service import add_fact
+from lyvure.db.repository import get_active_facts, init_schema
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -84,7 +84,7 @@ def _make_interaction(
     interaction.followup.send = AsyncMock()
     interaction.original_response = AsyncMock(return_value=MagicMock())
     interaction.command = MagicMock()
-    interaction.command.name = "aura-pending"
+    interaction.command.name = "lyvure-pending"
     return interaction
 
 
@@ -270,7 +270,7 @@ class TestShowingACandidate:
         )
         await _stage(conn, similar_fact_id=old.id, similar_fact_score=0.88)
 
-        from aura.db.repository import supersede_fact_with_existing_successor
+        from lyvure.db.repository import supersede_fact_with_existing_successor
 
         await supersede_fact_with_existing_successor(
             conn, old_fact_id=old.id, new_fact_id=replacement.id, guild_id=GUILD_A
@@ -433,7 +433,7 @@ class TestRelationshipDisplay:
             relationship=SupersessionRelationship.CONTRADICTION,
             embedding_model=embedding_model,
         )
-        assert "/aura-supersede" not in self._rendered(contradiction)
+        assert "/lyvure-supersede" not in self._rendered(contradiction)
 
     async def test_a_supersession_points_at_the_one_step_replace_button(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
@@ -649,8 +649,8 @@ class TestTimeout:
 
 class TestPermissions:
     def test_the_command_requires_manage_guild(self) -> None:
-        # The same permission every other Aura configuration and fact command
-        # uses, so "who may decide what Aura knows" has one answer.
+        # The same permission every other Lyvure configuration and fact command
+        # uses, so "who may decide what Lyvure knows" has one answer.
         checks = getattr(pending_command, "checks", [])
         assert checks, "the command must carry a permission check"
 
@@ -686,9 +686,9 @@ class TestPermissions:
 class TestVariantGenerationWiring:
     """Multi-Representation Indexing Part 1's automatic-path half.
 
-    /aura-pending's confirm button must call aura.facts_service.confirm_fact
+    /lyvure-pending's confirm button must call lyvure.facts_service.confirm_fact
     (which schedules variant generation) rather than
-    aura.db.pending_facts.confirm_pending_fact directly -- the two-call-site
+    lyvure.db.pending_facts.confirm_pending_fact directly -- the two-call-site
     drift this design explicitly rules out. These tests exercise that wiring
     end to end through the real command and view, mocking only the LLM layer
     two levels down, never confirm_fact itself.
@@ -712,7 +712,7 @@ class TestVariantGenerationWiring:
         interaction = _make_interaction(db=conn)
 
         with patch(
-            "aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
+            "lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
         ) as generate:
             await view.confirm.callback(interaction)
             await asyncio.sleep(0)
@@ -732,7 +732,7 @@ class TestVariantGenerationWiring:
         view = _view(conn, candidate, model=embedding_model)
         interaction = _make_interaction(db=conn)
 
-        with patch("aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
+        with patch("lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])):
             await view.confirm.callback(interaction)
             await asyncio.sleep(0)
 

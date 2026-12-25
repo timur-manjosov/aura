@@ -1,10 +1,10 @@
-"""Tests for aura.db.onboarding_config: the per-guild onboarding switch and channel.
+"""Tests for lyvure.db.onboarding_config: the per-guild onboarding switch and channel.
 
 Mirrors tests/test_digest_config.py where the shape is the same (an opt-in
 switch nobody configured is off, an upsert leaves one row, concurrent writers
 do not corrupt it) and is simpler where onboarding_config genuinely is: no
 interval, no baseline timestamp to protect, because onboarding is not
-windowed (see aura.onboarding.builder).
+windowed (see lyvure.onboarding.builder).
 
 A real in-memory database throughout, never a live gateway connection, per
 CLAUDE.md's testing philosophy.
@@ -17,8 +17,8 @@ import asyncio
 import aiosqlite
 import pytest
 
-from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
-from aura.db.repository import init_schema
+from lyvure.db.onboarding_config import get_onboarding_config, set_onboarding_config
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002

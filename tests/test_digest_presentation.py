@@ -8,10 +8,10 @@ from unittest.mock import patch
 import discord
 import pytest
 
-from aura.answer_card import card_to_embed, card_to_layout_view
-from aura.cards import build_digest_card
-from aura.digest.formatter import build_digest_embed
-from aura.i18n import SUPPORTED_LOCALES, t
+from lyvure.answer_card import card_to_embed, card_to_layout_view
+from lyvure.cards import build_digest_card
+from lyvure.digest.formatter import build_digest_embed
+from lyvure.i18n import SUPPORTED_LOCALES, t
 from tests.test_digest_formatter import CHANNEL, WEEK, change, content, fact
 
 
@@ -83,11 +83,11 @@ def test_a_redacted_source_does_not_link_to_the_guild_or_a_fake_message() -> Non
 def test_overflow_is_bounded_before_escaping_and_stops_at_a_word() -> None:
     sentence = "The event begins on Friday. " + "elephant " * 1200
     data = content(new_facts=[fact(i, sentence) for i in range(200)])
-    with patch("aura.digest.formatter._fact_line", return_value="line") as line:
+    with patch("lyvure.digest.formatter._fact_line", return_value="line") as line:
         classic = build_digest_embed(data, locale="en-US", interval_seconds=WEEK)
         assert line.call_count <= 10
         assert "190 more" in str(classic.fields[0].value)
-    with patch("aura.cards._source_meta", return_value="source") as meta:
+    with patch("lyvure.cards._source_meta", return_value="source") as meta:
         card = build_digest_card(data, locale="en-US", interval_label="weekly", channel_names={})
         assert meta.call_count <= 10
         assert card.sections[0].hidden == 190

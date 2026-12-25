@@ -1,4 +1,4 @@
-"""Tests for aura.backfill.history: order enforcement, and the rate-limit layer.
+"""Tests for lyvure.backfill.history: order enforcement, and the rate-limit layer.
 
 The two deliverables this file owns, both of which the phase brief asks to be
 demonstrated rather than argued:
@@ -27,7 +27,7 @@ from unittest.mock import MagicMock
 import discord
 import pytest
 
-from aura.backfill.history import (
+from lyvure.backfill.history import (
     ChannelUnreadable,
     fetch_history_page,
     is_strictly_increasing,
@@ -150,7 +150,7 @@ class TestOrderedPage:
     def test_an_out_of_order_page_is_logged_rather_than_silently_absorbed(self, caplog) -> None:
         page = [_message(3), _message(1), _message(2)]
 
-        with caplog.at_level(logging.WARNING, logger="aura.backfill.history"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.backfill.history"):
             ordered_page(page, after_message_id=None)
 
         assert "out of chronological order" in caplog.text
@@ -158,7 +158,7 @@ class TestOrderedPage:
     def test_a_page_that_was_already_ordered_logs_nothing(self, caplog) -> None:
         page = [_message(1), _message(2), _message(3)]
 
-        with caplog.at_level(logging.WARNING, logger="aura.backfill.history"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.backfill.history"):
             ordered_page(page, after_message_id=None)
 
         assert caplog.text == ""

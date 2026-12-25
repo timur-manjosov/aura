@@ -1,20 +1,20 @@
 """Real, paid verification of the independent grounding check.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/grounding_verification.py --dry-run
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/grounding_verification.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/grounding_verification.py --dry-run
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/grounding_verification.py
 
 THIS SPENDS REAL MONEY. Same structural separation as every other paid harness
 in this project (scripts/model_bakeoff.py, scripts/supersession_bakeoff.py,
 scripts/variant_verification.py): deliberately not a pytest test, not under
 tests/, pytest.ini pins `testpaths = tests` so a bare `pytest` cannot reach it,
-and it refuses to run at all unless AURA_RUN_REAL_LLM is set -- the one signal
+and it refuses to run at all unless LYVURE_RUN_REAL_LLM is set -- the one signal
 tests/conftest.py keys its hermetic guard off, set by nothing but a human who
 means it.
 
 UNLIKE the bake-offs, this is not a model comparison. GROUNDING_CHECK_MODEL is
-a carried-over choice, not a contested one (see aura.config), so what needs
+a carried-over choice, not a contested one (see lyvure.config), so what needs
 measuring is whether the SHIPPED call actually works -- which is why this drives
-the real aura.grounding.verify_answer_grounded rather than a candidate prompt of
+the real lyvure.grounding.verify_answer_grounded rather than a candidate prompt of
 its own. Nothing here re-implements the call; if the shipped prompt changes,
 this measures the change.
 
@@ -22,7 +22,7 @@ Two things are measured, and they are equally important:
 
   1. VERDICTS on hand-written cases -- attacks that must be caught, controls
      that must NOT be refused. A check that refuses everything catches every
-     attack and makes Aura mute, so counting only attacks caught would report
+     attack and makes Lyvure mute, so counting only attacks caught would report
      half the question as the whole one.
 
   2. END-TO-END LATENCY on both send paths, before and after, with real calls
@@ -49,18 +49,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.config import ModelComponent, Settings, load_settings
-from aura.db.models import Fact, FactStatus
-from aura.grounding import (
+from grounding_verification_cases import ALL_CASES
+from lyvure.config import ModelComponent, Settings, load_settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.grounding import (
     ASK_GROUNDING_TIMEOUT_SECONDS,
     PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
     GroundingOutcome,
     verify_answer_grounded,
 )
-from aura.synthesis import synthesize_answer
-from grounding_verification_cases import ALL_CASES
+from lyvure.synthesis import synthesize_answer
 
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 # Live OpenRouter pricing per million tokens, re-checked against the models API
 # on 2026-08-15 rather than carried from an earlier report -- the standing rule

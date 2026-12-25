@@ -9,16 +9,16 @@ from unittest.mock import patch
 
 import pytest
 
-from aura import vector_index
-from aura.db.connection import utc_day
-from aura.db.proactive_signals import record_signal
-from aura.db.proactive_state import count_escalations_on, try_acquire_escalation_slot
-from aura.db.repository import create_fact
-from aura.privacy.author_lookup import lookup_missing_authors
-from aura.privacy.requests import reapply_ledger
-from aura.retrieval.index_cache import LexicalIndexCache
-from aura.retrieval.lexical import LexicalIndex
-from aura.vector_index import active_index
+from lyvure import vector_index
+from lyvure.db.connection import utc_day
+from lyvure.db.proactive_signals import record_signal
+from lyvure.db.proactive_state import count_escalations_on, try_acquire_escalation_slot
+from lyvure.db.repository import create_fact
+from lyvure.privacy.author_lookup import lookup_missing_authors
+from lyvure.privacy.requests import reapply_ledger
+from lyvure.retrieval.index_cache import LexicalIndexCache
+from lyvure.retrieval.lexical import LexicalIndex
+from lyvure.vector_index import active_index
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.privacy_data import (
     BEFORE,
@@ -183,8 +183,8 @@ async def test_removal_during_a_question_stops_processing(store: LocalStore) -> 
 
         caller.delete_original_response = AsyncMock()
         with (
-            patch("aura.commands.ask.score_active_facts", side_effect=hold),
-            patch("aura.commands.ask.retrieve_for_question", new_callable=AsyncMock) as ranked,
+            patch("lyvure.commands.ask.score_active_facts", side_effect=hold),
+            patch("lyvure.commands.ask.retrieve_for_question", new_callable=AsyncMock) as ranked,
         ):
             task = asyncio.create_task(_invoke_ask(caller, "Which time?"))
             try:
@@ -199,11 +199,11 @@ async def test_removal_during_a_question_stops_processing(store: LocalStore) -> 
 
 
 async def test_purge_retires_pending_and_draining_aggregates(store: LocalStore) -> None:
-    from aura.db import source_guard
-    from aura.db.proactive_intake import IntakeReason, add_intake_counts
-    from aura.privacy.ledger import DeletionReason
-    from aura.privacy.requests import execute_guild_purge
-    from aura.proactive.intake import IntakeCounter
+    from lyvure.db import source_guard
+    from lyvure.db.proactive_intake import IntakeReason, add_intake_counts
+    from lyvure.privacy.ledger import DeletionReason
+    from lyvure.privacy.requests import execute_guild_purge
+    from lyvure.proactive.intake import IntakeCounter
     from tests.privacy_data import AFTER, GUILD_B
 
     async with store.open() as db, store.ledger() as ledger:
@@ -218,7 +218,7 @@ async def test_purge_retires_pending_and_draining_aggregates(store: LocalStore) 
             await release.wait()
             await add_intake_counts(*args, **kwargs)
 
-        with patch("aura.proactive.intake.add_intake_counts", side_effect=pending):
+        with patch("lyvure.proactive.intake.add_intake_counts", side_effect=pending):
             task = asyncio.create_task(intake.flush(db, now=AFTER))
             try:
                 await asyncio.wait_for(entered.wait(), timeout=5)
@@ -236,7 +236,7 @@ async def test_purge_retires_pending_and_draining_aggregates(store: LocalStore) 
 
 
 def test_speaker_keys_are_transient_buckets() -> None:
-    from aura.proactive.grace import GraceRegistry
+    from lyvure.proactive.grace import GraceRegistry
 
     registry = GraceRegistry()
     with registry.observe(channel_id=CHANNEL_A, asker_id=MEMBER, message_id=1):

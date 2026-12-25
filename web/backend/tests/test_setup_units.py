@@ -18,7 +18,8 @@ import pytest
 from pydantic import SecretStr, ValidationError
 from test_user_guilds_cache import FakeClock, RecordingClient, guild, make_cache
 
-from aura_web.bot_setup import (
+from fake_bot_setup import DIGEST_INTERVALS, empty_state, revision_of, text_channel
+from lyvure_web.bot_setup import (
     ApplyBody,
     BotSetupClient,
     BotSetupError,
@@ -27,11 +28,10 @@ from aura_web.bot_setup import (
     parse_apply_answer,
     parse_state_answer,
 )
-from aura_web.discord_api import DiscordUnavailableError
-from aura_web.rate_limit import BucketPolicy
-from aura_web.setup_limits import SetupLimiter
-from aura_web.upstream_http import bound_responses
-from fake_bot_setup import DIGEST_INTERVALS, empty_state, revision_of, text_channel
+from lyvure_web.discord_api import DiscordUnavailableError
+from lyvure_web.rate_limit import BucketPolicy
+from lyvure_web.setup_limits import SetupLimiter
+from lyvure_web.upstream_http import bound_responses
 
 SECRET = SecretStr("s" * 48)
 
@@ -347,7 +347,7 @@ class TestTheBotClient:
         ("status", "payload", "code"),
         [
             (404, {"error": "not_found"}, BotSetupErrorCode.UNSUPPORTED),
-            (404, {"error": "aura_not_in_guild"}, BotSetupErrorCode.AURA_NOT_IN_GUILD),
+            (404, {"error": "lyvure_not_in_guild"}, BotSetupErrorCode.LYVURE_NOT_IN_GUILD),
             (409, {"error": "stale_revision"}, BotSetupErrorCode.STALE_REVISION),
             (403, {"error": "pro_required"}, BotSetupErrorCode.PRO_REQUIRED),
             (401, {"error": "unauthorized"}, BotSetupErrorCode.UNREACHABLE),

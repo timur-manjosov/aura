@@ -12,8 +12,8 @@ import aiosqlite
 import pytest
 from fastembed import TextEmbedding
 
-from aura.billing.plan_gate import PlanGate
-from aura.care.scan import (
+from lyvure.billing.plan_gate import PlanGate
+from lyvure.care.scan import (
     FAILED_SCAN_RETRY,
     fact_written_at,
     judge_daily_cap,
@@ -21,9 +21,9 @@ from aura.care.scan import (
     scan_guild,
     sweep_once,
 )
-from aura.care.wake import CareScanWaker, register_waker, wake_care_scan
-from aura.config import Settings
-from aura.db.care import (
+from lyvure.care.wake import CareScanWaker, register_waker, wake_care_scan
+from lyvure.config import Settings
+from lyvure.db.care import (
     Resolution,
     ScanOutcome,
     SuggestionKind,
@@ -32,13 +32,13 @@ from aura.db.care import (
     pair_verdicts,
     read_scan_state,
 )
-from aura.db.deletion import forget_fact
-from aura.db.models import Fact, FactStatus
-from aura.db.pending_facts import SupersessionRelationship
-from aura.db.repository import create_fact, get_active_facts, init_schema
-from aura.embeddings import embed_text
-from aura.extraction.supersession import RelationshipJudgement
-from aura.llm_failures import note_cut_off_reply, record_call_failure
+from lyvure.db.deletion import forget_fact
+from lyvure.db.models import Fact, FactStatus
+from lyvure.db.pending_facts import SupersessionRelationship
+from lyvure.db.repository import create_fact, get_active_facts, init_schema
+from lyvure.embeddings import embed_text
+from lyvure.extraction.supersession import RelationshipJudgement
+from lyvure.llm_failures import note_cut_off_reply, record_call_failure
 
 GUILD = 4242
 NOW = datetime(2027, 1, 20, 12, tzinfo=UTC)
@@ -407,7 +407,7 @@ class TestEveryStopHasACause:
         assert "ValueError" in caplog.text and CANCELLED not in caplog.text
 
     async def test_a_scan_that_failed_is_retried_after_an_hour_not_before(self) -> None:
-        from aura.db.care import ScanState
+        from lyvure.db.care import ScanState
 
         state = ScanState(
             facts_digest="d",
@@ -462,7 +462,7 @@ class TestBounds:
     async def test_dismissed_suggestions_are_not_made_again(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        from aura.db.care import dismiss_suggestion
+        from lyvure.db.care import dismiss_suggestion
 
         await _add(conn, embedding_model, PAST_EVENT)
         await scan_guild(conn, guild_id=GUILD, settings=_settings(), plan_gate=None, now=NOW)
@@ -569,7 +569,7 @@ class TestHelpers:
         assert judge_daily_cap(broken, GUILD, settings) == 0
 
     async def test_the_waker_debounces(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("aura.care.wake.WAKE_DEBOUNCE_SECONDS", 0.01)
+        monkeypatch.setattr("lyvure.care.wake.WAKE_DEBOUNCE_SECONDS", 0.01)
         waker = CareScanWaker()
         register_waker(waker)
         try:

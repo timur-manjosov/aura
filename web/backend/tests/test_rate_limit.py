@@ -28,7 +28,11 @@ import pytest_asyncio
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from aura_web.config import (
+from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
+from fake_discord import FakeDiscordState, create_fake_discord
+from fake_stripe import FakeStripeState, create_fake_stripe, sign_webhook
+from helpers import FAKE_BOT_BASE, FAKE_STRIPE_BASE, FRONTEND_BASE, build_app, complete_login
+from lyvure_web.config import (
     MAX_RATE_LIMIT_BURST,
     MAX_RATE_LIMIT_PER_MINUTE,
     MAX_RATE_LIMIT_TRACKED_CLIENTS,
@@ -36,7 +40,7 @@ from aura_web.config import (
     WebSettings,
     parse_trusted_proxy_addresses,
 )
-from aura_web.rate_limit import (
+from lyvure_web.rate_limit import (
     WEBHOOK_REFUND_STATE_KEY,
     BucketPolicy,
     RateLimitBucket,
@@ -47,10 +51,6 @@ from aura_web.rate_limit import (
     rate_limiter_from_settings,
     refund_webhook_allowance,
 )
-from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
-from fake_discord import FakeDiscordState, create_fake_discord
-from fake_stripe import FakeStripeState, create_fake_stripe, sign_webhook
-from helpers import FAKE_BOT_BASE, FAKE_STRIPE_BASE, FRONTEND_BASE, build_app, complete_login
 
 WEB_ENV_EXAMPLE: Final = Path(__file__).resolve().parents[2] / ".env.example"
 WEBHOOK: Final = "/api/stripe/webhook"
@@ -486,8 +486,8 @@ RATE_LIMIT_FIELDS: Final = sorted(
 
 
 def documented_defaults() -> dict[str, str]:
-    """Every `# AURA_WEB_RATE_LIMIT_...=value` line of web/.env.example."""
-    pattern = re.compile(r"^#\s*AURA_WEB_(RATE_LIMIT_[A-Z_]+)=(\S+)$", re.MULTILINE)
+    """Every `# LYVURE_WEB_RATE_LIMIT_...=value` line of web/.env.example."""
+    pattern = re.compile(r"^#\s*LYVURE_WEB_(RATE_LIMIT_[A-Z_]+)=(\S+)$", re.MULTILINE)
     return {
         name.lower(): value
         for name, value in pattern.findall(WEB_ENV_EXAMPLE.read_text(encoding="utf-8"))
@@ -902,7 +902,7 @@ class TestWhatIsLogged:
     async def test_one_warning_for_a_burst_of_refusals_and_one_line_once_it_lifts(
         self, service: Service, caplog: pytest.LogCaptureFixture
     ) -> None:
-        caplog.set_level(logging.INFO, logger="aura_web.rate_limit")
+        caplog.set_level(logging.INFO, logger="lyvure_web.rate_limit")
         records = caplog.records
         client = service.clients[CLIENT]
         for _ in range(GLOBAL_BURST + 40):
@@ -925,7 +925,7 @@ class TestWhatIsLogged:
         self, service: Service, caplog: pytest.LogCaptureFixture
     ) -> None:
         """The audit's flood: one login a second against one token every six seconds."""
-        caplog.set_level(logging.INFO, logger="aura_web.rate_limit")
+        caplog.set_level(logging.INFO, logger="lyvure_web.rate_limit")
         client = service.clients[ATTACKER]
         gaps = [0.0] * AUTH_BURST + [1.0] * 180
         responses = []
@@ -933,7 +933,7 @@ class TestWhatIsLogged:
             service.clock.advance(gap)
             responses.append(await client.get("/api/auth/login"))
 
-        lines = [r for r in caplog.records if r.name == "aura_web.rate_limit"]
+        lines = [r for r in caplog.records if r.name == "lyvure_web.rate_limit"]
         assert [r.levelno for r in lines] == [logging.WARNING] * 3
         expected = plain_token_bucket(
             list(itertools.accumulate(gaps)), burst=AUTH_BURST, per_minute=10.0
@@ -946,7 +946,7 @@ class TestWhatIsLogged:
 
         service.clock.advance(60)
         assert (await client.get("/api/auth/login")).status_code == 307
-        lines = [r.getMessage() for r in caplog.records if r.name == "aura_web.rate_limit"]
+        lines = [r.getMessage() for r in caplog.records if r.name == "lyvure_web.rate_limit"]
         assert "Rate limit lifted" in lines[-1]
         counted = (
             len(lines)
@@ -963,7 +963,7 @@ class TestWhatIsLogged:
     ) -> None:
         caplog.set_level(logging.DEBUG)
         client = service.clients[ATTACKER]
-        client.cookies.set("aura_session", "COOKIE-CANARY-1f3a")
+        client.cookies.set("lyvure_session", "COOKIE-CANARY-1f3a")
         for _ in range(AUTH_BURST + 3):
             await client.get(
                 "/api/auth/callback", params={"code": "CODE-CANARY-9c1e", "state": "STATE-CANARY"}
@@ -972,7 +972,7 @@ class TestWhatIsLogged:
             await deliver(client, b"{}", "t=1,v1=SIGNATURE-CANARY")
         # The service's own loggers; httpx logs the TEST client's requests here too.
         text = "\n".join(
-            record.getMessage() for record in caplog.records if record.name.startswith("aura_web")
+            record.getMessage() for record in caplog.records if record.name.startswith("lyvure_web")
         )
         assert "Rate limit reached" in text
         for canary in ("COOKIE-CANARY", "CODE-CANARY", "STATE-CANARY", "SIGNATURE-CANARY"):
@@ -983,9 +983,9 @@ class TestLogInjection:
     async def test_a_newline_in_the_path_cannot_start_a_forged_log_line(
         self, service: Service, caplog: pytest.LogCaptureFixture
     ) -> None:
-        caplog.set_level(logging.WARNING, logger="aura_web.rate_limit")
+        caplog.set_level(logging.WARNING, logger="lyvure_web.rate_limit")
         client = service.clients[ATTACKER]
-        path = "/api/auth/x%0a2026-10-01 00:00:00 CRITICAL aura_web.app: forged%0d%0a"
+        path = "/api/auth/x%0a2026-10-01 00:00:00 CRITICAL lyvure_web.app: forged%0d%0a"
         for _ in range(AUTH_BURST + 1):
             await client.get(path)
         (warning,) = [

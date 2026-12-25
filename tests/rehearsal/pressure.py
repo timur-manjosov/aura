@@ -9,16 +9,16 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import replace
 from typing import Final
 
-from aura.db.ask_state import count_ask_calls_on, count_month_answers
-from aura.db.connection import connection_lock
-from aura.db.extraction_queue import clear_batch, count_queued, read_batch
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_state import count_escalations_on
-from aura.db.volatile import MAX_WINDOW_ROWS
-from aura.main import MAX_PENDING_MESSAGES
-from aura.onboarding import listener
-from aura.operations import Incident, alarms_for
-from aura.plans.limits import Capability
+from lyvure.db.ask_state import count_ask_calls_on, count_month_answers
+from lyvure.db.connection import connection_lock
+from lyvure.db.extraction_queue import clear_batch, count_queued, read_batch
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_state import count_escalations_on
+from lyvure.db.volatile import MAX_WINDOW_ROWS
+from lyvure.main import MAX_PENDING_MESSAGES
+from lyvure.onboarding import listener
+from lyvure.operations import Incident, alarms_for
+from lyvure.plans.limits import Capability
 from tests.rehearsal.delivery import Arrival, Deliveries
 from tests.rehearsal.fleet import CANCEL, GUILDS, RECOVER_DAY, Community, Fleet
 from tests.rehearsal.metrics import Distribution, Watch

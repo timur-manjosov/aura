@@ -233,7 +233,7 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
     login = record(curl(f"{base_url}/api/auth/login"))
 
     location = login.header("location") or ""
-    state_cookie_header = login.set_cookie("aura_oauth_state") or ""
+    state_cookie_header = login.set_cookie("lyvure_oauth_state") or ""
     state_in_url = ""
     match = re.search(r"[?&]state=([^&]+)", location)
     if match:
@@ -252,7 +252,7 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
         location,
     )
     report.check("carries a state parameter", bool(state_in_url), location)
-    report.check("sets an aura_oauth_state cookie", bool(state_cookie_header), "no Set-Cookie")
+    report.check("sets a lyvure_oauth_state cookie", bool(state_cookie_header), "no Set-Cookie")
     for flag, present in flags_of(state_cookie_header).items():
         report.check(f"state cookie carries {flag}", present, state_cookie_header)
     report.check(
@@ -272,13 +272,13 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
         curl(
             f"{base_url}/api/auth/callback?code={issue_code(MODERATOR_ID)}",
             "-H",
-            f"Cookie: aura_oauth_state={state_cookie}",
+            f"Cookie: lyvure_oauth_state={state_cookie}",
         )
     )
     report.note()
     report.check("refused with HTTP 400", missing_state.status == 400, missing_state.raw)
     report.check('error code is "invalid_state"', '"invalid_state"' in missing_state.body)
-    report.check("no session cookie is issued", missing_state.set_cookie("aura_session") is None)
+    report.check("no session cookie is issued", missing_state.set_cookie("lyvure_session") is None)
 
     # ---------------------------------------------------------------- step 3
     report.section("STEP 3 -- GET /api/auth/callback with a TAMPERED state (attack 1b)")
@@ -287,13 +287,13 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
         curl(
             f"{base_url}/api/auth/callback?code={issue_code(MODERATOR_ID)}&state={tampered}",
             "-H",
-            f"Cookie: aura_oauth_state={state_cookie}",
+            f"Cookie: lyvure_oauth_state={state_cookie}",
         )
     )
     report.note()
     report.check("refused with HTTP 400", tampered_state.status == 400, tampered_state.raw)
     report.check('error code is "invalid_state"', '"invalid_state"' in tampered_state.body)
-    report.check("no session cookie is issued", tampered_state.set_cookie("aura_session") is None)
+    report.check("no session cookie is issued", tampered_state.set_cookie("lyvure_session") is None)
 
     # ---------------------------------------------------------------- step 4
     report.section("STEP 4 -- GET /api/auth/callback with a valid state but NO state COOKIE")
@@ -306,7 +306,7 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
     report.note()
     report.check("refused with HTTP 400", no_cookie.status == 400, no_cookie.raw)
     report.check('error code is "invalid_state"', '"invalid_state"' in no_cookie.body)
-    report.check("no session cookie is issued", no_cookie.set_cookie("aura_session") is None)
+    report.check("no session cookie is issued", no_cookie.set_cookie("lyvure_session") is None)
 
     # -------------------------------------------------------------- step 4b
     report.section("STEP 4b -- a REPEATED state parameter (parameter pollution)")
@@ -319,20 +319,20 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
             f"{base_url}/api/auth/callback?code={issue_code(MODERATOR_ID)}"
             f"&state=forged&state={state_in_url}",
             "-H",
-            f"Cookie: aura_oauth_state={state_cookie}",
+            f"Cookie: lyvure_oauth_state={state_cookie}",
         )
     )
     report.note()
     report.check("refused with HTTP 400", polluted_state.status == 400, polluted_state.raw)
     report.check('error code is "invalid_state"', '"invalid_state"' in polluted_state.body)
-    report.check("no session cookie is issued", polluted_state.set_cookie("aura_session") is None)
+    report.check("no session cookie is issued", polluted_state.set_cookie("lyvure_session") is None)
 
     # ---------------------------------------------------------------- step 5
     report.section("STEP 5 -- GET /api/auth/callback, honest flow (moderator)")
     report.note("NOTE: steps 2-4 each consumed a state, so a fresh login leg runs first.")
     report.note()
     fresh_login = record(curl(f"{base_url}/api/auth/login"))
-    fresh_state_header = fresh_login.set_cookie("aura_oauth_state") or ""
+    fresh_state_header = fresh_login.set_cookie("lyvure_oauth_state") or ""
     fresh_state = cookie_value(fresh_state_header)
     code = issue_code(MODERATOR_ID)
 
@@ -340,10 +340,10 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
         curl(
             f"{base_url}/api/auth/callback?code={code}&state={fresh_state}",
             "-H",
-            f"Cookie: aura_oauth_state={fresh_state}",
+            f"Cookie: lyvure_oauth_state={fresh_state}",
         )
     )
-    session_cookie_header = callback.set_cookie("aura_session") or ""
+    session_cookie_header = callback.set_cookie("lyvure_session") or ""
     report.note()
     report.check("redirects (303) after a successful login", callback.status == 303, callback.raw)
     report.check(
@@ -351,11 +351,11 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
         callback.header("location") == "http://localhost:3000/",
         str(callback.header("location")),
     )
-    report.check("issues an aura_session cookie", bool(session_cookie_header))
+    report.check("issues a lyvure_session cookie", bool(session_cookie_header))
     for flag, present in flags_of(session_cookie_header).items():
         report.check(f"session cookie carries {flag}", present, session_cookie_header)
     report.check(
-        "clears the spent state cookie", callback.set_cookie("aura_oauth_state") is not None
+        "clears the spent state cookie", callback.set_cookie("lyvure_oauth_state") is not None
     )
     report.check(
         "response is marked Cache-Control: no-store", callback.header("cache-control") == "no-store"
@@ -369,7 +369,7 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
         curl(
             f"{base_url}/api/auth/callback?code={issue_code(MODERATOR_ID)}&state={fresh_state}",
             "-H",
-            f"Cookie: aura_oauth_state={fresh_state}",
+            f"Cookie: lyvure_oauth_state={fresh_state}",
         )
     )
     report.note()
@@ -378,7 +378,7 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
 
     # ---------------------------------------------------------------- step 7
     report.section("STEP 7 -- GET /api/me  (moderator's session)")
-    me = record(curl(f"{base_url}/api/me", "-H", f"Cookie: aura_session={session_cookie}"))
+    me = record(curl(f"{base_url}/api/me", "-H", f"Cookie: lyvure_session={session_cookie}"))
     report.note()
     report.check("HTTP 200", me.status == 200, me.raw)
     report.check(
@@ -389,19 +389,23 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
 
     # ---------------------------------------------------------------- step 8
     report.section("STEP 8 -- GET /api/guilds  (attack 3: the two-condition filter)")
-    report.note("Fixture: user manages 1000 (Aura present) and 2000 (Aura ABSENT);")
-    report.note("         user is a plain member of 3000 (Aura present).")
+    report.note("Fixture: user manages 1000 (Lyvure present) and 2000 (Lyvure ABSENT);")
+    report.note("         user is a plain member of 3000 (Lyvure present).")
     report.note("Expected: exactly guild 1000.")
     report.note()
-    guilds = record(curl(f"{base_url}/api/guilds", "-H", f"Cookie: aura_session={session_cookie}"))
+    guilds = record(
+        curl(f"{base_url}/api/guilds", "-H", f"Cookie: lyvure_session={session_cookie}")
+    )
     report.note()
     report.check("HTTP 200", guilds.status == 200, guilds.raw)
-    report.check("includes guild 1000 (manageable AND Aura present)", '"1000"' in guilds.body)
+    report.check("includes guild 1000 (manageable AND Lyvure present)", '"1000"' in guilds.body)
     report.check(
-        "EXCLUDES guild 2000 (manageable but Aura absent)", '"2000"' not in guilds.body, guilds.body
+        "EXCLUDES guild 2000 (manageable but Lyvure absent)",
+        '"2000"' not in guilds.body,
+        guilds.body,
     )
     report.check(
-        "EXCLUDES guild 3000 (Aura present but not manageable)",
+        "EXCLUDES guild 3000 (Lyvure present but not manageable)",
         '"3000"' not in guilds.body,
         guilds.body,
     )
@@ -409,17 +413,17 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
     # ---------------------------------------------------------------- step 9
     report.section("STEP 9 -- a user with MANAGE_GUILD nowhere (attack 3, empty case)")
     member_login = record(curl(f"{base_url}/api/auth/login"))
-    member_state = cookie_value(member_login.set_cookie("aura_oauth_state") or "")
+    member_state = cookie_value(member_login.set_cookie("lyvure_oauth_state") or "")
     member_callback = record(
         curl(
             f"{base_url}/api/auth/callback?code={issue_code(PLAIN_MEMBER_ID)}&state={member_state}",
             "-H",
-            f"Cookie: aura_oauth_state={member_state}",
+            f"Cookie: lyvure_oauth_state={member_state}",
         )
     )
-    member_session = cookie_value(member_callback.set_cookie("aura_session") or "")
+    member_session = cookie_value(member_callback.set_cookie("lyvure_session") or "")
     member_guilds = record(
-        curl(f"{base_url}/api/guilds", "-H", f"Cookie: aura_session={member_session}")
+        curl(f"{base_url}/api/guilds", "-H", f"Cookie: lyvure_session={member_session}")
     )
     report.note()
     report.check("HTTP 200, not an error", member_guilds.status == 200, member_guilds.raw)
@@ -434,7 +438,7 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
     report.section("STEP 10 -- unauthenticated access")
     anonymous_me = record(curl(f"{base_url}/api/me"))
     anonymous_guilds = record(curl(f"{base_url}/api/guilds"))
-    forged = record(curl(f"{base_url}/api/me", "-H", "Cookie: aura_session=forged-identifier"))
+    forged = record(curl(f"{base_url}/api/me", "-H", "Cookie: lyvure_session=forged-identifier"))
     report.note()
     report.check("/api/me without a cookie is 401", anonymous_me.status == 401)
     report.check("/api/guilds without a cookie is 401", anonymous_guilds.status == 401)
@@ -448,16 +452,18 @@ def run_verification(report: Report, base_url: str, discord_url: str) -> None:
             "POST",
             f"{base_url}/api/auth/logout",
             "-H",
-            f"Cookie: aura_session={session_cookie}",
+            f"Cookie: lyvure_session={session_cookie}",
         )
     )
     after_logout = record(
-        curl(f"{base_url}/api/me", "-H", f"Cookie: aura_session={session_cookie}")
+        curl(f"{base_url}/api/me", "-H", f"Cookie: lyvure_session={session_cookie}")
     )
     logout_by_get = record(curl(f"{base_url}/api/auth/logout"))
     report.note()
     report.check("logout answers 204", logout.status == 204, logout.raw)
-    report.check("logout clears the session cookie", logout.set_cookie("aura_session") is not None)
+    report.check(
+        "logout clears the session cookie", logout.set_cookie("lyvure_session") is not None
+    )
     report.check("the old identifier no longer authenticates", after_logout.status == 401)
     report.check(
         "logout is not reachable by GET (CSRF)", logout_by_get.status == 405, logout_by_get.raw
@@ -523,7 +529,7 @@ def main() -> int:
     report.note("Two real uvicorn processes on real ports; every request below issued by")
     report.note("curl and reproduced verbatim, headers included.")
     report.note("")
-    report.note(f"  backend (the real aura_web app) : {base_url}")
+    report.note(f"  backend (the real lyvure_web app) : {base_url}")
     report.note(f"  Discord stand-in                : {discord_url}")
 
     discord_process = start_server("verify_oauth_fixtures:build_fake", discord_port, {})

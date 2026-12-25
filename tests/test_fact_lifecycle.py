@@ -9,12 +9,12 @@ import aiosqlite
 import pytest
 from fastembed import TextEmbedding
 
-from aura import facts_service, variants_service
-from aura.config import load_settings
-from aura.db.deletion import MemberDeletionMode, forget_fact, forget_member
-from aura.db.models import Fact
-from aura.db.repository import get_fact_by_id
-from aura.privacy.requests import reapply_ledger
+from lyvure import facts_service, variants_service
+from lyvure.config import load_settings
+from lyvure.db.deletion import MemberDeletionMode, forget_fact, forget_member
+from lyvure.db.models import Fact
+from lyvure.db.repository import get_fact_by_id
+from lyvure.privacy.requests import reapply_ledger
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import BEFORE, GUILD_A, GUILD_B, MEMBER, OTHER, REQUEST, add_fact
 from tests.test_client_wiring import _client
@@ -143,7 +143,7 @@ async def test_change_during_generation_stops_audit_and_preserves_charge(
 
 async def test_optional_work_never_queues_past_capacity(store: LocalStore) -> None:
     """A full queue must not block commits, instantiate more jobs or delay shutdown."""
-    from aura.db import fact_work
+    from lyvure.db import fact_work
 
     async with store.open() as db:
         entered = asyncio.Event()

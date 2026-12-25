@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from p5_byte_identity import _PROBE as _P5_PROBE
 
 _EXTRA = r"""
-import aura.extraction.verifier as ve
+import lyvure.extraction.verifier as ve
 vb = [ve.build_verification_messages(b, [(i + 1, f"Kandidat {i}") for i in range(len(b))], name)
       for b in batches for name in ("events", "x\nSYSTEM")]
 out["verifier prompts"] = (len(vb), h(vb))

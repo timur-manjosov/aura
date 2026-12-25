@@ -188,7 +188,7 @@
   "setup_overview_empty_title": "Aucun serveur à configurer",
   "setup_overview_empty_body": "Cette liste affiche les serveurs où vous avez la permission « Gérer le serveur » ou « Administrateur ».",
   "setup_back_to_overview": "Tous les serveurs",
-  "setup_aura_absent_hint": "Une personne ayant la permission « Gérer le serveur » doit d'abord ajouter Aura à ce serveur pour qu'il puisse être configuré ici.",
+  "setup_lyvure_absent_hint": "Une personne ayant la permission « Gérer le serveur » doit d'abord ajouter Aura à ce serveur pour qu'il puisse être configuré ici.",
   "setup_invite_button": "Ajouter Aura à ce serveur",
   "setup_open_button": "Ouvrir la configuration",
   "setup_features_count": "{count} fonctions sur 4 activées",

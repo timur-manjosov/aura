@@ -16,9 +16,9 @@ from pathlib import Path
 
 import pytest
 
-from aura_web.bot_setup import HEALTH_ISSUES
-from aura_web.bot_setup import LOCALES as LANGUAGES
-from aura_web.errors import ErrorCode
+from lyvure_web.bot_setup import HEALTH_ISSUES
+from lyvure_web.bot_setup import LOCALES as LANGUAGES
+from lyvure_web.errors import ErrorCode
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 LIB = FRONTEND / "lib"
@@ -122,6 +122,7 @@ class TestSetupViewShape:
         # Web setup can recover here, even when Discord is not open.
         assert "{apply}" in catalogue["health_no_channels"]
         assert "/aura-setup" not in catalogue["health_no_channels"]
+        assert "/lyvure-setup" not in catalogue["health_no_channels"]
         assert "{retry}" in catalogue["health_unknown"]
         assert "{review}" in catalogue["health_review"]
         assert "{review}" in catalogue["health_no_facts"]
@@ -151,7 +152,7 @@ class TestSetupViewShape:
         assert _parse(tmp_path, "parseSetupView", _view(health=health), GUILD) is None
 
     def test_projected_overview_and_optional_status(self, tmp_path: Path) -> None:
-        row = {**_view()["guild"], "aura_present": True}
+        row = {**_view()["guild"], "lyvure_present": True}
         badge = {"tier": "pro", "trial": True, "features": 3}
         for summary in [badge, "disabled", "unknown"]:
             cards = [dict(row, summary=summary)]
@@ -297,7 +298,7 @@ class TestRequests:
         (call,) = output["calls"]
         assert call["path"] == f"/api/setup/guilds/{GUILD}/apply"
         assert call["method"] == "POST"
-        assert call["headers"]["X-Aura-Request"] == "setup"
+        assert call["headers"]["X-Lyvure-Request"] == "setup"
         assert call["headers"]["Content-Type"] == "application/json"
         assert json.loads(call["body"]) == {"expected_revision": REVISION, "desired": desired}
 

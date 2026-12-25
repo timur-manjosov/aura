@@ -1,4 +1,4 @@
-"""Tests for aura.extraction.verifier: every distilled candidate read again against its batch.
+"""Tests for lyvure.extraction.verifier: every distilled candidate read again against its batch.
 
 What must hold, hermetically (litellm is mocked in every test):
 
@@ -27,12 +27,12 @@ import aiosqlite
 import pytest
 from litellm.types.utils import ModelResponse
 
-from aura.config import ModelComponent, Settings
-from aura.db.extraction_queue import QueuedMessage
-from aura.db.pending_facts import FactCategory
-from aura.db.repository import init_schema
-from aura.extraction.distiller import DistilledFact
-from aura.extraction.verifier import (
+from lyvure.config import ModelComponent, Settings
+from lyvure.db.extraction_queue import QueuedMessage
+from lyvure.db.pending_facts import FactCategory
+from lyvure.db.repository import init_schema
+from lyvure.extraction.distiller import DistilledFact
+from lyvure.extraction.verifier import (
     VERIFICATION_UNAVAILABLE,
     build_verification_messages,
     verify_distilled_facts,
@@ -45,7 +45,7 @@ NOW = datetime(2026, 10, 6, 16, 0, tzinfo=UTC)
 
 @pytest.fixture
 async def conn():
-    """A fresh in-memory database with Aura's schema."""
+    """A fresh in-memory database with Lyvure's schema."""
     connection = await aiosqlite.connect(":memory:")
     await init_schema(connection)
     yield connection
@@ -131,7 +131,7 @@ async def _verify(
         if isinstance(reply, Exception)
         else AsyncMock(return_value=reply)
     )
-    with patch("aura.extraction.verifier.litellm.acompletion", mock):
+    with patch("lyvure.extraction.verifier.litellm.acompletion", mock):
         kept = await verify_distilled_facts(
             BATCH, DISTILLED, channel_name="events", model=MODEL, settings=_settings(**settings)
         )
@@ -212,7 +212,7 @@ class TestWhatIsKept:
 
     async def test_an_empty_list_needs_no_call(self) -> None:
         mock = AsyncMock()
-        with patch("aura.extraction.verifier.litellm.acompletion", mock):
+        with patch("lyvure.extraction.verifier.litellm.acompletion", mock):
             kept = await verify_distilled_facts(
                 BATCH, [], channel_name="events", model=MODEL, settings=_settings()
             )
@@ -291,7 +291,7 @@ class TestUnusableReplies:
     async def test_a_candidate_from_outside_the_batch_fails_closed_without_a_call(self) -> None:
         stray = [DistilledFact(message_id=99, content="x", category=FactCategory.RULE)]
         mock = AsyncMock()
-        with patch("aura.extraction.verifier.litellm.acompletion", mock):
+        with patch("lyvure.extraction.verifier.litellm.acompletion", mock):
             kept = await verify_distilled_facts(
                 BATCH, stray, channel_name="events", model=MODEL, settings=_settings()
             )
@@ -301,7 +301,7 @@ class TestUnusableReplies:
 
     async def test_no_model_or_no_key_returns_none_without_a_call(self) -> None:
         mock = AsyncMock()
-        with patch("aura.extraction.verifier.litellm.acompletion", mock):
+        with patch("lyvure.extraction.verifier.litellm.acompletion", mock):
             no_model = await verify_distilled_facts(
                 BATCH, DISTILLED, channel_name="e", model="", settings=_settings()
             )
@@ -358,7 +358,7 @@ class TestTheCall:
                 )
             )
 
-        summary = [r.getMessage() for r in caplog.records if r.name == "aura.extraction.verifier"]
+        summary = [r.getMessage() for r in caplog.records if r.name == "lyvure.extraction.verifier"]
         assert summary == [
             "Extraction verification kept 1 of 3 candidate(s) "
             "(joke_or_sarcasm=1, relative_time_wrong=1)"
@@ -401,7 +401,7 @@ class TestThePrompt:
 class TestVerifyIfConfigured:
     async def test_unset_changes_nothing_and_calls_nothing(self) -> None:
         mock = AsyncMock()
-        with patch("aura.extraction.verifier.litellm.acompletion", mock):
+        with patch("lyvure.extraction.verifier.litellm.acompletion", mock):
             kept = await verify_if_configured(
                 BATCH, DISTILLED, channel_name="events", settings=_settings()
             )
@@ -412,7 +412,7 @@ class TestVerifyIfConfigured:
     async def test_set_runs_the_verification_with_that_model(self) -> None:
         settings = _settings(extraction_verify_model=MODEL)
         mock = AsyncMock(return_value=_response({"checks": [_check(1)]}))
-        with patch("aura.extraction.verifier.litellm.acompletion", mock):
+        with patch("lyvure.extraction.verifier.litellm.acompletion", mock):
             kept = await verify_if_configured(
                 BATCH, DISTILLED, channel_name="events", settings=settings
             )
@@ -430,13 +430,13 @@ class TestVerifyIfConfigured:
 
 
 class TestTheLiveExtractionPath:
-    """aura.extraction.pipeline: staged only what the verification keeps; a failure is a failed batch."""
+    """lyvure.extraction.pipeline: staged only what the verification keeps; a failure is a failed batch."""
 
     async def _flush(
         self, conn: Any, embedding_model: Any, settings: Settings, reply: object
     ) -> int:
-        from aura.billing import PlanGate
-        from aura.extraction.pipeline import flush_due_batches
+        from lyvure.billing import PlanGate
+        from lyvure.extraction.pipeline import flush_due_batches
         from tests.test_extraction_pipeline import NOW as PIPELINE_NOW
         from tests.test_extraction_pipeline import _queue
 
@@ -458,8 +458,8 @@ class TestTheLiveExtractionPath:
             else AsyncMock(return_value=reply)
         )
         with (
-            patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
-            patch("aura.extraction.verifier.litellm.acompletion", llm),
+            patch("lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=distilled)),
+            patch("lyvure.extraction.verifier.litellm.acompletion", llm),
         ):
             return await flush_due_batches(
                 conn,
@@ -470,8 +470,8 @@ class TestTheLiveExtractionPath:
             )
 
     async def test_only_the_kept_candidate_is_staged(self, conn: Any, embedding_model: Any) -> None:
-        from aura.db.extraction_queue import count_queued
-        from aura.db.pending_facts import get_pending_facts
+        from lyvure.db.extraction_queue import count_queued
+        from lyvure.db.pending_facts import get_pending_facts
         from tests.test_extraction_pipeline import GUILD_A
         from tests.test_extraction_pipeline import _settings as pipeline_settings
 
@@ -490,8 +490,8 @@ class TestTheLiveExtractionPath:
     async def test_a_failed_verification_stages_nothing_and_keeps_the_batch_queued(
         self, conn: Any, embedding_model: Any, caplog: pytest.LogCaptureFixture
     ) -> None:
-        from aura.db.extraction_queue import count_queued
-        from aura.db.pending_facts import get_pending_facts
+        from lyvure.db.extraction_queue import count_queued
+        from lyvure.db.pending_facts import get_pending_facts
         from tests.test_extraction_pipeline import GUILD_A
         from tests.test_extraction_pipeline import _settings as pipeline_settings
 
@@ -511,7 +511,7 @@ class TestTheLiveExtractionPath:
     async def test_without_a_verification_model_nothing_is_verified(
         self, conn: Any, embedding_model: Any
     ) -> None:
-        from aura.db.pending_facts import get_pending_facts
+        from lyvure.db.pending_facts import get_pending_facts
         from tests.test_extraction_pipeline import GUILD_A
         from tests.test_extraction_pipeline import _settings as pipeline_settings
 
@@ -523,13 +523,13 @@ class TestTheLiveExtractionPath:
 
 
 class TestTheBackfillPath:
-    """aura.backfill.worker: the same verification, the same failure path as a failed distillation."""
+    """lyvure.backfill.worker: the same verification, the same failure path as a failed distillation."""
 
     async def test_a_verification_that_always_fails_moves_past_the_batch_after_every_attempt(
         self, conn: Any, embedding_model: Any
     ) -> None:
-        from aura.db.backfill_runs import BackfillState, get_recent_runs
-        from aura.db.pending_facts import get_pending_facts
+        from lyvure.db.backfill_runs import BackfillState, get_recent_runs
+        from lyvure.db.pending_facts import get_pending_facts
         from tests.test_backfill_worker import (
             FIRST_ID,
             GUILD_A,
@@ -548,8 +548,8 @@ class TestTheBackfillPath:
         await _start(conn)
         llm = AsyncMock(side_effect=TimeoutError("slow"))
         with (
-            patch("aura.backfill.worker.distill_facts", RecordingDistiller()),
-            patch("aura.extraction.verifier.litellm.acompletion", llm),
+            patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()),
+            patch("lyvure.extraction.verifier.litellm.acompletion", llm),
         ):
             await _drain(
                 conn,
@@ -570,7 +570,7 @@ class TestTheBackfillPath:
     async def test_only_the_kept_candidates_are_staged(
         self, conn: Any, embedding_model: Any
     ) -> None:
-        from aura.db.pending_facts import get_pending_facts
+        from lyvure.db.pending_facts import get_pending_facts
         from tests.test_backfill_worker import (
             FIRST_ID,
             GUILD_A,
@@ -598,8 +598,8 @@ class TestTheBackfillPath:
             {"checks": [_check(1), _check(2, issues=["condition_dropped"]), _check(3)]}
         )
         with (
-            patch("aura.backfill.worker.distill_facts", RecordingDistiller()),
-            patch("aura.extraction.verifier.litellm.acompletion", AsyncMock(return_value=reply)),
+            patch("lyvure.backfill.worker.distill_facts", RecordingDistiller()),
+            patch("lyvure.extraction.verifier.litellm.acompletion", AsyncMock(return_value=reply)),
         ):
             await _drain(
                 conn,
@@ -638,7 +638,7 @@ async def test_clear_script_change_cannot_pass_even_with_a_positive_check(
     candidate = DistilledFact(message_id=11, content=translation, category=FactCategory.RULE)
     valid = DistilledFact(message_id=12, content=messages[1].content, category=FactCategory.EVENT)
     response = _response({"checks": [_check(1), _check(2)]})
-    with patch("aura.extraction.verifier.litellm.acompletion", AsyncMock(return_value=response)):
+    with patch("lyvure.extraction.verifier.litellm.acompletion", AsyncMock(return_value=response)):
         result = await verify_distilled_facts(
             messages, [candidate, valid], channel_name="events", model=MODEL, settings=_settings()
         )
@@ -676,7 +676,7 @@ async def test_language_votes_are_required_and_closed(field: str) -> None:
 
 async def test_verifier_uses_the_same_closed_schema_on_the_supported_route() -> None:
     mock = AsyncMock(return_value=_response({"checks": [_check(1), _check(2), _check(3)]}))
-    with patch("aura.extraction.verifier.litellm.acompletion", mock):
+    with patch("lyvure.extraction.verifier.litellm.acompletion", mock):
         kept = await verify_distilled_facts(
             BATCH,
             DISTILLED,
@@ -725,7 +725,7 @@ async def test_capture_preserves_schedule_and_language_per_candidate(
     messages = [_queued(11, source), BATCH[2]]
     proposal = DistilledFact(message_id=11, content=candidate, category=FactCategory.EVENT)
     response = _response({"checks": [_check(1), _check(2)]})
-    with patch("aura.extraction.verifier.litellm.acompletion", AsyncMock(return_value=response)):
+    with patch("lyvure.extraction.verifier.litellm.acompletion", AsyncMock(return_value=response)):
         result = await verify_if_configured(
             messages,
             [proposal, DISTILLED[2]],

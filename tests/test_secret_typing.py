@@ -21,17 +21,17 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 
-from aura.billing import PlanGate
-from aura.billing.internal_api import create_internal_api_app
-from aura.config import ModelComponent, Settings
-from aura.db.extraction_queue import QueuedMessage
-from aura.db.models import Fact, FactStatus
-from aura.db.repository import init_schema
-from aura.extraction.distiller import distill_facts
-from aura.extraction.supersession import judge_relationship
-from aura.grounding import verify_answer_grounded
-from aura.synthesis import synthesize_answer
-from aura.variants_service import _audit_variants, _generate_variants
+from lyvure.billing import PlanGate
+from lyvure.billing.internal_api import create_internal_api_app
+from lyvure.config import ModelComponent, Settings
+from lyvure.db.extraction_queue import QueuedMessage
+from lyvure.db.models import Fact, FactStatus
+from lyvure.db.repository import init_schema
+from lyvure.extraction.distiller import distill_facts
+from lyvure.extraction.supersession import judge_relationship
+from lyvure.grounding import verify_answer_grounded
+from lyvure.synthesis import synthesize_answer
+from lyvure.variants_service import _audit_variants, _generate_variants
 
 MASK = "**********"
 LLM_KEY = "sk-or-plain-llm-key-value"
@@ -119,12 +119,12 @@ async def call_grounding() -> None:
 
 
 LLM_CALL_SITES: dict[str, tuple[str, Callable[[], Awaitable[None]]]] = {
-    "synthesis": ("aura.synthesis", call_synthesis),
-    "distiller": ("aura.extraction.distiller", call_distiller),
-    "supersession": ("aura.extraction.supersession", call_supersession),
-    "variant-generation": ("aura.variants_service", call_variant_generation),
-    "variant-audit": ("aura.variants_service", call_variant_audit),
-    "grounding": ("aura.grounding", call_grounding),
+    "synthesis": ("lyvure.synthesis", call_synthesis),
+    "distiller": ("lyvure.extraction.distiller", call_distiller),
+    "supersession": ("lyvure.extraction.supersession", call_supersession),
+    "variant-generation": ("lyvure.variants_service", call_variant_generation),
+    "variant-audit": ("lyvure.variants_service", call_variant_audit),
+    "grounding": ("lyvure.grounding", call_grounding),
 }
 
 
@@ -165,7 +165,7 @@ class TestEveryLlmCallSiteSendsThePlainKey:
         self, site: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         module, call = LLM_CALL_SITES[site]
-        if module != "aura.grounding":
+        if module != "lyvure.grounding":
             monkeypatch.setattr(f"{module}.load_settings", settings)
         calls: list[dict[str, Any]] = []
 
@@ -179,12 +179,12 @@ class TestEveryLlmCallSiteSendsThePlainKey:
 
 class TestTheDiscordLoginReceivesThePlainToken:
     def test_client_start_is_given_the_token_itself(self) -> None:
-        from aura import main as entry
+        from lyvure import main as entry
 
         with (
             patch.object(entry, "load_settings", settings),
             patch.object(entry, "configure_logging"),
-            patch.object(entry.AuraClient, "start") as start,
+            patch.object(entry.LyvureClient, "start") as start,
         ):
             entry.main()
 

@@ -1,6 +1,6 @@
 """Where each eligible message's paid stage ended, and why a call produced nothing (6c).
 
-Every way between "the gate said ELIGIBLE" and "Aura posted" must leave a
+Every way between "the gate said ELIGIBLE" and "Lyvure posted" must leave a
 distinct, content-free mark, so an operator can tell a refused key from a
 cautious model, a refused check, a busy channel or a failed send.
 """
@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiosqlite
 import pytest
 
-from aura.db.proactive_signals import (
+from lyvure.db.proactive_signals import (
     CALL_FAILURE_LABELS,
     DecisionTrail,
     GateVerdict,
@@ -24,10 +24,10 @@ from aura.db.proactive_signals import (
     update_synthesis_outcome,
     verify_signal_schema,
 )
-from aura.db.repository import init_schema
-from aura.grounding import GroundingOutcome
-from aura.llm_failures import FailureLabel, note_unusable_reply, record_call_failure
-from aura.synthesis import SynthesisResult
+from lyvure.db.repository import init_schema
+from lyvure.grounding import GroundingOutcome
+from lyvure.llm_failures import FailureLabel, note_unusable_reply, record_call_failure
+from lyvure.synthesis import SynthesisResult
 from tests.test_proactive_responder import (
     CHANNEL,
     GUILD_A,
@@ -101,7 +101,7 @@ class TestTheOutcomeOfEveryPath:
         synth = _failing_synthesis(
             lambda: record_call_failure(_Status(status), purpose="synthesis", model="m")
         )
-        with patch("aura.proactive.responder.synthesize_answer", synth):
+        with patch("lyvure.proactive.responder.synthesize_answer", synth):
             outcome = await _respond(conn, _make_message(), _configured_settings())
         assert outcome.outcome is SynthesisOutcome.CALL_FAILED
         assert outcome.call_failure_kind == label.value
@@ -111,7 +111,7 @@ class TestTheOutcomeOfEveryPath:
         await _seed_fact(conn)
         await _enable(conn)
         with patch(
-            "aura.proactive.responder.synthesize_answer", _failing_synthesis(note_unusable_reply)
+            "lyvure.proactive.responder.synthesize_answer", _failing_synthesis(note_unusable_reply)
         ):
             outcome = await _respond(conn, _make_message(), _configured_settings())
         assert outcome.outcome is SynthesisOutcome.CALL_FAILED
@@ -123,7 +123,7 @@ class TestTheOutcomeOfEveryPath:
         await _enable(conn)
         settings = _configured_settings(proactive_request_timeout_seconds=5.0)
         with patch(
-            "aura.proactive.responder.synthesize_answer", AsyncMock(side_effect=TimeoutError)
+            "lyvure.proactive.responder.synthesize_answer", AsyncMock(side_effect=TimeoutError)
         ):
             outcome = await _respond(conn, _make_message(), settings)
         assert outcome.outcome is SynthesisOutcome.CALL_FAILED
@@ -133,12 +133,14 @@ class TestTheOutcomeOfEveryPath:
         fact_id = await _seed_fact(conn)
         await _enable(conn)
         declined = SynthesisResult(answer="no", used_fact_ids=[fact_id], answers_question=False)
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=declined)):
+        with patch(
+            "lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=declined)
+        ):
             outcome = await _respond(conn, _make_message(), _configured_settings())
         assert outcome.outcome is SynthesisOutcome.DECLINED
         assert outcome.answers_question is False
         uncited = SynthesisResult(answer="yes", used_fact_ids=[], answers_question=True)
-        with patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=uncited)):
+        with patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=uncited)):
             outcome = await _respond(conn, _make_message(), _configured_settings())
         assert outcome.outcome is SynthesisOutcome.UNCITED
 
@@ -149,11 +151,11 @@ class TestTheOutcomeOfEveryPath:
         await _enable(conn)
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.UNGROUNDED),
             ),
         ):
@@ -167,11 +169,11 @@ class TestTheOutcomeOfEveryPath:
         await _enable(conn)
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 _failing_check(
                     lambda: record_call_failure(_Status(402), purpose="grounding", model="m")
                 ),
@@ -192,11 +194,11 @@ class TestTheOutcomeOfEveryPath:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 disable,
             ),
         ):
@@ -214,7 +216,7 @@ class TestTheOutcomeOfEveryPath:
     async def test_a_stale_answer(
         self, conn: aiosqlite.Connection, reason: str, expected: SynthesisOutcome
     ) -> None:
-        from aura.proactive.responder import respond_with_synthesis
+        from lyvure.proactive.responder import respond_with_synthesis
         from tests.test_proactive_responder import _MatchingModel
 
         fact_id = await _seed_fact(conn)
@@ -223,11 +225,11 @@ class TestTheOutcomeOfEveryPath:
         watch.stale_reason.return_value = reason
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -247,11 +249,11 @@ class TestTheOutcomeOfEveryPath:
         message.channel.send = AsyncMock(side_effect=RuntimeError("403 Forbidden"))
         patches = (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         )
@@ -266,7 +268,7 @@ class TestTheOutcomeOfEveryPath:
         self, conn: aiosqlite.Connection
     ) -> None:
         """A followed thread's answer obeys its PARENT's switch, not the thread's ID."""
-        from aura.proactive.responder import respond_with_synthesis
+        from lyvure.proactive.responder import respond_with_synthesis
         from tests.test_proactive_responder import _MatchingModel
 
         fact_id = await _seed_fact(conn)
@@ -274,11 +276,11 @@ class TestTheOutcomeOfEveryPath:
         await _enable(conn, channel_id=parent)
         with (
             patch(
-                "aura.proactive.responder.synthesize_answer",
+                "lyvure.proactive.responder.synthesize_answer",
                 AsyncMock(return_value=_confident(fact_id)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -412,8 +414,8 @@ class TestTheV2Refusal:
         return answer
 
     def test_each_reason(self) -> None:
-        from aura.answer_contract import ProactiveMessageKind, RelationKind
-        from aura.proactive.responder import _v2_refusal
+        from lyvure.answer_contract import ProactiveMessageKind, RelationKind
+        from lyvure.proactive.responder import _v2_refusal
 
         not_sincere = next(
             kind

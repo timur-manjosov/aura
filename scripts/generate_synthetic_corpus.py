@@ -1,13 +1,13 @@
 """Generate the Phase 2b-2 synthetic Discord-scenario corpus.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/generate_synthetic_corpus.py
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/generate_synthetic_corpus.py
 
 THIS SPENDS REAL MONEY, and it is a one-off tooling cost, not a recurring one:
 the corpus it produces is a file, and every later question about thresholds is
 answered by re-running the (free) simulator against that file. Like
 scripts/model_bakeoff.py it deliberately does not live under tests/ --
 pytest.ini pins `testpaths = tests`, so a bare `pytest` cannot reach it -- and
-it refuses to run at all unless AURA_RUN_REAL_LLM is set.
+it refuses to run at all unless LYVURE_RUN_REAL_LLM is set.
 
 Run it with --dry-run first. That costs nothing, prints the full cost estimate
 against live OpenRouter pricing, and is the number to look at before deciding

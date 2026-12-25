@@ -23,14 +23,14 @@ import pytest
     ],
 )
 def test_clear_language_takes_priority_over_guild(question: str, locale: str) -> None:
-    from aura.language import question_locale
+    from lyvure.language import question_locale
 
     assert question_locale(question, "ko" if locale != "ko" else "en-US") == locale
 
 
 @pytest.mark.parametrize("short", ["Minecraft?", "B17", "Café", "", "🚂", "#events", "✨" * 10_000])
 def test_no_guess_on_keywords(short: str) -> None:
-    from aura.language import question_locale
+    from lyvure.language import question_locale
 
     assert question_locale(short, "pl") == "pl"
     assert question_locale(short, "xx-YY") == "en-US"
@@ -59,7 +59,7 @@ def test_no_guess_on_keywords(short: str) -> None:
     ],
 )
 def test_inflected_and_informal_questions_override_guild(question: str, expected: str) -> None:
-    from aura.language import question_locale
+    from lyvure.language import question_locale
 
     assert question_locale(question, "ja") == expected
 
@@ -77,7 +77,7 @@ def test_inflected_and_informal_questions_override_guild(question: str, expected
     ],
 )
 def test_distinct_grammatical_markers_indicate_translation(source: str, candidate: str) -> None:
-    from aura.language import translated_prose
+    from lyvure.language import translated_prose
 
     assert translated_prose(source, candidate)
     assert translated_prose(candidate, source)
@@ -96,7 +96,7 @@ def test_distinct_grammatical_markers_indicate_translation(source: str, candidat
     ],
 )
 def test_names_and_ambiguous_evidence_are_left_to_the_checker(source: str, candidate: str) -> None:
-    from aura.language import translated_prose
+    from lyvure.language import translated_prose
 
     assert not translated_prose(source, candidate)
 
@@ -114,7 +114,7 @@ def test_names_and_ambiguous_evidence_are_left_to_the_checker(source: str, candi
     ],
 )
 def test_language_cross_check_also_works_for_short_rules(source: str, translation: str) -> None:
-    from aura.language import translated_prose
+    from lyvure.language import translated_prose
 
     assert translated_prose(source, translation)
     assert translated_prose(translation, source)
@@ -134,7 +134,7 @@ def test_language_cross_check_also_works_for_short_rules(source: str, translatio
     ],
 )
 def test_foreign_names_do_not_change_short_rule_language(source: str, candidate: str) -> None:
-    from aura.language import translated_prose
+    from lyvure.language import translated_prose
 
     assert not translated_prose(source, candidate)
 
@@ -170,8 +170,8 @@ def test_an_invitation_question_survives_a_different_server_locale(
     locale: str, message: str
 ) -> None:
     """Question form, case and adjacent Discord tags should not change the answer language."""
-    from aura.i18n import SUPPORTED_LOCALES
-    from aura.language import question_locale
+    from lyvure.i18n import SUPPORTED_LOCALES
+    from lyvure.language import question_locale
 
     assert {question_locale(message, default) for default in SUPPORTED_LOCALES} == {locale}
 
@@ -199,6 +199,6 @@ def test_an_invitation_question_survives_a_different_server_locale(
 def test_personal_names_are_not_a_stronger_signal_than_the_question(
     question: str, expected: str
 ) -> None:
-    from aura.language import question_locale
+    from lyvure.language import question_locale
 
     assert question_locale(question, "pl") == expected

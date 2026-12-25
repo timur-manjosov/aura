@@ -1,4 +1,4 @@
-"""Tests for aura.commands.digest: /aura-digest.
+"""Tests for lyvure.commands.digest: /lyvure-digest.
 
 Command callback, permission check and error handler invoked directly against
 mocked discord objects and a real in-memory database, matching how every other
@@ -21,11 +21,11 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.digest import _handle_digest_command_error, digest_command
-from aura.db.digest_config import get_digest_config, set_digest_config
-from aura.db.repository import init_schema
-from aura.digest.intervals import DigestInterval
-from aura.i18n import SUPPORTED_LOCALES, t
+from lyvure.commands.digest import _handle_digest_command_error, digest_command
+from lyvure.db.digest_config import get_digest_config, set_digest_config
+from lyvure.db.repository import init_schema
+from lyvure.digest.intervals import DigestInterval
+from lyvure.i18n import SUPPORTED_LOCALES, t
 
 GUILD_A = 100000000000000001
 CHANNEL_A = 300000000000000003
@@ -57,7 +57,7 @@ def _make_interaction(
     interaction.followup = MagicMock()
     interaction.followup.send = AsyncMock()
     interaction.command = MagicMock()
-    interaction.command.name = "aura-digest"
+    interaction.command.name = "lyvure-digest"
     return interaction
 
 
@@ -265,7 +265,7 @@ class TestRefusals:
     async def test_a_cadence_with_no_channel_and_no_config_asks_for_a_channel(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # Picking a channel for the moderator would mean Aura choosing where it
+        # Picking a channel for the moderator would mean Lyvure choosing where it
         # posts unprompted, which is what the opt-in gate exists to prevent.
         interaction = _make_interaction(db=conn)
 
@@ -285,7 +285,7 @@ class TestRefusals:
 
 
 class TestPermissionWarning:
-    async def test_a_channel_aura_cannot_post_in_is_flagged_but_still_saved(
+    async def test_a_channel_lyvure_cannot_post_in_is_flagged_but_still_saved(
         self, conn: aiosqlite.Connection
     ) -> None:
         # A warning, never a refusal: permissions can change either way after

@@ -1,14 +1,14 @@
-"""Tests for aura.grounding: the independent check on every answer Aura sends.
+"""Tests for lyvure.grounding: the independent check on every answer Lyvure sends.
 
 Every test here mocks litellm (no real LLM call, no cost -- the paid, real
 verification lives in scripts/grounding_verification.py and is written up in
-reports/grounding-check.txt). What is under test is Aura's own behaviour around
+reports/grounding-check.txt). What is under test is Lyvure's own behaviour around
 the call: that a failure of any kind means the answer is NOT sent, that the
 check can only ever return a verdict and never text, and that a model which
 contradicts itself is overruled toward silence rather than believed.
 
 The adversarial cases are not a separate section at the bottom -- they are the
-point of the file. This is the last gate before Aura speaks in public, so the
+point of the file. This is the last gate before Lyvure speaks in public, so the
 interesting question is never "does it pass a good answer" but "is there any
 input at all that gets an unchecked answer sent".
 """
@@ -23,9 +23,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from aura.config import ModelComponent, Settings
-from aura.db.models import Fact, FactStatus
-from aura.grounding import (
+from lyvure.config import ModelComponent, Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.grounding import (
     ASK_GROUNDING_TIMEOUT_SECONDS,
     PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
     GroundingOutcome,
@@ -168,7 +168,7 @@ class TestVerdicts:
     async def test_an_anthropic_style_fenced_response_still_parses(self) -> None:
         # GROUNDING_CHECK_MODEL ships as a non-Anthropic model, but an operator
         # may point it anywhere. A fence that failed to parse would fail closed
-        # -- i.e. would silence Aura completely -- so the shared fence-tolerant
+        # -- i.e. would silence Lyvure completely -- so the shared fence-tolerant
         # parser is load-bearing here, not a nicety.
         fenced = "```json\n" + json.dumps(_verdict()) + "\n```"
         assert await _verify(fenced) is GroundingOutcome.GROUNDED
@@ -350,7 +350,7 @@ class TestFailClosed:
         # The deliberate asymmetry with the reasoning field above. The
         # descriptions carry no decision weight -- the booleans beside them do --
         # so refusing an answer because the model was wordy about a finding it
-        # already committed to would silence Aura for a formatting infraction and
+        # already committed to would silence Lyvure for a formatting infraction and
         # buy no correctness. Truncated for the log instead.
         payload = _verdict(grounded=True)
         payload["unsupported_claim"] = "y" * 5000
@@ -458,7 +458,7 @@ class TestPromptConstruction:
         assert "the cited fact" in blob
 
     def test_zero_cited_facts_is_still_a_real_check_not_a_skip(self) -> None:
-        # /aura-ask answers whether or not the model cited anything, so an
+        # /lyvure-ask answers whether or not the model cited anything, so an
         # uncited answer is a real state -- and the most dangerous one there is.
         # It gets an explicitly empty fact block rather than being waved past.
         messages = _build_messages(answer="The server was founded in 2020.", cited_facts=[])
@@ -524,11 +524,11 @@ class TestPromptConstruction:
 class TestTimeLimits:
     def test_the_ask_limit_leaves_discords_post_defer_window_far_from_binding(self) -> None:
         # Discord: 3s to acknowledge, then the interaction token stays valid for
-        # 15 minutes. /aura-ask defers before any slow work, so the real budget
+        # 15 minutes. /lyvure-ask defers before any slow work, so the real budget
         # is 900s, of which synthesis reserves at most 30. This asserts the
         # derived relationship rather than the literal number, so a future
         # change to either constant has to face the same arithmetic.
-        from aura.synthesis import _REQUEST_TIMEOUT_SECONDS as synthesis_timeout
+        from lyvure.synthesis import _REQUEST_TIMEOUT_SECONDS as synthesis_timeout
 
         discord_post_defer_window = 15 * 60
         worst_case = synthesis_timeout + ASK_GROUNDING_TIMEOUT_SECONDS
@@ -538,7 +538,7 @@ class TestTimeLimits:
         assert synthesis_timeout > ASK_GROUNDING_TIMEOUT_SECONDS
 
     def test_the_proactive_limit_matches_synthesis_since_no_token_can_expire(self) -> None:
-        from aura.synthesis import _REQUEST_TIMEOUT_SECONDS as synthesis_timeout
+        from lyvure.synthesis import _REQUEST_TIMEOUT_SECONDS as synthesis_timeout
 
         assert synthesis_timeout == PROACTIVE_GROUNDING_TIMEOUT_SECONDS
 

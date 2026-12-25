@@ -306,7 +306,7 @@ class TestEveryStandingHasASentence:
     API = FRONTEND / "lib" / "api.ts"
 
     def test_the_page_type_lists_exactly_the_standings_the_backend_accepts(self) -> None:
-        from aura_web.bot_billing import _KNOWN_STANDINGS
+        from lyvure_web.bot_billing import _KNOWN_STANDINGS
 
         source = self.API.read_text(encoding="utf-8")
         union = source.split("standing:", 1)[1].split(";", 1)[0]
@@ -314,7 +314,7 @@ class TestEveryStandingHasASentence:
         assert set(re.findall(r'"(\w+)"', union)) == _KNOWN_STANDINGS
 
     def test_every_standing_but_no_subscription_has_its_own_sentence(self) -> None:
-        from aura_web.bot_billing import _KNOWN_STANDINGS
+        from lyvure_web.bot_billing import _KNOWN_STANDINGS
 
         source = self.PAGE.read_text(encoding="utf-8")
         described = source.split("function planDescription", 1)[1].split("\n}\n", 1)[0]
@@ -369,12 +369,12 @@ class TestEveryBillingRefusalHasASentence:
         return dict(re.findall(r'(\w+): "(\w+)"', mapping))
 
     def test_nothing_to_buy_has_its_own_sentence(self) -> None:
-        from aura_web.errors import ErrorCode
+        from lyvure_web.errors import ErrorCode
 
         assert self.billing_error_keys()[ErrorCode.NOTHING_TO_BUY] == "error_nothing_to_buy"
 
     def test_every_mapped_code_is_a_real_backend_code(self) -> None:
-        from aura_web.errors import ErrorCode
+        from lyvure_web.errors import ErrorCode
 
         assert set(self.billing_error_keys()) <= {code.value for code in ErrorCode}
 

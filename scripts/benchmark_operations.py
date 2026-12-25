@@ -47,24 +47,24 @@ from tests.privacy_data import (
 )
 from tests.test_deletion_ledger import FakePresence
 
-from aura.config import DataPurgeMode, Settings
-from aura.db.connection import utc_day, utc_iso
-from aura.db.deletion import (
+from lyvure.config import DataPurgeMode, Settings
+from lyvure.db.connection import utc_day, utc_iso
+from lyvure.db.deletion import (
     OPERATION_HISTORY_DAYS,
     MemberDeletionMode,
     RetentionPolicy,
     apply_retention,
 )
-from aura.db.guild_departures import reconcile_departures
-from aura.db.recovery import backup_pair
-from aura.logging_config import EventFilter
-from aura.operations import Alarms, Incident
-from aura.privacy.ledger import DeletionLedger, DeletionReason
-from aura.privacy.requests import execute_member_deletion, reapply_ledger
-from aura.privacy.sweeper import run_purge_cycle
-from aura.readiness import Readiness
-from aura.retrieval.index_cache import LexicalIndexCache
-from aura.vector_index import active_index
+from lyvure.db.guild_departures import reconcile_departures
+from lyvure.db.recovery import backup_pair
+from lyvure.logging_config import EventFilter
+from lyvure.operations import Alarms, Incident
+from lyvure.privacy.ledger import DeletionLedger, DeletionReason
+from lyvure.privacy.requests import execute_member_deletion, reapply_ledger
+from lyvure.privacy.sweeper import run_purge_cycle
+from lyvure.readiness import Readiness
+from lyvure.retrieval.index_cache import LexicalIndexCache
+from lyvure.vector_index import active_index
 
 _ROWS: Final = 2_000
 _BURST: Final = 100
@@ -150,7 +150,7 @@ async def _distinct_events() -> None:
     events = EventFilter(monotonic=lambda: 0.0)
     for site in range(_BURST):
         record = logging.LogRecord(
-            "aura.service", logging.WARNING, __file__, site, "server %d", (GUILD_B + site,), None
+            "lyvure.service", logging.WARNING, __file__, site, "server %d", (GUILD_B + site,), None
         )
         allowed = events.filter(record)
         assert allowed and record.getMessage().startswith("server ref-")

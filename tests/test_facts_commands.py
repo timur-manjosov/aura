@@ -1,4 +1,4 @@
-"""Tests for aura.commands.facts: manual fact entry.
+"""Tests for lyvure.commands.facts: manual fact entry.
 
 Exercises the command callbacks, the permission checks, the modal, and the
 shared error handler directly against mocked discord.Interaction/Message
@@ -30,7 +30,7 @@ import pytest
 from discord import app_commands
 from fastembed import TextEmbedding
 
-from aura.commands.facts import (
+from lyvure.commands.facts import (
     _FIELD_VALUE_DISPLAY_LIMIT,
     _LIST_DISPLAY_LIMIT,
     _QUERY_DISPLAY_LIMIT,
@@ -40,8 +40,8 @@ from aura.commands.facts import (
     add_fact_context_menu,
     list_facts_command,
 )
-from aura.db.repository import get_active_facts, init_schema
-from aura.facts_service import add_fact
+from lyvure.db.repository import get_active_facts, init_schema
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002

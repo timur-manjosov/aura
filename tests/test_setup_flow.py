@@ -1,4 +1,4 @@
-"""Tests for aura.setup_flow: the setup assistant's logic, without Discord.
+"""Tests for lyvure.setup_flow: the setup assistant's logic, without Discord.
 
 Pure functions are tested directly; reading and writing go through a real
 in-memory database, so the assistant is shown to read and write exactly what
@@ -14,15 +14,15 @@ from datetime import timedelta
 import aiosqlite
 import pytest
 
-from aura.billing.entitlement import GracePolicy
-from aura.billing.plan_gate import PlanGate
-from aura.db.digest_config import get_digest_config, set_digest_config
-from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
-from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
-from aura.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
-from aura.db.repository import init_schema
-from aura.digest.intervals import DigestInterval
-from aura.setup_flow import (
+from lyvure.billing.entitlement import GracePolicy
+from lyvure.billing.plan_gate import PlanGate
+from lyvure.db.digest_config import get_digest_config, set_digest_config
+from lyvure.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
+from lyvure.db.onboarding_config import get_onboarding_config, set_onboarding_config
+from lyvure.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
+from lyvure.db.repository import init_schema
+from lyvure.digest.intervals import DigestInterval
+from lyvure.setup_flow import (
     DEFAULT_DIGEST_INTERVAL_SECONDS,
     MAX_SELECTABLE_CHANNELS,
     STEP_FEATURES,
@@ -46,7 +46,7 @@ from aura.setup_flow import (
     requires_pro,
     select_page,
 )
-from aura.setup_store import apply_setup, load_current_setup
+from lyvure.setup_store import apply_setup, load_current_setup
 
 GUILD = 700000000000000001
 ADMIN = 4242

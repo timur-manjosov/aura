@@ -11,19 +11,19 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.config import BillingMode, Settings
-from aura.db.deletion import RetentionPolicy, apply_retention, purge_guild
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_intake import IntakeReason, add_intake_counts
-from aura.db.proactive_posts import record_proactive_post
-from aura.db.proactive_state import try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.proactive.channels import governing_channel_id
-from aura.proactive.grace import GraceRegistry
-from aura.proactive.intake import IntakeCounter
-from aura.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
-from aura.proactive.responder import ProactiveResponseOutcome
+from lyvure.billing import PlanGate
+from lyvure.config import BillingMode, Settings
+from lyvure.db.deletion import RetentionPolicy, apply_retention, purge_guild
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_intake import IntakeReason, add_intake_counts
+from lyvure.db.proactive_posts import record_proactive_post
+from lyvure.db.proactive_state import try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.proactive.channels import governing_channel_id
+from lyvure.proactive.grace import GraceRegistry
+from lyvure.proactive.intake import IntakeCounter
+from lyvure.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
+from lyvure.proactive.responder import ProactiveResponseOutcome
 
 GUILD = 100000000000000001
 OTHER_GUILD = 200000000000000002
@@ -99,10 +99,10 @@ async def _handle(
     decision = MagicMock(would_escalate=escalate)
     respond = AsyncMock(return_value=ProactiveResponseOutcome(answers_question=None, posted=False))
     with (
-        patch("aura.proactive.listener.evaluate_message", AsyncMock(return_value=decision)) as ev,
-        patch("aura.proactive.listener.record_signal", AsyncMock()),
-        patch("aura.proactive.listener.update_synthesis_outcome", AsyncMock()),
-        patch("aura.proactive.listener._wait_then_respond", respond),
+        patch("lyvure.proactive.listener.evaluate_message", AsyncMock(return_value=decision)) as ev,
+        patch("lyvure.proactive.listener.record_signal", AsyncMock()),
+        patch("lyvure.proactive.listener.update_synthesis_outcome", AsyncMock()),
+        patch("lyvure.proactive.listener._wait_then_respond", respond),
     ):
         await handle_message(
             message,

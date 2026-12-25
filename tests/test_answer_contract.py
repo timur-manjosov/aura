@@ -1,4 +1,4 @@
-"""Tests for aura.answer_contract: the v2 answer contract's schema, rules, prompt and call.
+"""Tests for lyvure.answer_contract: the v2 answer contract's schema, rules, prompt and call.
 
 The model is stubbed with scripted replies; nothing here reaches a network.
 Every rule of the contract is exercised from both sides -- a reply that keeps
@@ -19,7 +19,7 @@ import pytest
 from litellm.types.utils import ModelResponse
 from pydantic import ValidationError
 
-from aura.answer_contract import (
+from lyvure.answer_contract import (
     FIELD_ORDER,
     USAGE_PURPOSE,
     ContractViolationError,
@@ -29,9 +29,9 @@ from aura.answer_contract import (
     synthesize_contract_answer,
     validate_contract,
 )
-from aura.config import Settings
-from aura.db.models import Fact, FactStatus
-from aura.theme import (
+from lyvure.config import Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.theme import (
     GAP_TOPIC_MAX_CHARS,
     LEAD_MAX_CHARS,
     MAX_GAP_TOPICS,
@@ -388,7 +388,7 @@ class TestThePrompt:
 class TestTheCall:
     async def test_a_valid_reply_returns_the_answer_with_pinned_call_parameters(self) -> None:
         completion = AsyncMock(return_value=_response(json.dumps(_reply())))
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             answer = await synthesize_contract_answer(
                 FACTS, "When?", "en-US", model="m/x", settings=_settings()
             )
@@ -404,7 +404,7 @@ class TestTheCall:
 
     async def test_the_output_ceiling_comes_from_the_setting(self) -> None:
         completion = AsyncMock(return_value=_response(json.dumps(_reply())))
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             await synthesize_contract_answer(
                 FACTS,
                 "q",
@@ -419,7 +419,7 @@ class TestTheCall:
     async def test_a_fenced_reply_is_unwrapped(self) -> None:
         fenced = "```json\n" + json.dumps(_reply()) + "\n```"
         with patch(
-            "aura.answer_contract.litellm.acompletion", AsyncMock(return_value=_response(fenced))
+            "lyvure.answer_contract.litellm.acompletion", AsyncMock(return_value=_response(fenced))
         ):
             assert await synthesize_contract_answer(
                 FACTS, "q", "de", model="m", settings=_settings()
@@ -428,7 +428,7 @@ class TestTheCall:
     @pytest.mark.parametrize("finish_reason", ["length", "max_tokens"])
     async def test_a_cut_off_reply_is_unusable_even_if_it_parses(self, finish_reason: str) -> None:
         response = _response(json.dumps(_reply()), finish_reason=finish_reason)
-        with patch("aura.answer_contract.litellm.acompletion", AsyncMock(return_value=response)):
+        with patch("lyvure.answer_contract.litellm.acompletion", AsyncMock(return_value=response)):
             assert (
                 await synthesize_contract_answer(FACTS, "q", "de", model="m", settings=_settings())
                 is None
@@ -440,7 +440,7 @@ class TestTheCall:
     )
     async def test_an_unusable_reply_returns_none(self, content: str | None) -> None:
         with patch(
-            "aura.answer_contract.litellm.acompletion", AsyncMock(return_value=_response(content))
+            "lyvure.answer_contract.litellm.acompletion", AsyncMock(return_value=_response(content))
         ):
             assert (
                 await synthesize_contract_answer(FACTS, "q", "de", model="m", settings=_settings())
@@ -449,7 +449,7 @@ class TestTheCall:
 
     @pytest.mark.parametrize("error", [TimeoutError(), RuntimeError("boom"), ConnectionError()])
     async def test_a_failed_call_returns_none_and_never_raises(self, error: Exception) -> None:
-        with patch("aura.answer_contract.litellm.acompletion", AsyncMock(side_effect=error)):
+        with patch("lyvure.answer_contract.litellm.acompletion", AsyncMock(side_effect=error)):
             assert (
                 await synthesize_contract_answer(FACTS, "q", "de", model="m", settings=_settings())
                 is None
@@ -457,7 +457,7 @@ class TestTheCall:
 
     async def test_no_facts_or_no_key_returns_none_without_a_call(self) -> None:
         completion = AsyncMock()
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             assert (
                 await synthesize_contract_answer([], "q", "de", model="m", settings=_settings())
                 is None
@@ -482,7 +482,7 @@ class TestTheCall:
         reply = _reply(lead="LEAD-CANARY-1234", used_fact_numbers=[1, 9])
         with (
             patch(
-                "aura.answer_contract.litellm.acompletion",
+                "lyvure.answer_contract.litellm.acompletion",
                 AsyncMock(return_value=_response(json.dumps(reply))),
             ),
             caplog.at_level(logging.INFO),
@@ -501,7 +501,7 @@ class TestTheCall:
         reply = _reply(tone="TONE-CANARY-55", unexpected_field_sample="extra")
         with (
             patch(
-                "aura.answer_contract.litellm.acompletion",
+                "lyvure.answer_contract.litellm.acompletion",
                 AsyncMock(return_value=_response(json.dumps(reply))),
             ),
             caplog.at_level(logging.INFO),
@@ -520,7 +520,7 @@ class TestTheCall:
     ) -> None:
         with (
             patch(
-                "aura.answer_contract.litellm.acompletion",
+                "lyvure.answer_contract.litellm.acompletion",
                 AsyncMock(return_value=_response(json.dumps(_reply()))),
             ),
             caplog.at_level(logging.INFO),

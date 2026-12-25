@@ -3,15 +3,15 @@
 Measured on the game-night acceptance (scripts/game_night_acceptance.py): a
 place recorded "from June to August" next to the usual place was read as
 "unclear if same", and proactive relief stayed silent on every "where" question.
-/aura-ask's contract stays byte for byte (its fingerprint test is unchanged).
+/lyvure-ask's contract stays byte for byte (its fingerprint test is unchanged).
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from aura.answer_contract import build_contract_messages, build_proactive_contract_messages
-from aura.db.models import Fact, FactStatus
+from lyvure.answer_contract import build_contract_messages, build_proactive_contract_messages
+from lyvure.db.models import Fact, FactStatus
 
 _FACT = Fact(
     id=1,

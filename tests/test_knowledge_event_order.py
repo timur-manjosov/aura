@@ -8,12 +8,12 @@ from unittest.mock import patch
 
 import pytest
 
-from aura.billing import PlanGate
-from aura.db.care import Resolution, SuggestionKind, accept_suggestion
-from aura.db.connection import connection_lock
-from aura.db.pending_facts import confirm_pending_fact
-from aura.db.repository import create_fact, supersede_fact, supersede_fact_with_existing_successor
-from aura.digest.scheduler import send_due_digests
+from lyvure.billing import PlanGate
+from lyvure.db.care import Resolution, SuggestionKind, accept_suggestion
+from lyvure.db.connection import connection_lock
+from lyvure.db.pending_facts import confirm_pending_fact
+from lyvure.db.repository import create_fact, supersede_fact, supersede_fact_with_existing_successor
+from lyvure.digest.scheduler import send_due_digests
 from tests.test_care_db import _suggest
 from tests.test_digest_scheduler import CHANNEL_A, GUILD_A, NOW, FakeGateway, add_fact, ready_guild
 from tests.test_pending_facts import _stage
@@ -76,7 +76,7 @@ async def test_a_queued_decision_belongs_to_the_next_window(
                 )
 
     gate = PlanGate.unenforced()
-    with patch("aura.db.connection.utc_now", side_effect=lambda: clock):
+    with patch("lyvure.db.connection.utc_now", side_effect=lambda: clock):
         async with connection_lock(db):
             writer = asyncio.create_task(write())
             await started.wait()

@@ -9,7 +9,7 @@ from typing import Final
 import pytest
 from fastembed import TextEmbedding
 
-from aura.billing import PlanTier
+from lyvure.billing import PlanTier
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.rehearsal.fleet import BOUNDARIES as DAYS
 from tests.rehearsal.fleet import GUILDS, START, fleet
@@ -42,8 +42,8 @@ async def test_whole_fleet_keeps_independent_entitlements(store: LocalStore) -> 
 
 async def test_joint_traffic_uses_only_current_local_evidence(store: LocalStore) -> None:
     """Every trigger must reach its real storage and dispatch path in the same wave."""
-    from aura.db.ask_state import count_month_answers
-    from aura.plans.calendar import month_window
+    from lyvure.db.ask_state import count_month_answers
+    from lyvure.plans.calendar import month_window
     from tests.rehearsal.metrics import sizes
     from tests.rehearsal.scenario import exercise
 
@@ -131,7 +131,7 @@ async def test_live_pair_and_twenty_writers_recover_in_step(
     store: LocalStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Snapshot an old main and prove a new independent journal retires all victims."""
-    from aura.vector_index import VectorIndex
+    from lyvure.vector_index import VectorIndex
     from tests.rehearsal.recovery import overlap_and_restore
 
     def reject_bulk_copy(_: VectorIndex) -> None:
@@ -162,7 +162,7 @@ async def test_gateway_pressure_drains_without_losing_admitted_sources(store: Lo
 
 async def test_cold_queue_resumes_in_order_across_all_plan_caps(store: LocalStore) -> None:
     """Two complete plan groups exceed the text window before a rate-limited restart."""
-    from aura.db.volatile import MAX_WINDOW_ROWS
+    from lyvure.db.volatile import MAX_WINDOW_ROWS
     from tests.rehearsal.backlog import drain_backlog
     from tests.rehearsal.fleet import COHORT
 
@@ -284,8 +284,8 @@ async def test_profile_reports_logical_bytes_as_numbers(store: LocalStore) -> No
     import gc
     from unittest.mock import patch
 
-    from aura.db.cross_guild_budget import Ledger
-    from aura.vector_index import active_index
+    from lyvure.db.cross_guild_budget import Ledger
+    from lyvure.vector_index import active_index
     from tests.rehearsal.metrics import sizes
     from tests.rehearsal.traffic import DIMENSION
 
@@ -362,9 +362,9 @@ async def test_boot_reloads_entitlements_before_the_first_request(store: LocalSt
     """A re-invite must preserve active and ended trials, subscriptions and today's receipts."""
     from datetime import timedelta
 
-    from aura.db.ask_state import AskCallOutcome
-    from aura.plans.answers import claim_ask_on_plan
-    from aura.plans.trials import start_trial_if_eligible
+    from lyvure.db.ask_state import AskCallOutcome
+    from lyvure.plans.answers import claim_ask_on_plan
+    from lyvure.plans.trials import start_trial_if_eligible
     from tests.rehearsal.fleet import START, Fleet
 
     async def spend(active: Fleet, expected: int) -> None:

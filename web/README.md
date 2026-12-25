@@ -1,12 +1,12 @@
-# Aura Web Interface (Phases 4b and 4c, Stufen 4 to 6b)
+# Lyvure Web Interface (Phases 4b and 4c, Stufen 4 to 6b)
 
 Discord OAuth2 login, the list of servers a signed-in user may configure, and
 — since Phase 4c — each server's plan: a Stripe-hosted checkout for Pro, the
 Stripe billing portal for the person who paid, and the webhook that keeps the
 bot's view of every subscription current. Since Stufe 4, admins can also set
-a server up here with the same controls as `/aura-setup` (see "Setting a
+a server up here with the same controls as `/lyvure-setup` (see "Setting a
 server up from the web"). Since Stufe 5 they can read the server's knowledge,
-confirm or discard extraction candidates, and see what Aura keeps (see "A
+confirm or discard extraction candidates, and see what Lyvure keeps (see "A
 server's knowledge, review inbox and data"). Facts are not edited here.
 
 ```
@@ -18,6 +18,9 @@ web/
 
 ## Running it
 
+For an upgrade follow [the coordinated cutover](../DEPLOYMENT.md#6q5-cutover-and-rollback)
+first. Use the old files and project names to stop the old stack.
+
 1. Create a Discord application at <https://discord.com/developers/applications>.
    Under **OAuth2 → Redirects**, add `http://localhost:3000/api/auth/callback`
    exactly as written — Discord compares it byte for byte on both legs of the
@@ -27,7 +30,7 @@ web/
 4. Open <http://localhost:3000>. The frontend is published on `127.0.0.1`
    only; nothing else on the network can reach it.
 
-The `aura-web` network has a fixed subnet (`172.16.86.0/28`, outside Docker's
+The `lyvure-web` network has a fixed subnet (`172.16.86.0/28`, outside Docker's
 automatic pools) because the backend trusts exactly one pinned address -- the
 frontend's -- to report the client address (see "Behind a reverse proxy"). A
 checkout that already ran an older version of this project needs one
@@ -36,16 +39,16 @@ recreated with that subnet. If the subnet collides with something on a
 particular machine, `up` says so ("Pool overlaps"); change it and both pinned
 addresses together.
 
-The deployed setup, behind the host's Caddy on `aura.timurmanjosov.com`, is
+The target setup, behind the host's Caddy on `lyvure.app`, is
 described in DEPLOYMENT.md, "The web interface on the server".
 
 For development without Docker:
 
 ```bash
 # backend
-PYTHONPATH=web/backend python -m aura_web            # reads web/.env
+PYTHONPATH=web/backend python -m lyvure_web            # reads web/.env
 # frontend (next dev reads this at start-up; a production build bakes it in)
-cd web/frontend && AURA_WEB_BACKEND_ORIGIN=http://127.0.0.1:8080 npm run dev
+cd web/frontend && LYVURE_WEB_BACKEND_ORIGIN=http://127.0.0.1:8080 npm run dev
 ```
 
 Tests are part of the repository's single suite: `pytest` from the root runs
@@ -55,20 +58,20 @@ the bot's tests and this service's together. The live OAuth2 round trip is
 ## Why the bot token, and not the database
 
 The brief for this sub-phase asked whether the web backend needs to read
-`data/aura.db` at all to know which guilds Aura is running on, and named two
+`data/lyvure.db` at all to know which guilds Lyvure is running on, and named two
 candidate answers: a read-only connection against the same file, or asking
 Discord with the bot's own token. **This service asks Discord, and never opens
 the database.**
 
-The deciding argument is not convenience, it is correctness: **Aura's database
+The deciding argument is not convenience, it is correctness: **Lyvure's database
 has no record of which guilds it is in.** Every `guild_id` in `schema.sql` is a
 side effect of activity — a fact was extracted, a channel was configured, a
 digest ran. So deriving membership from it would be wrong in both directions
 at once:
 
-- a guild that invited Aura five minutes ago has no rows anywhere, and would
-  be reported as "Aura is not here" while Aura sits in it;
-- a guild that removed Aura last month keeps all of its rows forever (facts
+- a guild that invited Lyvure five minutes ago has no rows anywhere, and would
+  be reported as "Lyvure is not here" while Lyvure sits in it;
+- a guild that removed Lyvure last month keeps all of its rows forever (facts
   are never deleted, only superseded — that is the knowledge model's whole
   point), and would be reported as a live installation.
 
@@ -102,7 +105,7 @@ What bounds it:
 - the backend publishes no host port at all — it is reachable only from the
   frontend container over an internal network;
 - the container holds no database, no volume and no filesystem state; a
-  compromise of it cannot reach Aura's facts.
+  compromise of it cannot reach Lyvure's facts.
 
 What does **not** bound it, and should be said rather than implied: nothing
 here stops an attacker who obtains that token from using it against Discord
@@ -131,7 +134,7 @@ also no CORS middleware anywhere in this service, and that is deliberate: no
 cross-origin request is made, so none has to be allowed.
 
 One consequence, found by running it rather than by reading the docs: Next
-serialises `rewrites()` into the build output, so `AURA_WEB_BACKEND_ORIGIN`
+serialises `rewrites()` into the build output, so `LYVURE_WEB_BACKEND_ORIGIN`
 must be set at **build** time for a production build. The Dockerfile takes it
 as a build `ARG` and `web/docker-compose.yml` passes the internal service
 address. `next dev` reads it at start-up as you would expect.
@@ -171,7 +174,7 @@ lifetime would keep a replaced image stale.
 | Per-client limits before any body is read | `rate_limit.py` | Unauthenticated routes are memory and upstream-call levers; a flood must cost almost nothing |
 | `Cache-Control: no-store` on every response | `app.SecurityHeadersMiddleware` | `/api/guilds` is a per-session answer behind a cookie; a shared cache would hand it to the next person |
 | Redirects are not followed | `app.create_app` | Following one would forward a bearer token to wherever it pointed |
-| Guild list fails closed on a Discord outage | `routes/dashboard.py`, `bot_guilds.py` | Without a trustworthy membership list the filter cannot be applied; answering anyway would list servers Aura is not in |
+| Guild list fails closed on a Discord outage | `routes/dashboard.py`, `bot_guilds.py` | Without a trustworthy membership list the filter cannot be applied; answering anyway would list servers Lyvure is not in |
 | Backend returns error **codes**, never prose | `errors.ErrorCode` | CLAUDE.md forbids user-facing text in logic; the frontend translates through the same key mechanism the bot uses |
 
 ## Known limits of this sub-phase
@@ -219,8 +222,8 @@ measured against the deployed versions, not assumed:
 - **Next.js**'s rewrite proxy forwards `X-Forwarded-For` unchanged and adds
   nothing.
 
-So the backend (`aura_web.client_address`) reads `X-Forwarded-For` only when
-the peer is the frontend's pinned address (`AURA_WEB_TRUSTED_PROXY_ADDRESSES`,
+So the backend (`lyvure_web.client_address`) reads `X-Forwarded-For` only when
+the peer is the frontend's pinned address (`LYVURE_WEB_TRUSTED_PROXY_ADDRESSES`,
 set by the compose file), takes the rightmost entry that is not itself a
 trusted proxy, and falls back to the peer for anything malformed. It never
 reads `Forwarded` or `X-Real-IP`. uvicorn's own proxy-header handling is
@@ -232,7 +235,7 @@ whatever header it carries.
 
 ### Request-rate limits
 
-`aura_web.rate_limit`: per-client token buckets, applied before any route reads
+`lyvure_web.rate_limit`: per-client token buckets, applied before any route reads
 a byte of the body, in a pure ASGI middleware.
 
 | Bucket | Routes | Default (burst, then per minute) | Why |
@@ -249,8 +252,8 @@ logging also suppresses repeated warnings at the same site for five minutes.
 No address, credential or request target is needed in those summaries.
 IPv6 clients are keyed by their /64; clients behind one shared
 address (a carrier-grade NAT) share its limits, which the defaults leave room
-for at Aura's scale. Memory is bounded per bucket
-(`AURA_WEB_RATE_LIMIT_MAX_TRACKED_CLIENTS`, least recently seen forgotten
+for at Lyvure's scale. Memory is bounded per bucket
+(`LYVURE_WEB_RATE_LIMIT_MAX_TRACKED_CLIENTS`, least recently seen forgotten
 first): about 11 MB with all four buckets full at the default.
 
 The webhook bucket's refund is what keeps "a legitimate Stripe delivery is
@@ -260,7 +263,7 @@ client sending forgeries drains its bucket and is then refused without its
 body being read. One residual, by construction: another Stripe account could
 point its own endpoint at this URL, and Stripe would then deliver events
 signed with *that* account's secret from the same addresses that deliver
-Aura's. Those fail verification and count. Draining a Stripe address's bucket
+Lyvure's. Those fail verification and count. Draining a Stripe address's bucket
 that way takes over 60 failed deliveries a minute through that one address,
 and a refused delivery is not lost -- Stripe retries it for up to three days,
 and the six-hourly reconciliation re-syncs every subscription regardless.
@@ -278,7 +281,7 @@ Unlike guild membership, a subscription is a fact Discord cannot answer, so it
 has to be stored somewhere, and the bot has to read it on every message. Two
 designs were considered:
 
-- **(a)** this service writes a dedicated table in `data/aura.db` directly;
+- **(a)** this service writes a dedicated table in `data/lyvure.db` directly;
 - **(b)** the bot stays the only writer of its database and exposes a small,
   internal, shared-secret API that this service calls with what Stripe says.
 
@@ -297,13 +300,13 @@ designs were considered:
    expect them — "very likely fine" in exactly the way Phase 4b chose not to
    ship.
 3. **One owner for the schema.** Under (a) this service would have to know a
-   table layout owned by `src/aura/db/schema.sql` without importing it.
+   table layout owned by `src/lyvure/db/schema.sql` without importing it.
 4. **Idempotency where the state is.** The bot records each Stripe event ID in
    the same transaction as the snapshot it caused. (a) could do that too, but
    (b) keeps it in the process that also decides the plan.
 
 What (b) costs, stated plainly: the bot process gains a listening socket (bound
-only on the internal `aura-billing` network, no host port, authenticated
+only on the internal `lyvure-billing` network, no host port, authenticated
 before anything is read), and a second network hop exists that can fail. A
 failed hop answers Stripe with a 503, and Stripe redelivers — for up to three
 days in live mode. Beyond that horizon the periodic reconciliation below heals
@@ -312,7 +315,7 @@ it.
 ### How a plan changes
 
 Every handled webhook — and every reconciliation — runs the same three steps
-(`aura_web.billing_sync.sync_subscription`):
+(`lyvure_web.billing_sync.sync_subscription`):
 
 1. ask the bot whether this event was already applied, and which **version**
    of the subscription it holds;
@@ -326,13 +329,13 @@ A stored snapshot therefore always comes from the most recent fetch, however
 events are ordered or interleaved, and a delayed write that lands late carries
 a stale version and is refused. No clock is compared anywhere.
 
-Every six hours (`AURA_WEB_STRIPE_RECONCILE_INTERVAL_SECONDS`) every Aura
+Every six hours (`LYVURE_WEB_STRIPE_RECONCILE_INTERVAL_SECONDS`) every Lyvure
 subscription is re-synced through the same path, which recovers events Stripe
 stopped retrying while something was down.
 
 ### When the bot decides a guild is Pro
 
-In `aura.billing.entitlement`, tested to the microsecond. Every boundary
+In `lyvure.billing.entitlement`, tested to the microsecond. Every boundary
 leans towards the paying guild by a fixed amount and no further.
 
 | Stripe state | Pro until |
@@ -343,7 +346,7 @@ leans towards the paying guild by a fixed amount and no further.
 | `past_due` (a renewal payment failed) | start of the **oldest period still unpaid** **+ 7 days** (`BILLING_PAYMENT_GRACE_DAYS`), and never past a cancel date. The start is recorded the first time the bot stores the subscription `past_due` and kept until a **paid** period is seen: later failed retries, a late webhook, Stripe rolling the still-unpaid subscription into its next period, and a written-off invoice (which Stripe answers with `active`) all leave it where it is. One grace per lapsed payment, not one per period |
 | `unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused` | Free immediately |
 | collection paused, or the invoice billing the current period (its first or a renewal invoice) `void` / `uncollectible` | Free immediately (a failed bank debit voids the invoice while the subscription still reads `active`); a voided proration or one-off invoice does not count |
-| any item not on `AURA_WEB_STRIPE_PRICE_ID`, or at quantity 0 | Free immediately, whatever the status: the subscription is pushed to the bot as granting nothing (`on_pro_price=false`) and a warning is logged |
+| any item not on `LYVURE_WEB_STRIPE_PRICE_ID`, or at quantity 0 | Free immediately, whatever the status: the subscription is pushed to the bot as granting nothing (`on_pro_price=false`) and a warning is logged |
 
 For a `past_due` subscription, sync also reads open invoices and anchors
 grace to the earliest recurring service period and the existing unpaid
@@ -368,28 +371,28 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 | Guild and payer written into the **subscription's** metadata server-side | `StripeClient.create_checkout_session` | Every later event is resolved through data the customer cannot change |
 | Webhook signature verified before the body is parsed, over the exact bytes, any failure refused | `routes/stripe_webhook.py` | The one control that stands between the internet and a plan change |
 | Exactly one `Stripe-Signature` header, 1 MiB body ceiling, 5-minute timestamp tolerance | `routes/stripe_webhook.py` | Header pollution, memory levers and replay |
-| Event ID recorded in the same transaction as the state | `aura.db.subscriptions` | Redelivery can neither grant nor revoke twice |
-| Compare-and-swap on a per-subscription version | `aura.db.subscriptions`, `billing_sync.py` | Out-of-order and concurrent events converge to Stripe's current state |
+| Event ID recorded in the same transaction as the state | `lyvure.db.subscriptions` | Redelivery can neither grant nor revoke twice |
+| Compare-and-swap on a per-subscription version | `lyvure.db.subscriptions`, `billing_sync.py` | Out-of-order and concurrent events converge to Stripe's current state |
 | POST billing routes require `application/json`, a matching `Origin` and no `Sec-Fetch-Site: cross-site` | `routes/billing.py` | A third-party page cannot start a checkout or open a portal with the user's cookie |
 | Billing portal only for a current manager who paid | `routes/billing.py` | Another admin of the same server must not see the payer's billing details |
 | The browser sees a plan's standing, never customer or subscription IDs | `routes/billing.browser_plan` | Nothing a page can leak |
 | Every Stripe URL handed to a browser checked against Stripe's hosts, in the backend and again in the page | `stripe_api.py`, `lib/api.ts` | A misconfigured API base cannot become an open redirect |
-| Live keys refused unless `AURA_WEB_STRIPE_ALLOW_LIVE_MODE=true`; live events refused in test mode | `config.py`, `routes/stripe_webhook.py` | Going live is a separate, deliberate step |
-| `hide_input_in_errors` on both settings classes | `config.py`, `aura.config` | A refused setting never echoes a secret into a log |
-| Every credential typed `SecretStr`, unwrapped only where a request is authenticated | `config.py`, `aura.config`, the three clients | `repr()`/`str()` of the settings (or anything holding them) prints `**********`, never a secret |
+| Live keys refused unless `LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE=true`; live events refused in test mode | `config.py`, `routes/stripe_webhook.py` | Going live is a separate, deliberate step |
+| `hide_input_in_errors` on both settings classes | `config.py`, `lyvure.config` | A refused setting never echoes a secret into a log |
+| Every credential typed `SecretStr`, unwrapped only where a request is authenticated | `config.py`, `lyvure.config`, the three clients | `repr()`/`str()` of the settings (or anything holding them) prints `**********`, never a secret |
 | Every subscription item checked against a single configured plan, quantity ≥ 1 | `stripe_api.parse_subscription` | Unknown or mixed plans grant no paid access |
 | Checkout offers cards only, with Managed Payments switched off per session | `StripeClient.create_checkout_session` | No delayed payment method can grant Pro before money arrives, and no account default can break or widen checkout |
 | Stripe refusals logged by type, code and parameter name only, never Stripe's message | `stripe_api._error_summary` | Stripe's messages quote request values and a key's last four characters |
-| Internal API: shared secret checked before routing, strict schemas, duplicate JSON keys refused; no listener can be built around a secret shorter than 32 characters | `aura.billing.internal_api` | It is the only way a plan changes |
+| Internal API: shared secret checked before routing, strict schemas, duplicate JSON keys refused; no listener can be built around a secret shorter than 32 characters | `lyvure.billing.internal_api` | It is the only way a plan changes |
 
 ### Stripe account settings this code relies on
 
 - **Customer portal:** create a portal configuration that allows cancellation
   and payment-method updates and does **not** allow switching products or
   prices or changing the quantity, and set its `bpc_…` ID as
-  `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Every portal session is then
+  `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Every portal session is then
   opened with it. When omitted, the account default applies. Verify that
-  configuration before selling. Plan changes must go through Aura and
+  configuration before selling. Plan changes must go through Lyvure and
   cancellation should take effect at the period boundary.
 - **Payment methods:** nothing to configure. Checkout sends
   `payment_method_types[]=card` itself, so a bank debit enabled in the
@@ -397,7 +400,7 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
   before its first payment settles.
 - **Managed Payments:** nothing to configure either, and the account default
   does not matter. Checkout sends `managed_payments[enabled]=false` beside the
-  card-only list, so Aura stays merchant of record. The reason is
+  card-only list, so Lyvure stays merchant of record. The reason is
   operational, found against the real sandbox (V-01): on an account whose
   default is Managed Payments, Stripe refuses `payment_method_types`
   outright, so every checkout failed; and dropping the list instead would
@@ -415,7 +418,7 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
   without it every webhook answers `503`. The backend probes for it once at
   startup and logs one `ERROR` if it is missing.
 - **Revenue recovery:** enable failed-payment emails to customers (the payer's
-  half of the grace-period communication; `/aura-plan` and this dashboard are
+  half of the grace-period communication; `/lyvure-plan` and this dashboard are
   the admins' half) and choose what happens after the last retry. Stripe
   offers three final actions: **cancel the subscription** (the sandbox
   default, after Smart Retries' 8 retries within 2 weeks), **mark it unpaid**,
@@ -463,9 +466,9 @@ The checkout body is `{"guild_id", "plan", "interval"}`
 with `plan` in `pro`/`pro_plus` and `interval` in `month`/`year`; the Phase
 4c body `{"guild_id"}` alone still buys Pro monthly. Anything else, a price
 ID included, is refused before Stripe is called. The backend maps plan and
-interval to a configured price (`AURA_WEB_STRIPE_PRICES`, or the founder
-price while `AURA_WEB_FOUNDER_UNTIL` lies ahead), reads the amounts from
-Stripe (`aura_web.price_book`, checked at startup and cached), and shows
+interval to a configured price (`LYVURE_WEB_STRIPE_PRICES`, or the founder
+price while `LYVURE_WEB_FOUNDER_UNTIL` lies ahead), reads the amounts from
+Stripe (`lyvure_web.price_book`, checked at startup and cached), and shows
 them on the plan page; no amount is stored in this repository. Pro Plus is
 sold only while the bot says three plans are on (`PLAN_TIERS_ENABLED`).
 
@@ -485,9 +488,9 @@ subscription records can supply prior payment evidence.
 
 `POST /api/billing/plan/upgrade`, `/plan/downgrade` and
 `/plan/downgrade/cancel`, each with the body `{"guild_id"}` only. Each
-request checks, in this order: the cross-site header (`X-Aura-Request`), the
+request checks, in this order: the cross-site header (`X-Lyvure-Request`), the
 session, a per-user and a per-server rate limit, a fresh Manage Server or
-Administrator check with Discord, Aura in the server, then the bot's own
+Administrator check with Discord, Lyvure in the server, then the bot's own
 permission check (`/internal/v1/guilds/billing/authorize`), then Stripe's own
 copy: only the payer named in the subscription's metadata may change it, and
 only an active, paid, uncancelled single-item subscription of that server.
@@ -545,7 +548,7 @@ edit hides the preview until the saved settings are shown again.
 The bot is the only database writer. The backend calls `overview`, `state`
 and `apply` under `/internal/v1/guilds/setup/`. The browser requests
 `GET /api/setup/guilds?summary=true` to include up to twelve badges. Detail
-and save include `health`, with the same causes as `/aura-health`. A missing
+and save include `health`, with the same causes as `/lyvure-health`. A missing
 assessment cannot establish readiness. The server language is optional.
 Omitting it preserves the setting. Explicit `null` follows Discord.
 
@@ -560,10 +563,10 @@ Omitting it preserves the setting. Explicit `null` follows Discord.
 
 ### Writes
 
-- **Same-site only** (`aura_web.cross_site`): JSON content type, an
-  `X-Aura-Request: setup` header a form cannot send, an `Origin` equal to the
+- **Same-site only** (`lyvure_web.cross_site`): JSON content type, an
+  `X-Lyvure-Request: setup` header a form cannot send, an `Origin` equal to the
   frontend's, and `Sec-Fetch-Site` same-origin where the browser sends it.
-- **Limits** (`aura_web.setup_limits`) on top of the per-address limits, with
+- **Limits** (`lyvure_web.setup_limits`) on top of the per-address limits, with
   bounded memory: changes per signed-in user (taken before Discord is asked)
   and per server (taken only once the caller is known to manage it, so nobody
   else can spend it); reads per signed-in user, since each read is a member
@@ -587,13 +590,13 @@ Omitting it preserves the setting. Explicit `null` follows Discord.
 `setup_disabled` (switch off), `setup_unsupported` (a bot without the routes),
 `setup_unavailable` (bot unreachable, timed out, not ready, or its permission
 check failed), `setup_busy`, `setup_stale`, `pro_required`, `capture_channel_limit`,
-`guild_not_manageable`, `aura_not_in_guild`, `rate_limited`. Each is a
+`guild_not_manageable`, `lyvure_not_in_guild`, `rate_limited`. Each is a
 translated sentence in all nine locales.
 
 ### Known limits
 
-- The bot cannot tell "unknown server" from "Aura is not in that server"; both
-  are `aura_not_in_guild`.
+- The bot cannot tell "unknown server" from "Lyvure is not in that server"; both
+  are `lyvure_not_in_guild`.
 - The overview uses one batch for up to twelve servers. Open a server to see its complete health check.
 - There is no invite link until `BOT_INVITE_URL` in `frontend/lib/site.ts` is
   set; only an https link on discord.com is used.
@@ -612,28 +615,28 @@ Inside one server the sections are Setup, Knowledge, Review, Data and Plan
 - **Review**: the number of open candidates and one candidate at a time,
   compared side by side with the most similar fact and the model's stated
   reason, if extraction judged one. Confirm and discard are the same
-  decisions as `/aura-pending`: confirming creates a new fact
-  (`aura.facts_service.confirm_fact`) and changes no existing one; discarding
+  decisions as `/lyvure-pending`: confirming creates a new fact
+  (`lyvure.facts_service.confirm_fact`) and changes no existing one; discarding
   creates nothing. A candidate judged to contradict an existing fact needs a
   second explicit step on the page, and the bot refuses its confirmation
   without `acknowledge_contradiction: true` -- stricter than the Discord
   command, which shows a hint but confirms on one click.
 - **Data** (overview only): counts of facts, links and candidates, how many
-  channels Aura learns and answers in, what a fact is made of, the Discord
+  channels Lyvure learns and answers in, what a fact is made of, the Discord
   commands for deleting and exporting (each marked available only when its
-  bot switch is on), what happens when Aura leaves the server, and the
+  bot switch is on), what happens when Lyvure leaves the server, and the
   retention periods -- all read from the bot's configuration. The web deletes
   and exports nothing.
 
 ### Who writes what
 
 The bot is the only writer. Seven routes of its internal API
-(`aura.knowledge_api`) serve these areas through POST requests to
+(`lyvure.knowledge_api`) serve these areas through POST requests to
 `/internal/v1/guilds/knowledge/{facts,fact,data,digest-preview}` (reads) and
 `/internal/v1/guilds/review/{candidates,confirm,discard}`. Each names the
 acting user, and the bot checks that user's membership and Manage Server /
 Administrator permission itself, freshly, with the same function as the setup
-routes (`aura.internal_access.authorize_manager`). The bot answers with no
+routes (`lyvure.internal_access.authorize_manager`). The bot answers with no
 member ID, no original message text and nothing of another server: a fact or
 candidate of another server is "not found" / "already decided", the same as
 one that does not exist.
@@ -652,9 +655,9 @@ docs/ROLLOUT.md, "Web knowledge and review (Stufe 5)", has the order.
 ### Requests
 
 - **Reads** (`GET /api/knowledge/guilds/{id}/facts|facts/{fact_id}|candidates|data`):
-  session, Discord's answer that the user manages the server and Aura is in
+  session, Discord's answer that the user manages the server and Lyvure is in
   it (the short-lived cache is allowed), then the per-user read limit
-  (`AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`). The list views accept `status`,
+  (`LYVURE_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`). The list views accept `status`,
   `q` or `cursor` where applicable, each at most once. A cursor is a
   positive integer below 2^53.
 - **Digest preview** (`GET /api/knowledge/guilds/{id}/digest-preview`)
@@ -662,17 +665,17 @@ docs/ROLLOUT.md, "Web knowledge and review (Stufe 5)", has the order.
   the saved target, current window and format. The web renders the summary
   blocks without advancing delivery state.
 - **Decisions** (`POST .../candidates/{pid}/confirm|discard`): the same
-  same-site checks as setup changes (JSON, `X-Aura-Request: setup`, exact
+  same-site checks as setup changes (JSON, `X-Lyvure-Request: setup`, exact
   `Origin`, `Sec-Fetch-Site`), a body of at most 1 KiB (`{}` for a discard,
   `{"acknowledge_contradiction": <bool>}` for a confirmation, nothing else),
-  the per-user limit (`AURA_WEB_RATE_LIMIT_REVIEW_USER_*`) before Discord is
+  the per-user limit (`LYVURE_WEB_RATE_LIMIT_REVIEW_USER_*`) before Discord is
   asked, a permission answer at most
-  `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` old, then the per-server
-  limit (`AURA_WEB_RATE_LIMIT_REVIEW_GUILD_*`) once the caller is known to
+  `LYVURE_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS` old, then the per-server
+  limit (`LYVURE_WEB_RATE_LIMIT_REVIEW_GUILD_*`) once the caller is known to
   manage the server. The bot decides under its per-server lock; a candidate
   decided by someone else first is `candidate_resolved`, and nothing is
   written twice.
-- **Answers** are validated field by field (`aura_web.bot_knowledge`): texts
+- **Answers** are validated field by field (`lyvure_web.bot_knowledge`): texts
   lose control and direction characters and are cut to their bounds, a source
   link survives only as `https://discord.com/channels/<this server>/<id>/<id>`
   and is otherwise dropped, lists and counts are bounded, and every response
@@ -684,14 +687,14 @@ docs/ROLLOUT.md, "Web knowledge and review (Stufe 5)", has the order.
 without the routes), `knowledge_unavailable` (unreachable, timed out, not
 ready, a failed permission check or a malformed answer), `knowledge_busy`,
 `fact_not_found`, `candidate_resolved`, `contradiction_unconfirmed`,
-`guild_not_manageable`, `aura_not_in_guild`, `rate_limited` -- each a
+`guild_not_manageable`, `lyvure_not_in_guild`, `rate_limited` -- each a
 translated sentence in all nine locales.
 
 ### Known limits
 
 - The candidate list is a read (read switch), so with only the read switch on
   an admin sees the inbox and learns that deciding is off when trying.
-- Search is a substring match over the stored sentence, not `/aura-ask`'s
+- Search is a substring match over the stored sentence, not `/lyvure-ask`'s
   word matching.
 - A fact's history is cut after 20 steps each way, its links after 50.
 
@@ -706,7 +709,7 @@ translated sentence in all nine locales.
   and a contradiction still needs its second, explicit step. Skipping only
   reorders the candidates already on the page; it sends nothing and stores
   nothing. After a decision, focus moves to the next candidate's heading.
-- **Landing page example**: an `/aura-ask` example on an invented server,
+- **Landing page example**: a `/lyvure-ask` example on an invented server,
   built from translation keys only; it fetches nothing.
 
 ### Stufe 6e: a new look, nothing new sent
@@ -723,4 +726,4 @@ request body and no permission. What the pages do with data they already had:
   area already uses, once per visit, under the same switch and permission
   check; when it fails, the summary is simply not shown.
 - **Sign-in panel**: states the scopes the login asks for (`identify`,
-  `guilds`) as they are in `aura_web.discord_api.REQUIRED_SCOPES`.
+  `guilds`) as they are in `lyvure_web.discord_api.REQUIRED_SCOPES`.

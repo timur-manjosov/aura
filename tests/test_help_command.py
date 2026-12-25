@@ -1,4 +1,4 @@
-"""Tests for aura.commands.help: /aura-help and its command list.
+"""Tests for lyvure.commands.help: /lyvure-help and its command list.
 
 The structural half compares `HELP_ENTRIES` with the commands the bot really
 registers -- once with every optional command registered by hand, once through
@@ -10,13 +10,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from contextlib import ExitStack
+from itertools import product
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
 
-from aura import commands as command_modules
-from aura.commands.help import (
+from lyvure import commands as command_modules
+from lyvure.commands.help import (
     HELP_ENTRIES,
     Audience,
     build_help_text,
@@ -24,13 +25,13 @@ from aura.commands.help import (
     is_registered,
     visible_entries,
 )
-from aura.config import Settings
-from aura.i18n import SUPPORTED_LOCALES, get_translator, t
-from aura.main import create_client
+from lyvure.config import Settings
+from lyvure.i18n import SUPPORTED_LOCALES, get_translator, t
+from lyvure.main import create_client
 
-_OPERATOR_PREFIX = "aura-operator"
+_OPERATOR_PREFIX = "lyvure-operator"
 _EMBED_LIMIT = 4096
-DASHBOARD = "https://dashboard.example/aura"
+DASHBOARD = "https://dashboard.example/lyvure"
 
 
 def _settings(**flags: bool) -> Settings:
@@ -58,34 +59,34 @@ def _every_command_name() -> set[str]:
 @pytest.fixture(autouse=True)
 def _startup_isolated() -> Iterator[None]:
     with (
-        patch("aura.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
-        patch("aura.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
-        patch("aura.main.reapply_ledger", AsyncMock()),
-        patch("aura.main.prepare_for_service", AsyncMock()),
-        patch("aura.main.run_purge_sweeper", AsyncMock()),
-        patch("aura.main.run_author_lookup", AsyncMock()),
+        patch("lyvure.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
+        patch("lyvure.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
+        patch("lyvure.main.reapply_ledger", AsyncMock()),
+        patch("lyvure.main.prepare_for_service", AsyncMock()),
+        patch("lyvure.main.run_purge_sweeper", AsyncMock()),
+        patch("lyvure.main.run_author_lookup", AsyncMock()),
     ):
         yield
 
 
 async def _registered_by_setup_hook(settings: Settings) -> set[str]:
-    # create_client, not AuraClient: /ping is registered there, the rest in setup_hook.
+    # create_client, not LyvureClient: /ping is registered there, the rest in setup_hook.
     client = create_client(get_translator(), settings)
     client.db = MagicMock()
     with ExitStack() as stack:
         for target, value in (
-            ("aura.main.connect_database", AsyncMock(return_value=client.db)),
-            ("aura.main.load_subscription_records", AsyncMock(return_value=[])),
-            ("aura.db.bootstrap.init_schema", AsyncMock()),
-            ("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
-            ("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
-            ("aura.db.bootstrap.verify_subscriptions_schema", AsyncMock()),
-            ("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
-            ("aura.main.QuestionDetector.create", AsyncMock()),
-            ("aura.main.create_fact_worthiness_detector", AsyncMock()),
-            ("aura.main.run_extraction_sweeper", AsyncMock()),
-            ("aura.main.run_digest_scheduler", AsyncMock()),
-            ("aura.main.run_backfill_worker", AsyncMock()),
+            ("lyvure.main.connect_database", AsyncMock(return_value=client.db)),
+            ("lyvure.main.load_subscription_records", AsyncMock(return_value=[])),
+            ("lyvure.db.bootstrap.init_schema", AsyncMock()),
+            ("lyvure.db.bootstrap.verify_signal_schema", AsyncMock()),
+            ("lyvure.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
+            ("lyvure.db.bootstrap.verify_subscriptions_schema", AsyncMock()),
+            ("lyvure.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
+            ("lyvure.main.QuestionDetector.create", AsyncMock()),
+            ("lyvure.main.create_fact_worthiness_detector", AsyncMock()),
+            ("lyvure.main.run_extraction_sweeper", AsyncMock()),
+            ("lyvure.main.run_digest_scheduler", AsyncMock()),
+            ("lyvure.main.run_backfill_worker", AsyncMock()),
         ):
             stack.enter_context(patch(target, value))
         stack.enter_context(patch.object(client.tree, "sync", AsyncMock()))
@@ -104,22 +105,33 @@ async def _registered_by_setup_hook(settings: Settings) -> set[str]:
     names |= {
         command.name for command in client.tree.get_commands(type=discord.AppCommandType.message)
     }
-    return {name for name in names if not name.startswith(_OPERATOR_PREFIX)}
+    operators = {"lyvure-operator-budget", "lyvure-operator-preview"}
+    if settings.data_deletion_enabled:
+        operators.add("lyvure-operator-privacy")
+    assert {name for name in names if name.startswith(_OPERATOR_PREFIX)} == operators
+    return names - operators
 
 
 class TestTheListCannotGoStale:
     def test_every_registered_command_is_in_the_help_and_nothing_else(self) -> None:
-        registered = {n for n in _every_command_name() if not n.startswith(_OPERATOR_PREFIX)}
+        names = _every_command_name()
+        slash = names - {"ping", "Add as Aura Fact"}
+        assert len(slash) == 22
+        assert all(name.startswith("lyvure-") and len(name) <= 32 for name in slash)
+        registered = {n for n in names if not n.startswith(_OPERATOR_PREFIX)}
         listed = {entry.name for entry in HELP_ENTRIES}
         assert registered == listed, (
-            f"missing from /aura-help: {sorted(registered - listed)}; "
+            f"missing from /lyvure-help: {sorted(registered - listed)}; "
             f"named but not registered: {sorted(listed - registered)}"
         )
 
     def test_operator_commands_are_never_listed(self) -> None:
         assert not [e for e in HELP_ENTRIES if e.name.startswith(_OPERATOR_PREFIX)]
 
-    @pytest.mark.parametrize("flags", [{}, ALL_ON])
+    @pytest.mark.parametrize(
+        "flags",
+        [dict(zip(ALL_ON, switches, strict=True)) for switches in product((False, True), repeat=3)],
+    )
     async def test_the_registration_rules_match_setup_hook(self, flags: dict[str, bool]) -> None:
         settings = _settings(**flags)
         registered = await _registered_by_setup_hook(settings)
@@ -145,9 +157,19 @@ class TestVisibility:
 
     def test_switched_off_commands_are_not_shown(self) -> None:
         names = {e.name for e in visible_entries(_settings(), can_manage=True)}
-        assert not names & {"aura-privacy", "aura-forget", "aura-export", "aura-delete-server-data"}
+        assert not names & {
+            "lyvure-privacy",
+            "lyvure-forget",
+            "lyvure-export",
+            "lyvure-delete-server-data",
+        }
         names = {e.name for e in visible_entries(_settings(**ALL_ON), can_manage=True)}
-        assert {"aura-privacy", "aura-forget", "aura-export", "aura-delete-server-data"} <= names
+        assert {
+            "lyvure-privacy",
+            "lyvure-forget",
+            "lyvure-export",
+            "lyvure-delete-server-data",
+        } <= names
 
 
 class TestText:
@@ -158,14 +180,14 @@ class TestText:
             _settings(**ALL_ON), locale=locale, can_manage=can_manage, dashboard_url=DASHBOARD
         )
         assert len(text) <= _EMBED_LIMIT
-        assert "/aura-setup" in text
+        assert "/lyvure-setup" in text
         assert DASHBOARD in text
         assert "[" not in text  # no missing translation key
 
     def test_a_member_is_not_shown_moderator_commands(self) -> None:
         text = build_help_text(_settings(), locale="en-US", can_manage=False, dashboard_url=None)
-        assert "/aura-config" not in text
-        assert "/aura-pending" not in text
+        assert "/lyvure-config" not in text
+        assert "/lyvure-pending" not in text
         assert t("help_setup_member", "en-US") in text
 
     def test_no_dashboard_line_without_a_url(self) -> None:
@@ -180,7 +202,7 @@ class TestText:
 
 class TestCommand:
     def test_is_open_to_everyone_in_a_server(self) -> None:
-        assert help_command.name == "aura-help"
+        assert help_command.name == "lyvure-help"
         assert help_command.guild_only is True
         assert help_command.checks == []
 
@@ -198,12 +220,12 @@ class TestCommand:
         assert kwargs["ephemeral"] is True
         assert kwargs["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
         assert kwargs["embed"].title == t("help_title", "de")
-        assert ("/aura-config" in kwargs["embed"].description) is manage
+        assert ("/lyvure-config" in kwargs["embed"].description) is manage
 
 
 async def test_setup_and_plan_descriptions_match_the_help_in_every_locale() -> None:
     """Check Discord's actual outgoing registration data without syncing it."""
-    from aura.main import _CommandTranslator
+    from lyvure.main import _CommandTranslator
 
     client = create_client(get_translator(), _settings())
     translator = _CommandTranslator()
@@ -215,7 +237,13 @@ async def test_setup_and_plan_descriptions_match_the_help_in_every_locale() -> N
         command_modules.register_plan_command,
     ):
         register(client.tree)
-    for name in ("aura-health", "aura-help", "aura-setup", "aura-debug-signals", "aura-plan"):
+    for name in (
+        "lyvure-health",
+        "lyvure-help",
+        "lyvure-setup",
+        "lyvure-debug-signals",
+        "lyvure-plan",
+    ):
         command = client.tree.get_command(name)
         assert isinstance(command, discord.app_commands.Command)
         payload = await command.get_translated_payload(client.tree, translator)
@@ -238,7 +266,7 @@ async def test_every_registered_description_and_choice_is_localized(locale: str)
     Discord caps descriptions and choices at 100 characters and message
     command names at 32. Slash identifiers stay constant for documentation.
     """
-    from aura.main import _CommandTranslator
+    from lyvure.main import _CommandTranslator
 
     client = create_client(get_translator(), _settings())
     tree = client.tree

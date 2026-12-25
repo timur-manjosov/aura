@@ -7,13 +7,13 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import Final
 
-from aura.billing import PlanTier
-from aura.config import CrossGuildBudgetMode
-from aura.db.ask_state import count_ask_calls_on, count_month_answers
-from aura.db.connection import utc_day
-from aura.db.cross_guild_budget import Ledger, cost_per_call_usd, get_cross_guild_status
-from aura.db.proactive_state import count_escalations_on
-from aura.plans.limits import Capability
+from lyvure.billing import PlanTier
+from lyvure.config import CrossGuildBudgetMode
+from lyvure.db.ask_state import count_ask_calls_on, count_month_answers
+from lyvure.db.connection import utc_day
+from lyvure.db.cross_guild_budget import Ledger, cost_per_call_usd, get_cross_guild_status
+from lyvure.db.proactive_state import count_escalations_on
+from lyvure.plans.limits import Capability
 from tests.rehearsal.fleet import GUILDS, Community, Fleet
 from tests.rehearsal.traffic import MEMBERS, Work, traffic
 

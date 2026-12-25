@@ -1,8 +1,8 @@
-"""Stufe 6a: what /aura-plan shows on three plans, and what setup may switch on.
+"""Stufe 6a: what /lyvure-plan shows on three plans, and what setup may switch on.
 
-/aura-plan's sentences are built from read_plan_usage in every locale, and the
+/lyvure-plan's sentences are built from read_plan_usage in every locale, and the
 card renders them. The setup rules are the one place every way of switching
-capture on (/aura-config, /aura-setup, the web) is checked against the plan:
+capture on (/lyvure-config, /lyvure-setup, the web) is checked against the plan:
 switching off is never refused, and a server over its limit after a
 downgrade keeps its settings.
 """
@@ -16,18 +16,18 @@ from typing import Any
 import aiosqlite
 import pytest
 
-from aura.billing import PlanGate
-from aura.cards import build_tiered_plan_card
-from aura.commands.plan import tiered_plan_lines
-from aura.config import BillingMode, Settings
-from aura.db.ask_state import try_acquire_ask_call_slot
-from aura.db.connection import utc_iso
-from aura.db.extraction_queue import enqueue_message
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES
-from aura.plans.setup_rules import setup_plan_rules
-from aura.plans.usage import read_plan_usage
-from aura.setup_flow import ChangeKind, Feature, PlanRefusal, SetupChange, plan_refusal
+from lyvure.billing import PlanGate
+from lyvure.cards import build_tiered_plan_card
+from lyvure.commands.plan import tiered_plan_lines
+from lyvure.config import BillingMode, Settings
+from lyvure.db.ask_state import try_acquire_ask_call_slot
+from lyvure.db.connection import utc_iso
+from lyvure.db.extraction_queue import enqueue_message
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES
+from lyvure.plans.setup_rules import setup_plan_rules
+from lyvure.plans.usage import read_plan_usage
+from lyvure.setup_flow import ChangeKind, Feature, PlanRefusal, SetupChange, plan_refusal
 
 FREE = 100000000000000001
 PRO = 200000000000000002
@@ -190,8 +190,8 @@ class TestSetupRules:
 async def test_tier_and_status_never_report_two_different_plans(
     conn: aiosqlite.Connection, locale: str, state: str
 ) -> None:
-    from aura.billing.entitlement import InvoiceStatus, PlanTier, SubscriptionStatus
-    from aura.i18n import t
+    from lyvure.billing.entitlement import InvoiceStatus, PlanTier, SubscriptionStatus
+    from lyvure.i18n import t
     from tests.test_billing_entitlement import record
 
     start, end = NOW - timedelta(days=1), NOW + timedelta(days=29)
@@ -218,7 +218,7 @@ async def test_tier_and_status_never_report_two_different_plans(
     expected = t("plan_name_free" if state == "ended" else "plan_name_pro_plus", locale)
     assert expected in lines[0]
     assert "Pro" not in lines[1].replace(expected, "")
-    assert "/aura-ask" in "\n".join(lines)
+    assert "/lyvure-ask" in "\n".join(lines)
     assert not re.search(r"\{[a-z_]+\}|\[plan_", "\n".join(lines))
 
 
@@ -226,8 +226,8 @@ async def test_tier_and_status_never_report_two_different_plans(
 async def test_queue_and_review_are_distinct_at_each_capture_boundary(
     conn: aiosqlite.Connection, locale: str
 ) -> None:
-    from aura.db.extraction_state import try_acquire_extraction_call_slot
-    from aura.i18n import t
+    from lyvure.db.extraction_state import try_acquire_extraction_call_slot
+    from lyvure.i18n import t
     from tests.test_plans_capture_import_trial import _candidate
 
     await _switch_on(conn, 10)
@@ -265,7 +265,7 @@ async def test_queue_and_review_are_distinct_at_each_capture_boundary(
 
 @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
 async def test_limits_apply_when_billing_is_off(conn: aiosqlite.Connection, locale: str) -> None:
-    from aura.i18n import t
+    from lyvure.i18n import t
 
     settings = _settings(billing_mode=BillingMode.DISABLED)
     usage = await read_plan_usage(conn, _gate(settings), guild_id=FREE, settings=settings, now=NOW)
@@ -278,7 +278,7 @@ async def test_limits_apply_when_billing_is_off(conn: aiosqlite.Connection, loca
 async def test_canceling_one_subscription_does_not_predict_a_new_tier(
     conn: aiosqlite.Connection, locale: str
 ) -> None:
-    from aura.i18n import t
+    from lyvure.i18n import t
     from tests.test_billing_entitlement import record
 
     sub = record(
@@ -304,7 +304,7 @@ async def test_free_plan_reply_with_all_notices_fits_in_one_message(
 ) -> None:
     from dataclasses import replace
 
-    from aura.i18n import t
+    from lyvure.i18n import t
 
     usage = await read_plan_usage(conn, _gate(), guild_id=FREE, settings=_settings(), now=NOW)
     usage = replace(

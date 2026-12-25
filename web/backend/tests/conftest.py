@@ -1,6 +1,6 @@
 """Fixtures that wire the real backend to a fake Discord over real HTTP.
 
-Nothing in aura_web is mocked. The application under test is the one
+Nothing in lyvure_web is mocked. The application under test is the one
 create_app builds for production, the requests against it are real HTTP
 carried by httpx, and the Discord it talks to is a separate ASGI app speaking
 the documented wire protocol (see web/backend/fake_discord.py). What is
@@ -15,13 +15,13 @@ quietly reward the bug it is supposed to catch.
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
 
 import httpx
 import pytest
 import pytest_asyncio
 
-from aura_web.config import WebSettings
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_bot_knowledge import FakeBotKnowledgeState, add_fake_bot_knowledge_routes
 from fake_bot_setup import FakeBotSetupState, add_fake_bot_setup_routes
@@ -34,6 +34,7 @@ from fake_discord import (
 )
 from fake_stripe import FakeStripeState, create_fake_stripe
 from helpers import FAKE_BOT_BASE, FAKE_DISCORD_BASE, FAKE_STRIPE_BASE, FRONTEND_BASE, build_app
+from lyvure_web.config import WebSettings
 
 
 @pytest.fixture(autouse=True)
@@ -41,15 +42,15 @@ def hermetic_web_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the developer's web/.env and shell out of every test in this tree.
 
     The same rule as tests/conftest.hermetic_settings_environment: every
-    AURA_WEB_* variable WebSettings reads is removed from the environment (a
+    LYVURE_WEB_* variable WebSettings reads is removed from the environment (a
     real test-mode Stripe key exported from running the backend by hand must
     not reach a test that did not set it), and WebSettings' own ``web/.env``,
-    which it resolves against the working directory, is not read. Derived from
-    WebSettings, so a new setting is covered.
+    which it resolves against the working directory, is not read. Include
+    rejected keys because those also affect startup.
     """
-    prefix = WebSettings.model_config.get("env_prefix", "")
-    for name in WebSettings.model_fields:
-        monkeypatch.delenv(f"{prefix}{name}".upper(), raising=False)
+    for name in tuple(os.environ):
+        if name.upper().startswith(("LYVURE_WEB_", "AURA_WEB_")):
+            monkeypatch.delenv(name)
     monkeypatch.setitem(WebSettings.model_config, "env_file", None)
 
 
@@ -61,14 +62,14 @@ def discord_state() -> FakeDiscordState:
     represented by real data rather than by a test that constructs only the
     case it is checking:
 
-      * 1000 -- user can manage, Aura is in it            -> must appear
-      * 2000 -- user can manage, Aura is NOT in it        -> must not appear
-      * 3000 -- user cannot manage, Aura IS in it         -> must not appear
+      * 1000 -- user can manage, Lyvure is in it            -> must appear
+      * 2000 -- user can manage, Lyvure is NOT in it        -> must not appear
+      * 3000 -- user cannot manage, Lyvure IS in it         -> must not appear
     """
     state = FakeDiscordState()
     state.guilds = {
-        "1000": FakeGuild(id="1000", name="Aura Test Server", icon="a1b2c3"),
-        "2000": FakeGuild(id="2000", name="Server Without Aura", icon=None),
+        "1000": FakeGuild(id="1000", name="Lyvure Test Server", icon="a1b2c3"),
+        "2000": FakeGuild(id="2000", name="Server Without Lyvure", icon=None),
         "3000": FakeGuild(id="3000", name="Server Where I Am A Member", icon=None),
     }
     state.bot_guild_ids = {"1000", "3000"}
@@ -89,7 +90,7 @@ def discord_state() -> FakeDiscordState:
             username="plainmember",
             global_name=None,
             avatar=None,
-            # Present in a guild Aura runs on, with no management rights.
+            # Present in a guild Lyvure runs on, with no management rights.
             guild_permissions={"1000": 2048, "3000": 2048},
         ),
     }

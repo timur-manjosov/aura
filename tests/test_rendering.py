@@ -1,4 +1,4 @@
-"""Tests for aura.rendering: the shared, security-critical fact-line primitives
+"""Tests for lyvure.rendering: the shared, security-critical fact-line primitives
 behind both the digest and onboarding.
 
 This module exists precisely so a fix (the link-hijack escaping in
@@ -14,9 +14,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from aura.db.models import Fact, FactStatus
-from aura.i18n import SUPPORTED_LOCALES
-from aura.rendering import (
+from lyvure.db.models import Fact, FactStatus
+from lyvure.i18n import SUPPORTED_LOCALES
+from lyvure.rendering import (
     FIELD_VALUE_LIMIT,
     ITEM_TEXT_LIMIT,
     discord_timestamp,

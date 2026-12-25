@@ -1,15 +1,15 @@
-"""Tests for the v2 answer format's wiring: settings, /aura-ask, proactive relief, the preview.
+"""Tests for the v2 answer format's wiring: settings, /lyvure-ask, proactive relief, the preview.
 
 What must hold:
 
 * With the defaults (ANSWER_FORMAT=legacy, PROACTIVE_ANSWER_FORMAT=legacy) no v2
   code runs on either trigger -- every v2 entry point is a tripwire -- and the
   legacy replies are unchanged.
-* With ANSWER_FORMAT=v2 (in tests only), /aura-ask answers through the contract,
+* With ANSWER_FORMAT=v2 (in tests only), /lyvure-ask answers through the contract,
   checks every displayed statement, and sends cards; the slot, the caps and the
   free answer's rules are the legacy ones.
 * Proactive relief in v2 stays silent on conflicts and "unclear if same" pairs.
-* The ANSWER_V2_* route goes with /aura-ask's answer only, never with proactive
+* The ANSWER_V2_* route goes with /lyvure-ask's answer only, never with proactive
   relief's model; the check route goes with every check (issue #11).
 * The operator preview is operator-only, ephemeral, and touches no model, no
   ledger and no database.
@@ -31,16 +31,16 @@ from discord import app_commands
 from fastembed import TextEmbedding
 from litellm.types.utils import ModelResponse
 
-from aura.answer_contract import validate_contract
-from aura.billing import PlanGate
-from aura.commands.ask import ask_command
-from aura.commands.operator import (
+from lyvure.answer_contract import validate_contract
+from lyvure.billing import PlanGate
+from lyvure.commands.ask import ask_command
+from lyvure.commands.operator import (
     _handle_operator_preview_error,
     _is_operator,
     operator_preview_command,
 )
-from aura.commands.preview_samples import card_look_samples, preview_samples
-from aura.config import (
+from lyvure.commands.preview_samples import card_look_samples, preview_samples
+from lyvure.config import (
     AnswerFormat,
     CardStyle,
     ConfigurationError,
@@ -48,15 +48,15 @@ from aura.config import (
     Settings,
     load_settings,
 )
-from aura.db.models import Fact
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.repository import init_schema
-from aura.facts_service import add_fact
-from aura.grounding import GroundingOutcome
-from aura.i18n import t
-from aura.proactive.responder import respond_with_synthesis
-from aura.synthesis import SynthesisResult
-from aura.theme import ACCENT_COLORS, MessageKind
+from lyvure.db.models import Fact
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.repository import init_schema
+from lyvure.facts_service import add_fact
+from lyvure.grounding import GroundingOutcome
+from lyvure.i18n import t
+from lyvure.proactive.responder import respond_with_synthesis
+from lyvure.synthesis import SynthesisResult
+from lyvure.theme import ACCENT_COLORS, MessageKind
 
 GUILD = 100000000000000001
 OPERATOR = 4242
@@ -226,7 +226,7 @@ class TestSettings:
                 _settings(**{field: value})
 
 
-# --- /aura-ask, legacy default ---------------------------------------------------
+# --- /lyvure-ask, legacy default ---------------------------------------------------
 
 
 class TestAskLegacyIsUntouched:
@@ -240,13 +240,13 @@ class TestAskLegacyIsUntouched:
             )
         )
         with (
-            patch("aura.commands.ask.synthesize_answer", synth),
+            patch("lyvure.commands.ask.synthesize_answer", synth),
             patch(
-                "aura.commands.ask.verify_answer_grounded",
+                "lyvure.commands.ask.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.commands.ask.synthesize_contract_answer", _tripwire("v2 synthesis")),
-            patch("aura.commands.ask.verify_answer_v2", _tripwire("v2 check")),
+            patch("lyvure.commands.ask.synthesize_contract_answer", _tripwire("v2 synthesis")),
+            patch("lyvure.commands.ask.verify_answer_v2", _tripwire("v2 check")),
         ):
             interaction = _interaction(conn, embedding_model, _settings())
             await _ask(interaction)
@@ -265,7 +265,7 @@ class TestAskLegacyIsUntouched:
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         interaction = _interaction(conn, embedding_model, _settings(similarity_threshold=0.99))
-        with patch("aura.commands.ask.build_notice_card", MagicMock(side_effect=AssertionError)):
+        with patch("lyvure.commands.ask.build_notice_card", MagicMock(side_effect=AssertionError)):
             await _ask(interaction, "zzzz qqqq")
 
         assert _sent(interaction)["args"] == (t("ask_no_info", "en-US"),)
@@ -279,7 +279,7 @@ class TestAskLegacyIsUntouched:
         assert _sent(interaction)["args"] == (t("ask_not_configured", "en-US"),)
 
 
-# --- /aura-ask, v2 ----------------------------------------------------------------
+# --- /lyvure-ask, v2 ----------------------------------------------------------------
 
 
 class TestAskV2:
@@ -290,10 +290,10 @@ class TestAskV2:
         synth = AsyncMock(return_value=_contract_for(fact))
         check = AsyncMock(return_value=GroundingOutcome.GROUNDED)
         with (
-            patch("aura.commands.ask.synthesize_contract_answer", synth),
-            patch("aura.commands.ask.verify_answer_v2", check),
-            patch("aura.commands.ask.synthesize_answer", _tripwire("legacy synthesis")),
-            patch("aura.commands.ask.verify_answer_grounded", _tripwire("legacy check")),
+            patch("lyvure.commands.ask.synthesize_contract_answer", synth),
+            patch("lyvure.commands.ask.verify_answer_v2", check),
+            patch("lyvure.commands.ask.synthesize_answer", _tripwire("legacy synthesis")),
+            patch("lyvure.commands.ask.verify_answer_grounded", _tripwire("legacy check")),
         ):
             interaction = _interaction(conn, embedding_model, _v2(answer_v2_model="v2/model"))
             await _ask(interaction)
@@ -316,11 +316,11 @@ class TestAskV2:
         fact = await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         with (
             patch(
-                "aura.commands.ask.synthesize_contract_answer",
+                "lyvure.commands.ask.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
             patch(
-                "aura.commands.ask.verify_answer_v2",
+                "lyvure.commands.ask.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -349,10 +349,10 @@ class TestAskV2:
         fact = await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         with (
             patch(
-                "aura.commands.ask.synthesize_contract_answer",
+                "lyvure.commands.ask.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
-            patch("aura.commands.ask.verify_answer_v2", AsyncMock(return_value=outcome)),
+            patch("lyvure.commands.ask.verify_answer_v2", AsyncMock(return_value=outcome)),
         ):
             interaction = _interaction(conn, embedding_model, _v2())
             await _ask(interaction)
@@ -366,8 +366,8 @@ class TestAskV2:
     ) -> None:
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         with (
-            patch("aura.commands.ask.synthesize_contract_answer", AsyncMock(return_value=None)),
-            patch("aura.commands.ask.verify_answer_v2", _tripwire("v2 check")),
+            patch("lyvure.commands.ask.synthesize_contract_answer", AsyncMock(return_value=None)),
+            patch("lyvure.commands.ask.verify_answer_v2", _tripwire("v2 check")),
         ):
             interaction = _interaction(conn, embedding_model, _v2())
             await _ask(interaction)
@@ -384,8 +384,10 @@ class TestAskV2:
             fact, lead="MODEL-WORDS-CANARY", used_fact_numbers=[], answers_question=False
         )
         with (
-            patch("aura.commands.ask.synthesize_contract_answer", AsyncMock(return_value=contract)),
-            patch("aura.commands.ask.verify_answer_v2", _tripwire("v2 check")),
+            patch(
+                "lyvure.commands.ask.synthesize_contract_answer", AsyncMock(return_value=contract)
+            ),
+            patch("lyvure.commands.ask.verify_answer_v2", _tripwire("v2 check")),
         ):
             interaction = _interaction(conn, embedding_model, _v2())
             await _ask(interaction)
@@ -397,7 +399,7 @@ class TestAskV2:
     async def test_nothing_found_is_a_no_information_card_without_a_model_or_slot(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
-        with patch("aura.commands.ask.synthesize_contract_answer", _tripwire("v2 synthesis")):
+        with patch("lyvure.commands.ask.synthesize_contract_answer", _tripwire("v2 synthesis")):
             interaction = _interaction(conn, embedding_model, _v2(similarity_threshold=0.99))
             await _ask(interaction, "zzzz qqqq")
 
@@ -411,7 +413,7 @@ class TestAskV2:
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
-        with patch("aura.commands.ask.synthesize_contract_answer", _tripwire("v2 synthesis")):
+        with patch("lyvure.commands.ask.synthesize_contract_answer", _tripwire("v2 synthesis")):
             interaction = _interaction(conn, embedding_model, _v2(ask_daily_cap_pro=0))
             await _ask(interaction)
 
@@ -437,11 +439,11 @@ class TestAskV2:
         refused = discord.HTTPException(response, "Invalid Form Body")
         with (
             patch(
-                "aura.commands.ask.synthesize_contract_answer",
+                "lyvure.commands.ask.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
             patch(
-                "aura.commands.ask.verify_answer_v2",
+                "lyvure.commands.ask.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -462,11 +464,11 @@ class TestAskV2:
         )
         with (
             patch(
-                "aura.commands.ask.synthesize_contract_answer",
+                "lyvure.commands.ask.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
             patch(
-                "aura.commands.ask.verify_answer_v2",
+                "lyvure.commands.ask.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -486,11 +488,11 @@ class TestAskV2:
         fact = await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         with (
             patch(
-                "aura.commands.ask.synthesize_contract_answer",
+                "lyvure.commands.ask.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
             patch(
-                "aura.commands.ask.verify_answer_v2",
+                "lyvure.commands.ask.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
             caplog.at_level(logging.INFO),
@@ -499,7 +501,7 @@ class TestAskV2:
 
         lines = [r.getMessage() for r in caplog.records if "v2 answer" in r.getMessage()]
         assert lines == [
-            "/aura-ask v2 answer in guild 1000…: grounded (0 point(s), 1 source(s), answers_question=True)"
+            "/lyvure-ask v2 answer in guild 1000…: grounded (0 point(s), 1 source(s), answers_question=True)"
         ]
         assert "CANARY" not in caplog.text
         assert str(GUILD) not in caplog.text
@@ -547,13 +549,15 @@ class TestProactive:
             answer="In #welcome.", used_fact_ids=[fact.id], answers_question=True
         )
         with (
-            patch("aura.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
+            patch("lyvure.proactive.responder.synthesize_answer", AsyncMock(return_value=legacy)),
             patch(
-                "aura.proactive.responder.verify_answer_grounded",
+                "lyvure.proactive.responder.verify_answer_grounded",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.proactive.responder.synthesize_contract_answer", _tripwire("v2 synthesis")),
-            patch("aura.proactive.responder.verify_answer_v2", _tripwire("v2 check")),
+            patch(
+                "lyvure.proactive.responder.synthesize_contract_answer", _tripwire("v2 synthesis")
+            ),
+            patch("lyvure.proactive.responder.verify_answer_v2", _tripwire("v2 check")),
         ):
             outcome = await _respond(conn, message, _settings())
 
@@ -566,12 +570,12 @@ class TestProactive:
         fact, message = await _proactive_setup(conn)
         synth = AsyncMock(return_value=_contract_for(fact, lead="The rules are in #welcome."))
         with (
-            patch("aura.proactive.responder.synthesize_contract_answer", synth),
+            patch("lyvure.proactive.responder.synthesize_contract_answer", synth),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.proactive.responder.synthesize_answer", _tripwire("legacy synthesis")),
+            patch("lyvure.proactive.responder.synthesize_answer", _tripwire("legacy synthesis")),
         ):
             outcome = await _respond(
                 conn, message, _settings(proactive_answer_format="v2", proactive_model="pro/active")
@@ -626,10 +630,10 @@ class TestProactive:
         contract = validate_contract(reply, [fact, second])
         with (
             patch(
-                "aura.proactive.responder.synthesize_contract_answer",
+                "lyvure.proactive.responder.synthesize_contract_answer",
                 AsyncMock(return_value=contract),
             ),
-            patch("aura.proactive.responder.verify_answer_v2", _tripwire("v2 check")),
+            patch("lyvure.proactive.responder.verify_answer_v2", _tripwire("v2 check")),
         ):
             outcome = await _respond(conn, message, _settings(proactive_answer_format="v2"))
 
@@ -648,10 +652,10 @@ class TestProactive:
         fact, message = await _proactive_setup(conn)
         with (
             patch(
-                "aura.proactive.responder.synthesize_contract_answer",
+                "lyvure.proactive.responder.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
-            patch("aura.proactive.responder.verify_answer_v2", AsyncMock(return_value=verdict)),
+            patch("lyvure.proactive.responder.verify_answer_v2", AsyncMock(return_value=verdict)),
             caplog.at_level(logging.WARNING),
         ):
             outcome = await _respond(conn, message, _settings(proactive_answer_format="v2"))
@@ -671,11 +675,11 @@ class TestProactive:
 
         with (
             patch(
-                "aura.proactive.responder.synthesize_contract_answer",
+                "lyvure.proactive.responder.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(side_effect=disable_then_pass),
             ),
         ):
@@ -688,11 +692,11 @@ class TestProactive:
         fact, message = await _proactive_setup(conn)
         with (
             patch(
-                "aura.proactive.responder.synthesize_contract_answer",
+                "lyvure.proactive.responder.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
             patch(
-                "aura.proactive.responder.verify_answer_v2",
+                "lyvure.proactive.responder.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
         ):
@@ -762,7 +766,7 @@ _GROUNDED_REPLY: dict[str, object] = {"statements": [{"id": "L", "issues": [], "
 
 
 def _two_calls(lead: str, *, proactive: bool = False) -> AsyncMock:
-    # aura.answer_contract and aura.answer_check share one litellm module, so
+    # lyvure.answer_contract and lyvure.answer_check share one litellm module, so
     # one mock serves both calls; the synthesis comes first, the check second.
     # Proactive relief answers in the proactive variant (P5), whose reply also
     # carries message_kind.
@@ -782,7 +786,7 @@ class TestRoutePerTrigger:
     ) -> None:
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         completion = _two_calls("The event starts on Saturday at 18:00.")
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             interaction = _interaction(conn, embedding_model, _v2(**_ROUTED))
             await _ask(interaction)
 
@@ -799,7 +803,7 @@ class TestRoutePerTrigger:
         settings = _settings(
             proactive_answer_format="v2", proactive_model="openrouter/fake/proactive", **_ROUTED
         )
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             outcome = await _respond(conn, message, settings)
 
         assert outcome.posted is True
@@ -812,7 +816,7 @@ class TestRoutePerTrigger:
     ) -> None:
         await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         completion = _two_calls("The event starts on Saturday at 18:00.")
-        with patch("aura.answer_contract.litellm.acompletion", completion):
+        with patch("lyvure.answer_contract.litellm.acompletion", completion):
             await _ask(_interaction(conn, embedding_model, _v2()))
 
         calls = _calls_by_model(completion)
@@ -927,14 +931,14 @@ class TestComponentsV2Unavailable:
         fact = await _add(conn, embedding_model, "The event starts on Saturday at 18:00.")
         with (
             patch(
-                "aura.commands.ask.synthesize_contract_answer",
+                "lyvure.commands.ask.synthesize_contract_answer",
                 AsyncMock(return_value=_contract_for(fact)),
             ),
             patch(
-                "aura.commands.ask.verify_answer_v2",
+                "lyvure.commands.ask.verify_answer_v2",
                 AsyncMock(return_value=GroundingOutcome.GROUNDED),
             ),
-            patch("aura.commands.ask.components_v2_available", return_value=False),
+            patch("lyvure.commands.ask.components_v2_available", return_value=False),
         ):
             interaction = _interaction(conn, embedding_model, _v2(answer_card_style="container"))
             await _ask(interaction)
@@ -945,7 +949,7 @@ class TestComponentsV2Unavailable:
 
     async def test_the_preview_says_so_instead_of_failing(self) -> None:
         interaction = _preview_interaction()
-        with patch("aura.commands.operator.components_v2_available", return_value=False):
+        with patch("lyvure.commands.operator.components_v2_available", return_value=False):
             await _preview(interaction, "container")
 
         texts = [c.args[0] for c in interaction.followup.send.await_args_list[1:]]
@@ -953,7 +957,7 @@ class TestComponentsV2Unavailable:
         assert all("no Components V2 support" in text for text in texts)
 
     def test_the_installed_discord_py_supports_it(self) -> None:
-        from aura.answer_card import components_v2_available
+        from lyvure.answer_card import components_v2_available
 
         assert components_v2_available()
 
@@ -963,7 +967,7 @@ async def test_member_question_sets_the_language_of_all_v2_steps(
     conn: aiosqlite.Connection, proactive: bool
 ) -> None:
     """An English fact may answer a Korean question on an English server."""
-    from aura.i18n import t
+    from lyvure.i18n import t
 
     fact, message = await _proactive_setup(conn)
     question = "규칙은 어디에 있고 회비는 얼마인가요?"
@@ -973,7 +977,7 @@ async def test_member_question_sets_the_language_of_all_v2_steps(
     )
     synth = AsyncMock(return_value=answer)
     check = AsyncMock(return_value=GroundingOutcome.GROUNDED)
-    module = "aura.proactive.responder" if proactive else "aura.commands.ask"
+    module = "lyvure.proactive.responder" if proactive else "lyvure.commands.ask"
     with (
         patch(module + ".synthesize_contract_answer", synth),
         patch(module + ".verify_answer_v2", check),

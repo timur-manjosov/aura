@@ -13,24 +13,24 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.config import DataPurgeMode, Settings
-from aura.db.deletion import MemberDeletionMode
-from aura.db.encryption import DatabaseOpenError
-from aura.db.guild_departures import (
+from lyvure.config import DataPurgeMode, Settings
+from lyvure.db.deletion import MemberDeletionMode
+from lyvure.db.encryption import DatabaseOpenError
+from lyvure.db.guild_departures import (
     clear_departure,
     due_departures,
     get_departures,
     mark_departed,
     reconcile_departures,
 )
-from aura.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
-from aura.privacy.requests import (
+from lyvure.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
+from lyvure.privacy.requests import (
     execute_fact_deletion,
     execute_guild_purge,
     execute_member_deletion,
     reapply_ledger,
 )
-from aura.privacy.sweeper import run_purge_cycle
+from lyvure.privacy.sweeper import run_purge_cycle
 from tests.privacy_data import (
     AFTER,
     BEFORE,
@@ -96,7 +96,7 @@ class TestLedgerFile:
                 mode=MemberDeletionMode.DELETE_FACTS,
             )
         )
-        from aura.db.deletion import DeletionCounts
+        from lyvure.db.deletion import DeletionCounts
 
         await ledger.complete(entry_id, DeletionCounts(rows={"facts": 2}), at=AFTER)
         [entry] = await ledger.entries()
@@ -217,7 +217,7 @@ class TestReapplicationAfterARestore:
     async def test_a_restored_backup_loses_the_deleted_rows_again(
         self, tmp_path: Path, ledger: DeletionLedger
     ) -> None:
-        live_path = tmp_path / "aura.db"
+        live_path = tmp_path / "lyvure.db"
         live = await open_database(str(live_path))
         await populate(live)
         await live.commit()
@@ -343,7 +343,7 @@ class TestDepartures:
         assert await clear_departure(db, guild_id=GUILD_A)
         assert not await clear_departure(db, guild_id=GUILD_A)
 
-    async def test_a_server_aura_is_in_is_never_marked(self, db: aiosqlite.Connection) -> None:
+    async def test_a_server_lyvure_is_in_is_never_marked(self, db: aiosqlite.Connection) -> None:
         marked, cleared = await reconcile_departures(
             db,
             guilds_with_data={GUILD_A},
@@ -398,7 +398,7 @@ class TestPurgeCycle:
         )
         assert report.would_purge[GUILD_A] == purged.purged[GUILD_A]
 
-    async def test_a_server_aura_is_back_in_is_never_purged(
+    async def test_a_server_lyvure_is_back_in_is_never_purged(
         self, db: aiosqlite.Connection, ledger: DeletionLedger
     ) -> None:
         await self._left(db)
@@ -478,7 +478,7 @@ class TestNothingIsDeletedOnDowngrade:
     ) -> None:
         from datetime import UTC, datetime
 
-        from aura.db.subscriptions import (
+        from lyvure.db.subscriptions import (
             SubscriptionSnapshot,
             SubscriptionStatus,
             apply_subscription_snapshot,

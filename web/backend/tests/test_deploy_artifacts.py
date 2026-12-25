@@ -1,6 +1,6 @@
 """What the deployment files promise, checked without deploying anything.
 
-web/docker-compose.yml and web/deploy/Caddyfile.aura decide what the internet
+web/docker-compose.yml and web/deploy/Caddyfile.lyvure decide what the internet
 can reach and which address the backend believes a request came from. Neither
 is executed by the suite, so the promises that matter are read out of the files
 themselves: what is published and where, which address is trusted and whether
@@ -18,17 +18,17 @@ from typing import Any, Final
 import pytest
 import yaml
 
-from aura_web.config import parse_trusted_proxy_addresses
-from aura_web.routes.stripe_webhook import MAX_WEBHOOK_BODY_BYTES
+from lyvure_web.config import parse_trusted_proxy_addresses
+from lyvure_web.routes.stripe_webhook import MAX_WEBHOOK_BODY_BYTES
 
 WEB: Final = Path(__file__).resolve().parents[2]
 COMPOSE_FILE: Final = WEB / "docker-compose.yml"
-CADDY_BLOCK: Final = WEB / "deploy" / "Caddyfile.aura"
+CADDY_BLOCK: Final = WEB / "deploy" / "Caddyfile.lyvure"
 FRONTEND_DOCKERFILE: Final = WEB / "frontend" / "Dockerfile"
 
-SITE_ADDRESS: Final = "aura.timurmanjosov.com"
+SITE_ADDRESS: Final = "lyvure.app"
 PUBLISHED_FRONTEND_PORT: Final = re.compile(
-    r"^127\.0\.0\.1:\$\{AURA_WEB_FRONTEND_PORT:-(?P<default>\d+)\}:3000$"
+    r"^127\.0\.0\.1:\$\{LYVURE_WEB_FRONTEND_PORT:-(?P<default>\d+)\}:3000$"
 )
 CADDY_SIZE_UNITS: Final = {"KiB": 1024, "MiB": 1024**2}
 IPV4_LITERAL: Final = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
@@ -60,7 +60,7 @@ def service(compose: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 def pinned_address(compose: dict[str, Any], name: str) -> IPv4Address:
-    address = ip_address(service(compose, name)["networks"]["aura-web"]["ipv4_address"])
+    address = ip_address(service(compose, name)["networks"]["lyvure-web"]["ipv4_address"])
     assert isinstance(address, IPv4Address)
     return address
 
@@ -101,7 +101,9 @@ class TestTheTrustedProxyIsTheFrontend:
     def test_the_backend_trusts_exactly_the_frontend_s_pinned_address(
         self, compose: dict[str, Any]
     ) -> None:
-        configured = service(compose, "backend")["environment"]["AURA_WEB_TRUSTED_PROXY_ADDRESSES"]
+        configured = service(compose, "backend")["environment"][
+            "LYVURE_WEB_TRUSTED_PROXY_ADDRESSES"
+        ]
         assert parse_trusted_proxy_addresses(configured) == frozenset(
             {pinned_address(compose, "frontend")}
         )
@@ -109,7 +111,7 @@ class TestTheTrustedProxyIsTheFrontend:
     def test_both_pins_are_ordinary_hosts_of_the_pinned_subnet(
         self, compose: dict[str, Any]
     ) -> None:
-        (ipam,) = compose["networks"]["aura-web"]["ipam"]["config"]
+        (ipam,) = compose["networks"]["lyvure-web"]["ipam"]["config"]
         subnet = IPv4Network(ipam["subnet"])
         assert subnet.is_private
         gateway = next(iter(subnet.hosts()))
@@ -124,7 +126,7 @@ class TestTheTrustedProxyIsTheFrontend:
         self, compose: dict[str, Any]
     ) -> None:
         """So no network Docker creates on its own can ever be handed an overlapping range."""
-        (ipam,) = compose["networks"]["aura-web"]["ipam"]["config"]
+        (ipam,) = compose["networks"]["lyvure-web"]["ipam"]["config"]
         subnet = IPv4Network(ipam["subnet"])
         automatic_pools = [IPv4Network(f"172.{second}.0.0/16") for second in range(17, 32)]
         automatic_pools.append(IPv4Network("192.168.0.0/16"))
@@ -132,6 +134,13 @@ class TestTheTrustedProxyIsTheFrontend:
 
 
 class TestTheFrontendImage:
+    def test_legacy_origin_reaches_the_build_time_refusal(self) -> None:
+        builder = FRONTEND_DOCKERFILE.read_text(encoding="utf-8").split(" AS builder")[1]
+        before_build = builder.split("RUN npm run build")[0]
+        assert "ARG AURA_WEB_BACKEND_ORIGIN\n" in before_build
+        assert "ARG LYVURE_WEB_BACKEND_ORIGIN=http://backend:8080" in before_build
+        assert "$AURA_WEB_BACKEND_ORIGIN" not in builder
+
     def test_it_runs_the_production_server(self) -> None:
         dockerfile = FRONTEND_DOCKERFILE.read_text(encoding="utf-8")
         runtime_stage = dockerfile.rsplit("FROM ", 1)[1]

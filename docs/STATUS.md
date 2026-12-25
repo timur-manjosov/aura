@@ -817,8 +817,7 @@ Reported, not changed, unless a commit is named.
 - **Environment variables outside the example files:** `AURA_WEB_HOST`,
   `AURA_WEB_PORT`, `AURA_WEB_BACKEND_ORIGIN`, `DATABASE_ENCRYPTION_NEW_KEY`,
   `LITELLM_MODE` (see CONFIGURATION.md).
-- **`.env.example` names `/aura-operator-forget`**, which does not exist; the
-  command is `/aura-operator-privacy`.
+- The stale operator deletion example was corrected in 6q.5.
 - **CLAUDE.md lists APScheduler** in the tech stack; it is not a dependency
   (the digest scheduler explains why).
 - **`/ping`** is tested only through its locale keys.

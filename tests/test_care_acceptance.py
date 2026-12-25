@@ -8,8 +8,8 @@ import pytest
 from fastembed import TextEmbedding
 
 import knowledge_care_acceptance as replay
-from aura.billing import PlanGate
-from aura.care.scan import judge_daily_cap
+from lyvure.billing import PlanGate
+from lyvure.care.scan import judge_daily_cap
 
 
 def test_comparison_column_respects_the_same_free_limit(

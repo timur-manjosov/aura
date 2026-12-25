@@ -1,7 +1,7 @@
 """Stufe 6b in the web: buying a plan and an interval, the plan page, upgrade and downgrade.
 
 Every test drives the production application over HTTP against the Discord,
-Stripe and bot stand-ins. The prices and their amounts are invented: Aura's
+Stripe and bot stand-ins. The prices and their amounts are invented: Lyvure's
 real amounts live in Stripe only.
 """
 
@@ -20,12 +20,6 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from aura_web.config import WebSettings
-from aura_web.routes.billing import (
-    CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS,
-    checkout_expires_at,
-    parse_checkout_request,
-)
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import PERMISSION_MANAGE_GUILD, FakeDiscordState, FakeUser, create_fake_discord
 from fake_stripe import FakeStripeState, FakeSubscription, create_fake_stripe
@@ -38,6 +32,12 @@ from helpers import (
     logout_after_read,
 )
 from helpers import complete_login as login
+from lyvure_web.config import WebSettings
+from lyvure_web.routes.billing import (
+    CHECKOUT_IDEMPOTENCY_WINDOW_SECONDS,
+    checkout_expires_at,
+    parse_checkout_request,
+)
 
 CHECKOUT = "/api/billing/checkout"
 UPGRADE = "/api/billing/plan/upgrade"
@@ -263,7 +263,7 @@ async def change(client: httpx.AsyncClient, path: str, body: object = None, **he
         client,
         path,
         {"guild_id": "1000"} if body is None else body,
-        **{"X-Aura-Request": "setup", **headers},
+        **{"X-Lyvure-Request": "setup", **headers},
     )
 
 
@@ -469,7 +469,7 @@ class TestTwoAdminsPayingAtOnce:
         admin = await stack.browser("5000")
         start = time.time()
         first = await post_json(admin, CHECKOUT, {"guild_id": "1000"})
-        with patch("aura_web.routes.billing.time.time", return_value=start + 660):
+        with patch("lyvure_web.routes.billing.time.time", return_value=start + 660):
             again = await post_json(admin, CHECKOUT, {"guild_id": "1000"})
             changed = await post_json(
                 admin, CHECKOUT, {"guild_id": "1000", "plan": "pro", "interval": "year"}
@@ -479,7 +479,7 @@ class TestTwoAdminsPayingAtOnce:
         assert changed.status_code == 409
         assert len(stack.stripe.checkout_sessions) == 1
         expires = int(stack.stripe.received_forms[-1]["expires_at"])
-        with patch("aura_web.routes.billing.time.time", return_value=expires):
+        with patch("lyvure_web.routes.billing.time.time", return_value=expires):
             replaced = await post_json(
                 admin, CHECKOUT, {"guild_id": "1000", "plan": "pro", "interval": "year"}
             )
@@ -496,7 +496,7 @@ class TestTwoAdminsPayingAtOnce:
         assert failed.status_code == 503
         stack.stripe.fail_checkout_status = None
         assert (await post_json(second, CHECKOUT, {"guild_id": "1000"})).status_code == 409
-        with patch("aura_web.routes.billing.time.time", return_value=time.time() + 3600):
+        with patch("lyvure_web.routes.billing.time.time", return_value=time.time() + 3600):
             assert (await post_json(second, CHECKOUT, {"guild_id": "1000"})).status_code == 200
 
 
@@ -636,7 +636,7 @@ class TestTheFounderPrice:
         await post_json(admin, CHECKOUT, {"guild_id": "1000", "plan": "pro", "interval": "year"})
         assert stack.stripe.received_forms[-1]["line_items[0][price]"] == FOUNDER_YEAR
         expiry = int(stack.stripe.received_forms[-1]["expires_at"])
-        with patch("aura_web.routes.billing.time.time", return_value=expiry):
+        with patch("lyvure_web.routes.billing.time.time", return_value=expiry):
             next_checkout = await post_json(
                 admin, CHECKOUT, {"guild_id": "1000", "plan": "pro_plus", "interval": "year"}
             )
@@ -701,12 +701,14 @@ class TestUpgrading:
     async def test_accepted_payment_with_deferred_sync_never_repeats_the_write(
         self, make_stack
     ) -> None:
-        from aura_web.bot_billing import BotBillingError
+        from lyvure_web.bot_billing import BotBillingError
 
         stack = await make_stack()
         stack.subscribe(PRO_MONTH)
         payer = await stack.browser("5000")
-        with patch("aura_web.routes.plans.sync_subscription", side_effect=BotBillingError("busy")):
+        with patch(
+            "lyvure_web.routes.plans.sync_subscription", side_effect=BotBillingError("busy")
+        ):
             result = await change(payer, UPGRADE)
         assert result.status_code == 202
         assert result.json() == {"status": "upgrade_sync_pending"}
@@ -910,7 +912,7 @@ class TestUpgrading:
         form = await payer.post(
             UPGRADE,
             data={"guild_id": "1000"},
-            headers={"Origin": FRONTEND_BASE, "X-Aura-Request": "setup"},
+            headers={"Origin": FRONTEND_BASE, "X-Lyvure-Request": "setup"},
         )
         assert form.status_code == 415
         assert stripe_writes(stack.stripe) == []
@@ -945,7 +947,7 @@ class TestUpgrading:
         assert response.status_code == 502
         assert response.json() == {"error": "payment_provider_error"}
         assert "5000" not in "\n".join(
-            r.getMessage() for r in caplog.records if r.name == "aura_web.routes.plans"
+            r.getMessage() for r in caplog.records if r.name == "lyvure_web.routes.plans"
         )
 
 
@@ -1100,7 +1102,7 @@ class TestDowngrading:
         assert sub.price_id == PLUS_MONTH
         assert stripe_writes(stack.stripe) == events
 
-    async def test_a_schedule_aura_did_not_make_is_never_overwritten(self, make_stack):
+    async def test_a_schedule_lyvure_did_not_make_is_never_overwritten(self, make_stack):
         stack = await make_stack()
         subscription = stack.subscribe(PLUS_MONTH)
         foreign_id = "sub_sched_foreign"
@@ -1216,7 +1218,7 @@ class TestWhatTheBotIsSent:
             }
             for index, (price, quantity) in enumerate(items)
         ]
-        from aura_web.stripe_api import parse_subscription
+        from lyvure_web.stripe_api import parse_subscription
 
         snapshot = parse_subscription(payload, catalog=stack.app.state.context.stripe.catalog)
         assert snapshot.plan is None
@@ -1247,7 +1249,7 @@ async def test_two_upgrades_on_one_invoice_straddling_a_clock_boundary(make_stac
         return await change(payer, UPGRADE)
 
     with (
-        patch("aura_web.routes.plans.time", SimpleNamespace(time=clock.get)),
+        patch("lyvure_web.routes.plans.time", SimpleNamespace(time=clock.get)),
         patch.object(client, "change_subscription_price", side_effect=paired),
     ):
         async with asyncio.timeout(10):
@@ -1283,7 +1285,7 @@ async def test_existing_customer_sees_their_interval_and_actual_change_price(
 
 async def test_two_downgrades_share_the_confirmed_period(make_stack: StackFactory) -> None:
     """Let one request finish between the other's subscription and schedule reads."""
-    from aura_web.stripe_schedules import ScheduleView
+    from lyvure_web.stripe_schedules import ScheduleView
 
     stack = await make_stack()
     sub = stack.subscribe(PLUS_MONTH)

@@ -1,8 +1,8 @@
-"""Tests for aura.extraction.distiller: the prompt it builds and the output it trusts.
+"""Tests for lyvure.extraction.distiller: the prompt it builds and the output it trusts.
 
 Everything here is hermetic -- litellm.acompletion is mocked in every test, and
 conftest's autouse guard fails the run if any test reaches a real one. What is
-verified is Aura's own half of the call: that the prompt actually carries the
+verified is Lyvure's own half of the call: that the prompt actually carries the
 context the phase brief requires, and that a hostile or broken response cannot
 become a staged candidate.
 
@@ -19,9 +19,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from aura.db.extraction_queue import QueuedMessage
-from aura.db.pending_facts import FactCategory
-from aura.extraction.distiller import (
+from lyvure.db.extraction_queue import QueuedMessage
+from lyvure.db.pending_facts import FactCategory
+from lyvure.extraction.distiller import (
     _MAX_DISTILLED_CHARS,
     _MAX_MESSAGE_CHARS,
     DISTILLATION_UNAVAILABLE,
@@ -90,7 +90,7 @@ class TestPromptContent:
         body = messages[1]["content"]
         assert "[1] " in body and "[2] " in body
         # The real Discord IDs are deliberately NOT in the prompt: the model
-        # answers in positional numbers and the mapping back is Aura's job.
+        # answers in positional numbers and the mapping back is Lyvure's job.
         assert "9" not in body.split("MESSAGES")[1].replace("2026", "")
 
     def test_the_batch_is_fenced_and_labelled_untrusted(self) -> None:
@@ -133,7 +133,7 @@ class TestPromptContent:
 
     def test_double_quotes_inside_values_are_forbidden(self) -> None:
         # The same hazard reports/phase-3a-3.txt Section 7 found and fixed in
-        # aura.extraction.supersession: a typographic quote closing with a
+        # lyvure.extraction.supersession: a typographic quote closing with a
         # straight ASCII double quote inside a JSON string value ends the
         # string early and the whole batch's response becomes unparseable.
         # Distillation is more exposed than supersession's one-sentence
@@ -427,8 +427,8 @@ class TestConfigurationGuards:
         monkeypatch.delenv("LLM_API_KEY", raising=False)
         # load_settings also reads .env, which this repo has; point it away.
         monkeypatch.setattr(
-            "aura.extraction.distiller.load_settings",
-            lambda: __import__("aura.config", fromlist=["Settings"]).Settings(
+            "lyvure.extraction.distiller.load_settings",
+            lambda: __import__("lyvure.config", fromlist=["Settings"]).Settings(
                 _env_file=None, discord_token="fake-token"
             ),
         )
@@ -468,7 +468,7 @@ async def test_translation_is_not_staged_even_without_a_verifier(
     raw = {
         "facts": [{"message": 1, "category": "rule", "language": "English", "content": translation}]
     }
-    with patch("aura.extraction.distiller.litellm.acompletion", _mock_llm(raw)):
+    with patch("lyvure.extraction.distiller.litellm.acompletion", _mock_llm(raw)):
         result = await distill_facts([_queued(1, original)], channel_name="news", model=MODEL)
     assert result is None
 
@@ -478,6 +478,6 @@ async def test_loanwords_and_names_do_not_change_source_language() -> None:
     raw = {
         "facts": [{"message": 1, "category": "rule", "language": "Japanese", "content": content}]
     }
-    with patch("aura.extraction.distiller.litellm.acompletion", _mock_llm(raw)):
+    with patch("lyvure.extraction.distiller.litellm.acompletion", _mock_llm(raw)):
         result = await distill_facts([_queued(1, content)], channel_name="news", model=MODEL)
     assert isinstance(result, list) and result[0].content == content

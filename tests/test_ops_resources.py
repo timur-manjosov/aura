@@ -10,11 +10,11 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_day, utc_iso, utc_now
-from aura.db.deletion import RetentionPolicy, apply_retention, purge_guild
-from aura.db.extraction_queue import enqueue_message
-from aura.db.proactive_signals import record_signal
-from aura.plans.cost_brake import MonthBrakeAlarm, guild_month_cost_eur
+from lyvure.db.connection import utc_day, utc_iso, utc_now
+from lyvure.db.deletion import RetentionPolicy, apply_retention, purge_guild
+from lyvure.db.extraction_queue import enqueue_message
+from lyvure.db.proactive_signals import record_signal
+from lyvure.plans.cost_brake import MonthBrakeAlarm, guild_month_cost_eur
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import (
     GUILD_A,
@@ -107,7 +107,7 @@ async def test_old_work_logs_expire_without_losing_a_digest_boundary(store: Loca
 async def test_high_water_is_per_guild_and_observes_other_writers(
     store: LocalStore, caplog: pytest.LogCaptureFixture
 ) -> None:
-    from aura.db import capacity
+    from lyvure.db import capacity
 
     async def write(db: aiosqlite.Connection, guild: int, number: int) -> bool:
         await record_signal(
@@ -159,7 +159,7 @@ def test_bounded_alarm_book_drops_the_oldest() -> None:
 
 
 def test_cooldown_admission_preserves_live_entries_without_a_scan() -> None:
-    from aura.cooldown_stamps import claim
+    from lyvure.cooldown_stamps import claim
 
     stamps: dict[int, float] = {}
     for key in range(100):
@@ -175,7 +175,7 @@ def test_cooldown_admission_preserves_live_entries_without_a_scan() -> None:
 async def test_restored_rows_follow_retention_before_first_read(
     store: LocalStore, mode: str
 ) -> None:
-    from aura.privacy.sweeper import prepare_for_service
+    from lyvure.privacy.sweeper import prepare_for_service
 
     settings = _settings(data_purge_mode=mode)
     async with store.open() as db:
@@ -193,7 +193,7 @@ async def test_restored_rows_follow_retention_before_first_read(
 
 
 async def test_quiet_web_writes_release_their_locks() -> None:
-    from aura.internal_access import GuildLocks
+    from lyvure.internal_access import GuildLocks
 
     locks = GuildLocks()
     async with locks.hold(GUILD_A):
@@ -215,12 +215,12 @@ def test_cost_alert_only_needs_a_process_bucket() -> None:
 
 @pytest.mark.parametrize("when", ["during", "after"])
 async def test_purge_retires_deferred_capture(store: LocalStore, when: str) -> None:
-    from aura.billing import PlanGate
-    from aura.extraction.distiller import DISTILLATION_UNAVAILABLE
-    from aura.extraction.pipeline import flush_due_batches
-    from aura.extraction.verify_retry import VERIFICATION_RETRIES, live_key
-    from aura.privacy.ledger import DeletionReason
-    from aura.privacy.requests import execute_guild_purge, reapply_ledger
+    from lyvure.billing import PlanGate
+    from lyvure.extraction.distiller import DISTILLATION_UNAVAILABLE
+    from lyvure.extraction.pipeline import flush_due_batches
+    from lyvure.extraction.verify_retry import VERIFICATION_RETRIES, live_key
+    from lyvure.privacy.ledger import DeletionReason
+    from lyvure.privacy.requests import execute_guild_purge, reapply_ledger
     from tests.privacy_data import BEFORE, CHANNEL_A, snowflake
     from tests.test_extraction_pipeline import _settings as pipeline_settings
     from tests.test_privacy_capture import queue
@@ -242,7 +242,7 @@ async def test_purge_retires_deferred_capture(store: LocalStore, when: str) -> N
             return DISTILLATION_UNAVAILABLE
 
         try:
-            with patch("aura.extraction.pipeline.distill_facts", side_effect=defer) as provider:
+            with patch("lyvure.extraction.pipeline.distill_facts", side_effect=defer) as provider:
                 await flush_due_batches(
                     db,
                     object(),
@@ -260,7 +260,7 @@ async def test_purge_retires_deferred_capture(store: LocalStore, when: str) -> N
 
 
 async def test_busy_welcome_queue_bounds_admission_and_releases_capacity(store: LocalStore) -> None:
-    from aura.onboarding import listener
+    from lyvure.onboarding import listener
     from tests.test_onboarding_listener import _settings as welcome_settings
 
     settings = welcome_settings()
@@ -296,7 +296,7 @@ async def test_dispatch_recovery_needs_spare_capacity(
     A rejected burst can end without a new message. Conversely, the next
     admission can fill the only free slot while overload continues.
     """
-    from aura.operations import Incident
+    from lyvure.operations import Incident
     from tests.test_client_wiring import _make_message, _started_client
 
     limit = 4
@@ -326,12 +326,12 @@ async def test_dispatch_recovery_needs_spare_capacity(
         release.set()
         await task
 
-    caplog.set_level(logging.INFO, logger="aura.operations")
+    caplog.set_level(logging.INFO, logger="lyvure.operations")
     async with asyncio.timeout(10):
         with (
-            patch("aura.main.MAX_PENDING_MESSAGES", limit),
-            patch("aura.main.handle_extraction_message"),
-            patch("aura.main.handle_message", hold),
+            patch("lyvure.main.MAX_PENDING_MESSAGES", limit),
+            patch("lyvure.main.handle_extraction_message"),
+            patch("lyvure.main.handle_message", hold),
         ):
             try:
                 for _ in range(limit):

@@ -1,4 +1,4 @@
-"""Tests for the /aura-ask cost-bound settings, their locale strings, and the operator view.
+"""Tests for the /lyvure-ask cost-bound settings, their locale strings, and the operator view.
 
 The settings are the operator's only handle on these bounds, so their defaults
 and refusals are pinned here; the locale strings are what a capped member
@@ -16,12 +16,12 @@ import discord
 import pytest
 from pydantic import ValidationError
 
-from aura.commands.operator import operator_budget_command
-from aura.config import Settings
-from aura.db.ask_state import try_acquire_ask_call_slot
-from aura.db.cross_guild_budget import Ledger
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES, t
+from lyvure.commands.operator import operator_budget_command
+from lyvure.config import Settings
+from lyvure.db.ask_state import try_acquire_ask_call_slot
+from lyvure.db.cross_guild_budget import Ledger
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES, t
 
 NOW = datetime(2026, 10, 2, 12, 0, 0, tzinfo=UTC)
 OPERATOR_ID = 999
@@ -140,7 +140,7 @@ class TestOperatorView:
             interaction.response = MagicMock()
             interaction.response.send_message = AsyncMock()
 
-            with patch("aura.commands.operator.utc_now", return_value=NOW):
+            with patch("lyvure.commands.operator.utc_now", return_value=NOW):
                 await operator_budget_command.callback(interaction)  # type: ignore[call-arg, arg-type]  # pyright: ignore
 
             _, kwargs = interaction.response.send_message.call_args

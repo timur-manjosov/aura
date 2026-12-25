@@ -7,11 +7,11 @@ from datetime import UTC, datetime
 import aiosqlite
 import pytest
 
-from aura.cards import build_digest_card
-from aura.db.care import SuggestionKind, SuggestionSource, record_suggestion
-from aura.db.repository import create_fact, init_schema
-from aura.digest.builder import DigestContent, build_digest
-from aura.digest.formatter import build_digest_embed
+from lyvure.cards import build_digest_card
+from lyvure.db.care import SuggestionKind, SuggestionSource, record_suggestion
+from lyvure.db.repository import create_fact, init_schema
+from lyvure.digest.builder import DigestContent, build_digest
+from lyvure.digest.formatter import build_digest_embed
 
 GUILD = 7
 NOW = datetime(2027, 1, 20, 12, tzinfo=UTC)
@@ -68,7 +68,7 @@ class TestTheCount:
 
 
 def _content(care_open: int) -> DigestContent:
-    from aura.db.models import Fact, FactStatus
+    from lyvure.db.models import Fact, FactStatus
 
     fact = Fact(
         id=1,
@@ -95,13 +95,13 @@ class TestRendering:
     @pytest.mark.parametrize("locale", ["en-US", "de", "ja"])
     def test_both_looks_show_the_count_and_the_command(self, locale: str) -> None:
         embed = build_digest_embed(_content(3), locale=locale, interval_seconds=604800)
-        assert embed.footer.text is not None and "/aura-pending" in embed.footer.text
+        assert embed.footer.text is not None and "/lyvure-pending" in embed.footer.text
         assert "3" in embed.footer.text
         card = build_digest_card(_content(3), locale=locale, interval_label="x", channel_names={})
-        assert "/aura-pending" in card.footer
+        assert "/lyvure-pending" in card.footer
 
     def test_no_line_without_open_checks(self) -> None:
         embed = build_digest_embed(_content(0), locale="en-US", interval_seconds=604800)
-        assert "/aura-pending" not in (embed.footer.text or "")
+        assert "/lyvure-pending" not in (embed.footer.text or "")
         card = build_digest_card(_content(0), locale="en-US", interval_label="x", channel_names={})
-        assert "/aura-pending" not in card.footer
+        assert "/lyvure-pending" not in card.footer

@@ -4,20 +4,20 @@ WHAT THIS IS, AND WHAT IT IS NOT. The phase brief asks for "ein realer Testlauf
 gegen die vorhandene Testserver-Historie", and it also puts VPS interaction out
 of scope for this sub-phase. Those two cannot both be honoured from a
 development machine: the test server's history lives behind a live gateway
-connection, this repository's local data/aura.db is a stale July snapshot with
+connection, this repository's local data/lyvure.db is a stale July snapshot with
 two facts in it, and reading a real channel would spend real money on
 distillation calls. So this script measures the next most honest thing, and
 reports/phase-3b.txt says so plainly rather than presenting it as a live run.
 
 WHAT IT ACTUALLY RUNS. Everything except the paid call:
 
-  * the real aura.backfill.worker, unmodified -- the real cursor, the real
+  * the real lyvure.backfill.worker, unmodified -- the real cursor, the real
     ordering enforcement, the real page bounds, the real boundary checks
     against live extraction, the real batching;
-  * the real aura.extraction.fact_worthiness detector against the real,
+  * the real lyvure.extraction.fact_worthiness detector against the real,
     shipped fastembed model, at the shipped EXTRACTION_FACT_WORTHINESS_THRESHOLD
     -- so the fact-worthy rate below is MEASURED, not assumed;
-  * the real aura.extraction.pipeline.stage_distilled_candidates, including the
+  * the real lyvure.extraction.pipeline.stage_distilled_candidates, including the
     real dedup comparison against a real database;
   * a real file-backed SQLite database, so the cursor's durability is the
     property that is actually exercised rather than one that is described.
@@ -69,20 +69,20 @@ from fastembed import TextEmbedding
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.backfill.worker import advance_due_backfills
-from aura.billing import PlanGate
-from aura.config import Settings
-from aura.db.backfill_runs import (
+from lyvure.backfill.worker import advance_due_backfills
+from lyvure.billing import PlanGate
+from lyvure.config import Settings
+from lyvure.db.backfill_runs import (
     BackfillState,
     get_recent_runs,
     start_backfill_run,
 )
-from aura.db.backfill_state import count_backfill_calls_on
-from aura.db.connection import utc_day
-from aura.db.pending_facts import FactCategory, count_pending_facts
-from aura.db.repository import init_schema
-from aura.extraction.distiller import DistilledFact
-from aura.extraction.fact_worthiness import create_fact_worthiness_detector
+from lyvure.db.backfill_state import count_backfill_calls_on
+from lyvure.db.connection import utc_day
+from lyvure.db.pending_facts import FactCategory, count_pending_facts
+from lyvure.db.repository import init_schema
+from lyvure.extraction.distiller import DistilledFact
+from lyvure.extraction.fact_worthiness import create_fact_worthiness_detector
 from synthetic_corpus.budget import ModelPrice
 from synthetic_corpus.pricing import PricingUnavailableError, fetch_model_prices
 
@@ -267,7 +267,7 @@ def _settings(**overrides) -> Settings:
         "discord_token": "measurement-only",
         "llm_api_key": "measurement-only",
         "extraction_model": PROJECTION_MODEL,
-        # No pause: this run measures Aura's own work, and the courtesy pause
+        # No pause: this run measures Lyvure's own work, and the courtesy pause
         # between page requests is a fixed, separately-reported addition to it.
         "backfill_page_pause_seconds": 0.0,
         "backfill_daily_cap": 100_000,
@@ -284,7 +284,7 @@ def _make_distiller(stats: _Stats):
         stats.candidates_offered += len(candidates)
         stats.batch_sizes.append(len(candidates))
         # The real prompt is a fixed system message plus each candidate's text,
-        # truncated at 1,000 characters (see aura.extraction.distiller).
+        # truncated at 1,000 characters (see lyvure.extraction.distiller).
         stats.prompt_characters += 4200 + sum(
             len(queued.content[:1000]) + 40 for queued in candidates
         )
@@ -320,11 +320,11 @@ async def _run(
     stats = _Stats()
     until = discord.utils.time_snowflake(NOW, high=True)
     counter = _OrderWarningCounter(stats)
-    logging.getLogger("aura.backfill.history").addHandler(counter)
+    logging.getLogger("lyvure.backfill.history").addHandler(counter)
     started = time.perf_counter()
 
     with TemporaryDirectory() as directory:
-        path = Path(directory) / "aura.db"
+        path = Path(directory) / "lyvure.db"
         model = TextEmbedding(Settings(_env_file=None, discord_token="x").embedding_model)  # type: ignore[call-arg]
 
         conn = await aiosqlite.connect(path)
@@ -341,7 +341,7 @@ async def _run(
         )
         gateway = _Gateway(_Paginator(corpus, stats, shuffle=shuffle))
 
-        with patch("aura.backfill.worker.distill_facts", _make_distiller(stats)):
+        with patch("lyvure.backfill.worker.distill_facts", _make_distiller(stats)):
             while True:
                 previous = (await get_recent_runs(conn, guild_id=GUILD, limit=1))[
                     0
@@ -387,7 +387,7 @@ async def _run(
         await conn.close()
 
     stats.seconds = time.perf_counter() - started
-    logging.getLogger("aura.backfill.history").removeHandler(counter)
+    logging.getLogger("lyvure.backfill.history").removeHandler(counter)
     return stats
 
 
@@ -431,7 +431,7 @@ def _report(stats: _Stats, price: ModelPrice | None, *, label: str) -> None:
             f"/{max(stats.batch_sizes)}"
         )
     print(f"  worker ticks              {stats.ticks}")
-    print(f"  pages re-sorted by Aura   {stats.out_of_order_pages}")
+    print(f"  pages re-sorted by Lyvure   {stats.out_of_order_pages}")
     print(f"  wall clock                {stats.seconds:.1f}s")
     if stats.messages_scanned:
         print(f"  per 1,000 messages        {stats.seconds / stats.messages_scanned * 1000:.2f}s")

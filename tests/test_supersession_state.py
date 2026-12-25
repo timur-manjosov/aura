@@ -1,4 +1,4 @@
-"""Tests for aura.db.supersession_state: the judgement call's daily cap.
+"""Tests for lyvure.db.supersession_state: the judgement call's daily cap.
 
 Deliberately mirrors tests/test_extraction_state.py case for case, which itself
 mirrors the cap half of tests/test_proactive_state.py. The phase brief asks for
@@ -22,11 +22,11 @@ from zoneinfo import ZoneInfo
 import aiosqlite
 import pytest
 
-from aura.db.care import try_acquire_care_call_slot
-from aura.db.connection import utc_day
-from aura.db.pending_facts import FactCategory, stage_pending_fact
-from aura.db.repository import init_schema
-from aura.db.supersession_state import (
+from lyvure.db.care import try_acquire_care_call_slot
+from lyvure.db.connection import utc_day
+from lyvure.db.pending_facts import FactCategory, stage_pending_fact
+from lyvure.db.repository import init_schema
+from lyvure.db.supersession_state import (
     MAX_DAILY_CAP,
     SupersessionCallOutcome,
     count_supersession_calls_on,
@@ -192,7 +192,7 @@ class TestAcquisition:
         # The reason this is a third budget rather than a share of extraction's:
         # spending every judgement slot must not consume the budget that
         # produces candidates in the first place.
-        from aura.db.extraction_state import count_extraction_calls_on
+        from lyvure.db.extraction_state import count_extraction_calls_on
 
         for message_id in range(1, 4):
             candidate = await _candidate(conn, message_id=message_id)
@@ -333,7 +333,7 @@ class TestRestartDurability:
         # would hand out unlimited paid calls while the logs still claimed the
         # cap was enforced. A real file and a genuinely new connection are the
         # only way to show this is not what happens.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -364,7 +364,7 @@ class TestRestartDurability:
         # toward "already spent" is the only safe way to err -- and the cost of
         # erring that way here is only that one candidate keeps the plain
         # similarity hint.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)

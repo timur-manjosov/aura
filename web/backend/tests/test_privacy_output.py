@@ -7,10 +7,10 @@ import logging
 import httpx
 import pytest
 
-from aura_web.access_log import QueryStringRedactingFilter
-from aura_web.app import create_app
-from aura_web.config import WebSettings
-from aura_web.sessions import DiscordUser
+from lyvure_web.access_log import QueryStringRedactingFilter
+from lyvure_web.app import create_app
+from lyvure_web.config import WebSettings
+from lyvure_web.sessions import DiscordUser
 
 _MARK = "synthetic-user-marker"
 
@@ -54,7 +54,7 @@ async def test_error_responses_include_only_a_code(
             assert set(result.json()) == {"error"}
             assert result.headers["cache-control"] == "no-store"
     for record in caplog.records:
-        if record.name.startswith("aura_web"):
+        if record.name.startswith("lyvure_web"):
             assert _MARK not in record.getMessage() and record.exc_info is None
 
 
@@ -69,14 +69,14 @@ def test_web_settings_diagnose_only_the_field(web_settings: WebSettings) -> None
 
 
 def test_operational_references_are_local_to_each_output_sink() -> None:
-    from aura_web.access_log import ServiceEvents
+    from lyvure_web.access_log import ServiceEvents
 
     first, second = ServiceEvents(), ServiceEvents()
     reference = 111_222_333_444_555_666
 
     def render(events: ServiceEvents, pattern: str, arg: object) -> str:
         record = logging.LogRecord(
-            "aura_web.routes.billing", logging.INFO, __file__, 1, pattern, (arg,), None
+            "lyvure_web.routes.billing", logging.INFO, __file__, 1, pattern, (arg,), None
         )
         assert events.filter(record)
         return record.getMessage()

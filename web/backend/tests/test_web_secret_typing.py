@@ -19,17 +19,17 @@ import pytest
 import stripe
 from pydantic import SecretStr
 
-from aura_web.bot_billing import BotBillingClient
-from aura_web.config import WebSettings
-from aura_web.discord_api import DiscordAPIError, DiscordClient
-from aura_web.price_plans import PriceCatalog
-from aura_web.routes.billing import _Caller
-from aura_web.sessions import DiscordTokens, DiscordUser, Session
-from aura_web.stripe_api import StripeClient
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import FakeDiscordState, create_fake_discord
 from fake_stripe import FakeStripeState, create_fake_stripe, sign_webhook
 from helpers import FAKE_BOT_BASE, FAKE_STRIPE_BASE, build_app, complete_login
+from lyvure_web.bot_billing import BotBillingClient
+from lyvure_web.config import WebSettings
+from lyvure_web.discord_api import DiscordAPIError, DiscordClient
+from lyvure_web.price_plans import PriceCatalog
+from lyvure_web.routes.billing import _Caller
+from lyvure_web.sessions import DiscordTokens, DiscordUser, Session
+from lyvure_web.stripe_api import StripeClient
 
 MASK = "**********"
 SECRET_FIELDS = (
@@ -76,7 +76,7 @@ class TestEveryConsumerSendsThePlainValue:
                 checkout_cancel_url="https://f/",
                 portal_return_url="https://f/",
             )
-            await client.list_aura_subscription_ids()
+            await client.list_lyvure_subscription_ids()
 
         (request,) = transport.requests
         assert request.headers["authorization"] == "Bearer sk_test_plainValueOnTheWire"

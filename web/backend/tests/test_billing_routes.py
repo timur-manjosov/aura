@@ -16,11 +16,11 @@ import logging
 import httpx
 import pytest
 
-from aura_web.config import WebSettings
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing, free_plan
 from fake_discord import FakeDiscordState, create_fake_discord
 from fake_stripe import FakeStripeState, create_fake_stripe
 from helpers import FAKE_BOT_BASE, FAKE_STRIPE_BASE, FRONTEND_BASE, build_app, complete_login
+from lyvure_web.config import WebSettings
 
 CHECKOUT = "/api/billing/checkout"
 PORTAL = "/api/billing/portal"
@@ -124,8 +124,8 @@ class TestCheckoutAuthorization:
     @pytest.mark.parametrize(
         "guild_id",
         [
-            "2000",  # the user manages it, but Aura is not in it
-            "3000",  # Aura is in it, but the user is only a member
+            "2000",  # the user manages it, but Lyvure is not in it
+            "3000",  # Lyvure is in it, but the user is only a member
             "4000",  # does not exist anywhere
             "123456789012345678",
         ],
@@ -636,7 +636,7 @@ class TestNothingToBuy:
     async def test_a_guild_the_user_cannot_manage_learns_nothing_about_its_basis(
         self, moderator, stripe_state, bot_billing_state
     ) -> None:
-        """Aura is in 3000 but the user is only a member: 403 first, the bot never asked."""
+        """Lyvure is in 3000 but the user is only a member: 403 first, the bot never asked."""
         bot_billing_state.plans["3000"] = unpaid_plan(basis="billing_not_enforced")
 
         response = await post_json(moderator, CHECKOUT, {"guild_id": "3000"})
@@ -749,10 +749,10 @@ class TestNothingToBuy:
     async def test_the_refusal_is_logged_with_the_basis_and_nothing_else_reaches_stripe(
         self, moderator, stripe_state, bot_billing_state, caplog: pytest.LogCaptureFixture
     ) -> None:
-        caplog.set_level(logging.WARNING, logger="aura_web.routes.billing")
+        caplog.set_level(logging.WARNING, logger="lyvure_web.routes.billing")
         bot_billing_state.plans["1000"] = unpaid_plan(basis="complimentary")
 
         await post_json(moderator, CHECKOUT, {"guild_id": "1000"})
 
-        (line,) = [r.getMessage() for r in caplog.records if r.name == "aura_web.routes.billing"]
+        (line,) = [r.getMessage() for r in caplog.records if r.name == "lyvure_web.routes.billing"]
         assert "guild 1000" in line and "user 5000" not in line and "complimentary" in line

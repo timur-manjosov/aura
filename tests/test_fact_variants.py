@@ -1,9 +1,9 @@
-"""Tests for aura.db.fact_variants: storage for Multi-Representation Indexing Part 1.
+"""Tests for lyvure.db.fact_variants: storage for Multi-Representation Indexing Part 1.
 
 Purely a data-access layer -- no LLM call in this file, matching CLAUDE.md's
 "test fact-extraction and matching logic as pure functions/units, independent
 of Discord" for the same reason: the generation and audit logic that decides
-WHAT gets stored here lives in aura.variants_service and has its own tests.
+WHAT gets stored here lives in lyvure.variants_service and has its own tests.
 This file only proves the storage contract: writes land together, reads
 come back correctly, and the join against facts.status='active' is the
 schema property Part 2 is designed to rely on.
@@ -14,13 +14,13 @@ from __future__ import annotations
 import aiosqlite
 import pytest
 
-from aura.db.fact_variants import (
+from lyvure.db.fact_variants import (
     get_active_fact_variants,
     get_variants_for_fact,
     store_fact_variants,
 )
-from aura.db.repository import init_schema, supersede_fact
-from aura.facts_service import add_fact
+from lyvure.db.repository import init_schema, supersede_fact
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002

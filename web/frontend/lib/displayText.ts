@@ -2,7 +2,7 @@
  * Text from Discord, made safe to show and to search.
  *
  * Server and user names are user-controlled. The backend already strips
- * control characters (aura_web.permissions.sanitize_guild_name) and React
+ * control characters (lyvure_web.permissions.sanitize_guild_name) and React
  * escapes markup; these functions are the browser-side second layer, so a
  * name that slipped past the first -- a bidirectional override, a zero-width
  * joiner, a line separator -- still cannot reorder or break the text around

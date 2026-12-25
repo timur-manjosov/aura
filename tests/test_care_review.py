@@ -1,4 +1,4 @@
-"""Knowledge-care suggestions inside /aura-pending: decide, undo, rights (Stufe 6h)."""
+"""Knowledge-care suggestions inside /lyvure-pending: decide, undo, rights (Stufe 6h)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.commands.care_review import CareReviewView, UndoView, scan_status_line
-from aura.commands.pending import PendingReviewView, pending_command
-from aura.db.care import (
+from lyvure.commands.care_review import CareReviewView, UndoView, scan_status_line
+from lyvure.commands.pending import PendingReviewView, pending_command
+from lyvure.db.care import (
     ScanOutcome,
     ScanState,
     SuggestionKind,
@@ -23,8 +23,8 @@ from aura.db.care import (
     record_suggestion,
     write_scan_state,
 )
-from aura.db.models import FactStatus
-from aura.db.pending_facts import (
+from lyvure.db.models import FactStatus
+from lyvure.db.pending_facts import (
     FactCategory,
     PendingFactStatus,
     ReplacementChangedError,
@@ -34,7 +34,7 @@ from aura.db.pending_facts import (
     record_relationship_judgement,
     stage_pending_fact,
 )
-from aura.db.repository import (
+from lyvure.db.repository import (
     create_fact,
     get_active_facts,
     get_fact_by_id,

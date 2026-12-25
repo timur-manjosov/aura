@@ -36,7 +36,7 @@ async def deliver(
     return await client.post(WEBHOOK, content=body, headers=headers)
 
 
-def aura_subscription(stripe_state: FakeStripeState, **overrides):
+def lyvure_subscription(stripe_state: FakeStripeState, **overrides):
     return stripe_state.add_subscription(
         guild_id="1000", purchaser_user_id="5000", now=NOW, **overrides
     )
@@ -51,7 +51,7 @@ def nothing_was_touched(stripe_state: FakeStripeState, bot_state: FakeBotBilling
 class TestTheSignatureIsAbsolute:
     @pytest.fixture
     def event_body(self, stripe_state: FakeStripeState) -> bytes:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         return json.dumps(
             stripe_state.subscription_event("customer.subscription.created", subscription.id)
         ).encode()
@@ -227,7 +227,7 @@ class TestVerifiedButUnusable:
     async def test_a_live_event_reaching_a_test_mode_deployment_is_refused(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         event = stripe_state.subscription_event("customer.subscription.updated", subscription.id)
         event["livemode"] = True
         stripe_state.request_log.clear()
@@ -244,7 +244,7 @@ class TestProcessing:
     async def test_a_subscription_event_stores_what_stripe_says_now(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         body, signature = stripe_state.signed(
             stripe_state.subscription_event("customer.subscription.created", subscription.id)
         )
@@ -263,7 +263,7 @@ class TestProcessing:
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
         """An event claiming "active" for a subscription Stripe now reports canceled stores canceled."""
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         event = stripe_state.subscription_event("customer.subscription.updated", subscription.id)
         subscription.status = "canceled"
 
@@ -275,7 +275,7 @@ class TestProcessing:
     async def test_checkout_completed_resolves_the_subscription_it_created(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         event = stripe_state.event(
             "checkout.session.completed",
             {
@@ -296,7 +296,7 @@ class TestProcessing:
     async def test_invoice_events_resolve_their_subscription_in_both_api_shapes(
         self, app_client, stripe_state, bot_billing_state, legacy_shape
     ) -> None:
-        subscription = aura_subscription(
+        subscription = lyvure_subscription(
             stripe_state, status="past_due", latest_invoice_status="open"
         )
         event = stripe_state.invoice_event(
@@ -337,7 +337,7 @@ class TestProcessing:
         assert response.json() == {"status": "ignored"}
         assert nothing_was_touched(stripe_state, bot_billing_state)
 
-    async def test_a_subscription_without_aura_metadata_is_not_pushed_to_the_bot(
+    async def test_a_subscription_without_lyvure_metadata_is_not_pushed_to_the_bot(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
         foreign = stripe_state.add_subscription(guild_id=None, purchaser_user_id=None, now=NOW)
@@ -347,7 +347,7 @@ class TestProcessing:
 
         response = await deliver(app_client, body, signature)
 
-        assert response.json() == {"status": "not_aura"}
+        assert response.json() == {"status": "not_lyvure"}
         assert "apply" not in bot_billing_state.request_log
 
 
@@ -355,7 +355,7 @@ class TestIdempotency:
     async def test_the_same_event_delivered_twice_is_applied_once(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         event = stripe_state.subscription_event("customer.subscription.created", subscription.id)
 
         first = await deliver(app_client, *stripe_state.signed(event))
@@ -372,7 +372,7 @@ class TestIdempotency:
     async def test_a_duplicate_does_not_revoke_what_a_later_event_granted(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state, status="past_due")
+        subscription = lyvure_subscription(stripe_state, status="past_due")
         failed = stripe_state.subscription_event("customer.subscription.updated", subscription.id)
         await deliver(app_client, *stripe_state.signed(failed))
 
@@ -389,7 +389,7 @@ class TestIdempotency:
     async def test_ten_simultaneous_deliveries_of_one_event_apply_it_once(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         event = stripe_state.subscription_event("customer.subscription.created", subscription.id)
 
         responses = await asyncio.gather(
@@ -405,7 +405,7 @@ class TestUnavailableCounterparts:
     async def test_an_unreachable_bot_defers_the_event_and_a_redelivery_applies_it(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         event = stripe_state.subscription_event("customer.subscription.created", subscription.id)
         bot_billing_state.fail_status = 503
 
@@ -422,7 +422,7 @@ class TestUnavailableCounterparts:
     async def test_a_bot_refusing_the_shared_secret_defers_and_is_logged_as_an_error(
         self, app_client, stripe_state, bot_billing_state, caplog
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         bot_billing_state.secret = "a-different-secret-than-the-web-backend-holds-000"
 
         with caplog.at_level(logging.ERROR):
@@ -453,7 +453,7 @@ class TestUnavailableCounterparts:
     async def test_stripe_failing_the_fetch_defers_without_touching_the_bot(
         self, app_client, stripe_state, bot_billing_state, status, code
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         stripe_state.fail_retrieve_status = status
 
         response = await deliver(
@@ -470,7 +470,7 @@ class TestUnavailableCounterparts:
     async def test_a_status_this_code_has_never_seen_keeps_the_last_known_state(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         await deliver(
             app_client,
             *stripe_state.signed(
@@ -502,7 +502,7 @@ class TestContradictoryEventsAtOnce:
         version it read before B committed and is refused; A retries, re-fetches,
         and stores what Stripe says now. The stale "active" never lands.
         """
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
         renewed = stripe_state.subscription_event("customer.subscription.updated", subscription.id)
         canceled = stripe_state.subscription_event("customer.subscription.deleted", subscription.id)
 
@@ -539,7 +539,7 @@ class TestContradictoryEventsAtOnce:
     async def test_a_sync_that_keeps_losing_races_gives_the_event_back_to_stripe(
         self, app_client, stripe_state, bot_billing_state
     ) -> None:
-        subscription = aura_subscription(stripe_state)
+        subscription = lyvure_subscription(stripe_state)
 
         async def always_lose(body):
             bot_billing_state.commit_competing_write(subscription.id)

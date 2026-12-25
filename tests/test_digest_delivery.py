@@ -11,13 +11,13 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.db.connection import utc_iso
-from aura.db.digest_state import due_cutoff, get_digest_runs, last_covered_until
-from aura.db.repository import init_schema
-from aura.digest.builder import build_digest
-from aura.digest.intervals import DigestInterval
-from aura.digest.scheduler import send_due_digests
+from lyvure.billing import PlanGate
+from lyvure.db.connection import utc_iso
+from lyvure.db.digest_state import due_cutoff, get_digest_runs, last_covered_until
+from lyvure.db.repository import init_schema
+from lyvure.digest.builder import build_digest
+from lyvure.digest.intervals import DigestInterval
+from lyvure.digest.scheduler import send_due_digests
 from tests.test_digest_builder import supersede
 from tests.test_digest_scheduler import (
     CHANNEL_A,
@@ -135,7 +135,7 @@ async def test_revalidate_at_the_handoff(pair: DBPair, mutation: str) -> None:
 
     with (
         patch.object(gw, "resolve_channel", resolve),
-        patch("aura.digest.scheduler.gate_permits", side_effect=lambda *_: allowed),
+        patch("lyvure.digest.scheduler.gate_permits", side_effect=lambda *_: allowed),
     ):
         assert await _tick(db, gw) == 0
     assert gw.sent == []
@@ -263,8 +263,8 @@ async def test_chain_must_end_in_a_current_fact_in_the_window(pair: DBPair) -> N
 
 @pytest.mark.parametrize("plan", ["free", "trial", "pro", "pro_plus"])
 async def test_real_plan_gate_even_with_no_answer_capacity(pair: DBPair, plan: str) -> None:
-    from aura.digest.scheduler import preview_digest
-    from aura.plans.trials import start_trial_if_eligible
+    from lyvure.digest.scheduler import preview_digest
+    from lyvure.plans.trials import start_trial_if_eligible
     from tests.test_plans_cost_brakes import FREE_A, PLUS, PRO, _asks, _gate, _settings
     from tests.test_plans_cost_brakes import NOW as trial_now
 
@@ -306,7 +306,7 @@ async def test_failed_acknowledgement_is_safe_after_a_new_connection(pair: DBPai
 
 
 async def test_stale_container_fallback_does_not_send_or_consume(pair: DBPair) -> None:
-    from aura.config import CardStyle, MessageLook
+    from lyvure.config import CardStyle, MessageLook
 
     db, other = pair
     gw = FakeGateway()
@@ -352,7 +352,7 @@ async def test_migration_preserves_historical_windows_and_is_repeatable(pair: DB
     await init_schema(db)
     [run] = await get_digest_runs(other, guild_id=GUILD_A, limit=1)
     assert run.outcome == "posted" and run.covered_until == NOW
-    from aura.db.digest_state import mark_digest_run_failed
+    from lyvure.db.digest_state import mark_digest_run_failed
 
     await mark_digest_run_failed(other, run_id=run.id)
     assert await last_covered_until(db, guild_id=GUILD_A) == utc_iso(NOW)
@@ -448,7 +448,7 @@ async def test_digest_deadline_preserves_the_handoff_boundary(pair: DBPair, stag
 
     async with asyncio.timeout(5):
         with (
-            patch("aura.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
+            patch("lyvure.discord_transport.STEP_TIMEOUT_SECONDS", 0.0),
             patch.object(target, operation, stalled),
         ):
             assert await _tick(db, gw) == 0
@@ -514,7 +514,7 @@ async def test_a_readable_change_can_cross_an_invisible_intermediate(pair: DBPai
 @pytest.mark.parametrize("with_changes", [True, False])
 async def test_care_count_and_changes_share_one_read(pair: DBPair, with_changes: bool) -> None:
     """Even a care-only window observes one consistent, guild-local snapshot."""
-    from aura.db.care import SuggestionKind, dismiss_suggestion
+    from lyvure.db.care import SuggestionKind, dismiss_suggestion
     from tests.test_care_db import _suggest
 
     db, other = pair
@@ -561,7 +561,7 @@ async def test_care_count_and_changes_share_one_read(pair: DBPair, with_changes:
             )
             == 1
         )
-        assert "/aura-pending" not in str(gw.sent[0].embed.to_dict())
+        assert "/lyvure-pending" not in str(gw.sent[0].embed.to_dict())
     else:
         assert await _outcomes(other) == ["skipped_empty"]
     assert gw.resolve_calls == int(with_changes)
@@ -573,10 +573,10 @@ async def test_handoff_reads_settings_and_window_together(
     pair: DBPair, care: bool, with_changes: bool
 ) -> None:
     """The final read must see locale changes even on a quiet server."""
-    from aura.db.connection import connection_lock, write_transaction
-    from aura.db.digest_config import get_digest_config
-    from aura.db.digest_source import digest_snapshot
-    from aura.db.guild_locale import set_locale_locked
+    from lyvure.db.connection import connection_lock, write_transaction
+    from lyvure.db.digest_config import get_digest_config
+    from lyvure.db.digest_source import digest_snapshot
+    from lyvure.db.guild_locale import set_locale_locked
 
     db, other = pair
     await ready_guild(db, FakeGateway(), with_content=with_changes)
@@ -617,9 +617,9 @@ async def test_exact_recheck_bounds_work_inside_the_claim(
     pair: DBPair, count: int, width: int, offload: bool
 ) -> None:
     """Changing just the last character invalidates both comparison paths."""
-    from aura.db.connection import connection_lock, write_transaction
-    from aura.db.digest_config import get_digest_config
-    from aura.db.digest_source import digest_snapshot
+    from lyvure.db.connection import connection_lock, write_transaction
+    from lyvure.db.digest_config import get_digest_config
+    from lyvure.db.digest_source import digest_snapshot
 
     db, other = pair
     await ready_guild(db, FakeGateway(), with_content=False)
@@ -632,7 +632,7 @@ async def test_exact_recheck_bounds_work_inside_the_claim(
         db, guild_id=GUILD_A, since=utc_iso(NOW - DAY), until=utc_iso(NOW)
     )
     assert len(snapshot.rows) == count
-    with patch("aura.db.digest_source.asyncio.to_thread", wraps=asyncio.to_thread) as dispatch:
+    with patch("lyvure.db.digest_source.asyncio.to_thread", wraps=asyncio.to_thread) as dispatch:
         async with connection_lock(db):
             assert await snapshot.current_locked(db, config)
         assert bool(dispatch.await_count) == offload

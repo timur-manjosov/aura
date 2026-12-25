@@ -10,7 +10,7 @@ import discord
 import numpy as np
 import pytest
 
-from aura.embeddings import embed_text, message_embeddings
+from lyvure.embeddings import embed_text, message_embeddings
 from tests.test_client_wiring import _make_message, _started_client
 
 # CPython starts the default pool with capacity for at least five workers.
@@ -52,8 +52,8 @@ async def test_gateway_work_waits_outside_the_pool_even_on_cancellation(
     tasks: list[asyncio.Future[None]] = []
     direct: asyncio.Task[np.ndarray] | None = None
     with (
-        patch("aura.main.handle_message", classify),
-        patch("aura.main.handle_extraction_message", AsyncMock()),
+        patch("lyvure.main.handle_message", classify),
+        patch("lyvure.main.handle_extraction_message", AsyncMock()),
         patch.object(loop, "run_in_executor", submit),
     ):
         try:
@@ -115,8 +115,8 @@ async def test_submission_failures_leave_capacity_for_the_next_message() -> None
 
     async with asyncio.timeout(_TIMEOUT):
         with (
-            patch("aura.main.handle_message", rejected),
-            patch("aura.main.handle_extraction_message", AsyncMock()),
+            patch("lyvure.main.handle_message", rejected),
+            patch("lyvure.main.handle_extraction_message", AsyncMock()),
             patch.object(loop, "run_in_executor", side_effect=RuntimeError("worker stopped")),
         ):
             for _ in range(_BURST):

@@ -4,7 +4,7 @@ The web backend's tests use this so they run without the bot's database and
 embedding stack, exactly as they run without Discord. The contract it
 implements -- the shared secret checked first, event deduplication checked
 before the version, a compare-and-swap on the version -- is the one
-aura.billing.internal_api implements for real, and tests/test_billing_contract.py
+lyvure.billing.internal_api implements for real, and tests/test_billing_contract.py
 at the repository root drives the web backend's real client against the REAL
 bot API to prove the two agree. Without that test, a stand-in could quietly
 drift from the thing it stands in for.

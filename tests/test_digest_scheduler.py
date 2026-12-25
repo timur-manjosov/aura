@@ -1,4 +1,4 @@
-"""Tests for aura.digest.scheduler: which guilds are due, and what actually posts.
+"""Tests for lyvure.digest.scheduler: which guilds are due, and what actually posts.
 
 End to end over a real in-memory database and a fake gateway, with `now`
 injected at every call -- so a six-week outage, a clock jumping backwards and
@@ -24,14 +24,14 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.config import Settings
-from aura.db.connection import utc_iso
-from aura.db.digest_config import DigestConfig, set_digest_config
-from aura.db.digest_state import DigestRunOutcome, get_digest_runs
-from aura.db.repository import init_schema
-from aura.digest.intervals import DigestInterval
-from aura.digest.scheduler import run_digest_scheduler, send_due_digests, window_start
+from lyvure.billing import PlanGate
+from lyvure.config import Settings
+from lyvure.db.connection import utc_iso
+from lyvure.db.digest_config import DigestConfig, set_digest_config
+from lyvure.db.digest_state import DigestRunOutcome, get_digest_runs
+from lyvure.db.repository import init_schema
+from lyvure.digest.intervals import DigestInterval
+from lyvure.digest.scheduler import run_digest_scheduler, send_due_digests, window_start
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -274,7 +274,7 @@ class TestTheFirstDigest:
     async def test_the_first_digest_does_not_repost_the_existing_knowledge_model(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # Summarizing everything Aura already knows is the onboarding trigger's
+        # Summarizing everything Lyvure already knows is the onboarding trigger's
         # job. A "what's new" post opening with two years of facts is neither.
         gateway = FakeGateway()
         await add_fact(conn, content="Known long before.", created_at=NOW - timedelta(days=200))
@@ -536,7 +536,7 @@ class TestPostFailures:
         # writing and un-writing one every hour for as long as it lasts.
         gateway = FakeGateway()
         await ready_guild(conn, gateway)
-        del gateway.channels[CHANNEL_A]  # deleted, or Aura's access revoked
+        del gateway.channels[CHANNEL_A]  # deleted, or Lyvure's access revoked
 
         with caplog.at_level(logging.WARNING):
             assert (
@@ -593,7 +593,7 @@ class TestPostFailures:
         self, conn: aiosqlite.Connection
     ) -> None:
         # Ten hours of retrying an unresolvable channel must cost ten log lines
-        # and nothing else -- no row per tick piling up forever in a guild Aura
+        # and nothing else -- no row per tick piling up forever in a guild Lyvure
         # may no longer even be a member of.
         gateway = FakeGateway()
         await ready_guild(conn, gateway)
@@ -824,8 +824,8 @@ class TestTheLoop:
             if len(sleeps) >= 3:
                 raise asyncio.CancelledError
 
-        with patch("aura.digest.scheduler.send_due_digests", sweep):
-            with patch("aura.digest.scheduler.asyncio.sleep", fake_sleep):
+        with patch("lyvure.digest.scheduler.send_due_digests", sweep):
+            with patch("lyvure.digest.scheduler.asyncio.sleep", fake_sleep):
                 with caplog.at_level(logging.ERROR):
                     with pytest.raises(asyncio.CancelledError):
                         await run_digest_scheduler(
@@ -847,7 +847,7 @@ class TestTheLoop:
             sleeps.append(seconds)
             raise asyncio.CancelledError
 
-        with patch("aura.digest.scheduler.asyncio.sleep", fake_sleep):
+        with patch("lyvure.digest.scheduler.asyncio.sleep", fake_sleep):
             with pytest.raises(asyncio.CancelledError):
                 await run_digest_scheduler(
                     conn,
@@ -868,7 +868,7 @@ class TestTheLoop:
         async def fake_sleep(_seconds: float) -> None:
             raise asyncio.CancelledError
 
-        with patch("aura.digest.scheduler.asyncio.sleep", fake_sleep):
+        with patch("lyvure.digest.scheduler.asyncio.sleep", fake_sleep):
             with pytest.raises(asyncio.CancelledError):
                 await run_digest_scheduler(
                     conn, gateway, settings=self._settings(), plan_gate=PlanGate.unenforced()

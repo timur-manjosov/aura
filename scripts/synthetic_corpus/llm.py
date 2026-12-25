@@ -6,7 +6,7 @@ token usage after it. There is no second path, which is what makes "the script
 actually stops after N calls" a property of the code rather than a promise in a
 docstring.
 
-JSON parsing reuses `aura.synthesis`'s own parser rather than `json.loads`.
+JSON parsing reuses `lyvure.synthesis`'s own parser rather than `json.loads`.
 That is deliberate and the reason is measured: the model bake-off found that
 `response_format={"type": "json_object"}` is a request, not a guarantee, and
 that Anthropic models routed through OpenRouter return correct JSON wrapped in
@@ -29,12 +29,12 @@ from litellm.types.utils import ModelResponse
 
 # Not a public name, imported knowingly: see this module's docstring for why a
 # local copy of the fence-tolerant parser would be the worse choice.
-from aura.synthesis import _parse_json_response
+from lyvure.synthesis import _parse_json_response
 from synthetic_corpus.budget import CallBudget, ModelPrice
 
 logger = logging.getLogger(__name__)
 
-RUN_REAL_LLM_ENV = "AURA_RUN_REAL_LLM"
+RUN_REAL_LLM_ENV = "LYVURE_RUN_REAL_LLM"
 
 # Generous, because generation calls return long JSON arrays and a slow one is
 # not a failure -- but bounded, because a hung request would otherwise stall a

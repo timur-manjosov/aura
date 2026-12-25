@@ -3,6 +3,7 @@ uvicorn[standard]>=0.57.0
 httpx>=0.29.0
 pydantic>=2.14.4
 pydantic-settings>=2.16.4
-# Webhook signature verification only (aura_web.routes.stripe_webhook); the
-# API calls themselves go through httpx in aura_web.stripe_api.
+python-dotenv>=1.0
+# Webhook signature verification only (lyvure_web.routes.stripe_webhook); the
+# API calls themselves go through httpx in lyvure_web.stripe_api.
 stripe>=15.6.2,<16

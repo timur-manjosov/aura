@@ -2,9 +2,9 @@
 
 What must hold, hermetically:
 
-* the /aura-ask contract is untouched: its instruction block is byte for byte
+* the /lyvure-ask contract is untouched: its instruction block is byte for byte
   P4's (fingerprint pinned), its replies may not carry `message_kind`, and a
-  call without `proactive_posted_at` builds exactly the /aura-ask messages;
+  call without `proactive_posted_at` builds exactly the /lyvure-ask messages;
 * the proactive variant requires `message_kind` from a closed list, and
   `answers_unprompted` is true only for a sincere request -- whatever else the
   model claims;
@@ -26,7 +26,7 @@ import pytest
 from litellm.types.utils import ModelResponse
 from pydantic import ValidationError
 
-from aura.answer_contract import (
+from lyvure.answer_contract import (
     _PROACTIVE_SYSTEM_PROMPT_TEMPLATE,
     _SYSTEM_PROMPT_TEMPLATE,
     PROACTIVE_FIELD_ORDER,
@@ -36,9 +36,9 @@ from aura.answer_contract import (
     synthesize_contract_answer,
     validate_contract,
 )
-from aura.config import Settings
-from aura.db.models import Fact, FactStatus
-from aura.i18n import SUPPORTED_LOCALES
+from lyvure.config import Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.i18n import SUPPORTED_LOCALES
 
 FACT = Fact(
     id=41,
@@ -106,7 +106,7 @@ class TestTheAskContractIsUntouched:
         reply = _reply()
         del reply["message_kind"]
         llm = AsyncMock(return_value=_response(reply))
-        with patch("aura.answer_contract.litellm.acompletion", llm):
+        with patch("lyvure.answer_contract.litellm.acompletion", llm):
             answer = await synthesize_contract_answer(
                 [FACT], "wann ist wartung", "de", model="m/x", settings=_settings()
             )
@@ -202,8 +202,8 @@ class TestTheProactivePrompt:
     ) -> None:
         llm = AsyncMock(return_value=_response(_reply()))
         with (
-            caplog.at_level(logging.INFO, logger="aura.llm_usage"),
-            patch("aura.answer_contract.litellm.acompletion", llm),
+            caplog.at_level(logging.INFO, logger="lyvure.llm_usage"),
+            patch("lyvure.answer_contract.litellm.acompletion", llm),
         ):
             answer = await synthesize_contract_answer(
                 [FACT],
@@ -225,7 +225,7 @@ class TestTheProactivePrompt:
         reply = _reply()
         del reply["message_kind"]
         llm = AsyncMock(return_value=_response(reply))
-        with patch("aura.answer_contract.litellm.acompletion", llm):
+        with patch("lyvure.answer_contract.litellm.acompletion", llm):
             answer = await synthesize_contract_answer(
                 [FACT], "x", "de", model="m/x", settings=_settings(), proactive_posted_at=POSTED
             )

@@ -11,18 +11,18 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pydantic import SecretStr
 
-from aura import main
-from aura.config import Settings
-from aura.db.connection import connection_lock
-from aura.db.encryption import DatabaseOpenError
-from aura.db.recovery import LEDGER, MAIN, backup_pair, bootstrap, restore_pair, verify_pair
-from aura.privacy.ledger import DeletionKind, DeletionReason, LedgerEntry, MemberDeletionMode
+from lyvure import main
+from lyvure.config import Settings
+from lyvure.db.connection import connection_lock
+from lyvure.db.encryption import DatabaseOpenError
+from lyvure.db.recovery import LEDGER, MAIN, backup_pair, bootstrap, restore_pair, verify_pair
+from lyvure.privacy.ledger import DeletionKind, DeletionReason, LedgerEntry, MemberDeletionMode
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import BEFORE, GUILD_A, MEMBER, OTHER, REQUEST, add_fact
 
 
 @asynccontextmanager
-async def _offline(folder: Path, store: LocalStore) -> AsyncIterator[main.AuraClient]:
+async def _offline(folder: Path, store: LocalStore) -> AsyncIterator[main.LyvureClient]:
     settings = Settings(
         _env_file=None,
         discord_token=SecretStr("local-only"),
@@ -145,10 +145,10 @@ async def test_transaction_state_stays_on_the_driver_thread(
     """The loop must not wait on a native mutex held by a worker callback."""
     import aiosqlite
 
-    from aura.db.availability import write_probe
-    from aura.db.connection import write_transaction
-    from aura.db.repository import facts_still_current, get_active_facts
-    from aura.vector_index import active_index
+    from lyvure.db.availability import write_probe
+    from lyvure.db.connection import write_transaction
+    from lyvure.db.repository import facts_still_current, get_active_facts
+    from lyvure.vector_index import active_index
 
     def reject(_: aiosqlite.Connection) -> None:
         raise AssertionError("Driver state was read directly from the loop")
@@ -177,9 +177,9 @@ async def test_transaction_state_stays_on_the_driver_thread(
 
 async def test_idle_only_operations_preserve_a_pending_transaction(store: LocalStore) -> None:
     """A probe, dispatch or second writer must leave the caller's work alone."""
-    from aura.db.availability import write_probe
-    from aura.db.connection import write_transaction
-    from aura.db.repository import facts_still_current, get_active_facts
+    from lyvure.db.availability import write_probe
+    from lyvure.db.connection import write_transaction
+    from lyvure.db.repository import facts_still_current, get_active_facts
 
     async with store.open() as db:
         await add_fact(db, guild_id=GUILD_A, author=MEMBER, when=BEFORE)

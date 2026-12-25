@@ -12,20 +12,20 @@ from unittest.mock import patch
 
 import httpx
 
-from aura_web.app import create_app
-from aura_web.bot_billing import BotBillingClient
-from aura_web.bot_knowledge import BotKnowledgeClient
-from aura_web.bot_setup import BotSetupClient
-from aura_web.config import WebSettings
-from aura_web.context import ServiceContext
-from aura_web.discord_api import DiscordClient
-from aura_web.rate_limit import RateLimiter
-from aura_web.stripe_api import StripeClient
 from fake_discord import FakeDiscordState
+from lyvure_web.app import create_app
+from lyvure_web.bot_billing import BotBillingClient
+from lyvure_web.bot_knowledge import BotKnowledgeClient
+from lyvure_web.bot_setup import BotSetupClient
+from lyvure_web.config import WebSettings
+from lyvure_web.context import ServiceContext
+from lyvure_web.discord_api import DiscordClient
+from lyvure_web.rate_limit import RateLimiter
+from lyvure_web.stripe_api import StripeClient
 
 FAKE_DISCORD_BASE = "https://discord.test/api/v10"
 FAKE_STRIPE_BASE = "https://stripe.test"
-FAKE_BOT_BASE = "https://aura-bot.test"
+FAKE_BOT_BASE = "https://lyvure-bot.test"
 FRONTEND_BASE = "https://frontend.test"
 
 

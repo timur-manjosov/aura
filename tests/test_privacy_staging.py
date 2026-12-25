@@ -8,16 +8,16 @@ import aiosqlite
 import numpy as np
 import pytest
 
-from aura.billing import PlanGate
-from aura.care import scan
-from aura.db.deletion import forget_fact, purge_guild
-from aura.db.encryption import is_integrity_error
-from aura.db.extraction_queue import clear_batch, read_batch
-from aura.db.pending_facts import Draft, FactCategory, stage_batch, stage_pending_fact
-from aura.db.repository import get_fact_by_id
-from aura.extraction import pipeline
-from aura.extraction.distiller import DistilledFact
-from aura.privacy.requests import reapply_ledger
+from lyvure.billing import PlanGate
+from lyvure.care import scan
+from lyvure.db.deletion import forget_fact, purge_guild
+from lyvure.db.encryption import is_integrity_error
+from lyvure.db.extraction_queue import clear_batch, read_batch
+from lyvure.db.pending_facts import Draft, FactCategory, stage_batch, stage_pending_fact
+from lyvure.db.repository import get_fact_by_id
+from lyvure.extraction import pipeline
+from lyvure.extraction.distiller import DistilledFact
+from lyvure.privacy.requests import reapply_ledger
 from tests import test_care_scan as care
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import BEFORE, CHANNEL_A, GUILD_A, OTHER, REQUEST, add_fact, snowflake

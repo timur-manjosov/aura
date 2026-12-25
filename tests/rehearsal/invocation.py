@@ -8,8 +8,8 @@ from typing import Self
 
 import discord
 
-from aura.main import AuraClient
 from discord_fakes import FakeAuthor, FakeChannel, FakeGuild, SentMessage, _sent
+from lyvure.main import LyvureClient
 
 
 @dataclass(slots=True)
@@ -23,7 +23,7 @@ class Invocation:
     thousands of Mock classes and cycles while measuring the application.
     """
 
-    client: AuraClient
+    client: LyvureClient
     guild: FakeGuild
     channel: FakeChannel
     user: FakeAuthor | discord.Member

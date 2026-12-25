@@ -12,7 +12,7 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.db.care import (
+from lyvure.db.care import (
     PairVerdict,
     Resolution,
     ScanOutcome,
@@ -31,8 +31,8 @@ from aura.db.care import (
     try_acquire_care_call_slot,
     write_scan_state,
 )
-from aura.db.deletion import MemberDeletionMode, forget_fact, forget_member, purge_guild
-from aura.db.repository import init_schema
+from lyvure.db.deletion import MemberDeletionMode, forget_fact, forget_member, purge_guild
+from lyvure.db.repository import init_schema
 from tests.privacy_data import (
     AFTER,
     BEFORE,
@@ -277,14 +277,14 @@ def _pre_6h_database(path: Path) -> tuple[int, int]:
 
 @pytest.mark.parametrize("encrypted", [False, True])
 def test_a_pre_6h_database_migrates_without_losing_a_row(tmp_path: Path, encrypted: bool) -> None:
-    from aura.db.encryption import connect_database
+    from lyvure.db.encryption import connect_database
 
     plain = tmp_path / "plain.db"
     first, second = _pre_6h_database(plain)
     target, key = plain, None
     if encrypted:
         pytest.importorskip("sqlcipher3")
-        from aura.db.encryption import export_encrypted
+        from lyvure.db.encryption import export_encrypted
 
         key = secrets.token_hex(32)
         target = tmp_path / "encrypted.db"

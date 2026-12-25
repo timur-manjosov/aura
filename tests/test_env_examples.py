@@ -1,6 +1,6 @@
 """Both .env.example files list exactly the settings their service reads.
 
-An operator configures Aura from these two files and nothing else. A setting
+An operator configures Lyvure from these two files and nothing else. A setting
 missing from one is a setting nobody knows exists; a line for a setting that no
 longer exists configures nothing, silently. The pair has drifted apart from
 the code twice before, so the comparison is a test rather than a review step.
@@ -16,8 +16,8 @@ import re
 from pathlib import Path
 from typing import Final
 
-from aura.config import Settings
-from aura_web.config import WebSettings
+from lyvure.config import Settings
+from lyvure_web.config import WebSettings
 
 REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 # An assignment at the start of a line, optionally commented out. Names carry
@@ -25,7 +25,7 @@ REPO_ROOT: Final = Path(__file__).resolve().parent.parent
 ASSIGNMENT: Final = re.compile(r"^#?\s*([A-Z][A-Z0-9]*_[A-Z0-9_]+)=", re.MULTILINE)
 
 # Read by web/docker-compose.yml to publish the frontend, not by WebSettings.
-COMPOSE_ONLY_WEB_VARIABLES: Final = frozenset({"AURA_WEB_FRONTEND_PORT"})
+COMPOSE_ONLY_WEB_VARIABLES: Final = frozenset({"LYVURE_WEB_FRONTEND_PORT"})
 
 
 def listed(path: Path) -> set[str]:
@@ -41,11 +41,11 @@ class TestTheBotsEnvExample:
 
 class TestTheWebEnvExample:
     def test_it_lists_every_setting_and_nothing_else(self) -> None:
-        expected = {f"AURA_WEB_{name.upper()}" for name in WebSettings.model_fields}
+        expected = {f"LYVURE_WEB_{name.upper()}" for name in WebSettings.model_fields}
 
         assert listed(REPO_ROOT / "web" / ".env.example") == expected | COMPOSE_ONLY_WEB_VARIABLES
 
     def test_the_portal_configuration_is_documented(self) -> None:
-        assert "AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID" in listed(
+        assert "LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID" in listed(
             REPO_ROOT / "web" / ".env.example"
         )

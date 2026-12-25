@@ -11,11 +11,11 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 
-from aura.billing import PlanGate
-from aura.billing.internal_api import create_internal_api_app
-from aura.db.connection import connection_lock
-from aura.db.encryption import open_sync
-from aura.privacy.requests import reapply_ledger
+from lyvure.billing import PlanGate
+from lyvure.billing.internal_api import create_internal_api_app
+from lyvure.db.connection import connection_lock
+from lyvure.db.encryption import open_sync
+from lyvure.privacy.requests import reapply_ledger
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.test_internal_api import AUTH, POLICY, SECRET
 
@@ -23,7 +23,7 @@ ROUTE = "/internal/v1/ready"
 
 
 async def test_gateway_worker_and_storage_govern_readiness(store: LocalStore) -> None:
-    from aura.readiness import Readiness
+    from lyvure.readiness import Readiness
 
     gateway = True
     workers = True
@@ -74,7 +74,7 @@ async def test_gateway_worker_and_storage_govern_readiness(store: LocalStore) ->
 async def test_readiness_coalesces_probes_and_ignores_cache_on_disconnect(
     store: LocalStore,
 ) -> None:
-    from aura.readiness import Readiness
+    from lyvure.readiness import Readiness
 
     gateway = True
     clock = 1.0
@@ -95,7 +95,7 @@ async def test_readiness_coalesces_probes_and_ignores_cache_on_disconnect(
 
 
 async def test_failed_probe_does_not_hold_the_writer(store: LocalStore) -> None:
-    from aura.readiness import Readiness
+    from lyvure.readiness import Readiness
 
     async with store.open() as db, store.ledger() as ledger:
         await reapply_ledger(db, ledger, bind_empty=True)
@@ -117,11 +117,11 @@ async def test_failed_probe_does_not_hold_the_writer(store: LocalStore) -> None:
 
 
 def test_operator_alarm_coalesces_and_reports_recovery(caplog: pytest.LogCaptureFixture) -> None:
-    from aura.operations import Alarms, Incident
+    from lyvure.operations import Alarms, Incident
 
     clock = 0.0
     alarms = Alarms(monotonic=lambda: clock)
-    with caplog.at_level(logging.INFO, logger="aura.operations"):
+    with caplog.at_level(logging.INFO, logger="lyvure.operations"):
         for i in range(100):
             clock = float(i * 3)
             alarms.failed(Incident.GATEWAY)
@@ -154,7 +154,7 @@ async def test_internal_failure_burst_and_return(
             enforced=True, policy=POLICY, complimentary_guild_ids=frozenset(), records=[]
         )
         app = create_internal_api_app(db, gate, secret=SecretStr(SECRET), ready=probe)
-        with caplog.at_level(logging.INFO, logger="aura.operations"):
+        with caplog.at_level(logging.INFO, logger="lyvure.operations"):
             async with TestClient(TestServer(app)) as client:
                 for _ in range(100):
                     response = await client.post(ROUTE, headers=AUTH, json={})
@@ -164,7 +164,7 @@ async def test_internal_failure_burst_and_return(
                 unavailable = False
                 assert (await client.post(ROUTE, headers=AUTH, json={})).status == 200
 
-    events = [r.message for r in caplog.records if r.name == "aura.operations"]
+    events = [r.message for r in caplog.records if r.name == "lyvure.operations"]
     assert len(events) == 2 and "[INTERNAL]" in events[0] and "99" in events[1]
     assert "private value" not in caplog.text
 
@@ -175,7 +175,7 @@ async def test_storage_pressure_is_observed_off_loop_and_recovers(
     import threading
     from types import SimpleNamespace
 
-    from aura.operations import Alarms, check_free_space
+    from lyvure.operations import Alarms, check_free_space
 
     thread = threading.get_ident()
     seen: set[str] = set()
@@ -189,8 +189,8 @@ async def test_storage_pressure_is_observed_off_loop_and_recovers(
 
     alarms = Alarms(monotonic=lambda: 0)
     with (
-        patch("aura.operations.shutil.disk_usage", usage),
-        caplog.at_level(logging.INFO, logger="aura.operations"),
+        patch("lyvure.operations.shutil.disk_usage", usage),
+        caplog.at_level(logging.INFO, logger="lyvure.operations"),
     ):
         for _ in range(100):
             await check_free_space(alarms, ("db", "ledger"))

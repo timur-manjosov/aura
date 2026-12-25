@@ -1,4 +1,4 @@
-"""Tests for aura.digest.builder: what a digest actually says about a window.
+"""Tests for lyvure.digest.builder: what a digest actually says about a window.
 
 Four of these classes exist because the phase brief asked the questions
 directly, and each answer is a deliberate decision rather than whatever the
@@ -24,18 +24,18 @@ from datetime import UTC, datetime, timedelta
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_iso, utc_now
-from aura.db.pending_facts import (
+from lyvure.db.connection import utc_iso, utc_now
+from lyvure.db.pending_facts import (
     FactCategory,
     confirm_pending_fact,
     stage_pending_fact,
 )
-from aura.db.repository import (
+from lyvure.db.repository import (
     create_fact,
     init_schema,
     supersede_fact_with_existing_successor,
 )
-from aura.digest.builder import build_digest
+from lyvure.digest.builder import build_digest
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -233,7 +233,7 @@ class TestChanges:
         assert content.is_empty is True
 
     async def test_the_successor_may_predate_the_window(self, conn: aiosqlite.Connection) -> None:
-        # /aura-supersede lets a moderator retire a fact in favour of an
+        # /lyvure-supersede lets a moderator retire a fact in favour of an
         # existing one. The change happened in this window even though nothing
         # was created in it.
         old_id = await add_fact(conn, content="Draft rule.", created_at=BEFORE_EVERYTHING)
@@ -504,7 +504,7 @@ class TestAgainstTheRealConfirmationPath:
     Every other test in this file stages pending_facts by hand, which would keep
     passing if the real confirmation path wrote a different shape -- a
     confirmed_fact_id left unset, say, or a status spelled differently. This one
-    goes through aura.db.pending_facts itself, so the join the digest depends on
+    goes through lyvure.db.pending_facts itself, so the join the digest depends on
     is checked against its actual producer rather than against the test's idea
     of it.
     """
@@ -543,7 +543,7 @@ class TestAgainstTheRealConfirmationPath:
         # The same argument as the milestone case, applied to the other half of
         # the digest: the "Updated" section reads facts.superseded_at and
         # superseded_by_id, and every other test in this file writes those
-        # columns by hand. This one drives /aura-supersede's actual repository
+        # columns by hand. This one drives /lyvure-supersede's actual repository
         # call, so the digest is checked against the writer it depends on.
         old = await create_fact(
             conn,
@@ -562,7 +562,7 @@ class TestAgainstTheRealConfirmationPath:
             embedding=b"\x00\x00\x00\x00",
         )
         # The window opens AFTER both facts exist, so only the supersession
-        # falls inside it -- the shape a real mid-week /aura-supersede takes,
+        # falls inside it -- the shape a real mid-week /lyvure-supersede takes,
         # and the one where a "before -> now" pair is what the reader needs.
         started = utc_now()
         await supersede_fact_with_existing_successor(
@@ -636,10 +636,10 @@ class TestBrokenChains:
     ) -> None:
         # The foreign key on facts.superseded_by_id makes this unwritable while
         # PRAGMA foreign_keys is on -- which init_schema guarantees for every
-        # connection Aura opens. Turned off here on purpose: the question is
+        # connection Lyvure opens. Turned off here on purpose: the question is
         # what the digest does with a database that HAS been corrupted (an
         # operator's manual DELETE, a restore from a partial dump), not whether
-        # Aura itself can produce one.
+        # Lyvure itself can produce one.
         old_id = await add_fact(conn, content="Points nowhere.", created_at=BEFORE_EVERYTHING)
         await conn.execute("PRAGMA foreign_keys = OFF")
         await conn.execute(

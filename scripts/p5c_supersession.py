@@ -1,16 +1,16 @@
 """The P5c evaluation: the supersession judge on changes limited in time, real and paid.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/p5c_supersession.py --ledger <file> \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/p5c_supersession.py --ledger <file> \\
         --bucket <dev|eval|reserve> --label <label> --out-dir <dir> [--dry-run] \\
         --arm <key> [--old-prompt] [--runs N] [--first-run K] \\
         [--slice all|dev|heldout] [--set all|new|p5] [--cases a,b]
 
 THIS SPENDS REAL MONEY, under the rules of every paid harness here: not a pytest
-test, refused unless AURA_RUN_REAL_LLM is set, and every call metered by
+test, refused unless LYVURE_RUN_REAL_LLM is set, and every call metered by
 scripts/llm_metering.py against the bucket's and the total ceiling BEFORE the
 request leaves (P5c: dev 1, eval 4, reserve 1, total 6 USD).
 
-It drives the SHIPPED judge, aura.extraction.supersession.judge_relationship,
+It drives the SHIPPED judge, lyvure.extraction.supersession.judge_relationship,
 over scripts/p5c_supersession_cases.py. What an arm changes is only the model
 and the request options of scripts/bakeoff_arms.py. `--old-prompt` replaces the
 prompt builder, and nothing else, with the one shipped at commit 6ec27f2 (the
@@ -28,6 +28,7 @@ import argparse
 import asyncio
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import types
@@ -38,9 +39,9 @@ from typing import Any, Final
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from aura.config import load_settings
 from bakeoff_arms import ARMS
 from llm_metering import RUN_REAL_LLM_ENV, Ledger
+from lyvure.config import load_settings
 from p4_bakeoff import RunContext, _done_tags, _estimate, _install, _record_fields, run_jobs
 from p5_bakeoff import _install_retry
 from p5c_supersession_cases import Judgement, all_judgements
@@ -76,6 +77,9 @@ def old_prompt_builder() -> Callable[..., list[dict[str, str]]]:
         capture_output=True,
         text=True,
     ).stdout
+    # The pinned tree predates the package rename. Translate only its imports,
+    # leaving the measured prompt text and the working interpreter untouched.
+    source = re.sub(r"^from aura\.", "from lyvure.", source, flags=re.MULTILINE)
     module = types.ModuleType("_supersession_at_old_commit")
     exec(compile(source, f"{OLD_PROMPT_COMMIT}:{_SUPERSESSION_PATH}", "exec"), module.__dict__)
     builder: Callable[..., list[dict[str, str]]] = module._build_messages
@@ -122,7 +126,7 @@ def supersession_jobs(
     ctx: RunContext, opts: argparse.Namespace, *, arm_label: str, fingerprint: str
 ) -> list[tuple[str, Job]]:
     """Return one job per selected judgement and run: the shipped judge."""
-    from aura.extraction.supersession import judge_relationship
+    from lyvure.extraction.supersession import judge_relationship
 
     jobs: list[tuple[str, Job]] = []
     for run_index in range(opts.first_run, opts.first_run + opts.runs):
@@ -187,7 +191,7 @@ def main() -> int:
     if not os.environ.get(RUN_REAL_LLM_ENV):
         print(f"Refusing to spend money: set {RUN_REAL_LLM_ENV}=1 to run this harness.")
         return 2
-    import aura.extraction.supersession as supersession
+    import lyvure.extraction.supersession as supersession
 
     if args.old_prompt:
         supersession._build_messages = old_prompt_builder()  # type: ignore[assignment]

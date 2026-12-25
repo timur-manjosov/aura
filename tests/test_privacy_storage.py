@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
-from aura.db import encryption
-from aura.db.encryption import (
+from lyvure.db import encryption
+from lyvure.db.encryption import (
     DatabaseOpenError,
     create_encrypted_database,
     export_encrypted,

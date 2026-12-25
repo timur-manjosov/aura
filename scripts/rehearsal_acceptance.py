@@ -131,7 +131,7 @@ _INFERENCE: Final = (
     + """
 import asyncio, json, logging
 from unittest.mock import patch
-import aura.main as bot
+import lyvure.main as bot
 from tests.rehearsal.inference import run
 logging.disable(logging.CRITICAL)
 with patch.object(bot, 'main', lambda: print(json.dumps(asyncio.run(run())))):
@@ -192,7 +192,7 @@ def main() -> int:
     if args.inference:
         if len(sys.argv) > 2:
             parser.error("--inference runs independently of database options")
-        with tempfile.TemporaryDirectory(prefix="aura-inference-") as directory:
+        with tempfile.TemporaryDirectory(prefix="lyvure-inference-") as directory:
             env = offline_environment()
             env["TMPDIR"] = directory
             return subprocess.run(
@@ -219,7 +219,7 @@ def main() -> int:
         env.setdefault(name, "1")
     engines = _ENGINES if args.engine == "both" else (args.engine,)
     for engine in engines:
-        with tempfile.TemporaryDirectory(prefix="aura-profile-") as directory:
+        with tempfile.TemporaryDirectory(prefix="lyvure-profile-") as directory:
             env["TMPDIR"] = directory
             phase = "pressure" if args.pressure else "saturation" if args.saturation else "timeline"
             command = [

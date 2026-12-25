@@ -1,4 +1,4 @@
-"""Tests for aura.commands.welcome and its wiring into on_guild_join and setup_hook.
+"""Tests for lyvure.commands.welcome and its wiring into on_guild_join and setup_hook.
 
 Stand-ins for the server, its channels and Discord's errors; the departure
 table is a real in-memory database. No live gateway connection.
@@ -18,8 +18,8 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.commands import welcome as welcome_module
-from aura.commands.welcome import (
+from lyvure.commands import welcome as welcome_module
+from lyvure.commands.welcome import (
     WELCOME_SETUP_CUSTOM_ID,
     WELCOMED_GUILDS_CAPACITY,
     WelcomedGuilds,
@@ -28,11 +28,11 @@ from aura.commands.welcome import (
     post_welcome,
     welcome_locale,
 )
-from aura.config import Settings
-from aura.db.guild_departures import mark_departed
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.main import AuraClient, build_intents
+from lyvure.config import Settings
+from lyvure.db.guild_departures import mark_departed
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.main import LyvureClient, build_intents
 
 GUILD = 900000000000000001
 BOT_USER = 777
@@ -93,7 +93,7 @@ class TestChannelChoice:
         guild = _guild(system=system, channels=[_channel(2, 0, POST), system])
         assert choose_welcome_channel(guild) is system
 
-    def test_falls_back_to_the_first_channel_aura_may_post_in(self) -> None:
+    def test_falls_back_to_the_first_channel_lyvure_may_post_in(self) -> None:
         mute = discord.Permissions(view_channel=True, send_messages=False)
         system = _channel(1, 0, mute)
         hidden = _channel(2, 1, discord.Permissions(send_messages=True))
@@ -102,7 +102,7 @@ class TestChannelChoice:
         guild = _guild(system=system, channels=[third, hidden, second, system])
         assert choose_welcome_channel(guild) is second
 
-    def test_none_when_aura_may_post_nowhere(self) -> None:
+    def test_none_when_lyvure_may_post_nowhere(self) -> None:
         guild = _guild(channels=[_channel(2, 0, discord.Permissions.none())])
         assert choose_welcome_channel(guild) is None
 
@@ -309,7 +309,7 @@ async def conn() -> AsyncIterator[aiosqlite.Connection]:
 
 class TestOnGuildJoin:
     async def test_a_first_join_posts_the_welcome(self, conn: aiosqlite.Connection) -> None:
-        client = AuraClient(intents=build_intents(), settings=_settings())
+        client = LyvureClient(intents=build_intents(), settings=_settings())
         client.db = conn
         channel = _channel(1, 0, POST)
         await client.on_guild_join(_guild(system=channel))
@@ -319,28 +319,28 @@ class TestOnGuildJoin:
         self, conn: aiosqlite.Connection
     ) -> None:
         await mark_departed(conn, guild_id=GUILD, now=datetime.now(UTC), grace_days=30)
-        client = AuraClient(intents=build_intents(), settings=_settings())
+        client = LyvureClient(intents=build_intents(), settings=_settings())
         client.db = conn
         channel = _channel(1, 0, POST)
         await client.on_guild_join(_guild(system=channel))
         channel.send.assert_not_awaited()
 
     async def test_a_failed_departure_check_posts_nothing(self) -> None:
-        client = AuraClient(intents=build_intents(), settings=_settings())
+        client = LyvureClient(intents=build_intents(), settings=_settings())
         client.db = MagicMock()
         channel = _channel(1, 0, POST)
-        with patch("aura.main.clear_departure", AsyncMock(side_effect=RuntimeError)):
+        with patch("lyvure.main.clear_departure", AsyncMock(side_effect=RuntimeError)):
             await client.on_guild_join(_guild(system=channel))
         channel.send.assert_not_awaited()
 
     async def test_before_startup_nothing_happens(self) -> None:
-        client = AuraClient(intents=build_intents(), settings=_settings())
+        client = LyvureClient(intents=build_intents(), settings=_settings())
         channel = _channel(1, 0, POST)
         await client.on_guild_join(_guild(system=channel))
         channel.send.assert_not_awaited()
 
     async def test_the_same_join_event_twice_posts_once(self, conn: aiosqlite.Connection) -> None:
-        client = AuraClient(intents=build_intents(), settings=_settings())
+        client = LyvureClient(intents=build_intents(), settings=_settings())
         client.db = conn
         channel = _channel(1, 0, POST)
         guild = _guild(system=channel)
@@ -348,7 +348,7 @@ class TestOnGuildJoin:
         channel.send.assert_awaited_once()
 
     async def test_a_failing_post_never_breaks_the_join(self, conn: aiosqlite.Connection) -> None:
-        client = AuraClient(intents=build_intents(), settings=_settings())
+        client = LyvureClient(intents=build_intents(), settings=_settings())
         client.db = conn
         channel = _channel(1, 0, POST)
         channel.send = AsyncMock(side_effect=discord.Forbidden(MagicMock(status=403), "no"))
@@ -358,11 +358,11 @@ class TestOnGuildJoin:
 @pytest.fixture
 def _startup_isolated() -> Iterator[None]:
     with (
-        patch("aura.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
-        patch("aura.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
-        patch("aura.main.reapply_ledger", AsyncMock()),
-        patch("aura.main.prepare_for_service", AsyncMock()),
-        patch("aura.main.run_purge_sweeper", AsyncMock()),
+        patch("lyvure.db.bootstrap.verify_data_obligations_schema", AsyncMock(return_value=[])),
+        patch("lyvure.main.DeletionLedger.open", AsyncMock(return_value=MagicMock())),
+        patch("lyvure.main.reapply_ledger", AsyncMock()),
+        patch("lyvure.main.prepare_for_service", AsyncMock()),
+        patch("lyvure.main.run_purge_sweeper", AsyncMock()),
     ):
         yield
 
@@ -370,32 +370,37 @@ def _startup_isolated() -> Iterator[None]:
 @pytest.mark.usefixtures("_startup_isolated")
 class TestSetupHook:
     async def test_registers_the_persistent_button_and_the_new_commands(self) -> None:
-        client = AuraClient(intents=build_intents(), settings=_settings())
+        client = LyvureClient(intents=build_intents(), settings=_settings())
         client.db = MagicMock()
         with ExitStack() as stack:
             for target, value in (
-                ("aura.main.connect_database", AsyncMock(return_value=client.db)),
-                ("aura.main.load_subscription_records", AsyncMock(return_value=[])),
-                ("aura.db.bootstrap.init_schema", AsyncMock()),
-                ("aura.db.bootstrap.verify_signal_schema", AsyncMock()),
-                ("aura.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
-                ("aura.db.bootstrap.verify_subscriptions_schema", AsyncMock()),
-                ("aura.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
-                ("aura.main.QuestionDetector.create", AsyncMock()),
-                ("aura.main.create_fact_worthiness_detector", AsyncMock()),
-                ("aura.main.run_extraction_sweeper", AsyncMock()),
-                ("aura.main.run_digest_scheduler", AsyncMock()),
-                ("aura.main.run_backfill_worker", AsyncMock()),
+                ("lyvure.main.connect_database", AsyncMock(return_value=client.db)),
+                ("lyvure.main.load_subscription_records", AsyncMock(return_value=[])),
+                ("lyvure.db.bootstrap.init_schema", AsyncMock()),
+                ("lyvure.db.bootstrap.verify_signal_schema", AsyncMock()),
+                ("lyvure.db.bootstrap.verify_pending_facts_schema", AsyncMock()),
+                ("lyvure.db.bootstrap.verify_subscriptions_schema", AsyncMock()),
+                ("lyvure.main.asyncio.to_thread", AsyncMock(return_value=MagicMock())),
+                ("lyvure.main.QuestionDetector.create", AsyncMock()),
+                ("lyvure.main.create_fact_worthiness_detector", AsyncMock()),
+                ("lyvure.main.run_extraction_sweeper", AsyncMock()),
+                ("lyvure.main.run_digest_scheduler", AsyncMock()),
+                ("lyvure.main.run_backfill_worker", AsyncMock()),
             ):
                 stack.enter_context(patch(target, value))
             stack.enter_context(patch.object(client.tree, "sync", AsyncMock()))
             add_view = stack.enter_context(patch.object(client, "add_view"))
             await client.setup_hook()
         views = [call.args[0] for call in add_view.call_args_list]
-        assert len(views) == 1 and isinstance(views[0], WelcomeSetupView)
-        assert views[0].is_persistent()
+        assert len(views) == 2
+        assert all(isinstance(view, WelcomeSetupView) and view.is_persistent() for view in views)
+        assert WELCOME_SETUP_CUSTOM_ID == "lyvure:welcome:setup"
+        assert {view.children[0].custom_id for view in views} == {
+            "lyvure:welcome:setup",
+            "aura:welcome:setup",
+        }
         names = {command.name for command in client.tree.get_commands()}
-        assert {"aura-setup", "aura-help"} <= names
+        assert {"lyvure-setup", "lyvure-help"} <= names
         for task in (
             client.extraction_sweeper,
             client.digest_scheduler,
@@ -405,3 +410,11 @@ class TestSetupHook:
             if task is not None:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
+
+
+def test_proactive_quotes_recognize_both_bot_names() -> None:
+    from lyvure.language import unsolicited_aside
+
+    for author in ("Aura", "Lyvure"):
+        assert unsolicited_aside(f"> **{author}**: Who is hosting?")
+    assert not unsolicited_aside("> Laura: Who is hosting?")

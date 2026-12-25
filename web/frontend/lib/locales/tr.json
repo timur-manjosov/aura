@@ -188,7 +188,7 @@
   "setup_overview_empty_title": "Kurulacak sunucu yok",
   "setup_overview_empty_body": "Bu liste, “Sunucuyu Yönet” veya “Yönetici” izninizin bulunduğu sunucuları gösterir.",
   "setup_back_to_overview": "Tüm sunucular",
-  "setup_aura_absent_hint": "Burada kurulabilmesi için “Sunucuyu Yönet” iznine sahip birinin önce Aura'yı bu sunucuya eklemesi gerekir.",
+  "setup_lyvure_absent_hint": "Burada kurulabilmesi için “Sunucuyu Yönet” iznine sahip birinin önce Aura'yı bu sunucuya eklemesi gerekir.",
   "setup_invite_button": "Aura'yı bu sunucuya ekle",
   "setup_open_button": "Kurulumu aç",
   "setup_features_count": "4 özellikten {count} tanesi açık",

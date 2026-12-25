@@ -1,0 +1,650 @@
+"""The setup assistant's logic, without Discord: state, steps, diff, checks, apply.
+
+`/lyvure-setup` (lyvure.commands.setup) walks an admin through the four settings
+that decide what Lyvure does in a server -- which channels it learns from, the
+digest, the welcome summary for new members, and which channels it may answer
+in unprompted. The review screen also offers a language for automatic
+messages. Pure functions compare the settings and validate changes.
+`lyvure.setup_store` persists the reviewed changes in a single transaction.
+
+Invariants
+----------
+* **Nothing the admin did not touch is written.** The desired state starts as
+  a copy of the current one (`SetupState`), and `compute_changes` emits a
+  change only where the two differ.
+* **Nothing the admin did not confirm is written.** `apply_setup` writes only
+  the changes it is handed -- the list the summary screen showed -- and a
+  change whose channel fails its check is skipped, never widened.
+* **The plan gate is all or nothing**, as in `/lyvure-config`: if any change
+  would switch a Pro feature on and the server may not use Pro, nothing is
+  written at all.
+* Every change is validated again inside the transaction in `lyvure.setup_store`.
+  One stale screen cannot partially replace a newer setup.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
+from enum import IntEnum, StrEnum
+from typing import Final
+
+from lyvure.digest.intervals import DigestInterval
+
+# Discord's own ceiling for one select menu (values and default values alike).
+# Multi-channel edits replace only one page of this size at a time.
+MAX_SELECTABLE_CHANNELS: Final = 25
+
+# The cadence a digest starts with when none was ever stored: the same default
+# /lyvure-digest uses when a moderator names a channel but no interval.
+DEFAULT_DIGEST_INTERVAL_SECONDS: Final = int(DigestInterval.WEEKLY)
+
+
+class Feature(StrEnum):
+    """The four settings the assistant configures, one per screen."""
+
+    EXTRACTION = "extraction"
+    DIGEST = "digest"
+    ONBOARDING = "onboarding"
+    PROACTIVE = "proactive"
+
+
+class SetupStep(IntEnum):
+    """The assistant's screens, in the order an admin sees them."""
+
+    LEARN = 0
+    DIGEST = 1
+    WELCOME = 2
+    PROACTIVE = 3
+    SUMMARY = 4
+
+
+# Which feature each settings screen edits; SUMMARY edits none.
+STEP_FEATURES: Final[Mapping[SetupStep, Feature]] = {
+    SetupStep.LEARN: Feature.EXTRACTION,
+    SetupStep.DIGEST: Feature.DIGEST,
+    SetupStep.WELCOME: Feature.ONBOARDING,
+    SetupStep.PROACTIVE: Feature.PROACTIVE,
+}
+
+
+class ChannelProblem(StrEnum):
+    """Why a channel cannot take a setting that makes Lyvure read or post there."""
+
+    NOT_FOUND = "not_found"
+    NOT_TEXT = "not_text"
+    MISSING_VIEW_CHANNEL = "view_channel"
+    MISSING_SEND_MESSAGES = "send_messages"
+    MISSING_EMBED_LINKS = "embed_links"
+
+
+@dataclass(frozen=True)
+class ChannelFacts:
+    """What Discord says about one channel and Lyvure's permissions in it.
+
+    Attributes
+    ----------
+    is_text
+        Whether it is a text (or announcement) channel -- the channel type
+        every expert command accepts. Voice, stage, forum, category and thread
+        channels are not.
+    can_view
+        Lyvure has View Channel there.
+    can_send
+        Lyvure has Send Messages there.
+    can_embed
+        Lyvure has Embed Links there.
+    """
+
+    is_text: bool
+    can_view: bool
+    can_send: bool
+    can_embed: bool
+    can_read_history: bool = True
+    can_send_in_threads: bool = True
+    archived: bool = False
+
+
+@dataclass(frozen=True)
+class SetupState:
+    """A server's four features and language as the assistant reads and edits them.
+
+    Attributes
+    ----------
+    extraction_channel_ids
+        Channels Lyvure learns facts from (automatic extraction on).
+    proactive_channel_ids
+        Channels Lyvure may answer in unprompted (proactive relief on).
+    digest_channel_id
+        Where the digest posts, or None when the digest is off.
+    digest_interval_seconds
+        The digest's cadence. Kept when the digest is off, so switching it back
+        on offers the cadence it had.
+    onboarding_channel_id
+        Where a new member's summary posts, or None when onboarding is off.
+    locale
+        Language for automatic messages. None follows the server language.
+    """
+
+    extraction_channel_ids: frozenset[int]
+    proactive_channel_ids: frozenset[int]
+    digest_channel_id: int | None
+    digest_interval_seconds: int
+    onboarding_channel_id: int | None
+    locale: str | None = None
+
+
+class ChangeKind(StrEnum):
+    """One concrete thing applying the assistant does."""
+
+    EXTRACTION_ON = "extraction_on"
+    EXTRACTION_OFF = "extraction_off"
+    DIGEST_ON = "digest_on"
+    DIGEST_UPDATE = "digest_update"
+    DIGEST_OFF = "digest_off"
+    ONBOARDING_ON = "onboarding_on"
+    ONBOARDING_UPDATE = "onboarding_update"
+    ONBOARDING_OFF = "onboarding_off"
+    PROACTIVE_ON = "proactive_on"
+    PROACTIVE_OFF = "proactive_off"
+
+
+_KIND_FEATURES: Final[Mapping[ChangeKind, Feature]] = {
+    ChangeKind.EXTRACTION_ON: Feature.EXTRACTION,
+    ChangeKind.EXTRACTION_OFF: Feature.EXTRACTION,
+    ChangeKind.DIGEST_ON: Feature.DIGEST,
+    ChangeKind.DIGEST_UPDATE: Feature.DIGEST,
+    ChangeKind.DIGEST_OFF: Feature.DIGEST,
+    ChangeKind.ONBOARDING_ON: Feature.ONBOARDING,
+    ChangeKind.ONBOARDING_UPDATE: Feature.ONBOARDING,
+    ChangeKind.ONBOARDING_OFF: Feature.ONBOARDING,
+    ChangeKind.PROACTIVE_ON: Feature.PROACTIVE,
+    ChangeKind.PROACTIVE_OFF: Feature.PROACTIVE,
+}
+
+# The changes that leave a feature switched ON afterwards. These are the ones
+# that need Pro (the rule every expert command applies: "leaving it on needs
+# Pro, switching it off never does") and the ones whose channel is checked.
+_KINDS_LEAVING_ON: Final[frozenset[ChangeKind]] = frozenset(
+    {
+        ChangeKind.EXTRACTION_ON,
+        ChangeKind.DIGEST_ON,
+        ChangeKind.DIGEST_UPDATE,
+        ChangeKind.ONBOARDING_ON,
+        ChangeKind.ONBOARDING_UPDATE,
+        ChangeKind.PROACTIVE_ON,
+    }
+)
+
+# What Lyvure needs in a channel for each feature to work there. Extraction only
+# reads; the other three post embeds (digest, onboarding and proactive answers
+# all go out as embeds, and without Embed Links Discord strips them to nothing).
+_POSTING_PERMISSIONS: Final = (
+    ChannelProblem.MISSING_VIEW_CHANNEL,
+    ChannelProblem.MISSING_SEND_MESSAGES,
+    ChannelProblem.MISSING_EMBED_LINKS,
+)
+_REQUIRED_PERMISSIONS: Final[Mapping[Feature, tuple[ChannelProblem, ...]]] = {
+    Feature.EXTRACTION: (ChannelProblem.MISSING_VIEW_CHANNEL,),
+    Feature.DIGEST: _POSTING_PERMISSIONS,
+    Feature.ONBOARDING: _POSTING_PERMISSIONS,
+    Feature.PROACTIVE: _POSTING_PERMISSIONS,
+}
+
+
+@dataclass(frozen=True)
+class SetupChange:
+    """One change the summary screen lists and applying performs.
+
+    Attributes
+    ----------
+    kind
+        What happens.
+    channel_id
+        The channel it happens in. For DIGEST_OFF and ONBOARDING_OFF this is the
+        channel the setting keeps (switching off never forgets the channel, as
+        with `enabled:false` on the expert commands).
+    interval_seconds
+        The digest cadence written by a DIGEST_* change; None otherwise.
+    """
+
+    kind: ChangeKind
+    channel_id: int
+    interval_seconds: int | None = None
+
+    @property
+    def feature(self) -> Feature:
+        """Return the feature this change configures."""
+        return _KIND_FEATURES[self.kind]
+
+    @property
+    def leaves_feature_on(self) -> bool:
+        """Report whether the feature is on after this change (so it needs Pro)."""
+        return self.kind in _KINDS_LEAVING_ON
+
+
+@dataclass(frozen=True)
+class RejectedChange:
+    """A change left out because its channel cannot take it.
+
+    Attributes
+    ----------
+    change
+        The change that will not be applied.
+    problems
+        Every reason, in a stable order (a missing permission is named).
+    """
+
+    change: SetupChange
+    problems: tuple[ChannelProblem, ...]
+
+
+@dataclass(frozen=True)
+class CheckedChanges:
+    """Changes split into those that will be applied and those that cannot be.
+
+    Attributes
+    ----------
+    accepted
+        Changes whose channel passed its check, in `compute_changes` order.
+    rejected
+        Changes left out, each with its reasons.
+    """
+
+    accepted: tuple[SetupChange, ...]
+    rejected: tuple[RejectedChange, ...]
+
+
+class ChangeStatus(StrEnum):
+    """What happened to one change when the admin pressed Apply."""
+
+    APPLIED = "applied"
+    SKIPPED = "skipped"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class ChangeResult:
+    """The outcome of one change.
+
+    Attributes
+    ----------
+    change
+        The change.
+    status
+        Applied, skipped (its channel failed the check) or failed (the write
+        raised).
+    problems
+        For a skipped change, why; empty otherwise.
+    """
+
+    change: SetupChange
+    status: ChangeStatus
+    problems: tuple[ChannelProblem, ...] = ()
+
+
+class PlanRefusal(StrEnum):
+    """Why the plan refused a setup (Stufe 6a); both are reported as REFUSED_PRO."""
+
+    FEATURE = "feature"
+    CAPTURE_LIMIT = "capture_limit"
+
+
+@dataclass(frozen=True)
+class SetupPlanRules:
+    """What the guild's plan allows the setup to switch on (PLAN_TIERS_ENABLED on).
+
+    Attributes
+    ----------
+    allowed_features
+        The features the plan includes.
+    capture_channel_limit
+        The most channels capture may be on in, or None for no limit.
+    enabled_capture_channels
+        The channels capture is on in right now.
+    """
+
+    allowed_features: frozenset[Feature]
+    capture_channel_limit: int | None
+    enabled_capture_channels: frozenset[int]
+
+
+def plan_refusal(changes: Iterable[SetupChange], rules: SetupPlanRules) -> PlanRefusal | None:
+    """Return why the plan refuses a set of changes, or None when it allows them.
+
+    Parameters
+    ----------
+    changes
+        The changes to apply.
+    rules
+        The plan's rules.
+
+    Returns
+    -------
+    PlanRefusal or None
+        FEATURE when a change leaves a feature on that the plan does not
+        include; CAPTURE_LIMIT when the changes switch capture on in a channel
+        and capture would afterwards be on in more channels than the plan
+        allows. Switching off is never refused, and neither is a set of changes
+        that adds no capture channel -- a guild over its limit after a
+        downgrade keeps its settings and can still change the others.
+    """
+    change_list = list(changes)
+    if any(
+        change.leaves_feature_on and change.feature not in rules.allowed_features
+        for change in change_list
+    ):
+        return PlanRefusal.FEATURE
+    if rules.capture_channel_limit is None:
+        return None
+    switched_on = {c.channel_id for c in change_list if c.kind is ChangeKind.EXTRACTION_ON}
+    switched_off = {c.channel_id for c in change_list if c.kind is ChangeKind.EXTRACTION_OFF}
+    if not switched_on - rules.enabled_capture_channels:
+        return None
+    after = (rules.enabled_capture_channels - switched_off) | switched_on
+    if len(after) > rules.capture_channel_limit:
+        return PlanRefusal.CAPTURE_LIMIT
+    return None
+
+
+class ApplyOutcome(StrEnum):
+    """The overall result the assistant's last screen reports."""
+
+    STALE = "stale"
+    NOTHING_TO_DO = "nothing_to_do"
+    REFUSED_PRO = "refused_pro"
+    COMPLETE = "complete"
+    PARTIAL = "partial"
+
+
+@dataclass(frozen=True)
+class ApplyReport:
+    """Everything applying did, change by change.
+
+    Attributes
+    ----------
+    outcome
+        COMPLETE only when every change was applied; PARTIAL when any was
+        skipped or failed; REFUSED_PRO when nothing was written because of the
+        plan; NOTHING_TO_DO when there was nothing to write.
+    results
+        One entry per change handed in, in order; empty for REFUSED_PRO and
+        NOTHING_TO_DO.
+    """
+
+    outcome: ApplyOutcome
+    results: tuple[ChangeResult, ...] = ()
+    plan_refusal: PlanRefusal | None = None
+    locale_changed: bool = False
+    saved: SetupState | None = None
+
+    def applied(self, kind: ChangeKind) -> tuple[SetupChange, ...]:
+        """Return the changes of one kind that were applied.
+
+        Parameters
+        ----------
+        kind
+            The kind to select.
+
+        Returns
+        -------
+        tuple[SetupChange, ...]
+            In application order.
+        """
+        return tuple(
+            result.change
+            for result in self.results
+            if result.status is ChangeStatus.APPLIED and result.change.kind is kind
+        )
+
+
+# --- editing -------------------------------------------------------------------
+
+
+def select_page(
+    current: frozenset[int], page: frozenset[int], selection: frozenset[int]
+) -> frozenset[int] | None:
+    """Replace only the displayed page. Never drop or add unseen channels."""
+    if len(page) > MAX_SELECTABLE_CHANNELS or not selection <= page:
+        return None
+    return (current - page) | selection
+
+
+def accept_channel_selection(
+    selected_ids: Iterable[int], *, max_channels: int = MAX_SELECTABLE_CHANNELS
+) -> frozenset[int] | None:
+    """Turn a select menu's submitted channels into a set, refusing an oversized one.
+
+    Parameters
+    ----------
+    selected_ids
+        The channel IDs Discord submitted; duplicates collapse.
+    max_channels
+        The most the menu allows.
+
+    Returns
+    -------
+    frozenset[int] or None
+        The distinct IDs, or None when there are more than `max_channels` --
+        a submit Discord's own menu cannot produce, so it is ignored rather than
+        trimmed to some arbitrary subset.
+    """
+    distinct = frozenset(selected_ids)
+    if len(distinct) > max_channels:
+        return None
+    return distinct
+
+
+def keep_current(desired: SetupState, current: SetupState, step: SetupStep) -> SetupState:
+    """Reset one screen's part of the desired state to the current one (Skip).
+
+    Parameters
+    ----------
+    desired
+        The state the admin has built so far.
+    current
+        The settings as read.
+    step
+        The screen being skipped. SUMMARY changes nothing.
+
+    Returns
+    -------
+    SetupState
+        `desired`, with that screen's fields taken from `current`.
+    """
+    if step is SetupStep.LEARN:
+        return replace(desired, extraction_channel_ids=current.extraction_channel_ids)
+    if step is SetupStep.DIGEST:
+        return replace(
+            desired,
+            digest_channel_id=current.digest_channel_id,
+            digest_interval_seconds=current.digest_interval_seconds,
+        )
+    if step is SetupStep.WELCOME:
+        return replace(desired, onboarding_channel_id=current.onboarding_channel_id)
+    if step is SetupStep.PROACTIVE:
+        return replace(desired, proactive_channel_ids=current.proactive_channel_ids)
+    return desired
+
+
+def next_step(step: SetupStep) -> SetupStep:
+    """Return the screen after `step`; SUMMARY is the last."""
+    return SetupStep(min(step + 1, SetupStep.SUMMARY))
+
+
+def previous_step(step: SetupStep) -> SetupStep:
+    """Return the screen before `step`; LEARN is the first."""
+    return SetupStep(max(step - 1, SetupStep.LEARN))
+
+
+# --- the diff ------------------------------------------------------------------
+
+
+def _channel_set_changes(
+    current: frozenset[int], desired: frozenset[int], *, on: ChangeKind, off: ChangeKind
+) -> list[SetupChange]:
+    turned_on = [SetupChange(on, cid) for cid in sorted(desired - current)]
+    turned_off = [SetupChange(off, cid) for cid in sorted(current - desired)]
+    return turned_on + turned_off
+
+
+def _digest_changes(current: SetupState, desired: SetupState) -> list[SetupChange]:
+    if desired.digest_channel_id is None:
+        if current.digest_channel_id is None:
+            return []
+        return [
+            SetupChange(
+                ChangeKind.DIGEST_OFF,
+                current.digest_channel_id,
+                current.digest_interval_seconds,
+            )
+        ]
+    if current.digest_channel_id is None:
+        kind = ChangeKind.DIGEST_ON
+    elif (
+        current.digest_channel_id != desired.digest_channel_id
+        or current.digest_interval_seconds != desired.digest_interval_seconds
+    ):
+        kind = ChangeKind.DIGEST_UPDATE
+    else:
+        return []
+    return [SetupChange(kind, desired.digest_channel_id, desired.digest_interval_seconds)]
+
+
+def _onboarding_changes(current: SetupState, desired: SetupState) -> list[SetupChange]:
+    if desired.onboarding_channel_id == current.onboarding_channel_id:
+        return []
+    if desired.onboarding_channel_id is None:
+        assert current.onboarding_channel_id is not None  # they differ
+        return [SetupChange(ChangeKind.ONBOARDING_OFF, current.onboarding_channel_id)]
+    kind = (
+        ChangeKind.ONBOARDING_ON
+        if current.onboarding_channel_id is None
+        else ChangeKind.ONBOARDING_UPDATE
+    )
+    return [SetupChange(kind, desired.onboarding_channel_id)]
+
+
+def compute_changes(current: SetupState, desired: SetupState) -> tuple[SetupChange, ...]:
+    """Return the concrete changes that turn `current` into `desired`.
+
+    Parameters
+    ----------
+    current
+        The settings as read.
+    desired
+        The settings the admin chose.
+
+    Returns
+    -------
+    tuple[SetupChange, ...]
+        In screen order (learning, digest, welcome, proactive), and within a
+        screen switches on before switches off, each by channel ID. Empty when
+        nothing differs.
+
+    Notes
+    -----
+    Pure and deterministic: the summary screen and the apply step both see this
+    exact list, so what the admin confirms is what is written.
+    """
+    changes: list[SetupChange] = []
+    changes += _channel_set_changes(
+        current.extraction_channel_ids,
+        desired.extraction_channel_ids,
+        on=ChangeKind.EXTRACTION_ON,
+        off=ChangeKind.EXTRACTION_OFF,
+    )
+    changes += _digest_changes(current, desired)
+    changes += _onboarding_changes(current, desired)
+    changes += _channel_set_changes(
+        current.proactive_channel_ids,
+        desired.proactive_channel_ids,
+        on=ChangeKind.PROACTIVE_ON,
+        off=ChangeKind.PROACTIVE_OFF,
+    )
+    return tuple(changes)
+
+
+def requires_pro(changes: Iterable[SetupChange]) -> bool:
+    """Report whether any change would leave a Pro feature switched on.
+
+    Parameters
+    ----------
+    changes
+        The changes to apply.
+
+    Returns
+    -------
+    bool
+        True if at least one change leaves its feature on. All four features
+        the assistant configures are Pro features.
+    """
+    return any(change.leaves_feature_on for change in changes)
+
+
+# --- the channel check -----------------------------------------------------------
+
+
+def channel_problems(facts: ChannelFacts | None, feature: Feature) -> tuple[ChannelProblem, ...]:
+    """Return why a channel cannot take a feature, or nothing when it can.
+
+    Parameters
+    ----------
+    facts
+        What Discord says about the channel, or None when it does not exist (any
+        more) in this server.
+    feature
+        The feature to switch on there.
+
+    Returns
+    -------
+    tuple[ChannelProblem, ...]
+        NOT_FOUND or NOT_TEXT alone, or every missing permission the feature
+        needs, in a stable order; empty when the channel is fine.
+    """
+    if facts is None:
+        return (ChannelProblem.NOT_FOUND,)
+    if not facts.is_text:
+        return (ChannelProblem.NOT_TEXT,)
+    granted = {
+        ChannelProblem.MISSING_VIEW_CHANNEL: facts.can_view,
+        ChannelProblem.MISSING_SEND_MESSAGES: facts.can_send,
+        ChannelProblem.MISSING_EMBED_LINKS: facts.can_embed,
+    }
+    return tuple(
+        permission for permission in _REQUIRED_PERMISSIONS[feature] if not granted[permission]
+    )
+
+
+def check_changes(
+    changes: Iterable[SetupChange], facts_by_channel: Mapping[int, ChannelFacts]
+) -> CheckedChanges:
+    """Split changes into those that can be applied and those that cannot.
+
+    Parameters
+    ----------
+    changes
+        From `compute_changes`.
+    facts_by_channel
+        What Discord says about each channel; a channel missing here does not
+        exist in the server.
+
+    Returns
+    -------
+    CheckedChanges
+        A change that switches something off is always accepted -- it needs no
+        permission and must work even for a deleted channel. A change that
+        leaves a feature on is accepted only when its channel has no problem.
+    """
+    accepted: list[SetupChange] = []
+    rejected: list[RejectedChange] = []
+    for change in changes:
+        if not change.leaves_feature_on:
+            accepted.append(change)
+            continue
+        problems = channel_problems(facts_by_channel.get(change.channel_id), change.feature)
+        if problems:
+            rejected.append(RejectedChange(change, problems))
+        else:
+            accepted.append(change)
+    return CheckedChanges(accepted=tuple(accepted), rejected=tuple(rejected))

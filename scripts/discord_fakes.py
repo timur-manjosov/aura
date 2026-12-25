@@ -1,10 +1,10 @@
-"""Stand-ins for the few Discord objects Aura's answering paths read, for the harnesses.
+"""Stand-ins for the few Discord objects Lyvure's answering paths read, for the harnesses.
 
 The acceptance run (scripts/game_night_acceptance.py), the funnel
 (scripts/proactive_funnel.py) and the day simulation
 (scripts/simulate_guild_day.py) drive the SHIPPED handlers -- the proactive
-listener and `/aura-ask` -- with no gateway. These classes carry exactly the
-attributes those handlers read, and record everything Aura sends, so a harness
+listener and `/lyvure-ask` -- with no gateway. These classes carry exactly the
+attributes those handlers read, and record everything Lyvure sends, so a harness
 can read what a member would have seen.
 
 Nothing here talks to Discord. Never imported by the bot.
@@ -22,7 +22,7 @@ import discord
 
 @dataclass
 class SentMessage:
-    """One message Aura sent, as the harness saw it.
+    """One message Lyvure sent, as the harness saw it.
 
     Attributes
     ----------

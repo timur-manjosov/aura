@@ -17,7 +17,7 @@ from typing import Final
 
 import pytest
 
-from aura_web.errors import ErrorCode
+from lyvure_web.errors import ErrorCode
 
 FRONTEND: Final = Path(__file__).resolve().parents[2] / "frontend"
 LIB: Final = FRONTEND / "lib"
@@ -373,7 +373,7 @@ class TestKnowledgeClient:
         (call,) = output["calls"]
         assert call["path"] == f"/api/knowledge/guilds/{GUILD}/candidates/7/confirm"
         assert call["method"] == "POST"
-        assert call["headers"]["X-Aura-Request"] == "setup"
+        assert call["headers"]["X-Lyvure-Request"] == "setup"
         assert call["headers"]["Content-Type"] == "application/json"
         assert json.loads(call["body"]) == {"acknowledge_contradiction": acknowledge}
 
@@ -493,16 +493,16 @@ class TestKnowledgeTexts:
                     )
 
     def test_the_named_commands_are_the_bots_own(self) -> None:
-        bot_commands = FRONTEND.parents[1] / "src" / "aura" / "commands"
+        bot_commands = FRONTEND.parents[1] / "src" / "lyvure" / "commands"
         registered = set(
             re.findall(
-                r'name="(aura-[a-z-]+)"',
+                r'name="(lyvure-[a-z-]+)"',
                 "".join(p.read_text("utf-8") for p in bot_commands.glob("*.py")),
             )
         )
         named = set(
             re.findall(
-                r'"/(aura-[a-z-]+)"', (KNOWLEDGE_COMPONENTS / "DataView.tsx").read_text("utf-8")
+                r'"/(lyvure-[a-z-]+)"', (KNOWLEDGE_COMPONENTS / "DataView.tsx").read_text("utf-8")
             )
         )
         assert named

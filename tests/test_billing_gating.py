@@ -12,7 +12,7 @@ Two halves, one per kind of entry point:
 
   * The COMMANDS that switch a Pro trigger on must refuse on Free with a clear,
     translated message and write nothing -- while switching a feature off stays
-    possible, and /aura-plan explains the state in every locale.
+    possible, and /lyvure-plan explains the state in every locale.
 """
 
 from __future__ import annotations
@@ -24,9 +24,9 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.backfill.history import ChannelUnreadable
-from aura.backfill.worker import advance_due_backfills
-from aura.billing import (
+from lyvure.backfill.history import ChannelUnreadable
+from lyvure.backfill.worker import advance_due_backfills
+from lyvure.billing import (
     GracePolicy,
     PlanBasis,
     PlanGate,
@@ -34,36 +34,36 @@ from aura.billing import (
     SubscriptionRecord,
     SubscriptionStatus,
 )
-from aura.billing.entitlement import InvoiceStatus, decide_plan
-from aura.commands.backfill import backfill_start
-from aura.commands.config import config_command
-from aura.commands.digest import digest_command
-from aura.commands.onboarding import onboarding_command
-from aura.commands.plan import describe_plan, discord_timestamp, plan_command, pro_feature_refusal
-from aura.config import Settings
-from aura.db.backfill_runs import BackfillState, get_active_run, start_backfill_run
-from aura.db.connection import utc_day
-from aura.db.digest_config import get_digest_config, set_digest_config
-from aura.db.digest_state import last_covered_until
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.extraction_queue import count_queued, enqueue_message
-from aura.db.extraction_state import count_extraction_calls_on
-from aura.db.onboarding_config import get_onboarding_config
-from aura.db.proactive_channel_config import set_channel_enabled
-from aura.db.proactive_state import try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.digest.scheduler import send_due_digests
-from aura.extraction.pipeline import flush_due_batches, handle_extraction_message
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.onboarding.listener import handle_member_join
-from aura.proactive.grace import GraceRegistry
-from aura.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
+from lyvure.billing.entitlement import InvoiceStatus, decide_plan
+from lyvure.commands.backfill import backfill_start
+from lyvure.commands.config import config_command
+from lyvure.commands.digest import digest_command
+from lyvure.commands.onboarding import onboarding_command
+from lyvure.commands.plan import describe_plan, discord_timestamp, plan_command, pro_feature_refusal
+from lyvure.config import Settings
+from lyvure.db.backfill_runs import BackfillState, get_active_run, start_backfill_run
+from lyvure.db.connection import utc_day
+from lyvure.db.digest_config import get_digest_config, set_digest_config
+from lyvure.db.digest_state import last_covered_until
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.extraction_queue import count_queued, enqueue_message
+from lyvure.db.extraction_state import count_extraction_calls_on
+from lyvure.db.onboarding_config import get_onboarding_config
+from lyvure.db.proactive_channel_config import set_channel_enabled
+from lyvure.db.proactive_state import try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.digest.scheduler import send_due_digests
+from lyvure.extraction.pipeline import flush_due_batches, handle_extraction_message
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.onboarding.listener import handle_member_join
+from lyvure.proactive.grace import GraceRegistry
+from lyvure.proactive.listener import _still_fresh_enough_for_synthesis, handle_message
 from tests.db_observers import trace_sql
 
 NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
 GUILD = 100000000000000001
 CHANNEL = 300000000000000003
-DASHBOARD = "https://aura.example/dashboard"
+DASHBOARD = "https://lyvure.example/dashboard"
 POLICY = GracePolicy(renewal_grace=timedelta(hours=72), payment_failure_grace=timedelta(days=7))
 
 
@@ -123,9 +123,9 @@ class TestProactiveRelief:
         decision = MagicMock(would_escalate=False)
         with (
             patch(
-                "aura.proactive.listener.evaluate_message", AsyncMock(return_value=decision)
+                "lyvure.proactive.listener.evaluate_message", AsyncMock(return_value=decision)
             ) as evaluate,
-            patch("aura.proactive.listener.record_signal", AsyncMock()),
+            patch("lyvure.proactive.listener.record_signal", AsyncMock()),
         ):
             await handle_message(
                 human_message(),
@@ -242,7 +242,9 @@ class TestExtraction:
     ) -> None:
         await self._queue_a_due_batch(conn)
 
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])) as distill:
+        with patch(
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
+        ) as distill:
             flushed = await flush_due_batches(
                 conn, MagicMock(), settings=llm_settings(), now=NOW, plan_gate=free_gate()
             )
@@ -255,7 +257,9 @@ class TestExtraction:
     async def test_the_same_batch_on_pro_is_distilled(self, conn) -> None:
         await self._queue_a_due_batch(conn)
 
-        with patch("aura.extraction.pipeline.distill_facts", AsyncMock(return_value=[])) as distill:
+        with patch(
+            "lyvure.extraction.pipeline.distill_facts", AsyncMock(return_value=[])
+        ) as distill:
             await flush_due_batches(
                 conn, MagicMock(), settings=llm_settings(), now=NOW, plan_gate=pro_gate()
             )
@@ -671,6 +675,6 @@ class TestPlanCommand:
         assert plan_command.guild_only is True
 
     def test_the_standing_enum_is_fully_covered_by_translations(self) -> None:
-        from aura.commands.plan import _STANDING_KEYS
+        from lyvure.commands.plan import _STANDING_KEYS
 
         assert set(_STANDING_KEYS) == set(Standing)

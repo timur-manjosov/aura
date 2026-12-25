@@ -17,9 +17,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from aura_web.config import WebSettings
 from fake_discord import FakeDiscordState
 from helpers import complete_login, set_cookie_header, start_login
+from lyvure_web.config import WebSettings
 
 
 class TestHostileStateParameter:
@@ -48,7 +48,7 @@ class TestHostileStateParameter:
 
         assert response.status_code == 400
         assert response.json() == {"error": "invalid_state"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_state_carrying_crlf_cannot_inject_a_header(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -88,7 +88,7 @@ class TestHostileStateParameter:
 
         assert response.status_code == 400
         assert response.json() == {"error": "invalid_state"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_repeated_code_parameter_is_refused(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -102,7 +102,7 @@ class TestHostileStateParameter:
 
         assert response.status_code == 400
         assert response.json() == {"error": "oauth_failed"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_repeated_error_parameter_still_reads_as_a_denial(
         self, app_client: httpx.AsyncClient
@@ -126,7 +126,7 @@ class TestHostileCookies:
     async def test_a_hostile_session_cookie_is_just_unauthenticated(
         self, app_client: httpx.AsyncClient, value: str
     ) -> None:
-        app_client.cookies.set("aura_session", value, domain="testserver")
+        app_client.cookies.set("lyvure_session", value, domain="testserver")
 
         response = await app_client.get("/api/me")
 
@@ -142,7 +142,7 @@ class TestHostileCookies:
         with only the cookie comparison, an attacker who controls both the
         query and the cookie would pass.
         """
-        app_client.cookies.set("aura_oauth_state", "attacker-chosen", domain="testserver")
+        app_client.cookies.set("lyvure_oauth_state", "attacker-chosen", domain="testserver")
         code = discord_state.issue_code("5000")
 
         response = await app_client.get(
@@ -151,7 +151,7 @@ class TestHostileCookies:
 
         assert response.status_code == 400
         assert response.json() == {"error": "invalid_state"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
 
 class TestHostileAuthorizationCode:
@@ -171,7 +171,7 @@ class TestHostileAuthorizationCode:
         response = await app_client.get("/api/auth/callback", params={"code": code, "state": state})
 
         assert response.status_code in (400, 503)
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_code_cannot_smuggle_an_extra_form_field_into_the_exchange(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -187,7 +187,7 @@ class TestHostileAuthorizationCode:
         # The whole string is sent as one `code` value, so Discord simply does
         # not recognise it -- rather than the grant type being overridden.
         assert response.status_code == 400
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
 
 class TestHostileDiscordIdentity:
@@ -332,7 +332,7 @@ class TestSessionIsolationUnderAbuse:
         for _ in range(40):
             app_client.cookies.clear()
             response = await complete_login(app_client, discord_state, "5000")
-            identifiers.add(set_cookie_header(response, "aura_session").split(";")[0])
+            identifiers.add(set_cookie_header(response, "lyvure_session").split(";")[0])
 
         assert len(identifiers) == 40
 
@@ -340,19 +340,21 @@ class TestSessionIsolationUnderAbuse:
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
-        moderator_cookie = app_client.cookies["aura_session"]
+        moderator_cookie = app_client.cookies["lyvure_session"]
 
         app_client.cookies.clear()
         await complete_login(app_client, discord_state, "6000")
-        member_cookie = app_client.cookies["aura_session"]
+        member_cookie = app_client.cookies["lyvure_session"]
 
         app_client.cookies.clear()
         member_view = (
-            await app_client.get("/api/guilds", headers={"Cookie": f"aura_session={member_cookie}"})
+            await app_client.get(
+                "/api/guilds", headers={"Cookie": f"lyvure_session={member_cookie}"}
+            )
         ).json()
         moderator_view = (
             await app_client.get(
-                "/api/guilds", headers={"Cookie": f"aura_session={moderator_cookie}"}
+                "/api/guilds", headers={"Cookie": f"lyvure_session={moderator_cookie}"}
             )
         ).json()
 
@@ -364,13 +366,15 @@ class TestSessionIsolationUnderAbuse:
     ) -> None:
         """No prefix matching anywhere in the lookup path."""
         await complete_login(app_client, discord_state, "5000")
-        valid = app_client.cookies["aura_session"]
+        valid = app_client.cookies["lyvure_session"]
         # Sent as an explicit header rather than through httpx's cookie jar:
         # the jar keeps a manually-set cookie alongside the server-set one
         # under a different domain spelling and sends BOTH, so a jar-based
         # version of this test proves nothing about the truncated value.
         app_client.cookies.clear()
 
-        response = await app_client.get("/api/me", headers={"Cookie": f"aura_session={valid[:-1]}"})
+        response = await app_client.get(
+            "/api/me", headers={"Cookie": f"lyvure_session={valid[:-1]}"}
+        )
 
         assert response.status_code == 401

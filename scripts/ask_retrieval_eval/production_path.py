@@ -1,13 +1,13 @@
-"""Run labelled questions through /aura-ask's retrieval exactly as the command does. Free.
+"""Run labelled questions through /lyvure-ask's retrieval exactly as the command does. Free.
 
-For every question this calls aura.embeddings.score_active_facts for every
-active fact and aura.retrieval.hybrid.retrieve_for_question on the result --
-the two calls aura.commands.ask makes -- and, on the same similarity results,
-the selection /aura-ask used before hybrid retrieval (the five most similar
+For every question this calls lyvure.embeddings.score_active_facts for every
+active fact and lyvure.retrieval.hybrid.retrieve_for_question on the result --
+the two calls lyvure.commands.ask makes -- and, on the same similarity results,
+the selection /lyvure-ask used before hybrid retrieval (the five most similar
 facts at or above SIMILARITY_THRESHOLD), so both are measured on identical
 inputs.
 
-Imports aura (read paths only, plus create_fact for an in-memory guild of
+Imports lyvure (read paths only, plus create_fact for an in-memory guild of
 invented facts) and the sibling `cases` module.
 """
 
@@ -22,10 +22,10 @@ import numpy as np
 from fastembed import TextEmbedding
 
 from ask_retrieval_eval.cases import EvalCase, InventedFact
-from aura.db.repository import create_fact
-from aura.embeddings import EMBEDDING_DTYPE, SYNTHESIS_FACT_LIMIT, embed_texts, score_active_facts
-from aura.retrieval.hybrid import HybridRetrievalConfig, question_coverage, retrieve_for_question
-from aura.retrieval.index_cache import LexicalIndexCache
+from lyvure.db.repository import create_fact
+from lyvure.embeddings import EMBEDDING_DTYPE, SYNTHESIS_FACT_LIMIT, embed_texts, score_active_facts
+from lyvure.retrieval.hybrid import HybridRetrievalConfig, question_coverage, retrieve_for_question
+from lyvure.retrieval.index_cache import LexicalIndexCache
 
 # One batch per call to the embedding model when seeding a guild: large enough
 # to amortise the per-call cost, small enough to keep memory flat at thousands.

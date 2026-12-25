@@ -2,7 +2,7 @@
 
 The chain is browser -> host Caddy -> frontend (Next.js) -> backend. What each
 hop does to the forwarding headers was measured against the deployed versions
-(see aura_web.client_address); these tests encode that measurement and then
+(see lyvure_web.client_address); these tests encode that measurement and then
 forge what each party could forge:
 
   * a client, through Caddy: any X-Forwarded-For it sends is replaced, so the
@@ -31,16 +31,16 @@ import pytest
 import pytest_asyncio
 import uvicorn
 
-from aura_web.__main__ import uvicorn_config
-from aura_web.client_address import (
+from fake_discord import FakeDiscordState, create_fake_discord
+from helpers import build_app
+from lyvure_web.__main__ import uvicorn_config
+from lyvure_web.client_address import (
     IGNORED_FORWARDING_HEADERS,
     MAX_FORWARDED_HOPS,
     parse_address,
     resolve_client_address,
 )
-from aura_web.config import WebSettings
-from fake_discord import FakeDiscordState, create_fake_discord
-from helpers import build_app
+from lyvure_web.config import WebSettings
 
 FRONTEND: Final = "172.16.86.3"
 GATEWAY: Final = "172.16.86.1"
@@ -257,7 +257,7 @@ class TestTheChainThroughTheApplication:
     async def test_rate_log_is_address_free(
         self, via_frontend: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
     ) -> None:
-        caplog.set_level(logging.WARNING, logger="aura_web.rate_limit")
+        caplog.set_level(logging.WARNING, logger="lyvure_web.rate_limit")
         await _exhaust(via_frontend, {"X-Forwarded-For": f"{FORGED}, {CLIENT}"})
         refusals = [
             r.getMessage() for r in caplog.records if "Rate limit reached" in r.getMessage()
@@ -280,7 +280,7 @@ def _free_port() -> int:
 
 @contextlib.asynccontextmanager
 async def _serve(settings: WebSettings, discord_state: FakeDiscordState) -> AsyncIterator[str]:
-    """Serve the application with real uvicorn, configured exactly as aura_web.__main__ does."""
+    """Serve the application with real uvicorn, configured exactly as lyvure_web.__main__ does."""
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_fake_discord(discord_state)),
         base_url="https://discord.test",

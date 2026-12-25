@@ -8,9 +8,9 @@ from unittest.mock import patch
 import pytest
 from discord.utils import time_snowflake
 
-from aura.care import dates
-from aura.db.connection import utc_iso
-from aura.onboarding import builder
+from lyvure.care import dates
+from lyvure.db.connection import utc_iso
+from lyvure.onboarding import builder
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 
 _GUILD = 10

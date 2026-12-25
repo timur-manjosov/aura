@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from aura.answer_dates import AnswerTime
+from lyvure.answer_dates import AnswerTime
 from tests.test_answer_dates import FRIDAY, _fact
 
 _SIGNUPS = (

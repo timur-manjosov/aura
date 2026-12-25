@@ -29,12 +29,12 @@ from datetime import datetime
 import aiosqlite
 from fastembed import TextEmbedding
 
-from aura.db.connection import connection_lock
-from aura.db.models import Fact
-from aura.embeddings import find_similar_facts
-from aura.proactive.gate import ProactiveGateConfig, evaluate_message
-from aura.proactive.question_detector import QuestionDetector
-from aura.synthesis import SynthesisResult, synthesize_answer
+from lyvure.db.connection import connection_lock
+from lyvure.db.models import Fact
+from lyvure.embeddings import find_similar_facts
+from lyvure.proactive.gate import ProactiveGateConfig, evaluate_message
+from lyvure.proactive.question_detector import QuestionDetector
+from lyvure.synthesis import SynthesisResult, synthesize_answer
 from synthetic_corpus.corpus_model import (
     MessageCategory,
     SyntheticCorpus,
@@ -44,7 +44,7 @@ from synthetic_corpus.corpus_store import message_discord_id
 
 logger = logging.getLogger(__name__)
 
-# Stage 2 ranks the top two facts in production (aura.proactive.gate), because
+# Stage 2 ranks the top two facts in production (lyvure.proactive.gate), because
 # only the best and its runner-up matter. The simulator asks for more so it can
 # also report *where* the ground-truth fact ranked when it was not first --
 # "second by a hair" and "eleventh" call for different threshold decisions and
@@ -273,7 +273,7 @@ async def run_stage3(
 ) -> Stage3Outcome:
     """Call the real `synthesize_answer` for one case and apply Trigger 2's policy.
 
-    Mirrors `aura.proactive.responder` exactly on the two things that decide
+    Mirrors `lyvure.proactive.responder` exactly on the two things that decide
     whether anything is posted: the facts handed to synthesis are the retrieved
     ones scoring at or above `similarity_threshold`, and a post happens only if
     the model both says `answers_question` and cites at least one fact. What is

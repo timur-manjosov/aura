@@ -20,7 +20,7 @@ type Plan = {
 
 /**
  * What each plan includes, in words that hold whichever plan table the
- * operator runs (aura.plans.limits): Free always asks within a daily limit
+ * operator runs (lyvure.plans.limits): Free always asks within a daily limit
  * and keeps facts by hand; Pro adds every trigger that runs on its own and a
  * higher /aura-ask limit; Pro Plus has everything in Pro with bigger limits
  * and the same AI. The Pro Plus lines are the ones the dashboard's plan page

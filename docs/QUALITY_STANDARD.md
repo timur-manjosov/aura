@@ -1,6 +1,6 @@
 # Quality standard
 
-Every change to how Aura answers, extracts or stays silent is measured against
+Every change to how Lyvure answers, extracts or stays silent is measured against
 these seven rules before it is called done. They extend CLAUDE.md's
 "No Grey Areas" principle from correctness to usefulness: a bot that is never
 wrong because it never speaks has failed too.
@@ -8,7 +8,7 @@ wrong because it never speaks has failed too.
 ## 1. Accept from the admin's chair
 
 The question is not "do the tests pass" but "would a paying Pro admin, watching
-their server for a day, see Aura do its job?" Every change to an answering or
+their server for a day, see Lyvure do its job?" Every change to an answering or
 extracting path is accepted with a repeatable script on invented data that
 plays that admin's day, measured before and after:
 
@@ -26,7 +26,7 @@ Every silent path needs a content-free reason visible in diagnostics. For
 proactive answers, keep the first retry cause (`first_failure_kind`), extra
 attempt count (`answer_retried`, zero or one), terminal call failure
 (`call_failure_kind`, `call_cut_off`) and decision (`delivery_stop` or
-`synthesis_outcome`) separate. Check both `/aura-debug-signals` and the
+`synthesis_outcome`) separate. Check both `/lyvure-debug-signals` and the
 diagnosis tool. A success that has no effect is a failure.
 
 ## 3. Nothing false, invented or outdated

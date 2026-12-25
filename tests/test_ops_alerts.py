@@ -6,12 +6,12 @@ import logging
 
 import pytest
 
-from aura.billing.apply import DoublePaymentAlarm
-from aura.config import CrossGuildBudgetMode
-from aura.db.connection import utc_day
-from aura.db.cross_guild_budget import BudgetExhausted, Ledger, require_capacity_locked
-from aura.logging_config import EventFilter
-from aura.plans.answers import AnswerBrake, answer_brake
+from lyvure.billing.apply import DoublePaymentAlarm
+from lyvure.config import CrossGuildBudgetMode
+from lyvure.db.connection import utc_day
+from lyvure.db.cross_guild_budget import BudgetExhausted, Ledger, require_capacity_locked
+from lyvure.logging_config import EventFilter
+from lyvure.plans.answers import AnswerBrake, answer_brake
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import GUILD_A, REQUEST
 from tests.test_plans_cost_brakes import _gate, _settings

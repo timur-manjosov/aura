@@ -1,4 +1,4 @@
-# Aura roadmap
+# Lyvure roadmap
 
 ## Merged baseline at `9b0bb7c`
 
@@ -85,10 +85,11 @@ the affected scenarios after fixes.
   LYVURE wordmark. The [SVG masters](brand/lyvure/) and
   [brand guidelines](brand/BRAND.md) cover dark, light and both monochrome
   variants. The export includes icons at 16, 24, 32 and 1024 px.
-- [ ] **6q.5 Next** — Rename the codebase from Aura to Lyvure only after
-  separate operator approval. Map package, configuration, storage and
-  command identifiers and document compatibility and rollback.
-- [ ] 6q.6 Apply the identity to the public site, dashboard and metadata.
+- [x] **6q.5 ✅ Complete** — Renamed the Python packages, web configuration,
+  deployment templates, storage defaults, 22 slash commands and internal
+  API identifiers. See [compatibility and rollback](../DEPLOYMENT.md#6q5-cutover-and-rollback).
+  The public rollout remains gated on the following steps.
+- [ ] **6q.6 Next** — Apply the identity to the public site, dashboard and metadata.
 - [ ] 6q.7 Integrate Discord artwork, embeds and copy across all nine locales.
 - [ ] 6q.8 Verify the complete transition, including links, redirect, responsive
   layouts, accessibility, residual old names and the rehearsal gates below.
@@ -98,7 +99,7 @@ the affected scenarios after fixes.
 - **7a** Create the new Discord application under a Discord Developer Team
   from day one to prepare for Premium Apps. Verify team ownership and access.
 - **7b** Business registration, taxes and banking stay here.
-- **7e** Switch [stripe_api.py](../web/backend/aura_web/stripe_api.py) to
+- **7e** Switch [stripe_api.py](../web/backend/lyvure_web/stripe_api.py) to
   Stripe Managed Payments. Block checkout for unsupported tax countries
   and prevent completion if eligibility is unknown. Disable billing address
   editing in the customer portal. Verify allowed and blocked checkouts and

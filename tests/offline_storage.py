@@ -12,10 +12,10 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.db import init_schema
-from aura.db.encryption import backup_database, connect_database, create_encrypted_database
-from aura.db.privacy_schema import verify_data_obligations_schema
-from aura.privacy.ledger import DeletionLedger
+from lyvure.db import init_schema
+from lyvure.db.encryption import backup_database, connect_database, create_encrypted_database
+from lyvure.db.privacy_schema import verify_data_obligations_schema
+from lyvure.privacy.ledger import DeletionLedger
 
 
 @dataclass(frozen=True)

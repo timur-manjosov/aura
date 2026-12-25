@@ -5,8 +5,8 @@
 Free and local: embeds every pair in scripts/extraction_dedup_corpus_cases.py
 through the real, shipped fastembed model (the same
 sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 model
-aura.embeddings uses in production) and scores each pair by
-aura.embeddings.cosine_similarity -- no LLM call anywhere in this path. Then
+lyvure.embeddings uses in production) and scores each pair by
+lyvure.embeddings.cosine_similarity -- no LLM call anywhere in this path. Then
 sweeps candidate thresholds with the same confusion-matrix machinery
 scripts/calibrate_extraction_filter.py already uses for the Stage 1 filter,
 over a ground truth of "should EXTRACTION_DEDUP_SIMILARITY_THRESHOLD mark
@@ -34,13 +34,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastembed import TextEmbedding
 
-from aura.embeddings import cosine_similarity
 from extraction_dedup_corpus_cases import (
     ALL_CASES,
     NAMED_ATTACK_CASE_NAMES,
     DedupCategory,
     DedupPairCase,
 )
+from lyvure.embeddings import cosine_similarity
 from synthetic_corpus.metrics import (
     ConfusionCounts,
     confusion_at,
@@ -69,7 +69,7 @@ def _row(threshold: float, counts: ConfusionCounts) -> str:
 
 async def _score_all(model: TextEmbedding) -> list[tuple[DedupPairCase, float]]:
     """Score every pair with two SEPARATE embed calls -- predecessor and candidate
-    are never batched together, matching the real call site: aura.extraction.pipeline
+    are never batched together, matching the real call site: lyvure.extraction.pipeline
     embeds one freshly distilled candidate and compares it against an already-
     embedded, already-stored active fact. Batching them here would still produce
     the same vectors (fastembed's batching does not attend across documents), but

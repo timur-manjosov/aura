@@ -6,9 +6,9 @@ looking at the customer portal) -- against real Stripe, and writes a
 transcript in the format of reports/phase-4b-verification.txt.
 
 WHAT RUNS WHERE. The application under test is the real code: the web backend
-(aura_web.app.create_app) with every Stripe value from web/.env, behind the
+(lyvure_web.app.create_app) with every Stripe value from web/.env, behind the
 real Next.js dev server, and the bot's real internal billing API and plan gate
-(aura.billing) on a throwaway SQLite file with BILLING_MODE=enforced. Only
+(lyvure.billing) on a throwaway SQLite file with BILLING_MODE=enforced. Only
 Discord is replaced, by the repository's own stand-in (verify_oauth_fixtures),
 so nothing here can reach Discord or start the bot. The app talks to Stripe
 with the restricted key from web/.env and nothing else. The Stripe CLI, with
@@ -25,9 +25,9 @@ signed body through unchanged.
 PREREQUISITES
   * `stripe listen --forward-to localhost:3000/api/stripe/webhook --events <the
     13 handled types>` running in another terminal (web/.env.example lists them);
-    its signing secret must equal AURA_WEB_STRIPE_WEBHOOK_SECRET.
+    its signing secret must equal LYVURE_WEB_STRIPE_WEBHOOK_SECRET.
   * web/.env: a sandbox restricted key, the webhook secret, the Pro price.
-  * the root .env: INTERNAL_API_SECRET equal to AURA_WEB_BOT_INTERNAL_API_SECRET.
+  * the root .env: INTERNAL_API_SECRET equal to LYVURE_WEB_BOT_INTERNAL_API_SECRET.
   * Ports 3000, 3001, 8080, 8091, 8092, 18081, 18090, 18099 free on 127.0.0.1.
 
 MANAGED PAYMENTS (V-01). The app must create its checkout whatever the
@@ -219,12 +219,12 @@ class Secrets:
     @property
     def restricted_key(self) -> str:
         """The application's Stripe key (web/.env)."""
-        return self.web["AURA_WEB_STRIPE_SECRET_KEY"]
+        return self.web["LYVURE_WEB_STRIPE_SECRET_KEY"]
 
     @property
     def webhook_secret(self) -> str:
         """The webhook endpoint secret (web/.env)."""
-        return self.web["AURA_WEB_STRIPE_WEBHOOK_SECRET"]
+        return self.web["LYVURE_WEB_STRIPE_WEBHOOK_SECRET"]
 
     @property
     def internal_secret(self) -> str:
@@ -234,7 +234,7 @@ class Secrets:
     @property
     def price_id(self) -> str:
         """The configured Pro price."""
-        return self.web["AURA_WEB_STRIPE_PRICE_ID"]
+        return self.web["LYVURE_WEB_STRIPE_PRICE_ID"]
 
     def labelled(self) -> dict[str, str]:
         """Every secret value by label, high-entropy values only (a date is not a secret).
@@ -245,18 +245,18 @@ class Secrets:
             Label to value.
         """
         values = {
-            "restricted key (AURA_WEB_STRIPE_SECRET_KEY)": self.web.get(
-                "AURA_WEB_STRIPE_SECRET_KEY", ""
+            "restricted key (LYVURE_WEB_STRIPE_SECRET_KEY)": self.web.get(
+                "LYVURE_WEB_STRIPE_SECRET_KEY", ""
             ),
-            "webhook secret (AURA_WEB_STRIPE_WEBHOOK_SECRET)": self.web.get(
-                "AURA_WEB_STRIPE_WEBHOOK_SECRET", ""
+            "webhook secret (LYVURE_WEB_STRIPE_WEBHOOK_SECRET)": self.web.get(
+                "LYVURE_WEB_STRIPE_WEBHOOK_SECRET", ""
             ),
-            "web internal API secret": self.web.get("AURA_WEB_BOT_INTERNAL_API_SECRET", ""),
+            "web internal API secret": self.web.get("LYVURE_WEB_BOT_INTERNAL_API_SECRET", ""),
             "bot internal API secret (INTERNAL_API_SECRET)": self.root.get(
                 "INTERNAL_API_SECRET", ""
             ),
-            "web Discord client secret": self.web.get("AURA_WEB_DISCORD_CLIENT_SECRET", ""),
-            "web Discord bot token": self.web.get("AURA_WEB_DISCORD_BOT_TOKEN", ""),
+            "web Discord client secret": self.web.get("LYVURE_WEB_DISCORD_CLIENT_SECRET", ""),
+            "web Discord bot token": self.web.get("LYVURE_WEB_DISCORD_BOT_TOKEN", ""),
             "bot DISCORD_TOKEN": self.root.get("DISCORD_TOKEN", ""),
             "bot LLM_API_KEY": self.root.get("LLM_API_KEY", ""),
             **self.extra,
@@ -501,7 +501,7 @@ class Stack:
 
     def _environment(self) -> dict[str, str]:
         environment = {
-            k: v for k, v in os.environ.items() if not k.startswith(("AURA_WEB_", "STRIPE_"))
+            k: v for k, v in os.environ.items() if not k.startswith(("LYVURE_WEB_", "STRIPE_"))
         }
         environment.pop("INTERNAL_API_SECRET", None)
         environment["PYTHONPATH"] = os.pathsep.join(
@@ -563,7 +563,7 @@ class Stack:
                 FRONTEND_DIR,
                 {
                     **environment,
-                    "AURA_WEB_BACKEND_ORIGIN": f"http://127.0.0.1:{BACKEND_PORT}",
+                    "LYVURE_WEB_BACKEND_ORIGIN": f"http://127.0.0.1:{BACKEND_PORT}",
                     "NEXT_TELEMETRY_DISABLED": "1",
                 },
                 FRONTEND_PORT,
@@ -644,8 +644,8 @@ def build_backend() -> Any:
 
     from pydantic import SecretStr
 
-    from aura_web.app import create_app
-    from aura_web.config import WebSettings
+    from lyvure_web.app import create_app
+    from lyvure_web.config import WebSettings
     from verify_oauth_fixtures import BOT_TOKEN, CLIENT_ID, CLIENT_SECRET
 
     logging.basicConfig(
@@ -683,11 +683,11 @@ def serve_bot_harness(work: Path) -> None:
     import aiosqlite
     from pydantic import SecretStr
 
-    from aura.billing import PlanGate
-    from aura.billing.internal_api import start_internal_api
-    from aura.config import BillingMode, Settings
-    from aura.db import init_schema
-    from aura.db.subscriptions import load_subscription_records, verify_subscriptions_schema
+    from lyvure.billing import PlanGate
+    from lyvure.billing.internal_api import start_internal_api
+    from lyvure.config import BillingMode, Settings
+    from lyvure.db import init_schema
+    from lyvure.db.subscriptions import load_subscription_records, verify_subscriptions_schema
 
     def clock() -> datetime:
         with suppress(OSError):
@@ -807,7 +807,7 @@ class Run:
     # What the operator says the account's Managed Payments default is set to,
     # if they said; step A3 fails when the detected default disagrees.
     expected_managed_payments_default: bool | None = None
-    # Every run uses its own guild IDs: the backend's reconciler syncs every Aura
+    # Every run uses its own guild IDs: the backend's reconciler syncs every Lyvure
     # subscription in the account into the fresh database, and an earlier run's
     # subscription on the same guild would otherwise decide this run's plan.
     guild_base: int = field(default_factory=lambda: 10**15 + secrets.randbelow(10**12) * 1000)
@@ -895,11 +895,11 @@ class Run:
         return dict(response.json()["plans"][guild_id])
 
     def plan_text(self, guild_id: int, at: datetime) -> str:
-        """The German /aura-plan text the bot would send for a guild at a moment."""
-        from aura.billing import PlanGate
-        from aura.billing.entitlement import GracePolicy
-        from aura.commands.plan import describe_plan
-        from aura.db.subscriptions import load_subscription_records
+        """The German /lyvure-plan text the bot would send for a guild at a moment."""
+        from lyvure.billing import PlanGate
+        from lyvure.billing.entitlement import GracePolicy
+        from lyvure.commands.plan import describe_plan
+        from lyvure.db.subscriptions import load_subscription_records
 
         async def records() -> list[Any]:
             import aiosqlite
@@ -922,7 +922,7 @@ class Run:
 
     def parse(self, payload: dict[str, Any]) -> Any:
         """Feed a real subscription object through the REAL parser."""
-        from aura_web.stripe_api import parse_subscription
+        from lyvure_web.stripe_api import parse_subscription
 
         return parse_subscription(payload, pro_price_id=self.secrets.price_id)
 
@@ -935,7 +935,7 @@ class Run:
 
     def browser(self, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
         """A same-origin browser request through localhost:3000 with the stand-in session."""
-        headers = {"Cookie": f"aura_session={self.session_cookie}"}
+        headers = {"Cookie": f"lyvure_session={self.session_cookie}"}
         if body is not None:
             headers.update(
                 {
@@ -966,12 +966,12 @@ class Run:
             callback = http.get(
                 f"http://localhost:{CAPTURE_PORT}/api/auth/callback",
                 params={"code": code, "state": state},
-                headers={"Cookie": f"aura_oauth_state={state}"},
+                headers={"Cookie": f"lyvure_oauth_state={state}"},
             )
         self.session_cookie = next(
             value.split(";", 1)[0].split("=", 1)[1]
             for value in callback.headers.get_list("set-cookie")
-            if value.startswith("aura_session=")
+            if value.startswith("lyvure_session=")
         )
 
     def _let_a_renewal_draft_finalize(
@@ -1099,7 +1099,7 @@ def step_safety(run: Run) -> None:
     report, bag = run.report, run.secrets
     report.section("STEP 0 -- sandbox-only preconditions")
     key = bag.restricted_key
-    report.note(f"  AURA_WEB_STRIPE_SECRET_KEY: length {len(key)}, prefix {key[:8]}")
+    report.note(f"  LYVURE_WEB_STRIPE_SECRET_KEY: length {len(key)}, prefix {key[:8]}")
     if not report.check(
         "the application's key is a test-mode key (rk_test_/sk_test_)",
         key.startswith(("rk_test_", "sk_test_")),
@@ -1116,7 +1116,7 @@ def step_safety(run: Run) -> None:
     probe = httpx.post(
         f"{STRIPE_API}/v1/payouts",
         headers=run.key_headers(),
-        data={"aura_verification_probe": "1"},
+        data={"lyvure_verification_probe": "1"},
         timeout=30,
     )
     message = str((probe.json().get("error") or {}).get("message", ""))
@@ -1143,14 +1143,14 @@ def step_safety(run: Run) -> None:
         f"  listener secret fingerprint {fingerprint(printed)}, configured {fingerprint(bag.webhook_secret)}"
     )
     if not report.check(
-        "the listener's signing secret equals AURA_WEB_STRIPE_WEBHOOK_SECRET (by hash)",
+        "the listener's signing secret equals LYVURE_WEB_STRIPE_WEBHOOK_SECRET (by hash)",
         hmac.compare_digest(printed, bag.webhook_secret),
     ):
         raise SandboxRefusal("the listener signs with a different secret than web/.env holds")
     report.check(
-        "INTERNAL_API_SECRET equals AURA_WEB_BOT_INTERNAL_API_SECRET (by hash)",
+        "INTERNAL_API_SECRET equals LYVURE_WEB_BOT_INTERNAL_API_SECRET (by hash)",
         hmac.compare_digest(
-            bag.internal_secret, bag.web.get("AURA_WEB_BOT_INTERNAL_API_SECRET", "")
+            bag.internal_secret, bag.web.get("LYVURE_WEB_BOT_INTERNAL_API_SECRET", "")
         ),
     )
 
@@ -1184,7 +1184,7 @@ def step_permissions(run: Run) -> None:
             response = httpx.post(
                 f"{STRIPE_API}{path}",
                 headers=run.key_headers(),
-                data={"aura_verification_probe": "1"},
+                data={"lyvure_verification_probe": "1"},
                 timeout=30,
             )
         else:
@@ -1371,7 +1371,7 @@ def new_clock(run: Run, name: str) -> Clock:
     return Clock(clock["id"], customer["id"], visa["id"], failing["id"])
 
 
-def aura_subscription(
+def lyvure_subscription(
     run: Run,
     customer: str,
     guild: str,
@@ -1404,8 +1404,8 @@ def step_first_subscription_and_tamper(run: Run) -> tuple[Clock, dict[str, Any]]
     report.note(
         "  Checkout-created subscription only in how it was created (metadata, price and shape are the same)."
     )
-    clock = new_clock(run, "aura-verify-lifecycle")
-    subscription = aura_subscription(
+    clock = new_clock(run, "lyvure-verify-lifecycle")
+    subscription = lyvure_subscription(
         run, clock.customer, run.guild(1100), record="lifecycle subscription (guild +1100)"
     )
     run.settle()
@@ -1435,7 +1435,7 @@ def step_first_subscription_and_tamper(run: Run) -> tuple[Clock, dict[str, Any]]
         run.plan(run.guild(1100))["tier"] == "pro"
         and run.plan(run.guild(1100))["basis"] == "subscription",
     )
-    report.note(f"  /aura-plan: {run.plan_text(int(run.guild(1100)), datetime.now(UTC))}")
+    report.note(f"  /lyvure-plan: {run.plan_text(int(run.guild(1100)), datetime.now(UTC))}")
 
     report.section(
         "STEP A4 -- tampering with a real, correctly signed delivery (full chain via Next.js)"
@@ -1571,7 +1571,7 @@ def step_lifecycle(run: Run, clock: Clock, subscription: dict[str, Any]) -> None
             f"gate at grace end {offset:+d} s: {tier}", run.plan(run.guild(1100))["tier"] == tier
         )
     report.note(
-        f"  /aura-plan inside the grace: {run.plan_text(int(run.guild(1100)), datetime.fromtimestamp(grace_end - 60, tz=UTC))}"
+        f"  /lyvure-plan inside the grace: {run.plan_text(int(run.guild(1100)), datetime.fromtimestamp(grace_end - 60, tz=UTC))}"
     )
     payload = run.lifecycle_step(
         "C09_retries_exhausted",
@@ -1674,8 +1674,8 @@ def step_cancel_at_period_end(run: Run) -> None:
     report.section(
         "STEP C13 -- cancel_at_period_end, the period end, customer.subscription.deleted"
     )
-    clock = new_clock(run, "aura-verify-cancel")
-    subscription = aura_subscription(
+    clock = new_clock(run, "lyvure-verify-cancel")
+    subscription = lyvure_subscription(
         run, clock.customer, run.guild(1300), record="cancel subscription (guild +1300)"
     )
     run.settle()
@@ -1717,9 +1717,9 @@ def step_cancel_at_period_end(run: Run) -> None:
 def step_wrong_price_retry_race(run: Run) -> None:
     """C14 wrong price, C15 retry behaviour, C16 / Attack 4 races -- no clock needed."""
     report = run.report
-    report.section("STEP C14 -- subscriptions carrying Aura metadata but not on the Pro price")
+    report.section("STEP C14 -- subscriptions carrying Lyvure metadata but not on the Pro price")
     product = run.cli.post(
-        "/v1/products", {"name": "Aura Verify Other Plan (sandbox test)"}, record="second product"
+        "/v1/products", {"name": "Lyvure Verify Other Plan (sandbox test)"}, record="second product"
     )
     price = run.cli.post(
         "/v1/prices",
@@ -1732,24 +1732,26 @@ def step_wrong_price_retry_race(run: Run) -> None:
         record="second price",
     )
     customer = run.cli.post(
-        "/v1/customers", {"name": "aura-verify-no-clock"}, record="customer without clock"
+        "/v1/customers", {"name": "lyvure-verify-no-clock"}, record="customer without clock"
     )
     visa = run.cli.post("/v1/payment_methods/pm_card_visa/attach", {"customer": customer["id"]})
     run.cli.post(
         f"/v1/customers/{customer['id']}", {"invoice_settings[default_payment_method]": visa["id"]}
     )
     run.set_bot_clock(None)
-    other = aura_subscription(
+    other = lyvure_subscription(
         run, customer["id"], run.guild(1400), record="other price", items=[(price["id"], 1)]
     )
-    mixed = aura_subscription(
+    mixed = lyvure_subscription(
         run,
         customer["id"],
         run.guild(1401),
         record="Pro + other",
         items=[(run.secrets.price_id, 1), (price["id"], 1)],
     )
-    switched = aura_subscription(run, customer["id"], run.guild(1402), record="Pro, then switched")
+    switched = lyvure_subscription(
+        run, customer["id"], run.guild(1402), record="Pro, then switched"
+    )
     run.settle()
     item_id = run.cli.get(f"/v1/subscriptions/{switched['id']}")["items"]["data"][0]["id"]
     run.cli.post(
@@ -1813,7 +1815,7 @@ def step_wrong_price_retry_race(run: Run) -> None:
     )
 
     report.section("STEP C16 / ATTACK 4 -- racing real state changes; read-after-write")
-    racer = aura_subscription(
+    racer = lyvure_subscription(
         run, customer["id"], run.guild(1500), record="race subscription (guild +1500)"
     )
     run.settle()
@@ -1844,19 +1846,19 @@ def step_wrong_price_retry_race(run: Run) -> None:
         emitted <= set(ledger) and len(ledger) == len(set(ledger)),
         f"missing {sorted(emitted - set(ledger))}",
     )
-    reader = aura_subscription(
+    reader = lyvure_subscription(
         run, customer["id"], run.guild(1501), record="read-after-write subscription (guild +1501)"
     )
     stale = 0
     for number in range(1, 26):
-        run.cli.post(f"/v1/subscriptions/{reader['id']}", {"metadata[aura_seq]": str(number)})
+        run.cli.post(f"/v1/subscriptions/{reader['id']}", {"metadata[lyvure_seq]": str(number)})
         read = httpx.get(
             f"{STRIPE_API}/v1/subscriptions/{reader['id']}",
             headers=run.key_headers(),
             params=(("expand[]", "latest_invoice"),),
             timeout=30,
         ).json()
-        stale += read["metadata"].get("aura_seq") != str(number)
+        stale += read["metadata"].get("lyvure_seq") != str(number)
     report.check(
         "25 writes each read back immediately with the app's key: no stale read",
         stale == 0,
@@ -1872,15 +1874,15 @@ def step_statuses(run: Run) -> None:
     now = int(time.time())
     clock = run.cli.post(
         "/v1/test_helpers/test_clocks",
-        {"frozen_time": str(now), "name": "aura-verify-statuses"},
-        record="clock aura-verify-statuses",
+        {"frozen_time": str(now), "name": "lyvure-verify-statuses"},
+        record="clock lyvure-verify-statuses",
     )
     trial_customer = run.cli.post("/v1/customers", {"test_clock": clock["id"], "name": "trial"})
     incomplete_customer = run.cli.post(
         "/v1/customers", {"test_clock": clock["id"], "name": "incomplete"}
     )
     run.set_bot_clock(now)
-    trial = aura_subscription(
+    trial = lyvure_subscription(
         run,
         trial_customer["id"],
         run.guild(1600),
@@ -1890,7 +1892,7 @@ def step_statuses(run: Run) -> None:
             "trial_settings[end_behavior][missing_payment_method]": "pause",
         },
     )
-    incomplete = aura_subscription(
+    incomplete = lyvure_subscription(
         run,
         incomplete_customer["id"],
         run.guild(1601),
@@ -1921,7 +1923,7 @@ def step_wrong_credentials(run: Run) -> list[str]:
     report = run.report
     report.section("ATTACK 3 -- a wrong restricted key, and a live-looking key")
     wrong_key, live_key = _fabricated("rk_test_"), _fabricated("sk_live_")
-    environment = {**run.stack.commands()["backend"][2], "AURA_WEB_STRIPE_SECRET_KEY": wrong_key}
+    environment = {**run.stack.commands()["backend"][2], "LYVURE_WEB_STRIPE_SECRET_KEY": wrong_key}
     log_path = run.work / "logs" / "backend_wrong_key.log"
     with log_path.open("wb") as log:
         process = subprocess.Popen(
@@ -1947,7 +1949,7 @@ def step_wrong_credentials(run: Run) -> list[str]:
                 time.sleep(0.2)
             some_subscription = next(s for s, label in run.cli.created if s.startswith("sub_"))
             event = {
-                "id": "evt_auraVerifyWrongKey" + secrets.token_hex(6),
+                "id": "evt_lyvureVerifyWrongKey" + secrets.token_hex(6),
                 "object": "event",
                 "livemode": False,
                 "type": "customer.subscription.updated",
@@ -1981,7 +1983,7 @@ def step_wrong_credentials(run: Run) -> list[str]:
             process.wait(timeout=15)
     report.check(
         "wrong key: its startup self-check named a rejected key (HTTP 401), without the key",
-        "Stripe rejected AURA_WEB_STRIPE_SECRET_KEY itself (HTTP 401)" in log_path.read_text(),
+        "Stripe rejected LYVURE_WEB_STRIPE_SECRET_KEY itself (HTTP 401)" in log_path.read_text(),
     )
     report.check(
         "wrong key: not in its log, not even its last 8 characters",
@@ -2007,10 +2009,10 @@ def step_wrong_credentials(run: Run) -> list[str]:
     thread.start()
     live_env = {
         **run.stack.commands()["backend"][2],
-        "AURA_WEB_STRIPE_SECRET_KEY": live_key,
-        "AURA_WEB_STRIPE_API_BASE": f"http://127.0.0.1:{RECORDER_PORT}",
-        "AURA_WEB_DISCORD_API_BASE": f"http://127.0.0.1:{RECORDER_PORT}",
-        "AURA_WEB_BOT_INTERNAL_API_URL": f"http://127.0.0.1:{RECORDER_PORT}",
+        "LYVURE_WEB_STRIPE_SECRET_KEY": live_key,
+        "LYVURE_WEB_STRIPE_API_BASE": f"http://127.0.0.1:{RECORDER_PORT}",
+        "LYVURE_WEB_DISCORD_API_BASE": f"http://127.0.0.1:{RECORDER_PORT}",
+        "LYVURE_WEB_BOT_INTERNAL_API_URL": f"http://127.0.0.1:{RECORDER_PORT}",
     }
     live_log = run.work / "logs" / "backend_live_key.log"
     with live_log.open("wb") as log:
@@ -2019,7 +2021,7 @@ def step_wrong_credentials(run: Run) -> list[str]:
                 sys.executable,
                 "-m",
                 "uvicorn",
-                "aura_web.app:build_app",
+                "lyvure_web.app:build_app",
                 "--factory",
                 "--host",
                 "127.0.0.1",
@@ -2060,7 +2062,7 @@ def step_leak_scan(run: Run, fabricated: list[str], extra_files: list[Path]) -> 
     values = dict(run.secrets.labelled())
     for index, value in enumerate(fabricated, start=1):
         values[f"fabricated key #{index}"] = value
-    canary = "aura-canary-" + secrets.token_hex(16)
+    canary = "lyvure-canary-" + secrets.token_hex(16)
     values["positive control canary"] = canary
     planted = run.work / "logs" / "canary.log"
     planted.write_text(f"planted: {canary}\n")
@@ -2162,7 +2164,7 @@ def main() -> int:
 
     bag = Secrets.load()
     report = Report(bag)
-    work = Path(tempfile.mkdtemp(prefix="aura-stripe-verify-"))
+    work = Path(tempfile.mkdtemp(prefix="lyvure-stripe-verify-"))
     for sub in ("logs", "captures", "raw"):
         (work / sub).mkdir(mode=0o700)
     report.note("PHASE 4c-F01 -- STRIPE SANDBOX VERIFICATION (automated rerun)")

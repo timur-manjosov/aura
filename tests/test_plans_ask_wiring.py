@@ -1,4 +1,4 @@
-"""Stufe 6a: /aura-ask on three plans, end to end against a real database.
+"""Stufe 6a: /lyvure-ask on three plans, end to end against a real database.
 
 The command callback runs with a real PlanGate built from settings. Over a
 limit the asker always gets the free fact list (no model, an ephemeral note
@@ -18,14 +18,14 @@ import discord
 import pytest
 from fastembed import TextEmbedding
 
-from aura.billing import PlanGate
-from aura.commands.ask import ask_command
-from aura.config import BillingMode, Settings
-from aura.db.proactive_posts import record_proactive_post
-from aura.db.repository import init_schema
-from aura.facts_service import add_fact
-from aura.grounding import GroundingOutcome
-from aura.synthesis import SynthesisResult
+from lyvure.billing import PlanGate
+from lyvure.commands.ask import ask_command
+from lyvure.config import BillingMode, Settings
+from lyvure.db.proactive_posts import record_proactive_post
+from lyvure.db.repository import init_schema
+from lyvure.facts_service import add_fact
+from lyvure.grounding import GroundingOutcome
+from lyvure.synthesis import SynthesisResult
 
 FREE = 100000000000000001
 PRO = 200000000000000002
@@ -92,9 +92,9 @@ async def _ask(interaction: MagicMock, question: str = "When does the event star
         )
     )
     with (
-        patch("aura.commands.ask.synthesize_answer", synth),
+        patch("lyvure.commands.ask.synthesize_answer", synth),
         patch(
-            "aura.commands.ask.verify_answer_grounded",
+            "lyvure.commands.ask.verify_answer_grounded",
             AsyncMock(return_value=GroundingOutcome.GROUNDED),
         ),
     ):
@@ -164,7 +164,7 @@ class TestTheMonthOnAsk:
         await _fact(conn, embedding_model, guild_id=PRO)
         interaction = _interaction(conn, embedding_model, _settings(), guild_id=PRO)
         with patch(
-            "aura.plans.answers.acquire_ask_locked",
+            "lyvure.plans.answers.acquire_ask_locked",
             AsyncMock(side_effect=aiosqlite.OperationalError("database is locked")),
         ):
             synth = await _ask(interaction)

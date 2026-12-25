@@ -2,12 +2,12 @@
 confuse with production data.
 
 Synthetic guilds, synthetic facts and synthetic embeddings must never touch
-`data/aura.db`. "Must never" is not a convention here -- a convention is a
+`data/lyvure.db`. "Must never" is not a convention here -- a convention is a
 comment someone can typo past. Four independent layers have to agree before a
 single byte is written, and each one alone is sufficient to stop the accident:
 
 1. **The path must name itself.** The database's own filename has to contain
-   the token "synthetic". A mistyped `--db data/aura.db` fails on the filename
+   the token "synthetic". A mistyped `--db data/lyvure.db` fails on the filename
    before anything opens.
 2. **Known production paths are refused outright.** The packaged default, the
    `DATABASE_PATH` environment variable, and whatever `.env` sets are all
@@ -25,7 +25,7 @@ Layer 3 is the load-bearing one, because it is the only layer that inspects the
 happens early and legibly, in the common case where someone simply passed the
 wrong path.
 
-The schema itself is the real `aura.db.repository.init_schema`, not a copy: the
+The schema itself is the real `lyvure.db.repository.init_schema`, not a copy: the
 whole point of this corpus is to run the shipped Stage 2 retrieval against it,
 and retrieval reads through `get_active_facts`, which reads the production
 tables. A hand-written stand-in schema here would mean measuring something
@@ -42,12 +42,12 @@ from pathlib import Path
 import aiosqlite
 from dotenv import dotenv_values
 
-from aura.config import Settings
-from aura.db.repository import init_schema
+from lyvure.config import Settings
+from lyvure.db.repository import init_schema
 
 # The filename token every scratch database must carry. Checked against the
 # file's own name, not the directory, so a "synthetic" directory holding
-# `aura.db` still fails.
+# `lyvure.db` still fails.
 REQUIRED_PATH_TOKEN = "synthetic"
 
 # The table whose presence marks a database as scratch. Production's schema.sql
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS {MARKER_TABLE} (
 """
 
 # Tables that exist ONLY in a scratch database. Two things live here that the
-# production schema has no place for: the corpus's own messages (Aura stores no
+# production schema has no place for: the corpus's own messages (Lyvure stores no
 # message text at all -- a fact references its origin by ID, per CLAUDE.md's
 # knowledge model), and the mapping from a generated fact's stable corpus key
 # back to the database row it became, which is what lets the simulator score a
@@ -155,7 +155,7 @@ def assert_safe_scratch_path(path: Path) -> Path:
     filename does not identify itself as synthetic, or if it resolves to (or
     sits beside) any path this deployment might mean by "the real database".
 
-    Deliberately checks the *resolved* path, so `../data/aura.db`, a symlink
+    Deliberately checks the *resolved* path, so `../data/lyvure.db`, a symlink
     into `data/`, and an absolute path all collapse to the same comparison.
     """
     resolved = Path(path).expanduser().resolve()

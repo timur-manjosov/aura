@@ -34,17 +34,6 @@ import pytest
 import pytest_asyncio
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.internal_api import InternalApiServer, start_internal_api
-from aura.config import BillingMode, Settings
-from aura.db.repository import init_schema
-from aura.db.subscriptions import count_processed_events, load_subscription_records
-from aura_web.app import create_app
-from aura_web.bot_billing import ApplyOutcome, BotBillingClient, BotBillingError
-from aura_web.config import WebSettings
-from aura_web.discord_api import DiscordClient
-from aura_web.price_plans import PriceCatalog, build_catalog
-from aura_web.stripe_api import StripeClient, parse_subscription
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_discord import (
     PERMISSION_MANAGE_GUILD,
@@ -54,6 +43,17 @@ from fake_discord import (
     create_fake_discord,
 )
 from fake_stripe import FakeStripeState, create_fake_stripe, sign_webhook
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.internal_api import InternalApiServer, start_internal_api
+from lyvure.config import BillingMode, Settings
+from lyvure.db.repository import init_schema
+from lyvure.db.subscriptions import count_processed_events, load_subscription_records
+from lyvure_web.app import create_app
+from lyvure_web.bot_billing import ApplyOutcome, BotBillingClient, BotBillingError
+from lyvure_web.config import WebSettings
+from lyvure_web.discord_api import DiscordClient
+from lyvure_web.price_plans import PriceCatalog, build_catalog
+from lyvure_web.stripe_api import StripeClient, parse_subscription
 from tests.test_audit_4c_whole_path import manager_client
 
 SECRET = "contract-test-internal-api-secret-" + "0" * 20
@@ -245,7 +245,7 @@ class Stack:
 @pytest_asyncio.fixture
 async def stack(real_bot: RealBot) -> AsyncIterator[Stack]:
     discord_state = FakeDiscordState()
-    discord_state.guilds = {"1000": FakeGuild(id="1000", name="Aura Test Server")}
+    discord_state.guilds = {"1000": FakeGuild(id="1000", name="Lyvure Test Server")}
     discord_state.bot_guild_ids = {"1000"}
     discord_state.users = {
         "5000": FakeUser(
@@ -612,8 +612,8 @@ class TestTheNewStandingIsPartOfTheContract:
         assert plans["1000"].tier == "pro"
 
     def test_the_web_client_knows_every_standing_the_bot_can_send(self) -> None:
-        from aura.billing import Standing
-        from aura_web.bot_billing import _KNOWN_STANDINGS
+        from lyvure.billing import Standing
+        from lyvure_web.bot_billing import _KNOWN_STANDINGS
 
         assert {standing.value for standing in Standing} == _KNOWN_STANDINGS
 

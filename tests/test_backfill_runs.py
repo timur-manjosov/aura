@@ -1,4 +1,4 @@
-"""Tests for aura.db.backfill_runs: the run lifecycle, and the cursor's guarantees.
+"""Tests for lyvure.db.backfill_runs: the run lifecycle, and the cursor's guarantees.
 
 Three properties are load-bearing here and each has its own class:
 
@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 import aiosqlite
 import pytest
 
-from aura.db.backfill_runs import (
+from lyvure.db.backfill_runs import (
     TERMINAL_STATES,
     BackfillAlreadyActiveError,
     BackfillState,
@@ -35,7 +35,7 @@ from aura.db.backfill_runs import (
     set_run_state,
     start_backfill_run,
 )
-from aura.db.repository import init_schema
+from lyvure.db.repository import init_schema
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -571,7 +571,7 @@ class TestRestartDurability:
     async def test_a_cursor_survives_a_restart_and_resumes_from_exactly_where_it_was(
         self, tmp_path
     ) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(path)
         await init_schema(first)
@@ -601,7 +601,7 @@ class TestRestartDurability:
             await second.close()
 
     async def test_the_one_live_run_rule_survives_a_restart(self, tmp_path) -> None:
-        path = tmp_path / "aura.db"
+        path = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(path)
         await init_schema(first)

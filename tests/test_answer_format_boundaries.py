@@ -2,23 +2,23 @@
 
 The design (P4) places the new modules carefully:
 
-* `aura.theme` is constants at the bottom of the graph: it imports nothing from
-  aura.
-* `aura.answer_contract` reaches the model but no Discord, database or retrieval
-  module; `aura.answer_check` the same.
-* `aura.answer_card` renders: it imports Discord's types but no LLM client, no
+* `lyvure.theme` is constants at the bottom of the graph: it imports nothing from
+  lyvure.
+* `lyvure.answer_contract` reaches the model but no Discord, database or retrieval
+  module; `lyvure.answer_check` the same.
+* `lyvure.answer_card` renders: it imports Discord's types but no LLM client, no
   database, no retrieval, no grounding.
-* Only the two answering triggers (/aura-ask and the proactive responder) and
+* Only the two answering triggers (/lyvure-ask and the proactive responder) and
   the operator preview use the model-calling part of the format (the contract
-  and the check). Since P5 the digest, onboarding, /aura-plan and the command
-  notices also render through `aura.answer_card` -- via `aura.cards` and
-  `aura.card_delivery` -- but only the renderer: no package outside the two
+  and the check). Since P5 the digest, onboarding, /lyvure-plan and the command
+  notices also render through `lyvure.answer_card` -- via `lyvure.cards` and
+  `lyvure.card_delivery` -- but only the renderer: no package outside the two
   answering triggers imports the contract or the check, and the digest and
   onboarding import no model-calling module at all, so they stay free of LLM
   calls. Extraction, backfill, retrieval, billing and the database layer import
   none of the format.
-* The legacy grounding check (`aura.grounding`) and the legacy synthesis
-  (`aura.synthesis`) import nothing of the new format: the legacy path does not
+* The legacy grounding check (`lyvure.grounding`) and the legacy synthesis
+  (`lyvure.synthesis`) import nothing of the new format: the legacy path does not
   depend on it at all.
 """
 
@@ -30,9 +30,9 @@ from pathlib import Path
 
 import pytest
 
-_SRC = Path(__file__).resolve().parent.parent / "src" / "aura"
+_SRC = Path(__file__).resolve().parent.parent / "src" / "lyvure"
 _NEW_MODULES = frozenset(
-    {"aura.answer_contract", "aura.answer_card", "aura.answer_check", "aura.theme"}
+    {"lyvure.answer_contract", "lyvure.answer_card", "lyvure.answer_check", "lyvure.theme"}
 )
 _LLM_CLIENTS = frozenset({"litellm", "openai", "anthropic"})
 
@@ -48,7 +48,7 @@ def _imports(path: Path) -> Iterator[str]:
 
 
 def _module_name(path: Path) -> str:
-    return "aura." + ".".join(path.relative_to(_SRC).with_suffix("").parts)
+    return "lyvure." + ".".join(path.relative_to(_SRC).with_suffix("").parts)
 
 
 def _files_importing_new_modules() -> set[str]:
@@ -62,8 +62,8 @@ def _files_importing_new_modules() -> set[str]:
     return found
 
 
-def test_the_theme_imports_nothing_from_aura() -> None:
-    assert not [m for m in _imports(_SRC / "theme.py") if m == "aura" or m.startswith("aura.")]
+def test_the_theme_imports_nothing_from_lyvure() -> None:
+    assert not [m for m in _imports(_SRC / "theme.py") if m == "lyvure" or m.startswith("lyvure.")]
 
 
 @pytest.mark.parametrize("module", ["answer_contract.py", "answer_check.py"])
@@ -72,7 +72,9 @@ def test_the_model_calling_modules_reach_no_discord_database_or_retrieval(module
 
     assert not {m for m in imported if m == "discord" or m.startswith("discord.")}
     assert not {
-        m for m in imported if m.startswith(("aura.db.repository", "aura.retrieval", "aiosqlite"))
+        m
+        for m in imported
+        if m.startswith(("lyvure.db.repository", "lyvure.retrieval", "aiosqlite"))
     }
 
 
@@ -81,29 +83,34 @@ def test_the_renderer_reaches_no_model_database_retrieval_or_grounding() -> None
 
     assert not imported & _LLM_CLIENTS
     assert not {
-        m for m in imported if m.startswith(("aura.retrieval", "aura.grounding", "aiosqlite"))
+        m for m in imported if m.startswith(("lyvure.retrieval", "lyvure.grounding", "aiosqlite"))
     }
-    assert not {m for m in imported if m.startswith("aura.db.") and m != "aura.db.models"}
+    assert not {m for m in imported if m.startswith("lyvure.db.") and m != "lyvure.db.models"}
 
 
-_MODEL_CALLING_MODULES = frozenset({"aura.answer_contract", "aura.answer_check"})
+_MODEL_CALLING_MODULES = frozenset({"lyvure.answer_contract", "lyvure.answer_check"})
 _LEGACY_MODEL_CALLING_MODULES = frozenset(
-    {"aura.synthesis", "aura.grounding", "aura.variants_service", "aura.extraction.distiller"}
+    {
+        "lyvure.synthesis",
+        "lyvure.grounding",
+        "lyvure.variants_service",
+        "lyvure.extraction.distiller",
+    }
 )
 
 
 def test_only_the_answering_triggers_and_the_preview_use_the_new_format() -> None:
     assert _files_importing_new_modules() == {
-        "aura.commands.ask",
-        "aura.commands.operator",
-        "aura.commands.preview_samples",
-        "aura.proactive.responder",
+        "lyvure.commands.ask",
+        "lyvure.commands.operator",
+        "lyvure.commands.preview_samples",
+        "lyvure.proactive.responder",
         # P5: the card looks of the other message families, renderer only.
-        "aura.cards",
-        "aura.card_delivery",
-        "aura.commands.notices",
+        "lyvure.cards",
+        "lyvure.card_delivery",
+        "lyvure.commands.notices",
         # Stufe 6a: the plan refusal's card look names its message kind.
-        "aura.commands.plan",
+        "lyvure.commands.plan",
     }
 
 
@@ -116,9 +123,9 @@ def test_only_the_answering_triggers_reach_the_contract_or_the_check() -> None:
         if set(_imports(path)) & _MODEL_CALLING_MODULES:
             reaching.add(name)
     assert reaching == {
-        "aura.commands.ask",
-        "aura.commands.preview_samples",
-        "aura.proactive.responder",
+        "lyvure.commands.ask",
+        "lyvure.commands.preview_samples",
+        "lyvure.proactive.responder",
     }
 
 
@@ -133,7 +140,7 @@ def test_the_card_modules_reach_no_model(module: str) -> None:
     imported = set(_imports(_SRC / module))
     assert not imported & _LLM_CLIENTS
     assert not imported & (_MODEL_CALLING_MODULES | _LEGACY_MODEL_CALLING_MODULES)
-    assert not {m for m in imported if m.startswith(("aura.retrieval", "aiosqlite"))}
+    assert not {m for m in imported if m.startswith(("lyvure.retrieval", "aiosqlite"))}
 
 
 @pytest.mark.parametrize("package", ["digest", "onboarding"])
@@ -142,7 +149,7 @@ def test_digest_and_onboarding_stay_free_of_model_calls(package: str) -> None:
         imported = set(_imports(path))
         assert not imported & _LLM_CLIENTS, path
         assert not imported & (_MODEL_CALLING_MODULES | _LEGACY_MODEL_CALLING_MODULES), path
-        assert not {m for m in imported if m.startswith("aura.extraction")}, path
+        assert not {m for m in imported if m.startswith("lyvure.extraction")}, path
 
 
 @pytest.mark.parametrize(
@@ -154,6 +161,6 @@ def test_the_legacy_path_does_not_depend_on_the_new_format(module: str) -> None:
 
 def test_the_check_would_catch_a_violation(tmp_path: Path) -> None:
     probe = tmp_path / "probe.py"
-    probe.write_text("from aura.answer_card import card_to_embed\n", encoding="utf-8")
+    probe.write_text("from lyvure.answer_card import card_to_embed\n", encoding="utf-8")
 
-    assert set(_imports(probe)) & _NEW_MODULES == {"aura.answer_card"}
+    assert set(_imports(probe)) & _NEW_MODULES == {"lyvure.answer_card"}

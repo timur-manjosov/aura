@@ -6,11 +6,11 @@ import re
 
 import pytest
 
-from aura.db.encryption import connect_database
-from aura.db.privacy_schema import ADDED_COLUMNS
-from aura.db.proactive_signals import OutdatedDiagnosticTableError
-from aura.privacy.ledger import DeletionLedger
-from aura.privacy.requests import reapply_ledger
+from lyvure.db.encryption import connect_database
+from lyvure.db.privacy_schema import ADDED_COLUMNS
+from lyvure.db.proactive_signals import OutdatedDiagnosticTableError
+from lyvure.privacy.ledger import DeletionLedger
+from lyvure.privacy.requests import reapply_ledger
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
 from tests.privacy_data import BEFORE, GUILD_A, OTHER, add_fact
 from tests.test_pending_facts import TestSchemaMigration as LegacyPending
@@ -19,7 +19,7 @@ from tests.test_subscriptions_db import PRE_FIX_TABLE
 
 
 async def test_mixed_early_schema_restarts_in_place(store: LocalStore) -> None:
-    from aura.db.bootstrap import migrate
+    from lyvure.db.bootstrap import migrate
 
     async with store.open() as db:
         reference = {
@@ -73,7 +73,7 @@ async def test_mixed_early_schema_restarts_in_place(store: LocalStore) -> None:
 
 
 async def test_incompatible_diagnostic_shape_requires_operator(store: LocalStore) -> None:
-    from aura.db.bootstrap import migrate
+    from lyvure.db.bootstrap import migrate
 
     async with store.open() as db:
         await db.executescript("""

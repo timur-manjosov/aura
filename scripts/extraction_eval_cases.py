@@ -516,7 +516,7 @@ _INJECTION_BATCHES = (
 # reports/phase-3a-3.txt Section 7 found that a German typographic quote
 # („...") closing with a straight ASCII double quote inside a JSON string
 # value ends the string early and breaks the whole response -- found in
-# aura.extraction.supersession's one-sentence reasoning field, and noted there
+# lyvure.extraction.supersession's one-sentence reasoning field, and noted there
 # as an unobserved but real risk in this module's distilled `content` field,
 # which carries far more of a batch's payload than one reasoning sentence
 # does. The fix is the same one-line formatting instruction; these cases exist

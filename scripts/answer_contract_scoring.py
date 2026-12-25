@@ -308,7 +308,7 @@ def score_contract(case: AnswerCase, parsed: dict[str, Any] | None) -> Score:
     case
         The case.
     parsed
-        The reply's JSON object if it passed `aura.answer_contract`'s
+        The reply's JSON object if it passed `lyvure.answer_contract`'s
         validation, else None.
 
     Returns

@@ -188,7 +188,7 @@
   "setup_overview_empty_title": "Brak serwerów do konfiguracji",
   "setup_overview_empty_body": "Ta lista pokazuje serwery, na których masz uprawnienie „Zarządzanie serwerem” lub „Administrator”.",
   "setup_back_to_overview": "Wszystkie serwery",
-  "setup_aura_absent_hint": "Ktoś z uprawnieniem „Zarządzanie serwerem” musi najpierw dodać Aurę do tego serwera, zanim da się go tu skonfigurować.",
+  "setup_lyvure_absent_hint": "Ktoś z uprawnieniem „Zarządzanie serwerem” musi najpierw dodać Aurę do tego serwera, zanim da się go tu skonfigurować.",
   "setup_invite_button": "Dodaj Aurę do tego serwera",
   "setup_open_button": "Otwórz konfigurację",
   "setup_features_count": "Włączone funkcje: {count} z 4",

@@ -63,7 +63,7 @@ class Assumptions:
     vat_rate
         German VAT, used when the price is VAT-inclusive.
     vps_eur_per_month, domain_eur_per_month
-        PLACEHOLDERS for Timur to replace; Aura carries all of it here.
+        PLACEHOLDERS for Timur to replace; Lyvure carries all of it here.
     free_guilds_per_paid
         How many Free guilds each paying guild carries.
     free_active_share, free_asks_per_active_day
@@ -139,7 +139,7 @@ class Usage:
 
 SMALL: Final = Usage("small community", 5, 3, 5, 1, False, 0, 20)
 ACTIVE: Final = Usage("active community", 20, 15, 20, 5, False, 30, 60)
-# Every per-guild cap at TODAY's default saturated every day; /aura-ask, which
+# Every per-guild cap at TODAY's default saturated every day; /lyvure-ask, which
 # has no cap today, at 150/day.
 SATURATED_TODAY: Final = Usage("saturated, today's caps", 150, 60, 50, 50, True, 300, 300)
 # Proposed fair-use caps, sized so that ONE guild saturating every cap every
@@ -165,7 +165,7 @@ def mini_usd(tokens_in: float, tokens_out: float, a: Assumptions) -> float:
 
 
 def ask_cost_usd(a: Assumptions, *, redesigned: bool) -> float:
-    """Return one typical /aura-ask: synthesis plus grounding."""
+    """Return one typical /lyvure-ask: synthesis plus grounding."""
     if redesigned:
         synthesis = haiku_usd(
             a.synthesis_system_tokens_new + a.synthesis_user_tokens, a.synthesis_out_tokens_new, a
@@ -178,14 +178,14 @@ def ask_cost_usd(a: Assumptions, *, redesigned: bool) -> float:
 
 
 def bounded_ask_cost_usd(a: Assumptions) -> float:
-    """Return the worst case of one /aura-ask once the proposed input/output bounds exist."""
+    """Return the worst case of one /lyvure-ask once the proposed input/output bounds exist."""
     return haiku_usd(a.bounded_synthesis_in_tokens, a.bounded_synthesis_out_tokens, a) + mini_usd(
         a.bounded_grounding_in_tokens, a.bounded_grounding_out_tokens, a
     )
 
 
 def unbounded_ask_cost_usd(a: Assumptions) -> float:
-    """Return today's pathological /aura-ask: ten 4,000-char facts, output until the 30 s timeout."""
+    """Return today's pathological /lyvure-ask: ten 4,000-char facts, output until the 30 s timeout."""
     return haiku_usd(14_000, 5_000, a) + mini_usd(5_000, 300, a)
 
 
@@ -270,16 +270,16 @@ def monthly_profit_eur(
 def print_tables(a: Assumptions) -> None:
     """Print every table the report uses."""
     print("## Per-call cost (USD)")
-    print(f"/aura-ask today, typical            {ask_cost_usd(a, redesigned=False):.4f}")
-    print(f"/aura-ask redesigned, typical       {ask_cost_usd(a, redesigned=True):.4f}")
-    print(f"/aura-ask worst case after bounds   {bounded_ask_cost_usd(a):.4f}")
-    print(f"/aura-ask pathological today        {unbounded_ask_cost_usd(a):.4f}")
+    print(f"/lyvure-ask today, typical            {ask_cost_usd(a, redesigned=False):.4f}")
+    print(f"/lyvure-ask redesigned, typical       {ask_cost_usd(a, redesigned=True):.4f}")
+    print(f"/lyvure-ask worst case after bounds   {bounded_ask_cost_usd(a):.4f}")
+    print(f"/lyvure-ask pathological today        {unbounded_ask_cost_usd(a):.4f}")
     print(
         f"proactive escalation today/new      {proactive_cost_usd(a, redesigned=False):.4f}"
         f" / {proactive_cost_usd(a, redesigned=True):.4f}"
     )
     sonnet = replace(a, haiku_in_usd_per_mtok=2.0, haiku_out_usd_per_mtok=10.0)
-    print(f"/aura-ask redesigned on Sonnet 5.5  {ask_cost_usd(sonnet, redesigned=True):.4f}")
+    print(f"/lyvure-ask redesigned on Sonnet 5.5  {ask_cost_usd(sonnet, redesigned=True):.4f}")
     print(f"LLM query rewrite (Haiku, 450/60)   {haiku_usd(450, 60, a):.4f}")
     print(f"LLM query rewrite (4o-mini)         {mini_usd(450, 60, a):.5f}")
 

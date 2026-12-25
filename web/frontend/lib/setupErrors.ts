@@ -1,14 +1,14 @@
 /**
  * Backend error codes of the setup routes, mapped to their catalogue keys.
  *
- * The backend answers with codes from a closed set (aura_web.errors.ErrorCode);
+ * The backend answers with codes from a closed set (lyvure_web.errors.ErrorCode);
  * the page turns each into a sentence here. A code not listed is shown as the
  * generic error, never as itself. A test checks every code here against the
  * backend's set and every key against every catalogue.
  */
 export const SETUP_ERROR_KEYS: Readonly<Record<string, string>> = {
   guild_not_manageable: "setup_error_not_manageable",
-  aura_not_in_guild: "setup_aura_absent_hint",
+  lyvure_not_in_guild: "setup_lyvure_absent_hint",
   setup_disabled: "setup_error_disabled",
   setup_unavailable: "setup_error_unavailable",
   setup_unsupported: "setup_error_unsupported",

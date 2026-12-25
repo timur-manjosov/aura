@@ -4,8 +4,8 @@
  * What Aura keeps for one server, counted, and how a server deletes or
  * exports it -- in Discord. The web deletes and exports nothing.
  *
- * The commands named here are the bot's own (aura.commands.data_admin and
- * aura.commands.privacy); each is said to be available only when the bot's
+ * The commands named here are the bot's own (lyvure.commands.data_admin and
+ * lyvure.commands.privacy); each is said to be available only when the bot's
  * switch for it is on. The page makes no legal statement: the periods it
  * names are the bot's configuration, read from the bot.
  */
@@ -111,15 +111,15 @@ function DataSections({ data, locale, translate }: { data: DataOverview; locale:
           <Notice tone="info">{translate("data_commands_off")}</Notice>
         )}
         <ul className={`${styles.plainList} ${styles.commandList}`}>
-          <CommandLine command="/aura-forget" body={translate("data_command_forget")} available={privacy.data_deletion} translate={translate} />
+          <CommandLine command="/lyvure-forget" body={translate("data_command_forget")} available={privacy.data_deletion} translate={translate} />
           <CommandLine
-            command="/aura-delete-server-data"
+            command="/lyvure-delete-server-data"
             body={translate("data_command_delete_server")}
             available={privacy.data_deletion}
             translate={translate}
           />
-          <CommandLine command="/aura-export" body={translate("data_command_export")} available={privacy.data_export} translate={translate} />
-          <CommandLine command="/aura-privacy" body={translate("data_command_privacy")} available={privacy.privacy_info} translate={translate} />
+          <CommandLine command="/lyvure-export" body={translate("data_command_export")} available={privacy.data_export} translate={translate} />
+          <CommandLine command="/lyvure-privacy" body={translate("data_command_privacy")} available={privacy.privacy_info} translate={translate} />
         </ul>
         {privacy.privacy_info && !privacy.data_deletion && (
           <p className={styles.muted}>{translate("data_member_delete_off")}</p>

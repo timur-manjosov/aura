@@ -1,10 +1,12 @@
+name: lyvure
+
 services:
-  aura:
+  lyvure:
     build: .
     env_file: .env
     environment:
       # Phase 4c: the internal billing API listens on the container's own
-      # interfaces so the web backend can reach it over the aura-billing network
+      # interfaces so the web backend can reach it over the lyvure-billing network
       # below. No host port is published, so nothing reaches it through the
       # host's public interfaces and containers on unrelated networks cannot
       # reach it -- but the HOST itself (any process or user on the VPS) can,
@@ -24,9 +26,9 @@ services:
         max-file: "5"
     networks:
       default: {}
-      aura-billing:
+      lyvure-billing:
         aliases:
-          - aura-bot
+          - lyvure-bot
     # Give the internal listener, gateway tasks and database workers time to drain.
     stop_grace_period: 60s
     restart: unless-stopped
@@ -38,6 +40,6 @@ networks:
   # file. `internal: true` gives it no route to the outside world; each
   # service reaches Discord and Stripe over its own project's network.
   # Created by this project, so bring the bot up before the web interface.
-  aura-billing:
-    name: aura-billing
+  lyvure-billing:
+    name: lyvure-billing
     internal: true

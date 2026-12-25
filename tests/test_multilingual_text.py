@@ -7,13 +7,13 @@ from datetime import time
 
 import pytest
 
-from aura.answer_dates import AnswerTime
-from aura.care.dates import fold_calendar_text, read_dates
-from aura.care.pairs import is_duplicate
-from aura.commands.fact_lookup import choice_name, matches, matching_facts, rank_fact_choices
-from aura.db.models import FactStatus
-from aura.rendering import discord_units
 from game_night_cases import QUESTION_TIME
+from lyvure.answer_dates import AnswerTime
+from lyvure.care.dates import fold_calendar_text, read_dates
+from lyvure.care.pairs import is_duplicate
+from lyvure.commands.fact_lookup import choice_name, matches, matching_facts, rank_fact_choices
+from lyvure.db.models import FactStatus
+from lyvure.rendering import discord_units
 from multilingual_cases import groups
 
 
@@ -169,8 +169,8 @@ def test_instruction_is_never_schedule_evidence(locale: str, text: str) -> None:
 def test_subject_reaches_existing_gate_even_without_spaces(
     evidence: str, unrelated: str, question: str
 ) -> None:
-    from aura.retrieval.lexical import LexicalIndex
-    from aura.retrieval.stopwords import shipped_stopwords
+    from lyvure.retrieval.lexical import LexicalIndex
+    from lyvure.retrieval.stopwords import shipped_stopwords
 
     coverage = LexicalIndex.build([(1, evidence), (2, unrelated)]).coverage(
         question, shipped_stopwords()
@@ -191,15 +191,15 @@ def test_subject_reaches_existing_gate_even_without_spaces(
     ],
 )
 def test_question_words_alone_do_not_admit_other_topics(text: str) -> None:
-    from aura.retrieval.lexical import query_tokens
-    from aura.retrieval.stopwords import shipped_stopwords
+    from lyvure.retrieval.lexical import query_tokens
+    from lyvure.retrieval.stopwords import shipped_stopwords
 
     assert not query_tokens(text, shipped_stopwords())
 
 
 def test_large_dense_input_keeps_real_words_without_unbounded_work() -> None:
-    from aura.retrieval.lexical import MAX_QUERY_TOKENS, query_tokens
-    from aura.retrieval.stopwords import shipped_stopwords
+    from lyvure.retrieval.lexical import MAX_QUERY_TOKENS, query_tokens
+    from lyvure.retrieval.stopwords import shipped_stopwords
 
     tokens = query_tokens("機械設計部の集合地点はどこですか" * 1000, shipped_stopwords())
     assert 0 < len(tokens) <= MAX_QUERY_TOKENS
@@ -245,8 +245,8 @@ def test_marked_clock_is_not_a_past_event(sentence: str) -> None:
     ],
 )
 def test_a_one_letter_noun_is_not_a_substring(question: str, expected: str, other: str) -> None:
-    from aura.retrieval.lexical import LexicalIndex
-    from aura.retrieval.stopwords import shipped_stopwords
+    from lyvure.retrieval.lexical import LexicalIndex
+    from lyvure.retrieval.stopwords import shipped_stopwords
 
     index = LexicalIndex.build([(1, expected), (2, other)])
     assert index.coverage(question, shipped_stopwords()) == {1: 1.0, 2: 0.0}

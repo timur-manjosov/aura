@@ -1,4 +1,4 @@
-"""aura.billing.plan_gate: the runtime Free/Pro answer, its modes, and its in-memory view."""
+"""lyvure.billing.plan_gate: the runtime Free/Pro answer, its modes, and its in-memory view."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from aura.billing import (
+from lyvure.billing import (
     GracePolicy,
     PlanBasis,
     PlanGate,
@@ -14,8 +14,8 @@ from aura.billing import (
     SubscriptionRecord,
     SubscriptionStatus,
 )
-from aura.billing.entitlement import InvoiceStatus
-from aura.config import BillingMode, Settings
+from lyvure.billing.entitlement import InvoiceStatus
+from lyvure.config import BillingMode, Settings
 
 NOW = datetime(2026, 9, 13, 12, 0, 0, tzinfo=UTC)
 POLICY = GracePolicy(renewal_grace=timedelta(hours=72), payment_failure_grace=timedelta(days=7))

@@ -1,4 +1,4 @@
-"""Tests for aura.onboarding.builder: what a brand-new member should be shown.
+"""Tests for lyvure.onboarding.builder: what a brand-new member should be shown.
 
 Mirrors tests/test_digest_builder.py's shape (facts inserted through raw SQL so
 timestamps are exact, a helper to mark a candidate's category) but asks a
@@ -22,10 +22,10 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.db.connection import utc_iso
-from aura.db.pending_facts import FactCategory, confirm_pending_fact, stage_pending_fact
-from aura.db.repository import init_schema, supersede_fact_with_existing_successor
-from aura.onboarding.builder import build_onboarding_content
+from lyvure.db.connection import utc_iso
+from lyvure.db.pending_facts import FactCategory, confirm_pending_fact, stage_pending_fact
+from lyvure.db.repository import init_schema, supersede_fact_with_existing_successor
+from lyvure.onboarding.builder import build_onboarding_content
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002

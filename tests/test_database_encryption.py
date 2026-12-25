@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import pytest
 
-from aura.db.encryption import (
+from lyvure.db.encryption import (
     DatabaseOpenError,
     backup_database,
     connect_database,
@@ -23,7 +23,7 @@ from aura.db.encryption import (
     rekey_database,
     validate_database_key,
 )
-from aura.db.maintenance import run
+from lyvure.db.maintenance import run
 from tests.privacy_data import BEFORE, GUILD_A, MEMBER, add_fact, open_database, populate
 
 pytest.importorskip("sqlcipher3")
@@ -45,7 +45,7 @@ async def _plain_database(path: Path) -> None:
 
 @pytest.fixture
 def plain(tmp_path: Path) -> Path:
-    path = tmp_path / "aura.db"
+    path = tmp_path / "lyvure.db"
     asyncio.run(_plain_database(path))
     return path
 
@@ -77,7 +77,7 @@ class TestTheEncryptedFile:
         self, plain: Path, tmp_path: Path
     ) -> None:
         key = _key()
-        target = tmp_path / "aura.encrypted.db"
+        target = tmp_path / "lyvure.encrypted.db"
         report = export_encrypted(plain, target, key)
         original = inspect_database(plain, None)
         assert report.table_counts == original.table_counts
@@ -111,7 +111,7 @@ class TestTheEncryptedFile:
     def test_a_copy_that_does_not_match_its_source_is_refused(
         self, plain: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        import aura.db.encryption as encryption
+        import lyvure.db.encryption as encryption
 
         real_inspect = encryption.inspect_database
 
@@ -216,7 +216,7 @@ class TestOpening:
         key = _key()
         path = tmp_path / "c.db"
         create_encrypted_database(path, key)
-        from aura.db.encryption import open_sync
+        from lyvure.db.encryption import open_sync
 
         conn = open_sync(path, key)
         conn.execute("CREATE TABLE t (x UNIQUE)")
@@ -247,7 +247,7 @@ class TestBackupAndRotation:
         key = _key()
         live = tmp_path / "live.db"
         export_encrypted(plain, live, key)
-        from aura.db.encryption import open_sync
+        from lyvure.db.encryption import open_sync
 
         conn = open_sync(live, key)
         conn.execute("PRAGMA journal_mode = WAL")
@@ -276,7 +276,7 @@ class TestBackupAndRotation:
         key = _key()
         live = tmp_path / "wal.db"
         export_encrypted(plain, live, key)
-        from aura.db.encryption import open_sync
+        from lyvure.db.encryption import open_sync
 
         conn = open_sync(live, key)
         conn.execute("PRAGMA journal_mode = WAL")
@@ -383,8 +383,8 @@ class TestLedgerMigration:
     ) -> None:
         from datetime import UTC, datetime
 
-        from aura.db.deletion import MemberDeletionMode
-        from aura.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
+        from lyvure.db.deletion import MemberDeletionMode
+        from lyvure.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
 
         plain, encrypted = tmp_path / "ledger.db", tmp_path / "ledger.encrypted.db"
         moment = datetime(2026, 10, 1, tzinfo=UTC)

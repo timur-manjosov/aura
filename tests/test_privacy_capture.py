@@ -11,19 +11,19 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.db.connection import utc_iso, write_transaction
-from aura.db.encryption import connect_database, create_encrypted_database, is_integrity_error
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.extraction_queue import (
+from lyvure.billing import PlanGate
+from lyvure.db.connection import utc_iso, write_transaction
+from lyvure.db.encryption import connect_database, create_encrypted_database, is_integrity_error
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.extraction_queue import (
     QueuedMessage,
     count_queued,
     enqueue_message,
     read_batch,
 )
-from aura.db.source_guard import automatic_paused, source_allowed
-from aura.extraction.pipeline import flush_due_batches
-from aura.privacy.requests import reapply_ledger, set_automatic_pause
+from lyvure.db.source_guard import automatic_paused, source_allowed
+from lyvure.extraction.pipeline import flush_due_batches
+from lyvure.privacy.requests import reapply_ledger, set_automatic_pause
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.privacy_data import (
     AFTER,
@@ -229,7 +229,7 @@ async def test_cold_capture_resolves_only_live_evidence(store: LocalStore, outco
             )
 
         distill = AsyncMock(return_value=[])
-        with patch("aura.extraction.pipeline.distill_facts", distill):
+        with patch("lyvure.extraction.pipeline.distill_facts", distill):
             await flush_due_batches(
                 db,
                 MagicMock(),

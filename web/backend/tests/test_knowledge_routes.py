@@ -18,17 +18,6 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from aura_web.bot_knowledge import (
-    BotKnowledgeClient,
-    BotKnowledgeError,
-    BotKnowledgeErrorCode,
-    clean_text,
-    source_link,
-)
-from aura_web.config import WebSettings
-from aura_web.cross_site import SETUP_REQUEST_HEADER, SETUP_REQUEST_HEADER_VALUE
-from aura_web.errors import ErrorCode
-from aura_web.routes.knowledge import FACT_PAGE_SIZE, canonical_row_id
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_bot_knowledge import (
     FakeBotKnowledgeState,
@@ -39,6 +28,17 @@ from fake_bot_knowledge import (
 )
 from fake_discord import FakeDiscordState, create_fake_discord
 from helpers import FAKE_BOT_BASE, FRONTEND_BASE, build_app, complete_login, logout_after_read
+from lyvure_web.bot_knowledge import (
+    BotKnowledgeClient,
+    BotKnowledgeError,
+    BotKnowledgeErrorCode,
+    clean_text,
+    source_link,
+)
+from lyvure_web.config import WebSettings
+from lyvure_web.cross_site import SETUP_REQUEST_HEADER, SETUP_REQUEST_HEADER_VALUE
+from lyvure_web.errors import ErrorCode
+from lyvure_web.routes.knowledge import FACT_PAGE_SIZE, canonical_row_id
 
 GUILD = "1000"
 MODERATOR = "5000"
@@ -145,7 +145,7 @@ class TestReading:
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         body = response.json()
-        assert body["guild"] == {"id": GUILD, "name": "Aura Test Server", "icon": "a1b2c3"}
+        assert body["guild"] == {"id": GUILD, "name": "Lyvure Test Server", "icon": "a1b2c3"}
         assert [item["content"] for item in body["facts"]] == ["Raids are on Saturday."]
         assert body["facts"][0]["source_url"] == f"https://discord.com/channels/{GUILD}/11/55"
         path, sent = bot_knowledge_state.requests[-1]

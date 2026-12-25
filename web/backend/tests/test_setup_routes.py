@@ -17,8 +17,6 @@ from typing import Any
 import httpx
 import pytest
 
-from aura_web.config import WebSettings
-from aura_web.cross_site import SETUP_REQUEST_HEADER, SETUP_REQUEST_HEADER_VALUE
 from fake_bot_billing import FakeBotBillingState, create_fake_bot_billing
 from fake_bot_setup import (
     FakeBotSetupState,
@@ -36,6 +34,8 @@ from fake_discord import (
     create_fake_discord,
 )
 from helpers import FAKE_BOT_BASE, FRONTEND_BASE, build_app, complete_login, logout_after_read
+from lyvure_web.config import WebSettings
+from lyvure_web.cross_site import SETUP_REQUEST_HEADER, SETUP_REQUEST_HEADER_VALUE
 
 GUILD = "1000"
 MODERATOR = "5000"
@@ -116,15 +116,15 @@ async def apply(client: httpx.AsyncClient, payload: Any, **headers: str) -> http
 
 
 class TestGuildList:
-    async def test_it_lists_every_managed_server_and_says_where_aura_is(
+    async def test_it_lists_every_managed_server_and_says_where_lyvure_is(
         self, moderator: httpx.AsyncClient
     ) -> None:
         response = await moderator.get("/api/setup/guilds")
 
         assert response.status_code == 200
         assert response.json() == [
-            {"id": "1000", "name": "Aura Test Server", "icon": "a1b2c3", "aura_present": True},
-            {"id": "2000", "name": "Server Without Aura", "icon": None, "aura_present": False},
+            {"id": "1000", "name": "Lyvure Test Server", "icon": "a1b2c3", "lyvure_present": True},
+            {"id": "2000", "name": "Server Without Lyvure", "icon": None, "lyvure_present": False},
         ]
 
     async def test_one_summary_replaces_individual_setup_lookups(
@@ -149,11 +149,11 @@ class TestGuildList:
     ) -> None:
         from functools import partial
 
-        from aura_web.bot_guilds import BotGuildCache
+        from lyvure_web.bot_guilds import BotGuildCache
 
         now = 0.0
         monkeypatch.setattr(
-            "aura_web.app.BotGuildCache", partial(BotGuildCache, monotonic=lambda: now)
+            "lyvure_web.app.BotGuildCache", partial(BotGuildCache, monotonic=lambda: now)
         )
         async with running(
             web_settings, discord_state, bot_billing_state, bot_setup_state
@@ -183,7 +183,7 @@ class TestReadState:
         payload = response.json()
 
         assert response.status_code == 200
-        assert payload["guild"] == {"id": GUILD, "name": "Aura Test Server", "icon": "a1b2c3"}
+        assert payload["guild"] == {"id": GUILD, "name": "Lyvure Test Server", "icon": "a1b2c3"}
         assert payload["revision"] == revision_of(empty_state())
         assert payload["state"] == empty_state()
         assert [c["id"] for c in payload["channels"]] == ["11", "12"]
@@ -198,12 +198,12 @@ class TestReadState:
     @pytest.mark.parametrize(
         ("guild", "status", "code"),
         [
-            ("2000", 404, "aura_not_in_guild"),
+            ("2000", 404, "lyvure_not_in_guild"),
             ("3000", 403, "guild_not_manageable"),
             ("4000", 403, "guild_not_manageable"),
         ],
     )
-    async def test_only_managed_servers_with_aura_are_read(
+    async def test_only_managed_servers_with_lyvure_are_read(
         self,
         moderator: httpx.AsyncClient,
         bot_setup_state: FakeBotSetupState,
@@ -479,6 +479,17 @@ class TestCrossSite:
         assert response.status_code == 403
         assert bot_setup_state.requests == []
 
+    async def test_a_legacy_request_marker_is_refused(
+        self, moderator: httpx.AsyncClient, bot_setup_state: FakeBotSetupState
+    ) -> None:
+        headers = {k: v for k, v in WRITE_HEADERS.items() if k != SETUP_REQUEST_HEADER}
+        headers["X-Aura-Request"] = "setup"
+        response = await moderator.post(
+            APPLY, content=json.dumps(body(extraction_channel_ids=["11"])), headers=headers
+        )
+        assert response.status_code == 403
+        assert bot_setup_state.requests == []
+
     async def test_a_repeated_origin_or_marker_is_refused(
         self, moderator: httpx.AsyncClient, bot_setup_state: FakeBotSetupState
     ) -> None:
@@ -663,7 +674,7 @@ class TestNothingLeaks:
         discord_state: FakeDiscordState,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        caplog.set_level(logging.DEBUG, logger="aura_web")
+        caplog.set_level(logging.DEBUG, logger="lyvure_web")
         responses = [
             await moderator.get(STATE),
             await apply(moderator, body(extraction_channel_ids=["11"])),
@@ -681,7 +692,7 @@ class TestNothingLeaks:
             record.getMessage()
             for record in caplog.records
             if record.name.startswith(
-                ("aura_web.routes.setup", "aura_web.bot_setup", "aura_web.cross_site")
+                ("lyvure_web.routes.setup", "lyvure_web.bot_setup", "lyvure_web.cross_site")
             )
         ]
         assert setup_lines

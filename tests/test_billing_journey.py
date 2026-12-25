@@ -12,20 +12,20 @@ from unittest.mock import patch
 import aiosqlite
 import pytest
 
-from aura.billing import PlanGate
-from aura.billing.entitlement import PlanTier
-from aura.commands.ask import _claim_paid_answer_on_plan
-from aura.config import Settings
-from aura.db.ask_state import AskCallOutcome
-from aura.db.digest_config import get_digest_config, set_digest_config
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
-from aura.db.repository import create_fact, get_active_facts
-from aura.db.subscriptions import load_subscription_records
-from aura.plans.answers import proactive_answer_allowed
-from aura.plans.capture import capture_runs_in, enabled_capture_channels
-from aura.plans.limits import Capability
 from fake_stripe import FakeSubscription
+from lyvure.billing import PlanGate
+from lyvure.billing.entitlement import PlanTier
+from lyvure.commands.ask import _claim_paid_answer_on_plan
+from lyvure.config import Settings
+from lyvure.db.ask_state import AskCallOutcome
+from lyvure.db.digest_config import get_digest_config, set_digest_config
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.proactive_channel_config import is_channel_enabled, set_channel_enabled
+from lyvure.db.repository import create_fact, get_active_facts
+from lyvure.db.subscriptions import load_subscription_records
+from lyvure.plans.answers import proactive_answer_allowed
+from lyvure.plans.capture import capture_runs_in, enabled_capture_channels
+from lyvure.plans.limits import Capability
 from tests.local_dashboard import OFFER_IDS, Dashboard, dashboard
 from tests.test_audit_4c_whole_path import manager_client
 from tests.test_plan_boundaries import DBPair, _seed, database_pair  # noqa:F401
@@ -108,7 +108,10 @@ async def journey(pair: DBPair) -> AsyncIterator[Journey]:
     ) as web:
         run = Journey(pair[0], gate, settings, web)
         created = True
-        with patch("aura_web.routes.billing.time", run), patch("aura_web.routes.plans.time", run):
+        with (
+            patch("lyvure_web.routes.billing.time", run),
+            patch("lyvure_web.routes.plans.time", run),
+        ):
             yield run
 
 

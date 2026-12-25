@@ -1,6 +1,6 @@
 """The two-condition filter, as a pure function.
 
-Every combination of (user can manage?) x (Aura is present?) is covered
+Every combination of (user can manage?) x (Lyvure is present?) is covered
 explicitly, including the two that must NOT appear -- a filter tested only on
 its positive case passes just as well when one of its two conditions has been
 dropped.
@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import pytest
 
-from aura_web.discord_api import PartialGuild
-from aura_web.guild_selection import select_manageable_guilds
+from lyvure_web.discord_api import PartialGuild
+from lyvure_web.guild_selection import select_manageable_guilds
 
 MANAGE = "32"
 ADMIN = "8"
@@ -23,17 +23,17 @@ def guild(guild_id: str, name: str = "Server", permissions: str = MANAGE) -> Par
 
 
 class TestBothConditionsRequired:
-    def test_manageable_and_aura_present_is_included(self) -> None:
+    def test_manageable_and_lyvure_present_is_included(self) -> None:
         selected = select_manageable_guilds([guild("1")], frozenset({"1"}))
 
         assert [entry.id for entry in selected] == ["1"]
 
-    def test_manageable_but_aura_absent_is_excluded(self) -> None:
+    def test_manageable_but_lyvure_absent_is_excluded(self) -> None:
         selected = select_manageable_guilds([guild("1")], frozenset())
 
         assert selected == []
 
-    def test_aura_present_but_not_manageable_is_excluded(self) -> None:
+    def test_lyvure_present_but_not_manageable_is_excluded(self) -> None:
         selected = select_manageable_guilds([guild("1", permissions=NOTHING)], frozenset({"1"}))
 
         assert selected == []
@@ -66,7 +66,7 @@ class TestEmptyResults:
     def test_no_guilds_at_all_gives_an_empty_list(self) -> None:
         assert select_manageable_guilds([], frozenset({"1"})) == []
 
-    def test_aura_in_nothing_gives_an_empty_list(self) -> None:
+    def test_lyvure_in_nothing_gives_an_empty_list(self) -> None:
         assert select_manageable_guilds([guild("1")], frozenset()) == []
 
     def test_an_empty_result_is_a_list_not_an_error(self) -> None:

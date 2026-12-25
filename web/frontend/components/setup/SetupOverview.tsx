@@ -126,9 +126,9 @@ export function SetupOverview() {
             {list.shown.map((guild, order) => {
               const status = guild.summary;
               const lines: GuildLine[] = [];
-              if (!guild.aura_present) {
+              if (!guild.lyvure_present) {
                 if (invite === null) {
-                  lines.push({ text: translate("setup_aura_absent_hint"), tone: "plain" });
+                  lines.push({ text: translate("setup_lyvure_absent_hint"), tone: "plain" });
                 }
               } else if (status === "unknown") {
                 lines.push({ text: translate("setup_features_unknown"), tone: "plain" });
@@ -150,8 +150,8 @@ export function SetupOverview() {
                   iconAlt={translate("guild_icon_alt", { name: shownName })}
                   initial={guildInitial(shownName)}
                   presence={{
-                    present: guild.aura_present,
-                    label: translate(guild.aura_present ? "guild_status_present" : "guild_status_absent"),
+                    present: guild.lyvure_present,
+                    label: translate(guild.lyvure_present ? "guild_status_present" : "guild_status_absent"),
                   }}
                   badge={
                     plan === null
@@ -162,9 +162,9 @@ export function SetupOverview() {
                         }
                   }
                   lines={lines}
-                  areaLinks={guild.aura_present ? { guildId: guild.id, sections: CARD_AREAS } : undefined}
+                  areaLinks={guild.lyvure_present ? { guildId: guild.id, sections: CARD_AREAS } : undefined}
                   primaryAction={
-                    guild.aura_present ? (
+                    guild.lyvure_present ? (
                       <LinkButton size="small" href={`/setup?guild=${guild.id}`}>
                         {translate("setup_open_button")}
                       </LinkButton>

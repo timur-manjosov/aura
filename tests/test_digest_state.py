@@ -1,4 +1,4 @@
-"""Tests for aura.db.digest_state: the digest's durable bookkeeping and its
+"""Tests for lyvure.db.digest_state: the digest's durable bookkeeping and its
 atomic window claim.
 
 This is where the sub-phase's central promises are verified, so the cases are
@@ -24,8 +24,8 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.db.connection import utc_iso
-from aura.db.digest_state import (
+from lyvure.db.connection import utc_iso
+from lyvure.db.digest_state import (
     DigestRunOutcome,
     due_cutoff,
     get_digest_runs,
@@ -33,8 +33,8 @@ from aura.db.digest_state import (
     mark_digest_run_failed,
     try_claim_digest_run,
 )
-from aura.db.repository import init_schema
-from aura.digest.intervals import DigestInterval
+from lyvure.db.repository import init_schema
+from lyvure.digest.intervals import DigestInterval
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -315,7 +315,7 @@ class TestRestartDurability:
         # closest a test gets to a container restart. Nothing may need
         # recovering, and the guild must not become due again just because the
         # process is new.
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
 
         first = await aiosqlite.connect(database)
         await init_schema(first)
@@ -338,7 +338,7 @@ class TestRestartDurability:
     async def test_a_window_missed_during_downtime_is_caught_up_after_a_restart(
         self, tmp_path: Path
     ) -> None:
-        database = tmp_path / "aura.db"
+        database = tmp_path / "lyvure.db"
         went_down = NOW - timedelta(days=10)
 
         first = await aiosqlite.connect(database)

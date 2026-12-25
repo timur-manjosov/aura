@@ -10,7 +10,7 @@
 
 export const PLAN_ERROR_KEYS: Readonly<Record<string, string>> = {
   guild_not_manageable: "knowledge_error_not_manageable",
-  aura_not_in_guild: "setup_aura_absent_hint",
+  lyvure_not_in_guild: "setup_lyvure_absent_hint",
   discord_unavailable: "error_discord_unavailable",
   rate_limited: "error_rate_limited",
   billing_unavailable: "billing_unavailable",
@@ -30,7 +30,7 @@ export const PLAN_ERROR_KEYS: Readonly<Record<string, string>> = {
 };
 
 /** Codes that are a calm state of the page rather than a failure: no retry helps. */
-export const PLAN_CALM_CODES: ReadonlySet<string> = new Set(["aura_not_in_guild", "guild_not_manageable"]);
+export const PLAN_CALM_CODES: ReadonlySet<string> = new Set(["lyvure_not_in_guild", "guild_not_manageable"]);
 
 /** The code lib/api gives a request that never got an answer. */
 const NETWORK_UNREACHABLE = "network_unreachable";

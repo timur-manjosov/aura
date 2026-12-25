@@ -188,7 +188,7 @@
   "setup_overview_empty_title": "No servers to set up",
   "setup_overview_empty_body": "This list shows servers where you have the Manage Server or Administrator permission.",
   "setup_back_to_overview": "All servers",
-  "setup_aura_absent_hint": "Someone with the Manage Server permission has to add Aura to this server before it can be set up here.",
+  "setup_lyvure_absent_hint": "Someone with the Manage Server permission has to add Aura to this server before it can be set up here.",
   "setup_invite_button": "Add Aura to this server",
   "setup_open_button": "Open setup",
   "setup_features_count": "{count} of 4 features on",

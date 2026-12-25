@@ -10,24 +10,24 @@ from pathlib import Path
 import aiosqlite
 import pytest
 
-from aura.config import CrossGuildBudgetMode, Settings
-from aura.db.ask_state import try_acquire_ask_call_slot
-from aura.db.backfill_runs import start_backfill_run
-from aura.db.backfill_state import try_acquire_backfill_call_slot
-from aura.db.care import try_acquire_care_call_slot
-from aura.db.connection import utc_day
-from aura.db.cross_guild_budget import (
+from lyvure.config import CrossGuildBudgetMode, Settings
+from lyvure.db.ask_state import try_acquire_ask_call_slot
+from lyvure.db.backfill_runs import start_backfill_run
+from lyvure.db.backfill_state import try_acquire_backfill_call_slot
+from lyvure.db.care import try_acquire_care_call_slot
+from lyvure.db.connection import utc_day
+from lyvure.db.cross_guild_budget import (
     BudgetExhausted,
     Ledger,
     get_cross_guild_status,
 )
-from aura.db.extraction_state import try_acquire_extraction_call_slot
-from aura.db.pending_facts import FactCategory, stage_pending_fact
-from aura.db.proactive_state import record_extra_answer_call, try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.db.supersession_state import try_acquire_supersession_call_slot
-from aura.db.variant_state import try_acquire_variant_call_slot
-from aura.facts_service import add_fact
+from lyvure.db.extraction_state import try_acquire_extraction_call_slot
+from lyvure.db.pending_facts import FactCategory, stage_pending_fact
+from lyvure.db.proactive_state import record_extra_answer_call, try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.db.supersession_state import try_acquire_supersession_call_slot
+from lyvure.db.variant_state import try_acquire_variant_call_slot
+from lyvure.facts_service import add_fact
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -301,7 +301,7 @@ class TestWarnModeNeverRefuses:
     ) -> None:
         await _spend_proactive(conn, guild_id=GUILD_A, message_id=1)
 
-        with caplog.at_level(logging.WARNING, logger="aura.db.cross_guild_budget"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.db.cross_guild_budget"):
             await _reserve(conn, day=DAY, budget_usd=0.0, mode=CrossGuildBudgetMode.WARN)
         assert any(
             "Cross-guild operator budget exceeded" in record.message for record in caplog.records
@@ -310,7 +310,7 @@ class TestWarnModeNeverRefuses:
     async def test_being_under_budget_logs_nothing(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
     ) -> None:
-        with caplog.at_level(logging.WARNING, logger="aura.db.cross_guild_budget"):
+        with caplog.at_level(logging.WARNING, logger="lyvure.db.cross_guild_budget"):
             await _reserve(conn, day=DAY, budget_usd=1000.0, mode=CrossGuildBudgetMode.WARN)
         assert caplog.records == []
 
@@ -512,7 +512,7 @@ async def test_retry_and_ask_on_different_connections_compete_for_one_balance(
 async def test_cancellation_between_check_and_write_releases_the_transaction(
     conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch, mode: CrossGuildBudgetMode
 ) -> None:
-    from aura.db import cross_guild_budget
+    from lyvure.db import cross_guild_budget
 
     entered = asyncio.Event()
     real = cross_guild_budget._snapshot

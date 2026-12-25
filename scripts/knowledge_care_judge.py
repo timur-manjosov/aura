@@ -1,12 +1,12 @@
 """The Stufe 6h judge measurement: the shipped supersession judge on two active facts.
 
-    AURA_RUN_REAL_LLM=1 .venv/bin/python scripts/knowledge_care_judge.py \\
+    LYVURE_RUN_REAL_LLM=1 .venv/bin/python scripts/knowledge_care_judge.py \\
         --ledger reports/p6h-ledger.json --bucket pairs --label <label> \\
         --out-dir reports/p6h --arm haiku [--runs N] [--slice dev|test|all] \\
         [--cases a,b] [--dry-run]
 
 THIS SPENDS REAL MONEY (see scripts/knowledge_care_paid.py). It drives
-`aura.extraction.supersession.judge_relationship` exactly as the knowledge-care
+`lyvure.extraction.supersession.judge_relationship` exactly as the knowledge-care
 scan calls it -- the older fact as Fact A, the newer as Fact B -- over
 scripts/knowledge_care_cases.py, one JSON line per call in
 <out-dir>/judge-<arm>-<label>.jsonl. A stopped run resumes with the same
@@ -59,7 +59,7 @@ def _done(path: Path) -> set[str]:
 
 
 async def _run(opts: argparse.Namespace) -> int:
-    from aura.extraction.supersession import judge_relationship
+    from lyvure.extraction.supersession import judge_relationship
 
     arm = ARMS[opts.arm]
     out_path = opts.out_dir / f"judge-{arm.key}-{opts.label}.jsonl"

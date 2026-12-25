@@ -199,7 +199,7 @@ class TestThePaidEntryPointsRefuse:
     ) -> None:
         import p5_bakeoff
 
-        monkeypatch.delenv("AURA_RUN_REAL_LLM", raising=False)
+        monkeypatch.delenv("LYVURE_RUN_REAL_LLM", raising=False)
         monkeypatch.setattr(
             sys,
             "argv",
@@ -230,7 +230,7 @@ class TestThePaidEntryPointsRefuse:
         inside = tmp_path / "reports" / "shadow"
         inside.mkdir(parents=True)
 
-        monkeypatch.setenv("AURA_RUN_REAL_LLM", "1")
+        monkeypatch.setenv("LYVURE_RUN_REAL_LLM", "1")
         monkeypatch.setattr(
             sys,
             "argv",
@@ -257,7 +257,7 @@ class TestThePaidEntryPointsRefuse:
     ) -> None:
         import p5_shadow
 
-        monkeypatch.setenv("AURA_RUN_REAL_LLM", "1")
+        monkeypatch.setenv("LYVURE_RUN_REAL_LLM", "1")
         monkeypatch.setattr(
             sys,
             "argv",

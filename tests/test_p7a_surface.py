@@ -17,19 +17,19 @@ import discord
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from aura.answer_card import (
+from lyvure.answer_card import (
     AnswerCard,
     card_to_embed,
     label_legacy_embed,
     with_answer_labels,
 )
-from aura.config import Settings
-from aura.db.models import Fact, FactStatus
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.log_safety import content_free_reason
-from aura.logging_config import CONTENT_BEARING_LOGGERS, configure_logging
-from aura.privacy.author_lookup import AuthorUnknown, LookupFailed, lookup_missing_authors
-from aura.privacy.export import (
+from lyvure.config import Settings
+from lyvure.db.models import Fact, FactStatus
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.log_safety import content_free_reason
+from lyvure.logging_config import CONTENT_BEARING_LOGGERS, configure_logging
+from lyvure.privacy.author_lookup import AuthorUnknown, LookupFailed, lookup_missing_authors
+from lyvure.privacy.export import (
     MAX_EXPORT_FILE_BYTES,
     ExportTooLargeError,
     build_export,
@@ -37,11 +37,11 @@ from aura.privacy.export import (
     render_csv,
     render_markdown,
 )
-from aura.privacy.notices import post_capture_notice_once
-from aura.theme import MessageKind
+from lyvure.privacy.notices import post_capture_notice_once
+from lyvure.theme import MessageKind
 from tests.privacy_data import BEFORE, CHANNEL_A, GUILD_A, MEMBER, OTHER, add_fact, open_database
 
-SRC = Path(__file__).resolve().parent.parent / "src" / "aura"
+SRC = Path(__file__).resolve().parent.parent / "src" / "lyvure"
 NOW = datetime(2026, 10, 8, 12, 0, tzinfo=UTC)
 
 
@@ -154,8 +154,8 @@ class TestMarkdownExport:
     def test_file_names_carry_only_the_date(self) -> None:
         csv_file, md_file = build_export([_fact(1, "x")], [], locale="en-US", exported_at=NOW)
         assert (csv_file.filename, md_file.filename) == (
-            "aura-facts-2026-10-08.csv",
-            "aura-facts-2026-10-08.md",
+            "lyvure-facts-2026-10-08.csv",
+            "lyvure-facts-2026-10-08.md",
         )
 
 
@@ -164,7 +164,7 @@ def _card() -> AnswerCard:
         kind=MessageKind.ANSWER,
         top_line="❓ When is the raid?",
         paragraphs=("Friday.",),
-        footer="Aura answers only from facts recorded on this server.",
+        footer="Lyvure answers only from facts recorded on this server.",
     )
 
 
@@ -176,14 +176,14 @@ class TestLabels:
     def test_the_label_leads_the_top_line_and_privacy_joins_the_footer(self) -> None:
         card = with_answer_labels(_card(), locale="de", ai_label=True, privacy_line=True)
         assert card.top_line == "KI-generiert · ❓ When is the raid?"
-        assert card.footer is not None and card.footer.endswith(" · Datenschutz: /aura-privacy")
+        assert card.footer is not None and card.footer.endswith(" · Datenschutz: /lyvure-privacy")
         assert card.paragraphs == _card().paragraphs  # the checked text is untouched
 
     def test_a_card_without_top_line_or_footer_gets_them(self) -> None:
         bare = AnswerCard(kind=MessageKind.PROACTIVE, top_line=None, paragraphs=("x",))
         labelled = with_answer_labels(bare, locale="en-US", ai_label=True, privacy_line=True)
         assert labelled.top_line == "AI-generated"
-        assert labelled.footer == "Privacy: /aura-privacy"
+        assert labelled.footer == "Privacy: /lyvure-privacy"
 
     def test_the_label_survives_in_the_embed_author_line(self) -> None:
         long_question = AnswerCard(
@@ -200,7 +200,7 @@ class TestLabels:
         embed.set_footer(text="automatic")
         label_legacy_embed(embed, locale="en-US", ai_label=True, privacy_line=True)
         assert embed.author.name == "🤖 AI-generated · 💡 Aura noticed a question in this channel"
-        assert embed.footer.text == "automatic · Privacy: /aura-privacy"
+        assert embed.footer.text == "automatic · Privacy: /lyvure-privacy"
         untouched = discord.Embed(description="x")
         before = untouched.to_dict()
         label_legacy_embed(untouched, locale="en-US", ai_label=False, privacy_line=False)
@@ -210,9 +210,9 @@ class TestLabels:
 class TestWelcomeLine:
     @pytest.mark.parametrize("locale", SUPPORTED_LOCALES)
     def test_the_onboarding_footers_change_only_when_switched_on(self, locale: str) -> None:
-        from aura.cards import build_onboarding_card
-        from aura.onboarding.builder import OnboardingContent
-        from aura.onboarding.formatter import build_onboarding_embed
+        from lyvure.cards import build_onboarding_card
+        from lyvure.onboarding.builder import OnboardingContent
+        from lyvure.onboarding.formatter import build_onboarding_embed
 
         content = OnboardingContent(
             guild_id=GUILD_A,
@@ -229,15 +229,15 @@ class TestWelcomeLine:
         if locale == "en-US":
             assert notice == (
                 "Aura can use messages in configured channels to keep server facts current. "
-                "Details in /aura-privacy."
+                "Details in /lyvure-privacy."
             )
-        assert notice.count("/aura-privacy") == 1
-        assert "/aura-privacy" not in card_off.footer
+        assert notice.count("/lyvure-privacy") == 1
+        assert "/lyvure-privacy" not in card_off.footer
         assert card_on.footer == f"{card_off.footer} {notice}"
         embed_off = build_onboarding_embed(content, locale=locale)
         embed_on = build_onboarding_embed(content, locale=locale, privacy_line=True)
         assert embed_off.footer.text is not None
-        assert "/aura-privacy" not in embed_off.footer.text
+        assert "/lyvure-privacy" not in embed_off.footer.text
         assert embed_on.footer.text == f"{embed_off.footer.text} {notice}"
 
 
@@ -270,7 +270,7 @@ class TestCaptureNotice:
         assert not await post_capture_notice_once(db, channel, locale="de")
         channel.send.assert_awaited_once()
         text = channel.send.call_args.args[0]
-        assert text.startswith("📝 Ab jetzt liest Aura") and "/aura-privacy" in text
+        assert text.startswith("📝 Ab jetzt liest Aura") and "/lyvure-privacy" in text
         assert channel.send.call_args.kwargs["allowed_mentions"].everyone is False
 
     async def test_two_moderators_at_once_post_one_notice(self, db: aiosqlite.Connection) -> None:
@@ -336,7 +336,7 @@ class TestSettings:
 
     def test_the_ledger_cannot_be_the_database(self) -> None:
         with pytest.raises(ValidationError):
-            self._settings(database_path="data/aura.db", deletion_ledger_path="data/./aura.db")
+            self._settings(database_path="data/lyvure.db", deletion_ledger_path="data/./lyvure.db")
 
     def test_blank_values_mean_unset(self) -> None:
         settings = self._settings(
@@ -471,10 +471,10 @@ class TestAuthorLookup:
 
 class TestStartupWiring:
     async def test_leaving_marks_and_returning_clears(self) -> None:
-        from aura.main import AuraClient, build_intents
+        from lyvure.main import LyvureClient, build_intents
 
         settings = Settings(_env_file=None, discord_token="t")  # type: ignore[call-arg]
-        client = AuraClient(intents=build_intents(), settings=settings)
+        client = LyvureClient(intents=build_intents(), settings=settings)
         client.db = await open_database()
         try:
             guild = MagicMock()
@@ -490,14 +490,14 @@ class TestStartupWiring:
             await client.db.close()
 
     async def test_ready_reconciles_servers_left_while_offline(self) -> None:
-        from aura.main import AuraClient, build_intents
+        from lyvure.main import LyvureClient, build_intents
 
         settings = Settings(_env_file=None, discord_token="t")  # type: ignore[call-arg]
-        client = AuraClient(intents=build_intents(), settings=settings)
+        client = LyvureClient(intents=build_intents(), settings=settings)
         client.db = await open_database()
         try:
             await add_fact(client.db, guild_id=GUILD_A, author=OTHER, when=BEFORE)
-            with patch.object(AuraClient, "guilds", new=[]):
+            with patch.object(LyvureClient, "guilds", new=[]):
                 await client.on_ready()
             async with client.db.execute("SELECT guild_id FROM guild_departures") as cursor:
                 assert await cursor.fetchall() == [(GUILD_A,)]
@@ -505,8 +505,8 @@ class TestStartupWiring:
             await client.db.close()
 
     def test_a_database_that_does_not_open_stops_the_process_with_the_reason(self) -> None:
-        from aura import main as main_module
-        from aura.db.encryption import DatabaseOpenError
+        from lyvure import main as main_module
+        from lyvure.db.encryption import DatabaseOpenError
 
         with (
             patch.object(main_module, "configure_logging"),
@@ -533,9 +533,9 @@ class TestStructure:
         assert offenders == ["db/deletion.py"]
 
     def test_the_web_service_imports_nothing_new_from_the_bot(self) -> None:
-        web = SRC.parent.parent / "web" / "backend" / "aura_web"
+        web = SRC.parent.parent / "web" / "backend" / "lyvure_web"
         for path in web.rglob("*.py"):
-            assert "aura.privacy" not in path.read_text(encoding="utf-8")
+            assert "lyvure.privacy" not in path.read_text(encoding="utf-8")
 
 
 class TestAuthorLookupPacing:
@@ -548,7 +548,7 @@ class TestAuthorLookupPacing:
             return {row[0]: row[1] for row in await cursor.fetchall()}
 
     async def test_every_fetch_after_the_first_is_preceded_by_a_pause(self) -> None:
-        from aura.privacy.author_lookup import LOOKUP_PAUSE_SECONDS
+        from lyvure.privacy.author_lookup import LOOKUP_PAUSE_SECONDS
 
         conn = await open_database()
         try:
@@ -567,7 +567,7 @@ class TestAuthorLookupPacing:
             await conn.close()
 
     async def test_a_rate_limit_ends_the_batch_and_the_run_backs_off(self) -> None:
-        from aura.privacy.author_lookup import (
+        from lyvure.privacy.author_lookup import (
             RATE_LIMIT_BACKOFF_SECONDS,
             LookupRateLimited,
             run_author_lookup,
@@ -593,7 +593,7 @@ class TestAuthorLookupPacing:
             await conn.close()
 
     async def test_a_cancelled_run_resumes_where_it_stopped(self) -> None:
-        from aura.privacy.author_lookup import run_author_lookup
+        from lyvure.privacy.author_lookup import run_author_lookup
 
         conn = await open_database()
         try:
@@ -634,8 +634,8 @@ class TestAuthorLookupPacing:
             await conn.close()
 
     async def test_the_bot_keeps_using_the_database_while_a_lookup_waits_on_discord(self) -> None:
-        from aura.db.repository import create_fact
-        from aura.privacy.author_lookup import run_author_lookup
+        from lyvure.db.repository import create_fact
+        from lyvure.privacy.author_lookup import run_author_lookup
 
         conn = await open_database()
         try:
@@ -672,8 +672,8 @@ class TestAuthorLookupPacing:
             await conn.close()
 
     async def test_the_gateway_maps_a_429_to_rate_limited(self) -> None:
-        from aura.privacy.author_lookup import LookupRateLimited
-        from aura.privacy.gateway import ClientMessageAuthorSource
+        from lyvure.privacy.author_lookup import LookupRateLimited
+        from lyvure.privacy.gateway import ClientMessageAuthorSource
 
         response = MagicMock(status=429)
         channel = MagicMock(spec=discord.TextChannel)
@@ -684,7 +684,7 @@ class TestAuthorLookupPacing:
         assert answer is LookupRateLimited.RATE_LIMITED
 
     async def test_a_rate_limit_stops_the_batch_at_once(self) -> None:
-        from aura.privacy.author_lookup import LookupRateLimited
+        from lyvure.privacy.author_lookup import LookupRateLimited
 
         conn = await open_database()
         try:

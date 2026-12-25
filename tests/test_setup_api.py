@@ -1,4 +1,4 @@
-"""aura.setup_api: the web dashboard's setup routes, driven over HTTP against fakes.
+"""lyvure.setup_api: the web dashboard's setup routes, driven over HTTP against fakes.
 
 The routes are attacked the way the internal network and a compromised or
 mistaken web backend could: no secret, the switch off, actors who are not
@@ -28,17 +28,17 @@ import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.internal_api import MAX_REQUEST_BYTES, create_internal_api_app
-from aura.config import BillingMode, Settings
-from aura.db.digest_config import get_digest_config, set_digest_config
-from aura.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
-from aura.db.onboarding_config import get_onboarding_config
-from aura.db.proactive_channel_config import is_channel_enabled
-from aura.db.repository import init_schema
-from aura.digest.intervals import DigestInterval
-from aura.i18n import SUPPORTED_LOCALES
-from aura.setup_api import (
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.internal_api import MAX_REQUEST_BYTES, create_internal_api_app
+from lyvure.config import BillingMode, Settings
+from lyvure.db.digest_config import get_digest_config, set_digest_config
+from lyvure.db.extraction_channel_config import is_extraction_enabled, set_extraction_enabled
+from lyvure.db.onboarding_config import get_onboarding_config
+from lyvure.db.proactive_channel_config import is_channel_enabled
+from lyvure.db.repository import init_schema
+from lyvure.digest.intervals import DigestInterval
+from lyvure.i18n import SUPPORTED_LOCALES
+from lyvure.setup_api import (
     MAX_CHANNEL_NAME_LENGTH,
     MAX_SETUP_CHANNELS,
     SETUP_APPLY_PATH,
@@ -49,7 +49,7 @@ from aura.setup_api import (
     clean_channel_name,
     state_revision,
 )
-from aura.setup_flow import SetupState
+from lyvure.setup_flow import SetupState
 
 NOW = datetime(2026, 12, 16, 12, 0, 0, tzinfo=UTC)
 SECRET = "internal-setup-test-secret-" + "y" * 30
@@ -198,7 +198,7 @@ def _gate(*, pro: bool) -> PlanGate:
 async def _harness(
     tmp_path: Path, *, enabled: bool = True, pro: bool = True, capture_notice: bool = False
 ) -> tuple[Harness, aiosqlite.Connection]:
-    conn = await aiosqlite.connect(tmp_path / "aura.db")
+    conn = await aiosqlite.connect(tmp_path / "lyvure.db")
     await init_schema(conn)
     fake = FakeDiscord(guilds={GUILD: _guild(), OTHER_GUILD: _guild(OTHER_GUILD)})
     gate = _gate(pro=pro)
@@ -451,13 +451,13 @@ class TestWhoMayAsk:
     ) -> None:
         assert (await harness.state(actor=actor))["state"]["extraction_channel_ids"] == []
 
-    async def test_a_server_aura_is_not_in_is_refused(self, harness: Harness) -> None:
+    async def test_a_server_lyvure_is_not_in_is_refused(self, harness: Harness) -> None:
         response = await harness.post(
             SETUP_STATE_PATH, {"guild_id": "900000000000000009", "actor_user_id": str(ADMIN)}
         )
 
         assert response.status == 404
-        assert await response.json() == {"error": "aura_not_in_guild"}
+        assert await response.json() == {"error": "lyvure_not_in_guild"}
 
     async def test_an_admin_of_one_server_cannot_act_in_another(self, harness: Harness) -> None:
         harness.discord.guilds[OTHER_GUILD] = _guild(
@@ -1103,7 +1103,7 @@ class TestLogs:
     async def test_no_id_or_name_reaches_the_log(
         self, harness: Harness, caplog: pytest.LogCaptureFixture
     ) -> None:
-        caplog.set_level(logging.DEBUG, logger="aura")
+        caplog.set_level(logging.DEBUG, logger="lyvure")
         revision = (await harness.state())["revision"]
         await harness.post(
             SETUP_APPLY_PATH,
@@ -1193,8 +1193,8 @@ async def test_channel_preview_work_depends_on_permission_sets() -> None:
     """A long list has few permission patterns. Never reuse a previous request."""
     from unittest.mock import patch
 
-    from aura import setup_api
-    from aura.setup_flow import ChannelFacts, Feature, channel_problems
+    from lyvure import setup_api
+    from lyvure.setup_flow import ChannelFacts, Feature, channel_problems
 
     guild = _guild(channel_count=500)
     enabled = ChannelFacts(True, True, True, True)
@@ -1215,7 +1215,7 @@ async def test_dashboard_waits_for_the_writer_once_without_occupying_channel_wor
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Queued database readers must not occupy the limited permission workers."""
-    from aura.db.connection import connection_lock
+    from lyvure.db.connection import connection_lock
     from tests.test_setup_health import healthy_settings
 
     harness.api.settings = healthy_settings()
@@ -1239,9 +1239,9 @@ async def test_dashboard_health_and_switches_precede_permission_projection(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A later commit belongs to the next view, with no writer held over the gateway."""
-    from aura import setup_api
-    from aura.db.connection import connection_lock
-    from aura.setup_flow import ChannelFacts
+    from lyvure import setup_api
+    from lyvure.db.connection import connection_lock
+    from lyvure.setup_flow import ChannelFacts
     from tests.test_setup_health import active, healthy_settings
 
     harness.api.settings = healthy_settings()
@@ -1269,7 +1269,7 @@ async def test_optional_health_read_failure_preserves_the_setup(harness: Harness
 
     harness.api.settings = healthy_settings()
     harness.api.intents = discord.Intents.all()
-    with patch("aura.setup_health._pauses_locked", side_effect=RuntimeError) as failed:
+    with patch("lyvure.setup_health._pauses_locked", side_effect=RuntimeError) as failed:
         view = await harness.state()
     failed.assert_awaited_once()
     assert view["health"] is None

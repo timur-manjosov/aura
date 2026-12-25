@@ -15,18 +15,18 @@ from typing import Any
 import aiosqlite
 import pytest
 
-from aura.config import CrossGuildBudgetMode, Settings
-from aura.db.connection import utc_day
-from aura.db.cross_guild_budget import Ledger, get_cross_guild_status
-from aura.db.proactive_state import record_extra_answer_call, try_acquire_escalation_slot
-from aura.db.repository import init_schema
-from aura.llm_failures import (
+from lyvure.config import CrossGuildBudgetMode, Settings
+from lyvure.db.connection import utc_day
+from lyvure.db.cross_guild_budget import Ledger, get_cross_guild_status
+from lyvure.db.proactive_state import record_extra_answer_call, try_acquire_escalation_slot
+from lyvure.db.repository import init_schema
+from lyvure.llm_failures import (
     FailureLabel,
     note_cut_off_reply,
     note_unusable_reply,
 )
-from aura.plans.cost_brake import guild_month_cost_eur
-from aura.proactive.responder import _answer_with_one_retry
+from lyvure.plans.cost_brake import guild_month_cost_eur
+from lyvure.proactive.responder import _answer_with_one_retry
 
 GUILD = 31
 CHANNEL = 41
@@ -36,7 +36,7 @@ NOW = datetime(2026, 7, 24, 12, 0, tzinfo=UTC)
 
 @pytest.fixture
 async def conn(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("aura.proactive.responder.utc_now", lambda: NOW)
+    monkeypatch.setattr("lyvure.proactive.responder.utc_now", lambda: NOW)
     connection = await aiosqlite.connect(":memory:")
     await init_schema(connection)
     await try_acquire_escalation_slot(
@@ -73,7 +73,7 @@ class _Script:
         elif outcome == "timeout":
             raise TimeoutError
         else:
-            from aura.llm_failures import _note
+            from lyvure.llm_failures import _note
 
             _note(FailureLabel(outcome))
         return None
@@ -194,7 +194,7 @@ class TestWhenItDoesNot:
     async def test_a_human_response_during_reservation_stops_the_retry(
         self, conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from aura.proactive.grace import GraceRegistry
+        from lyvure.proactive.grace import GraceRegistry
 
         registry = GraceRegistry()
 
@@ -203,7 +203,7 @@ class TestWhenItDoesNot:
             registry.notice_human_message(channel_id=CHANNEL, author_id=2, message_id=MESSAGE + 1)
             return granted
 
-        monkeypatch.setattr("aura.proactive.responder.record_extra_answer_call", reserve)
+        monkeypatch.setattr("lyvure.proactive.responder.record_extra_answer_call", reserve)
         script = _Script("cut_off", "ok")
         with registry.watch_answer(channel_id=CHANNEL, asker_id=1, message_id=MESSAGE) as watch:
             attempts = await _run(conn, script, freshness=watch)
@@ -281,7 +281,7 @@ async def test_concurrent_retries_for_one_slot_are_charged_at_most_once(
 async def test_a_retry_never_debits_a_previous_utc_day(
     conn: aiosqlite.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("aura.proactive.responder.utc_now", lambda: NOW + timedelta(days=1))
+    monkeypatch.setattr("lyvure.proactive.responder.utc_now", lambda: NOW + timedelta(days=1))
     attempt = await _run(conn, _Script("transport", "ok"))
     assert not attempt.retried
     assert await _extra_calls(conn) == 0

@@ -1,28 +1,80 @@
 # Deployment Runbook: Netcup VPS
 
-Aura runs 24/7 on the Netcup VPS in its own directory and container, next to
-(but fully isolated from) Epiphyte. This document is the repeatable
-procedure for the first deploy and for every redeploy after it. It assumes
-no context beyond what's written here.
+This runbook describes the target deployment after the rename. A merge
+does not switch the host, domains, Discord application or payment settings.
+
+## 6q.5 cutover and rollback
+
+**Before a separately approved rollout**, finish the site and Discord copy
+in 6q.6–6q.7 and the checks in 6q.8. Starting the real bot syncs commands.
+Keep the previous commit, image IDs, both private env files, Compose project
+names, mounts, proxy configuration and backup jobs available for rollback.
+
+1. In a private copy of `web/.env`, migrate the 72 supported key names from
+   `AURA_WEB_*` to `LYVURE_WEB_*`. Check shell, overrides and build arguments.
+   From the repo root, before Compose can drop or merge host variables, run
+   `PYTHONPATH=web/backend python -c 'from lyvure_web.config import load_web_settings; load_web_settings()'`.
+   The backend rejects old, mixed, unknown and duplicate web keys within a
+   source. A valid process value can override the same file key. Check cookie
+   overrides and URLs separately. Keep the bot env names and existing secrets.
+2. Pause checkout and writes. Drain requests, stop the old web project first
+   and then the bot using their **original** Compose files and project names.
+   Preserve sidecars and the mount. Never run two writers or overlap the web
+   subnets. Check ownership for bot UID 1000 and web UID 1001.
+3. For an existing installation set `DATABASE_PATH` explicitly to the actual
+   file, including `data/aura.db` where applicable. A fresh install defaults to
+   `data/lyvure.db`. Keep `DELETION_LEDGER_PATH`, the key and the schema intact.
+   Leave plaintext development files in place. For SQLCipher follow the
+   [backup](#online-backup-and-ledger-custody) and [restore](#restore-drill-and-cutover)
+   procedures. Substitute the actual input filenames throughout. Both versions
+   read either snapshot via explicit paths. New pairs contain `lyvure.db` and
+   `deletion-ledger.db`. Verify the pair before starting.
+4. Rebuild all images including the frontend rewrite. Start project `lyvure`
+   first, check health and `http://lyvure-bot:8081` on `lyvure-billing`, then
+   bring up `lyvure-web` and check the proxy. The browser sends
+   `X-Lyvure-Request`. Reload and sign in again with `lyvure_session` and
+   `lyvure_oauth_state`. Restart pending OAuth flows. API, callback and
+   webhook paths stay unchanged. Check host-specific provider URLs separately.
+
+Only `/lyvure-*` commands are registered alongside the unchanged `/ping` and
+context menu. Existing `aura:welcome:setup` buttons still work for the same
+application. New messages use `lyvure:welcome:setup`. Quote detection accepts
+both `> Aura:` and `> Lyvure:`. The measured model instructions retain
+their original wording and fingerprints pending a separate copy review and
+re-evaluation. Keep the ledger seed `aura-privacy-v2` and
+Stripe contracts `aura_guild_id`, `aura_discord_user_id`, `aura-checkout:v3`,
+`aura-plan-change:v1` and `aura_guild_pro_checkout_qxmvrtlk` unchanged.
+
+**Rollback.** Block writes and stop the new stack in the same order. Restore
+the previous images, env files, networks, mount and proxy together. Reuse
+the cold pair only if no writes occurred, including at startup. Otherwise
+preserve the latest state and prefer the verified current pair with explicit
+paths on the old version. If recovery is required, restore into a fresh
+directory with the latest independent ledger and trusted `--expect-head`.
+Verify deletion replay and pair integrity, reconcile later writes, payment
+events and subscriptions, then check bot health, command sync, login and web
+permissions before reopening. Stay offline if the latest history is uncertain.
+The old release cannot handle new button IDs. Keep the new messages for
+replacement after the next approved switch.
 
 ## Topology
 
 - Host: `netcup-vps` (SSH alias; see `~/.ssh/config` on the deploying machine)
 - Directory: `~/projects/aura` — sibling to `~/projects/epiphyte`, not nested
   inside it and not sharing any files with it
-- Container: `aura-aura-1`, built from this repo's `Dockerfile`, brought up
+- Container: `lyvure-lyvure-1`, built from this repo's `Dockerfile`, brought up
   via this repo's `docker-compose.yml`
 - `./data` is mounted at `/app/data` for the bot (UID 1000). Keep
-  `aura.db` and the independent `deletion-ledger.db` together during normal
+  `lyvure.db` and the independent `deletion-ledger.db` together during normal
   operation. Recovery requires the newest ledger.
 - No bot ports are published. Setting `INTERNAL_API_SECRET` enables the
   authenticated bot API on the private billing network. Discord and the
   configured model provider use outbound connections.
-- Both Aura and Epiphyte run under Docker Compose's `restart: unless-stopped`
+- Both Lyvure and Epiphyte run under Docker Compose's `restart: unless-stopped`
   policy, independently. Neither shares a network, volume, or process with
   the other.
 - The web interface (`web/`) is a third, separate compose project
-  (`aura-web`), reached at `https://aura.timurmanjosov.com` through the host's
+  (`lyvure-web`), reached at `https://lyvure.app` through the host's
   existing Caddy. See "The web interface on the server" below.
 
 ## First-time setup
@@ -68,27 +120,27 @@ the portfolio site).
    one up — two processes must never hold the same Discord token at once.
    Confirm with:
    ```
-   docker ps --filter name=aura
-   pgrep -af "python.*aura.main"
+   docker ps --filter name=lyvure
+   pgrep -af "python.*lyvure.main"
    ```
    Both should return nothing.
 
 7. Build the image and follow [New encrypted installation](#new-encrypted-installation)
    before connecting a new bot. Confirm both files exist, then start with
-   `docker compose up -d --no-deps aura` on the host.
+   `docker compose up -d --no-deps lyvure` on the host.
 
 8. **Verify:**
    ```
-   ssh netcup-vps "docker ps --filter name=aura"
-   ssh netcup-vps "docker logs aura-aura-1 --tail 40"
+   ssh netcup-vps "docker ps --filter name=lyvure"
+   ssh netcup-vps "docker logs lyvure-lyvure-1 --tail 40"
    ```
-   Look for `Aura is ready, serving … guild(s)` with no errors/tracebacks
+   Look for `Lyvure is ready, serving … guild(s)` with no errors/tracebacks
    above it. Then, in Discord: right-click a message → **Apps** → **"Add as
-   Aura Fact"**, submit a test fact, and run `/aura-ask` to confirm it's
+   Lyvure Fact"**, submit a test fact, and run `/lyvure-ask` to confirm it's
    retrieved and cited correctly from the live VPS instance.
 
 9. **Confirm Epiphyte is unaffected** — check its container status, recent
-   logs, and `data/` directory before and after the Aura deploy. It should
+   logs, and `data/` directory before and after the Lyvure deploy. It should
    show no restarts, no errors, and an unchanged data directory.
 
 ## Redeploying after a code change
@@ -104,8 +156,8 @@ the intents below and review schema compatibility before rebuilding.
 
 ```bash
 git pull --ff-only
-docker compose up -d --no-deps --build aura
-docker compose logs --tail 60 aura
+docker compose up -d --no-deps --build lyvure
+docker compose logs --tail 60 lyvure
 ```
 
 Wait for successful startup and verify the live pair. When the web project
@@ -125,7 +177,7 @@ confirm a deployment.
 gateway intent, confirm the matching setting is already enabled under Bot >
 Privileged Gateway Intents in the Discord Developer Portal — *before*
 running the deploy, not after it crash-loops. `build_intents()` in
-`src/aura/main.py` currently requests:
+`src/lyvure/main.py` currently requests:
 
 | Intent (code) | Portal setting | Required by |
 |---|---|---|
@@ -142,7 +194,7 @@ needed it. This is not a hypothetical; it happened on 2026-08-27 (see
 ## Automatic fact extraction (Phase 3a)
 
 Extraction runs as a sibling to Trigger 2 (proactive relief), not on top of
-it — enabling one per channel via `/aura-config` does not enable the other.
+it — enabling one per channel via `/lyvure-config` does not enable the other.
 It has its own five `.env` values, all documented in full in
 `.env.example`; the operational summary an operator needs at deploy time:
 
@@ -155,7 +207,7 @@ It has its own five `.env` values, all documented in full in
   UTC day (0 disables automatic extraction entirely), the same kind of spend
   bound `PROACTIVE_DAILY_CAP` is for Trigger 2.
 - `EXTRACTION_DEDUP_SIMILARITY_THRESHOLD` — similarity at or above which a
-  new candidate is flagged in `/aura-pending` as possibly restating an
+  new candidate is flagged in `/lyvure-pending` as possibly restating an
   existing active fact. Advisory only — it never blocks, stages, or
   supersedes anything on its own.
 - `SUPERSESSION_MODEL` / `SUPERSESSION_DAILY_CAP` (Phase 3a-3) — the second
@@ -168,27 +220,27 @@ It has its own five `.env` values, all documented in full in
   turns the judgement off entirely and leaves the rest of extraction working.
 
 The durable queue holds references. Raw bodies stay in a bounded memory
-window. After restart Aura must be able to read message history again.
+window. After restart Lyvure must be able to read message history again.
 Withdrawn or edited inputs are excluded. Investigate missing channel
 permissions and high-water alarms before increasing capture volume.
 
 None of these are new required values — a `.env` that predates Phase 3a
 still starts cleanly, with extraction simply never enqueuing anything until
-a moderator opts a channel in with `/aura-config`. A database that predates
+a moderator opts a channel in with `/lyvure-config`. A database that predates
 Phase 3a-3 is migrated in place at startup (two nullable columns added to
 `pending_facts`); there is nothing to run by hand and no data to move.
 
-**`/aura-pending`** is the human gate in front of this path: mod-gated on
-`manage_guild` (the same permission every other Aura configuration and fact
+**`/lyvure-pending`** is the human gate in front of this path: mod-gated on
+`manage_guild` (the same permission every other Lyvure configuration and fact
 command uses), it shows the oldest unreviewed extracted candidate one at a
 time — the distilled sentence, a permalink to its source message, and an
 advisory dedup hint if it may restate an existing fact — with confirm/discard
 buttons. Nothing extraction produces becomes a real, citable fact until a
 moderator confirms it here; running the command again after resolving one
 candidate shows the next. Worth exercising once after a first-time setup, the
-same way step 8 above exercises `/aura-ask`: opt a channel in, post a
+same way step 8 above exercises `/lyvure-ask`: opt a channel in, post a
 factual message, wait out `EXTRACTION_BATCH_WINDOW_SECONDS`, then run
-`/aura-pending` and confirm the candidate appears.
+`/lyvure-pending` and confirm the candidate appears.
 
 Where a candidate may restate an existing fact, the review also shows the
 Phase 3a-3 judgement and the model's reasoning. **A conflict looks
@@ -199,7 +251,7 @@ which is current. That is the case to open both source messages before
 deciding. The other three judgements are ordinary information: a replacement
 offers confirmation with replacement when the referenced fact is still current, a complement says no
 supersession is needed, and an unrelated verdict means the similarity was a
-false positive. **Aura never acts on any of them by itself.**
+false positive. **Lyvure never acts on any of them by itself.**
 
 ## Backfilling a channel's existing history (Phase 3b)
 
@@ -209,14 +261,14 @@ supersession proposal — to what was written before that, on a moderator's
 explicit request.
 
 ```
-/aura-backfill start channel:#announcements
-/aura-backfill start channel:#announcements since:2025-03-14
-/aura-backfill status
-/aura-backfill pause  channel:#announcements
-/aura-backfill cancel channel:#announcements
+/lyvure-backfill start channel:#announcements
+/lyvure-backfill start channel:#announcements since:2025-03-14
+/lyvure-backfill status
+/lyvure-backfill pause  channel:#announcements
+/lyvure-backfill cancel channel:#announcements
 ```
 
-Mod-gated on `manage_guild`, like every other Aura configuration command, and
+Mod-gated on `manage_guild`, like every other Lyvure configuration command, and
 it **refuses a channel extraction is not already enabled for** — reading a
 channel's whole history is a separate decision from reading its new messages,
 and one command must not carry both. `since:` is a UTC date written
@@ -235,17 +287,17 @@ stopped, and the reply says which of the two happened.
   live extraction and without losing anyone's place.
 - `BACKFILL_PAGE_PAUSE_SECONDS` (default 1.0) — the wait between two history
   page requests. discord.py already honours Discord's rate limits underneath
-  this; the pause is what keeps Aura from having to be told.
+  this; the pause is what keeps Lyvure from having to be told.
 - `BACKFILL_CHECK_INTERVAL_SECONDS` (default 30) — how often the worker looks
   for runs when idle. **Not** how fast a run progresses: an active run
   advances batch after batch.
 
 **What to expect operationally.** A run over a large channel takes days, on
 purpose. When the daily cap binds, the run keeps its position and resumes
-after midnight UTC — `/aura-backfill status` shows today's budget alongside
+after midnight UTC — `/lyvure-backfill status` shows today's budget alongside
 each run's progress precisely so that "waiting on the cap" and "stalled" are
 never the same picture. Progress is reported as a **position**, not a
-percentage: Aura cannot know how many messages a channel holds without reading
+percentage: Lyvure cannot know how many messages a channel holds without reading
 all of them, so it names the date it has read up to and links the message it
 stopped at.
 
@@ -276,19 +328,19 @@ it was started, and messages the live path is already holding — or has already
 produced a candidate from — are skipped individually. A candidate a moderator
 already confirmed or discarded is never put back in front of them.
 
-**Everything it finds goes to `/aura-pending`**, exactly like live extraction,
+**Everything it finds goes to `/lyvure-pending`**, exactly like live extraction,
 and becomes a fact only when a moderator confirms it there. Expect
 substantially more candidates than live traffic produces — a year of
 announcements at once rather than a trickle — which is worth knowing before
 starting a run on a busy channel.
 
-Two states worth recognising in `/aura-backfill status`:
+Two states worth recognising in `/lyvure-backfill status`:
 
-- **Stopped** — the channel could not be read (deleted, or Aura lost *Read
+- **Stopped** — the channel could not be read (deleted, or Lyvure lost *Read
   Message History* there). Fix the permission and start a new run; the old
   one's position is kept as a record but is never resumed.
 - **Paused** — a moderator stopped it. Anything it had already found stays in
-  `/aura-pending`; pausing means "read no more", never "undo".
+  `/lyvure-pending`; pausing means "read no more", never "undo".
 
 A `.env` that predates Phase 3b starts cleanly with all three values
 defaulted, and the two new tables are created at startup like every other one.
@@ -296,8 +348,8 @@ Nothing runs until a moderator starts a run.
 
 ## Periodic digest (6k)
 
-Enable a server with `/aura-digest channel:#announcements interval:Weekly`
-or the dashboard. The manager needs Manage Server. Aura needs View Channel,
+Enable a server with `/lyvure-digest channel:#announcements interval:Weekly`
+or the dashboard. The manager needs Manage Server. Lyvure needs View Channel,
 Send Messages and Embed Links. On enforced tiers this requires Pro, Pro Plus
 or an active trial. Neither summaries nor their previews call a model.
 
@@ -308,13 +360,13 @@ or an active trial. Neither summaries nor their previews call a model.
   and includes the sweep timestamp. After downtime one digest covers the
   outstanding period. Empty periods advance without a post. A pending
   review count alone does not trigger a message.
-- `/aura-digest preview:true` privately shows changes through the current
+- `/lyvure-digest preview:true` privately shows changes through the current
   instant using saved settings. The dashboard reads the same presentation
   with both setup and knowledge reads enabled. Preview preserves the cursor.
 - A claim commits before sending. A definite refusal leaves a retryable
   period. A timeout, restart or missing confirmation after the claim can
   mean one missed post. The bot does not automatically resend that window.
-- `/aura-digest enabled:False` keeps the channel and cadence. Re-enabling
+- `/lyvure-digest enabled:False` keeps the channel and cadence. Re-enabling
   starts a fresh window.
 
 ## Onboarding for new members (6l)
@@ -323,19 +375,19 @@ Enable **Server Members Intent** in the Discord Developer Portal before
 starting the bot. If Discord refuses a requested privileged intent, the
 entire gateway connection fails. Confirm the intent before restarting.
 
-Use `/aura-onboarding channel:#welcome` or the dashboard. Check View
-Channel, Send Messages and Embed Links for Aura and channel visibility
+Use `/lyvure-onboarding channel:#welcome` or the dashboard. Check View
+Channel, Send Messages and Embed Links for Lyvure and channel visibility
 for incoming members. Under tiered plans this feature includes Free.
-`/aura-onboarding enabled:False` pauses it while retaining the channel.
+`/lyvure-onboarding enabled:False` pauses it while retaining the channel.
 
-- Aura skips bots, system accounts and empty selections. It selects active
+- Lyvure skips bots, system accounts and empty selections. It selects active
   rules first, then current status and other facts. It excludes milestones
   and expired events. `ONBOARDING_FACT_LIMIT` defaults to 15. Space limits
   can reduce the visible count. `PRIVACY_INFO_ENABLED` controls the notice.
 - Automatic welcomes use the configured channel. One member's joins less
   than 24 hours apart share a welcome while the receipt exists. After a
   confirmed welcome the recipient can request one current private copy via
-  `/aura-help welcome_dm:true` if they can still read the channel history.
+  `/lyvure-help welcome_dm:true` if they can still read the channel history.
 - `ONBOARDING_DAILY_CAP` defaults to 20 delivery attempts per server and UTC
   day. Both routes consume it. A failed send spends its slot and is never
   retried automatically. The request returns a private status for closed DMs.
@@ -343,7 +395,7 @@ for incoming members. Under tiered plans this feature includes Free.
 Both features use additive startup migrations. No new environment variable
 is required. See [rollout](docs/ROLLOUT.md) for storage, checks and recovery.
 
-## Linked facts (`/aura-link`)
+## Linked facts (`/lyvure-link`)
 
 The fourth knowledge-model component, and the last one to reach production.
 **Nothing about deployment changes**: no new `.env` value, no new table, no
@@ -353,15 +405,15 @@ it has existed since Phase 1b and simply had no way for a human to write to it.
 Two mod-gated commands (`manage_guild`, same as every other moderator tool),
 both replying ephemerally:
 
-    /aura-link   fact_a_id:12 fact_b_id:19   # these two belong in one answer
-    /aura-unlink fact_a_id:12 fact_b_id:19   # take that back
+    /lyvure-link   fact_a_id:12 fact_b_id:19   # these two belong in one answer
+    /lyvure-unlink fact_a_id:12 fact_b_id:19   # take that back
 
-The IDs are the `#N` values `/aura-facts` shows. Order does not matter — a link
+The IDs are the `#N` values `/lyvure-facts` shows. Order does not matter — a link
 is undirected, and linking the same pair twice tells you nothing changed rather
 than creating a second one. There is no confirmation step, deliberately:
-unlike `/aura-supersede`, this command has an inverse.
+unlike `/lyvure-supersede`, this command has an inverse.
 
-**What it changes at answer time.** When `/aura-ask` or proactive relief finds
+**What it changes at answer time.** When `/lyvure-ask` or proactive relief finds
 a fact by similarity, the facts linked to it are handed to the synthesis model
 as *additional candidates*. They are not automatically cited — the model still
 decides on relevance, and the grounding check still verifies whatever it did
@@ -373,22 +425,22 @@ topic to a member and two unrelated sentences to an embedding model.
 
 - **Eligibility.** A link never makes proactive relief speak up where it
   otherwise would not. A message that matches no fact still gets silence, and
-  the escalation budget is untouched — links widen an answer Aura was already
+  the escalation budget is untouched — links widen an answer Lyvure was already
   going to give, never authorize a new one.
-- **Superseded facts.** `/aura-link` refuses a retired fact and names its
+- **Superseded facts.** `/lyvure-link` refuses a retired fact and names its
   replacement instead. Existing links are never rewritten when a fact is
   superseded: retrieval follows the supersession chain forward, so a link
   drawn months ago delivers whatever is current today, however many times it
-  has been replaced since. `/aura-unlink` still works on a retired fact, which
+  has been replaced since. `/lyvure-unlink` still works on a retired fact, which
   is the case worth cleaning up.
 - **Prompt size, unboundedly.** At most five linked facts join one call, on
   top of the five similarity hits. A hub fact linked to fifty is capped, not
   obeyed, and expansion is one hop only — a chain A–B–C–D contributes B, never
   C and D.
 
-## Daily limits for `/aura-ask`
+## Daily limits for `/lyvure-ask`
 
-`/aura-ask` has its own daily ledger (`ask_calls`, created automatically at
+`/lyvure-ask` has its own daily ledger (`ask_calls`, created automatically at
 startup like every other table — additive, no migration step, existing rows
 untouched). One row is one **paid** answer: a synthesis call plus its
 grounding check. A question that matches no fact gets the usual "no
@@ -399,7 +451,7 @@ information" reply and writes no row.
 | `ASK_DAILY_CAP_FREE` | 10 | paid answers per guild per UTC day, Free plan |
 | `ASK_DAILY_CAP_PRO` | 25 | paid answers per guild per UTC day, Pro plan |
 | `ASK_USER_DAILY_CAP_FREE` | 5 | paid answers per member per guild per UTC day, Free plan only |
-| `ASK_SYNTHESIS_MAX_OUTPUT_TOKENS` | 700 | output ceiling on every synthesis call (`/aura-ask` **and** proactive relief) |
+| `ASK_SYNTHESIS_MAX_OUTPUT_TOKENS` | 700 | output ceiling on every synthesis call (`/lyvure-ask` **and** proactive relief) |
 | `GROUNDING_MAX_OUTPUT_TOKENS` | 300 | output ceiling on every grounding check (both paths) |
 
 All five are optional; a server `.env` without them gets the defaults.
@@ -414,27 +466,27 @@ All five are optional; a server `.env` without them gets the defaults.
   source message with its date. No model call, no row, no cost. A cap of `0`
   means every matched question gets this free answer.
 - **The operator budget** counts these rows too (estimated at $0.004 each).
-  In `hard` mode an over-budget day routes `/aura-ask` to the same free answer
-  instead of refusing. `/aura-operator-budget` shows an "Ask" line.
+  In `hard` mode an over-budget day routes `/lyvure-ask` to the same free answer
+  instead of refusing. `/lyvure-operator-budget` shows an "Ask" line.
 - **Every question is cut to 1,000 characters**, and every fact to 1,000
   characters inside the synthesis prompt. A model response stopped at the
-  output ceiling is treated like an unreadable one: `/aura-ask` shows its
+  output ceiling is treated like an unreadable one: `/lyvure-ask` shows its
   usual error, proactive relief stays silent, a cut-off grounding check fails
   closed.
 
 **Reading real usage.** Every synthesis and grounding call writes one INFO
 line with the model and the provider's token counts, never any content:
 
-    docker logs aura-aura-1 2>&1 | grep "LLM usage:"
+    docker logs lyvure-lyvure-1 2>&1 | grep "LLM usage:"
     # LLM usage: purpose=synthesis model=… prompt_tokens=1156 completion_tokens=98 finish_reason=stop
 
-Use `/aura-plan` for the current server and `/aura-operator-budget` for
+Use `/lyvure-plan` for the current server and `/lyvure-operator-budget` for
 aggregate spend. Keep encrypted copies encrypted. The host SQLite CLI cannot
 inspect SQLCipher files.
 
-## How `/aura-ask` finds facts (hybrid retrieval)
+## How `/lyvure-ask` finds facts (hybrid retrieval)
 
-`/aura-ask` scores every active fact two ways and hands a fact to the model
+`/lyvure-ask` scores every active fact two ways and hands a fact to the model
 when **either** says it fits:
 
 - its embedding similarity reaches `SIMILARITY_THRESHOLD` (unchanged), or
@@ -457,28 +509,28 @@ reply it replaces.
 | `ASK_LEXICAL_RANKING_WEIGHT` | 0.5 | how much word coverage adds when facts are ranked (0 … 10) |
 
 All three are optional; a server `.env` without them gets the defaults. They
-apply to `/aura-ask` only -- proactive relief and the extraction duplicate
+apply to `/lyvure-ask` only -- proactive relief and the extraction duplicate
 check still use embedding similarity alone, with their own thresholds.
 
 **Data files.** The word matcher ignores function words listed in
-`src/aura/retrieval/stopword_lists/<locale>.txt`, one file per supported
+`src/lyvure/retrieval/stopword_lists/<locale>.txt`, one file per supported
 locale. They are part of `src/` and so of the image; nothing to configure.
 
 **What to look for in the log.** At startup, once:
 
-    /aura-ask retrieval ready: similarity>=0.40, or word coverage>=0.50 with similarity>=0.05; ranked by similarity + 0.50 x coverage; stopwords for 9 locale(s)
+    /lyvure-ask retrieval ready: similarity>=0.40, or word coverage>=0.50 with similarity>=0.05; ranked by similarity + 0.50 x coverage; stopwords for 9 locale(s)
 
-A WARNING `/aura-ask word matching unavailable` instead means the stopword
+A WARNING `/lyvure-ask word matching unavailable` instead means the stopword
 files could not be read: questions are then answered from similarity alone,
 exactly as before hybrid retrieval, and nothing else is affected. Per question,
 counts only (no question or fact text, first four guild digits):
 
-    /aura-ask retrieval in guild 1000…: 2 of 11 active fact(s) selected, 2 by words alone, 0 possibly related
+    /lyvure-ask retrieval in guild 1000…: 2 of 11 active fact(s) selected, 2 by words alone, 0 possibly related
 
 **Switching word matching off without a rollback.** Set
 `ASK_LEXICAL_SIMILARITY_FLOOR` to the value of `SIMILARITY_THRESHOLD` (0.4)
 and `ASK_LEXICAL_RANKING_WEIGHT=0`, then restart the bot
-(`docker compose up -d --no-deps aura`): the selection is then exactly the
+(`docker compose up -d --no-deps lyvure`): the selection is then exactly the
 previous similarity-only one, and the "possibly related" list never appears
 (asserted by a test).
 
@@ -488,10 +540,10 @@ least recently used dropped first); a question then costs well under a
 millisecond of matching. Measured: index build about 50 ms for 2,000 facts,
 about 0.4 MB of memory for 2,000 ordinary facts.
 
-## The setup assistant, `/aura-help` and the welcome message
+## The setup assistant, `/lyvure-help` and the welcome message
 
-The welcome button and `/aura-help` lead to `/aura-setup`. The wizard and
-dashboard save four features and a server language. `/aura-health` reports
+The welcome button and `/lyvure-help` lead to `/lyvure-setup`. The wizard and
+dashboard save four features and a server language. `/lyvure-health` reports
 readiness privately. This build adds `guild_locale` and a nullable
 `proactive_signals.withheld_reason` on startup. See
 [rollout](docs/ROLLOUT.md) for the other additive billing changes. No
@@ -507,12 +559,12 @@ is no per-guild sync in the code.
 **Rolling it out:**
 
 1. Backup and deploy as in "Redeploying after a code change".
-2. Check the log: `Aura is ready`, no `Traceback` or `CRITICAL`.
-3. On a test server, check `/aura-help` and `/aura-health`. Run
-   `/aura-setup` and cancel it, then run it again, apply one change and
-   confirm with `/aura-config` that the change is the one the summary listed.
+2. Check the log: `Lyvure is ready`, no `Traceback` or `CRITICAL`.
+3. On a test server, check `/lyvure-help` and `/lyvure-health`. Run
+   `/lyvure-setup` and cancel it, then run it again, apply one change and
+   confirm with `/lyvure-config` that the change is the one the summary listed.
    The welcome message is posted only on a new join, so check it by inviting
-   Aura to a test server it has never been in, and press its button once with an account that lacks
+   Lyvure to a test server it has never been in, and press its button once with an account that lacks
    Manage Server (it must refuse) and once with one that has it.
 
 **Rolling it back.** Restore matching service images after reconciling
@@ -524,13 +576,13 @@ and delivery reason fields. Check command sync and health after startup.
 The order in which to switch this and the card looks below, the checks after
 each step and the rollback are in [docs/ROLLOUT.md](docs/ROLLOUT.md).
 
-`/aura-ask` can answer in a structured format instead of free text: the model
+`/lyvure-ask` can answer in a structured format instead of free text: the model
 fills fixed fields (a lead, up to four points that each cite their own facts,
 the relation between facts, what was asked but is not recorded), code renders
 the "Not recorded: ..." line and the conflict or "unclear" caveat from
 templates, a second model checks every displayed statement against exactly the
 facts it cites, and the answer is sent as a card (question on top, lead, cited
-points, sources with channel and recording date). Every other `/aura-ask`
+points, sources with channel and recording date). Every other `/lyvure-ask`
 reply in this format -- no information, possibly related, the daily limit, the
 errors -- is a card of the same design.
 
@@ -541,7 +593,7 @@ the target language, source links, dates and missing topics together.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `ANSWER_FORMAT` | `legacy` | `/aura-ask`: `legacy` or `v2` |
+| `ANSWER_FORMAT` | `legacy` | `/lyvure-ask`: `legacy` or `v2` |
 | `PROACTIVE_ANSWER_FORMAT` | `legacy` | proactive relief: `legacy` or `v2` (not switched by P4) |
 | `ANSWER_CARD_STYLE` | `embed` | `embed` (classic embed) or `container` (Components V2) |
 | `ANSWER_V2_MODEL` | `SYNTHESIS_MODEL` | the model writing v2 answers |
@@ -553,7 +605,7 @@ the target language, source links, dates and missing topics together.
 | `ANSWER_V2_DENY_DATA_COLLECTION` | `false` | use only providers that neither retain nor train on the data |
 
 The route lines describe one model each. `ANSWER_V2_PROVIDERS`,
-`ANSWER_V2_REASONING` and the data policy go with `/aura-ask`'s v2 answer only:
+`ANSWER_V2_REASONING` and the data policy go with `/lyvure-ask`'s v2 answer only:
 proactive relief's v2 path writes with `PROACTIVE_MODEL`, which the providers
 pinned for `ANSWER_V2_MODEL` may not serve, so it is sent without them. The
 `*_CHECK_*` lines and the data policy go with every v2 check, whichever trigger
@@ -564,7 +616,7 @@ asked for it.
 unchecked answers. The legacy format's "no checker configured, send anyway"
 behaviour does not carry over.
 
-**Looking at it before anyone else does.** `/aura-operator-preview` (only for
+**Looking at it before anyone else does.** `/lyvure-operator-preview` (only for
 `OPERATOR_DISCORD_USER_ID`, visible only to the operator) shows seven
 hand-written sample cards from invented facts -- a normal answer with three
 points, a conflict, an "unclear whether both apply" answer with the "not
@@ -581,11 +633,11 @@ P4 report for the measured model choices):
    `ANSWER_FORMAT=v2`, `ANSWER_V2_CHECK_MODEL=<checker>` and, where the
    report says so, the provider and reasoning lines. Key names only in any
    note or log you keep.
-3. Restart the bot only: `docker compose up -d --force-recreate --no-deps aura`.
-4. Check the log: `Aura is ready`, no Traceback or CRITICAL; after the first
+3. Restart the bot only: `docker compose up -d --force-recreate --no-deps lyvure`.
+4. Check the log: `Lyvure is ready`, no Traceback or CRITICAL; after the first
    questions, one line per answer, counts only:
 
-       /aura-ask v2 answer in guild 1000…: grounded (2 point(s), 3 source(s), answers_question=True)
+       /lyvure-ask v2 answer in guild 1000…: grounded (2 point(s), 3 source(s), answers_question=True)
 
    `ungrounded` or `check_failed` there means the asker got the honest
    "couldn't verify" notice instead of the answer.
@@ -599,7 +651,7 @@ as the legacy one.
 
 P5 measured fact extraction, the supersession judge and proactive relief on
 new models (private report `reports/p5-background-functions-<date>.md`) and gave
-the digest, onboarding, `/aura-plan` and the command confirmations a card look.
+the digest, onboarding, `/lyvure-plan` and the command confirmations a card look.
 The layout settings still default to classic. Both summary layouts now use
 the same delivery, source and length checks.
 
@@ -644,8 +696,8 @@ held the same way (see the P5c section below). Watch the `Extraction
 verification kept N of M candidate(s)` and `The verification call failed ...
 (attempt N of 4)` lines after switching it on.
 
-**Looking first.** `/aura-operator-preview` now also shows the six card looks
-(digest, onboarding, `/aura-plan` on Free and on Pro, the Pro-only refusal, a
+**Looking first.** `/lyvure-operator-preview` now also shows the six card looks
+(digest, onboarding, `/lyvure-plan` on Free and on Pro, the Pro-only refusal, a
 confirmation), whatever the `*_LOOK` settings say.
 
 **Switching one function** (each is its own step, with its own backup):
@@ -654,7 +706,7 @@ confirmation), whatever the `*_LOOK` settings say.
    check, separate secret escrow and a retained image).
 2. Append only that function's lines to `~/projects/aura/.env` (key names only
    in any note).
-3. `docker compose up -d --force-recreate --no-deps aura`; check `Aura is
+3. `docker compose up -d --force-recreate --no-deps lyvure`; check `Lyvure is
    ready`, no Traceback/CRITICAL, and the running settings.
 
 **Switching it off in one step:** remove the appended lines and run step 3
@@ -688,7 +740,7 @@ moderator then decides); with Gemini 3.8 Flash it made no wrong replacement in
 | `SUPERSESSION_MAX_OUTPUT_TOKENS` | `2000` |
 
 Watch the `LLM usage: purpose=supersession` lines (the model named) and the
-judgements in `/aura-pending`.
+judgements in `/lyvure-pending`.
 
 **2. A failed extraction call is held, not dropped (active on deploy).** A
 distillation call that does not complete for a reason outside the batch -- a
@@ -717,14 +769,14 @@ line `Proactive answer withheld in channel <id>: the conversation moved on` /
 
 | Key | Default | Meaning |
 |---|---|---|
-| `PROACTIVE_REQUEST_TIMEOUT_SECONDS` | unset | when set (5-300), the proactive answer call's client timeout AND a hard deadline; an answer not ready in time is silence with a WARNING. `/aura-ask` never reads it. P5c measured DeepSeek with reasoning at p99 36.5 s, max 43.4 s: `60` covers them; the posting limit becomes 105 s. |
+| `PROACTIVE_REQUEST_TIMEOUT_SECONDS` | unset | when set (5-300), the proactive answer call's client timeout AND a hard deadline; an answer not ready in time is silence with a WARNING. `/lyvure-ask` never reads it. P5c measured DeepSeek with reasoning at p99 36.5 s, max 43.4 s: `60` covers them; the posting limit becomes 105 s. |
 
 **4. An alarm when the LLM key is refused (active on deploy).** When a model
 call is refused because the key's spending limit or the account's credits are
 exhausted (HTTP 402, or 403 "Key limit exceeded") or the key is invalid (401),
 the bot logs one ERROR line `LLM key refused: ...` -- at most once an hour, with
 the refused call's purpose and model, never the key or the provider's text --
-and `/aura-operator-budget` shows an `LLM key` field: the latest refusal as a
+and `/lyvure-operator-budget` shows an `LLM key` field: the latest refusal as a
 Discord timestamp ("vor 12 Minuten" in your client's language), how many calls
 were refused since the bot started, and whether a model call has succeeded
 since. That field is English and untranslated, like the rest of the operator
@@ -760,18 +812,18 @@ neither this mount nor the encryption key.
 
 ```bash
 umask 077
-vault="$HOME/aura-recovery"
+vault="$HOME/lyvure-recovery"
 install -d -m 700 "$vault"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
-aura_maintenance() {
+lyvure_maintenance() {
     docker compose run --rm --no-deps -T -v "$vault:/vault" \
-      --entrypoint python aura -m aura.db.maintenance "$@"
+      --entrypoint python lyvure -m lyvure.db.maintenance "$@"
 }
 ```
 
 Check every exit code. Stop on any refusal. A failed command emits a category
-on stderr and exits nonzero. A hard kill may leave a private `.aura-stage-*`
-directory. Quarantine it until all jobs are stopped and a complete copy is
+on stderr and exits nonzero. A hard kill may leave a private `.lyvure-stage-*`
+directory (previously `.aura-stage-*`). Quarantine it until all jobs are stopped and a complete copy is
 verified. Never promote it. Never separate live database files from their
 `-wal`, `-shm` or `-journal` files.
 
@@ -805,12 +857,12 @@ verified. Never promote it. Never separate live database files from their
 
 ```bash
 docker compose -f web/docker-compose.yml stop
-docker compose stop aura
-docker compose build aura
-aura_maintenance backup data/aura.db "/vault/main-$stamp.db"
-aura_maintenance backup data/deletion-ledger.db "/vault/ledger-$stamp.db"
-aura_maintenance verify "/vault/main-$stamp.db"
-aura_maintenance verify "/vault/ledger-$stamp.db"
+docker compose stop lyvure
+docker compose build lyvure
+lyvure_maintenance backup data/lyvure.db "/vault/main-$stamp.db"
+lyvure_maintenance backup data/deletion-ledger.db "/vault/ledger-$stamp.db"
+lyvure_maintenance verify "/vault/main-$stamp.db"
+lyvure_maintenance verify "/vault/ledger-$stamp.db"
 ```
 
 2. Require `integrity=ok cipher=ok` for both. If the deployment is still
@@ -819,7 +871,7 @@ aura_maintenance verify "/vault/ledger-$stamp.db"
    initialized server. A single main file is insufficient for recovery.
 3. Verify the provenance of the ledger before the first start. The initial
    checkpoint binds the supplied history. Run
-   `docker compose up -d --force-recreate --no-deps aura` with the reviewed
+   `docker compose up -d --force-recreate --no-deps lyvure` with the reviewed
    image. The bot upgrades the old journal in a transaction, installs the
    schema and indexes, clears legacy queued bodies and enforces reference-only
    queue writes with two triggers. It replays pending requests and records a
@@ -838,10 +890,10 @@ aura_maintenance verify "/vault/ledger-$stamp.db"
 ### Online backup and ledger custody
 
 ```bash
-aura_maintenance verify-pair data/aura.db data/deletion-ledger.db
-aura_maintenance backup-pair data/aura.db data/deletion-ledger.db "/vault/backup-$stamp"
-aura_maintenance verify-pair "/vault/backup-$stamp/aura.db" "/vault/backup-$stamp/deletion-ledger.db"
-aura_maintenance verify-ledger data/deletion-ledger.db
+lyvure_maintenance verify-pair data/lyvure.db data/deletion-ledger.db
+lyvure_maintenance backup-pair data/lyvure.db data/deletion-ledger.db "/vault/backup-$stamp"
+lyvure_maintenance verify-pair "/vault/backup-$stamp/lyvure.db" "/vault/backup-$stamp/deletion-ledger.db"
+lyvure_maintenance verify-ledger data/deletion-ledger.db
 ```
 
 The online backup pins one SQLite read snapshot of the main file, then
@@ -864,7 +916,7 @@ replication lag, recovery objectives, off-host integrity and expiry. Set the
 backup job to alert on nonzero exit, missing runs and missing off-host proof.
 Expire historical backups within the approved window (target at most 30
 days), including snapshots and quarantined copies. Do not age out the only
-current ledger. Aura does not run an off-host backup service or establish
+current ledger. Lyvure does not run an off-host backup service or establish
 whether a recovered pair is the newest one. An older valid pair can pass a
 local consistency check. If newer requests may be missing, keep the service
 offline until the latest history is recovered and reconciled.
@@ -876,15 +928,15 @@ offline until the latest history is recovered and reconciled.
    including later deletions. Require the current trusted head from separate
    storage. Do not derive the expected value from the file being tested.
 2. Stage the restore in a fresh directory. In this example the vault holds
-   a chosen `source/aura.db` and a standalone `latest/deletion-ledger.db`.
+   a chosen `source/lyvure.db` and a standalone `latest/deletion-ledger.db`.
    Set `verified_head` to the independently recorded fingerprint. Use
    `verify-ledger` to compare the sequence too.
 
 ```bash
-aura_maintenance verify-ledger /vault/latest/deletion-ledger.db
-aura_maintenance restore-pair /vault/source/aura.db /vault/latest/deletion-ledger.db \
+lyvure_maintenance verify-ledger /vault/latest/deletion-ledger.db
+lyvure_maintenance restore-pair /vault/source/lyvure.db /vault/latest/deletion-ledger.db \
   "/vault/restored-$stamp" --expect-head "${verified_head:?missing independent proof}"
-aura_maintenance verify-pair "/vault/restored-$stamp/aura.db" "/vault/restored-$stamp/deletion-ledger.db"
+lyvure_maintenance verify-pair "/vault/restored-$stamp/lyvure.db" "/vault/restored-$stamp/deletion-ledger.db"
 ```
 
 3. The tool migrates the copy, applies missing requests and closes the
@@ -922,8 +974,8 @@ Build the image, provide the new escrowed key and keep both services stopped.
 Create an empty private `data/` mount if it does not exist.
 
 ```bash
-aura_maintenance bootstrap "/vault/genesis-$stamp"
-aura_maintenance verify-pair "/vault/genesis-$stamp/aura.db" "/vault/genesis-$stamp/deletion-ledger.db"
+lyvure_maintenance bootstrap "/vault/genesis-$stamp"
+lyvure_maintenance verify-pair "/vault/genesis-$stamp/lyvure.db" "/vault/genesis-$stamp/deletion-ledger.db"
 ```
 
 Require sequence zero. Record the initial head and keep the first paired
@@ -941,8 +993,8 @@ exists. The two destination files must be new.
 
 ```bash
 mkdir -m 700 "$vault/encrypted-$stamp" &&
-  aura_maintenance encrypt data/aura.db "/vault/encrypted-$stamp/aura.db" &&
-  aura_maintenance encrypt data/deletion-ledger.db "/vault/encrypted-$stamp/deletion-ledger.db"
+  lyvure_maintenance encrypt data/lyvure.db "/vault/encrypted-$stamp/lyvure.db" &&
+  lyvure_maintenance encrypt data/deletion-ledger.db "/vault/encrypted-$stamp/deletion-ledger.db"
 ```
 
 For each, compare source and destination schema hashes and counts and
@@ -978,7 +1030,7 @@ one. Never remove individual journal entries.
 With approved `PRIVACY_POLICY_URL` and `PRIVACY_CONTACT`, enable
 `PRIVACY_INFO_ENABLED` for the private summary, counts, pause/resume and
 notices. `DATA_DELETION_ENABLED` adds member, moderator and operator actions
-and legacy author lookup. Use `/aura-operator-privacy status` and
+and legacy author lookup. Use `/lyvure-operator-privacy status` and
 `lookup-authors` to track unresolved sources. `DATA_EXPORT_ENABLED`
 controls the admin knowledge export. `AI_LABEL_ENABLED` is independent.
 Keep unapproved switches off. See [configuration](docs/CONFIGURATION.md)
@@ -1023,7 +1075,7 @@ changes nothing for any guild until the steps below are taken on purpose.
 **Deploy the bot and both web services at the same revision.** The web
 backend requires Stripe test credentials, a price catalog, the bot API URL
 and its shared secret even when plan enforcement is disabled. Use
-`AURA_WEB_STRIPE_PRICES` (see the test setup below) or the legacy single
+`LYVURE_WEB_STRIPE_PRICES` (see the test setup below) or the legacy single
 price alone. Check the protected configuration against
 [the settings reference](docs/CONFIGURATION.md) after a startup refusal.
 Never paste settings or webhook events into logs or issue reports.
@@ -1036,18 +1088,18 @@ against the provider before resuming sales.
 
 1. **Provision the shared secret** in the secret manager using 48 random
    bytes encoded as URL-safe base64. Set the same value privately as
-   `INTERNAL_API_SECRET` on the bot and `AURA_WEB_BOT_INTERNAL_API_SECRET`
+   `INTERNAL_API_SECRET` on the bot and `LYVURE_WEB_BOT_INTERNAL_API_SECRET`
    on the backend. Do not print it.
 2. **Bring the bot up first.** Its compose project creates the internal
-   `aura-billing` network the web backend joins:
+   `lyvure-billing` network the web backend joins:
    `docker compose up -d --build`, then look for
-   `Internal billing API listening on 0.0.0.0:8081` in `docker compose logs aura`.
+   `Internal billing API listening on 0.0.0.0:8081` in `docker compose logs lyvure`.
    No host port is published; `ss -tlnp | grep 8081` on the host shows nothing.
    That does not make it unreachable from the host: any process on the VPS can
    still connect to the container's own IP on either network. The shared
    secret is what keeps it closed.
 3. **Configure Stripe (test mode)** in `web/.env`: a restricted test key, the
-   Price IDs (since Stufe 6b `AURA_WEB_STRIPE_PRICES`, see "Stripe test setup
+   Price IDs (since Stufe 6b `LYVURE_WEB_STRIPE_PRICES`, see "Stripe test setup
    (Stufe 6b)" below) and the webhook signing secret. Create the restricted key
    **from zero permissions** ("Create restricted key", every resource left at
    *None*) and grant exactly these:
@@ -1077,9 +1129,9 @@ against the provider before resuming sales.
    `web/.env.example`, and apply the account settings in `web/README.md`
    ("Stripe account settings this code relies on"). Create a customer portal
    configuration with plan switching and quantity changes disabled and put its
-   `bpc_…` ID in `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Checkout offers
+   `bpc_…` ID in `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Checkout offers
    cards only (wallets such as Apple Pay and Google Pay included) and keeps
-   Aura as merchant of record by switching Stripe's Managed Payments off for
+   Lyvure as merchant of record by switching Stripe's Managed Payments off for
    each session; both are set in code, not in the dashboard, so the account's
    "Managed Payments by default" setting does not matter. Under **Billing →
    Revenue recovery → Retries**, set "If all retries for a payment fail" to
@@ -1095,16 +1147,16 @@ against the provider before resuming sales.
    every guild whose plan no subscription decides (`409 nothing_to_buy`):
    with billing disabled, nothing can be bought.
 6. **Subscribe a test server** that is not complimentary, from the dashboard
-   with a Stripe test card, and check `/aura-plan` in that server: Free
+   with a Stripe test card, and check `/lyvure-plan` in that server: Free
    before, Pro paid through a date after.
 
 Live keys are refused by the web backend unless
-`AURA_WEB_STRIPE_ALLOW_LIVE_MODE=true` — a separate decision from everything
+`LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE=true` — a separate decision from everything
 above, with its own checklist (Stripe's go-live checklist, tax registration,
 the live webhook endpoint's own signing secret).
 
 **The retry setting.** Stripe's "If all retries for a payment fail" has three
-possible final actions, and Aura's entitlement is correct under each:
+possible final actions, and Lyvure's entitlement is correct under each:
 
 - **Cancel the subscription** (recommended, and the sandbox default: Smart
   Retries, 8 retries within 2 weeks, then cancel) — Stripe sends
@@ -1140,7 +1192,7 @@ subscription.
 
 Stufe 6b sells Pro and Pro Plus, each monthly or yearly, and lets the payer
 move between them. Everything here is **test mode**: `BILLING_MODE` stays as
-it is, the live-key lock (`AURA_WEB_STRIPE_ALLOW_LIVE_MODE`) stays, Managed
+it is, the live-key lock (`LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE`) stays, Managed
 Payments stays off. No amount is written in this repository; the amounts live
 in Stripe only, and the public page says prices are announced at launch.
 
@@ -1152,39 +1204,39 @@ checks](docs/ROLLOUT.md) for migrations, existing cost overrides, active
 sessions and rollback.
 
 1. **Products and prices** (Stripe Dashboard, test mode, Product catalogue).
-   Two products, "Aura Pro" and "Aura Pro Plus", each with two recurring
+   Two products, "Lyvure Pro" and "Lyvure Pro Plus", each with two recurring
    prices: monthly and yearly, **base currency EUR**, licensed (not metered),
    interval count 1, tax behaviour as decided for launch. Pro Plus must cost
    more than Pro at each interval; the web refuses to start otherwise.
 2. **USD (optional, but all or none).** On each price add a USD amount under
    "Add more currencies" (a currency option). Checkout then shows US
-   customers USD on its own: Aura never sets a currency on the session, and
+   customers USD on its own: Lyvure never sets a currency on the session, and
    Stripe localises the currency only when the session names none. Either
    every configured price has the USD option or none does; a mix refuses to
    start. To see it in test mode, check out with a card and billing address in
    the US (Stripe localises by the customer's location).
 3. **Founder prices (optional).** Two more prices on the **Pro** product
    (monthly, yearly; never Pro Plus), same currencies. They are sold only
-   while `AURA_WEB_FOUNDER_UNTIL` lies in the future, and a subscription keeps
+   while `LYVURE_WEB_FOUNDER_UNTIL` lies in the future, and a subscription keeps
    its founder price for its whole life. An upgrade to Pro Plus leaves the
    founder price behind, and a later downgrade returns to the normal Pro
    price. Check the warning on both the offer and the confirmation.
 4. **IDs into `web/.env`:**
 
-       AURA_WEB_STRIPE_PRICES=pro:month=price_…,pro:year=price_…,pro_plus:month=price_…,pro_plus:year=price_…
+       LYVURE_WEB_STRIPE_PRICES=pro:month=price_…,pro:year=price_…,pro_plus:month=price_…,pro_plus:year=price_…
        # optional:
-       AURA_WEB_STRIPE_FOUNDER_PRICES=pro:month=price_…,pro:year=price_…
-       AURA_WEB_FOUNDER_UNTIL=2027-03-31T23:59:59Z
+       LYVURE_WEB_STRIPE_FOUNDER_PRICES=pro:month=price_…,pro:year=price_…
+       LYVURE_WEB_FOUNDER_UNTIL=2027-03-31T23:59:59Z
 
-   `AURA_WEB_STRIPE_PRICE_ID` (Phase 4c) is still read when
-   `AURA_WEB_STRIPE_PRICES` is empty, as Pro monthly alone; setting both
+   `LYVURE_WEB_STRIPE_PRICE_ID` (Phase 4c) is still read when
+   `LYVURE_WEB_STRIPE_PRICES` is empty, as Pro monthly alone; setting both
    refuses to start. Subscriptions on the old price stay Pro as long as that
    price is one of the configured Pro prices.
 5. **Portal configuration without plan switching.** Settings → Billing →
    Customer portal: "Customers can switch plans" **off**, quantity changes
    off, cancellation at period end on. Put its `bpc_…` ID in
-   `AURA_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Plan changes go through the
-   dashboard only, where Aura checks who may make them.
+   `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Plan changes go through the
+   dashboard only, where Lyvure checks who may make them.
 6. **The restricted key** needs, besides the Phase 4c set, Prices (read),
    Subscriptions (write, including schedules). See step 3 of
    "Plans and billing (Phase 4c)". `python scripts/verify_stripe_sandbox.py`
@@ -1206,7 +1258,7 @@ schedule (`from_subscription`, then a second phase on the Pro price,
 the portal's "cancel at period end". Nothing is deleted by any of them.
 Changing the interval is not offered (cancel and buy again).
 
-**Refunds are manual.** Aura issues no refund. To refund a payment, open the
+**Refunds are manual.** Lyvure issues no refund. To refund a payment, open the
 invoice in the Stripe Dashboard and refund it there; cancel the subscription
 there too if it should end now. The next webhook brings the result to the
 bot.
@@ -1220,7 +1272,7 @@ remaining. A second payer produces one warning per lease. A timeout does
 not prove the hosted session was never created, so the lease still expires
 at its original deadline. Do not clear it by hand.
 
-A late confirmation beyond expiry or a subscription created outside Aura
+A late confirmation beyond expiry or a subscription created outside Lyvure
 can still overlap. The bot raises a count-only `OPERATOR ALARM` at most
 once per server every six hours per process. The higher plan applies. Use
 the authorized Stripe Dashboard to group active subscriptions by metadata
@@ -1236,13 +1288,13 @@ Test cards: `4242 4242 4242 4242` (succeeds), `4000 0000 0000 0341`
 3-D Secure). Use a **test clock** for anything that needs time to pass:
 create the customer **on that clock first**, then create the test
 subscription for that customer with the test server and payer metadata.
-Aura's normal Checkout creates a customer without a clock. A clock cannot
+Lyvure's normal Checkout creates a customer without a clock. A clock cannot
 be attached to that customer later. Test the normal purchase separately.
 The offline lifecycle check is `python scripts/billing_acceptance.py`.
 
 | # | Step | Expected |
 |---|---|---|
-| 1 | Buy Pro monthly (`4242…`) | `/aura-plan` and the plan page show Pro; Stripe shows the monthly Pro price |
+| 1 | Buy Pro monthly (`4242…`) | `/lyvure-plan` and the plan page show Pro; Stripe shows the monthly Pro price |
 | 2 | Buy Pro Plus yearly on another server, `PLAN_TIERS_ENABLED=true` | Pro Plus, yearly; usage card shows the Pro Plus month limit |
 | 3 | Upgrade the server from 1 | Pro Plus at once; an invoice for the prorated difference is paid |
 | 4 | Downgrade the server from 2, then advance the test clock past the period end | Plan page shows the planned change and its date; after the clock, Pro yearly |
@@ -1250,7 +1302,7 @@ The offline lifecycle check is `python scripts/billing_acceptance.py`.
 | 6 | Cancel in the portal | "Ends on …"; after the clock, Free; facts stay |
 | 7 | Two admins open checkout together | One session opens. The other admin sees the remaining wait. Abandon the session and try again at expiry. |
 | 8 | Upgrade with `4000 0000 0000 0341` as the default card | Refused with the payment message; plan stays Pro; page says the change waits for its payment; after switching to `4242…` in the portal, a new upgrade succeeds |
-| 9 | Founder window open (`AURA_WEB_FOUNDER_UNTIL` in the future) | Pro offers show the founder line and the founder amount; checkout uses the founder price |
+| 9 | Founder window open (`LYVURE_WEB_FOUNDER_UNTIL` in the future) | Pro offers show the founder line and the founder amount; checkout uses the founder price |
 | 10 | Founder window closed (date in the past, restart) | Standard Pro offers. Existing founder prices continue until an upgrade, which warns that the price is lost. |
 | 11 | `PLAN_TIERS_ENABLED=false` | Pro Plus is not offered and no upgrade button is shown; a downgrade of an existing Pro Plus still works |
 
@@ -1258,7 +1310,7 @@ The offline lifecycle check is `python scripts/billing_acceptance.py`.
 
 The web stack runs as its own compose project next to the bot and behind the
 **Caddy that is already installed on the host** (a systemd service, not a
-container) and already serves the portfolio site on ports 80 and 443. Aura's
+container) and already serves the portfolio site on ports 80 and 443. Lyvure's
 site is added to that Caddy as one more site block; there is no second proxy,
 and that Caddy is never stopped or restarted, only gracefully reloaded.
 
@@ -1266,16 +1318,16 @@ and that Caddy is never stopped or restarted, only gracefully reloaded.
 
 | Component | Listens on | Reachable from |
 |---|---|---|
-| Caddy, site `aura.timurmanjosov.com` | host ports 80, 443 | the internet. Port 80 only redirects to HTTPS |
+| Caddy, site `lyvure.app` | host ports 80, 443 | the internet. Port 80 only redirects to HTTPS |
 | Frontend (Next.js) | `127.0.0.1:3000` on the host | the host only. Caddy proxies to it |
-| Backend (FastAPI) | port 8080 on the `aura-web` network | the frontend container. No host port |
-| Bot's internal billing API | port 8081 on `aura-billing` (internal) | the web backend. No host port |
+| Backend (FastAPI) | port 8080 on the `lyvure-web` network | the frontend container. No host port |
+| Bot's internal billing API | port 8081 on `lyvure-billing` (internal) | the web backend. No host port |
 
 "No host port" is not "unreachable from the host": any process on the VPS can
 connect to a container's own address. The backend trusts nothing on that basis
 (see the client address below), and the bot's internal API is closed by its
 shared secret, not by the network. Caddy's own admin API listens on
-`localhost:2019` (its default, predating Aura); any local user can reconfigure
+`localhost:2019` (its default, predating Lyvure); any local user can reconfigure
 Caddy through it.
 
 `web/docker-compose.yml` publishes the frontend on `127.0.0.1` on purpose:
@@ -1284,18 +1336,18 @@ would put plain HTTP on the internet next to Caddy.
 
 ### Prerequisites
 
-1. **DNS.** An `A` and an `AAAA` record for `aura.timurmanjosov.com` with the
+1. **DNS.** An `A` and an `AAAA` record for `lyvure.app` with the
    same addresses as the main domain. Check from anywhere:
-   `getent ahosts aura.timurmanjosov.com` against `getent ahosts timurmanjosov.com`.
+   `getent ahosts lyvure.app` against `getent ahosts timurmanjosov.com`.
    Until the name resolves publicly, Caddy cannot obtain a certificate.
 2. **Ports 80 and 443 open** on the host firewall and in Netcup's panel. They
    already are for the portfolio; the certificate challenge needs them.
-3. **The bot is up** (it creates the `aura-billing` network the web backend
+3. **The bot is up** (it creates the `lyvure-billing` network the web backend
    joins).
 4. **Discord:** under the application's OAuth2 → Redirects, add exactly
-   `https://aura.timurmanjosov.com/api/auth/callback`.
+   `https://lyvure.app/api/auth/callback`.
 5. **Stripe (test mode):** a webhook endpoint (below) and its signing secret.
-6. **The `aura-web` subnet is free.** The compose file pins `172.16.86.0/28`.
+6. **The `lyvure-web` subnet is free.** The compose file pins `172.16.86.0/28`.
    List every subnet already in use:
    `for n in $(docker network ls -q); do docker network inspect -f '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}' "$n"; done; ip -4 route`.
    Nothing may lie inside `172.16.86.0/28` or contain it. Docker's automatic
@@ -1308,29 +1360,29 @@ would put plain HTTP on the internet next to Caddy.
 Copy the laptop's `web/.env` with `scp` (never through git, never printed),
 `chmod 600` it, then change exactly these lines (they are not secrets):
 
-    AURA_WEB_OAUTH_REDIRECT_URI=https://aura.timurmanjosov.com/api/auth/callback
-    AURA_WEB_POST_LOGIN_REDIRECT_URL=https://aura.timurmanjosov.com/
-    AURA_WEB_CHECKOUT_SUCCESS_URL=https://aura.timurmanjosov.com/?checkout=success
-    AURA_WEB_CHECKOUT_CANCEL_URL=https://aura.timurmanjosov.com/?checkout=cancelled
-    AURA_WEB_BILLING_PORTAL_RETURN_URL=https://aura.timurmanjosov.com/
+    LYVURE_WEB_OAUTH_REDIRECT_URI=https://lyvure.app/api/auth/callback
+    LYVURE_WEB_POST_LOGIN_REDIRECT_URL=https://lyvure.app/
+    LYVURE_WEB_CHECKOUT_SUCCESS_URL=https://lyvure.app/?checkout=success
+    LYVURE_WEB_CHECKOUT_CANCEL_URL=https://lyvure.app/?checkout=cancelled
+    LYVURE_WEB_BILLING_PORTAL_RETURN_URL=https://lyvure.app/
 
-- `AURA_WEB_POST_LOGIN_REDIRECT_URL` is also what the billing routes compare a
+- `LYVURE_WEB_POST_LOGIN_REDIRECT_URL` is also what the billing routes compare a
   request's `Origin` against (`WebSettings.frontend_origin`): it must be
   exactly the public origin, `https`, no port.
-- `AURA_WEB_SESSION_COOKIE_SECURE` stays unset (on).
-- `AURA_WEB_STRIPE_WEBHOOK_SECRET` must be the signing secret of the **server's
+- `LYVURE_WEB_SESSION_COOKIE_SECURE` stays unset (on).
+- `LYVURE_WEB_STRIPE_WEBHOOK_SECRET` must be the signing secret of the **server's
   own endpoint**, not the `stripe listen` one from local testing.
-- `AURA_WEB_DISCORD_BOT_TOKEN` must equal the bot's `DISCORD_TOKEN` (compare by
+- `LYVURE_WEB_DISCORD_BOT_TOKEN` must equal the bot's `DISCORD_TOKEN` (compare by
   hash, not by eye).
-- `AURA_WEB_BOT_INTERNAL_API_URL` stays `http://aura-bot:8081`.
-- Do not set `AURA_WEB_TRUSTED_PROXY_ADDRESSES`; the compose file sets it.
+- `LYVURE_WEB_BOT_INTERNAL_API_URL` stays `http://lyvure-bot:8081`.
+- Do not set `LYVURE_WEB_TRUSTED_PROXY_ADDRESSES`; the compose file sets it.
 
 ### Bringing it up
 
     cd ~/projects/aura && git pull --ff-only
     docker compose -f web/docker-compose.yml up -d --build
 
-Only the `aura-web` project is touched. Check: both containers healthy with
+Only the `lyvure-web` project is touched. Check: both containers healthy with
 `RestartCount` 0; the backend log shows `Stripe billing configured: test mode`,
 `Stripe key self-check passed` and the `Request limits per client` line;
 `ss -ltnp` shows `127.0.0.1:3000` and nothing new on a public address.
@@ -1338,20 +1390,20 @@ Only the `aura-web` project is touched. Check: both containers healthy with
 ### Adding the site to Caddy
 
 `/etc/caddy/Caddyfile` belongs to root, so the steps that change it need
-`sudo`. The block to add is `web/deploy/Caddyfile.aura`: one site, no global
+`sudo`. The block to add is `web/deploy/Caddyfile.lyvure`: one site, no global
 options, nothing that changes another site's behaviour.
 
 1. **Back up** (as the normal user):
 
-       TS=$(date -u +%Y%m%d-%H%M%S); B=~/backups/caddy-$TS-pre-aura-web
+       TS=$(date -u +%Y%m%d-%H%M%S); B=~/backups/caddy-$TS-pre-lyvure-web
        mkdir -m 700 -p "$B" && cp -p /etc/caddy/Caddyfile "$B/Caddyfile.before"
        ls -la /etc/caddy > "$B/etc-caddy-listing.txt"
 
 2. **Stage** the combined file, and confirm the existing sites are untouched:
 
-       mkdir -p /tmp/aura-caddy
-       { cat /etc/caddy/Caddyfile; printf '\n'; cat ~/projects/aura/web/deploy/Caddyfile.aura; } > /tmp/aura-caddy/Caddyfile.new
-       chmod 644 /tmp/aura-caddy/Caddyfile.new
+       mkdir -p /tmp/lyvure-caddy
+       { cat /etc/caddy/Caddyfile; printf '\n'; cat ~/projects/aura/web/deploy/Caddyfile.lyvure; } > /tmp/lyvure-caddy/Caddyfile.new
+       chmod 644 /tmp/lyvure-caddy/Caddyfile.new
 
    `caddy adapt` both files and compare the JSON routes of every existing
    hostname: they must be identical except for the path of the configuration
@@ -1360,9 +1412,9 @@ options, nothing that changes another site's behaviour.
 
 3. **Validate as the `caddy` user, install, reload gracefully** (with sudo):
 
-       sudo -u caddy -H caddy validate --config /tmp/aura-caddy/Caddyfile.new --adapter caddyfile \
+       sudo -u caddy -H caddy validate --config /tmp/lyvure-caddy/Caddyfile.new --adapter caddyfile \
          && sudo cp -a /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-$TS \
-         && sudo install -m 644 -o root -g root /tmp/aura-caddy/Caddyfile.new /etc/caddy/Caddyfile \
+         && sudo install -m 644 -o root -g root /tmp/lyvure-caddy/Caddyfile.new /etc/caddy/Caddyfile \
          && sudo systemctl reload caddy
 
    Validate as `caddy`, not as root: validation opens the new access log, and
@@ -1371,7 +1423,7 @@ options, nothing that changes another site's behaviour.
 
 4. **Verify immediately:** the portfolio answers with exactly the status codes
    and headers it had before (compare against a snapshot taken in step 1);
-   then `https://aura.timurmanjosov.com` serves the sign-in page with a valid
+   then `https://lyvure.app` serves the sign-in page with a valid
    certificate, `http://` redirects to `https://`, the response carries
    `X-Robots-Tag: noindex` and an HSTS header **without** `includeSubDomains`,
    and an unsigned `POST /api/stripe/webhook` is answered `400`.
@@ -1379,9 +1431,9 @@ options, nothing that changes another site's behaviour.
 **Rolling the Caddy change back** (portfolio not exactly as before, or anything
 unexpected):
 
-    sudo install -m 644 -o root -g root ~/backups/caddy-<TS>-pre-aura-web/Caddyfile.before /etc/caddy/Caddyfile && sudo systemctl reload caddy
+    sudo install -m 644 -o root -g root ~/backups/caddy-<TS>-pre-lyvure-web/Caddyfile.before /etc/caddy/Caddyfile && sudo systemctl reload caddy
 
-The access log for this site is `/var/log/caddy/aura.timurmanjosov.com.access.log`
+The access log for this site is `/var/log/caddy/lyvure.app.access.log`
 (rotated at 10 MiB, ten files, 30 days). It never contains bodies; Caddy redacts
 cookies and `Authorization`, and the block additionally drops `Stripe-Signature`
 and the OAuth callback's `code` and `state`.
@@ -1390,9 +1442,9 @@ and the OAuth callback's `code` and `state`.
 
 In the Stripe Dashboard, **in the sandbox** (the sandbox banner is visible):
 Developers → Webhooks → add an endpoint at
-`https://aura.timurmanjosov.com/api/stripe/webhook` with the 13 events listed in
+`https://lyvure.app/api/stripe/webhook` with the 13 events listed in
 `web/.env.example`. Reveal its signing secret, type it into the server's
-`web/.env` as `AURA_WEB_STRIPE_WEBHOOK_SECRET` (with an editor on the server, so
+`web/.env` as `LYVURE_WEB_STRIPE_WEBHOOK_SECRET` (with an editor on the server, so
 it never passes through a chat or a terminal history on another machine), then
 restart only the backend:
 
@@ -1402,9 +1454,9 @@ restart only the backend:
 
 The web backend reaches the bot's internal billing API only once the bot has
 `INTERNAL_API_SECRET` set, with the same value as
-`AURA_WEB_BOT_INTERNAL_API_SECRET`. Adding it is a bot restart: take the full
+`LYVURE_WEB_BOT_INTERNAL_API_SECRET`. Adding it is a bot restart: take the full
 deploy discipline (online backup of the database, integrity check, row counts,
-a tagged rollback image), add the line, `docker compose up -d aura`, and look
+a tagged rollback image), add the line, `docker compose up -d lyvure`, and look
 for `Internal billing API listening on 0.0.0.0:8081 (web dashboard setup off)`.
 `BILLING_MODE` is a separate decision (see "Plans and billing").
 
@@ -1413,8 +1465,8 @@ for `Internal billing API listening on 0.0.0.0:8081 (web dashboard setup off)`.
 The internal API serves setup overview, state and apply behind
 `INTERNAL_SETUP_API_ENABLED`. Deploy the bot first, then the backend and
 frontend. Follow [rollout](docs/ROLLOUT.md). No new required web setting.
-Setup uses fresh permission checks. `AURA_WEB_RATE_LIMIT_SETUP_*` still
-bounds reads and writes. `AURA_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS`
+Setup uses fresh permission checks. `LYVURE_WEB_RATE_LIMIT_SETUP_*` still
+bounds reads and writes. `LYVURE_WEB_SETUP_WRITE_PERMISSION_MAX_AGE_SECONDS`
 applies only to web candidate decisions.
 
 ### Knowledge, review and data in the web (Stufe 5) -- ships dark
@@ -1427,8 +1479,8 @@ web stack, check the notice on the test server, switch the reads on, check,
 then switch decisions on: docs/ROLLOUT.md, "Web knowledge and review
 (Stufe 5)", has the steps and the rollback. No migration and no new table.
 The web backend needs no new required setting; its limits
-(`AURA_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`, `AURA_WEB_RATE_LIMIT_REVIEW_USER_*`,
-`AURA_WEB_RATE_LIMIT_REVIEW_GUILD_*`) have defaults. Each decision logs one
+(`LYVURE_WEB_RATE_LIMIT_KNOWLEDGE_READ_*`, `LYVURE_WEB_RATE_LIMIT_REVIEW_USER_*`,
+`LYVURE_WEB_RATE_LIMIT_REVIEW_GUILD_*`) have defaults. Each decision logs one
 line in the bot, `Candidate confirmed through the web dashboard (<judgement>)`
 or `Candidate discarded through the web dashboard`, with no server, candidate,
 fact or member named.
@@ -1438,7 +1490,7 @@ fact or member named.
 The backend limits requests per client in four buckets (sign-in, billing
 actions, the Stripe webhook, everything else); the limits and the reasoning
 behind each default are in `web/.env.example`, and every one is an
-`AURA_WEB_RATE_LIMIT_*` setting. A client over its limit gets `429` with
+`LYVURE_WEB_RATE_LIMIT_*` setting. A client over its limit gets `429` with
 `Retry-After`, before any request body is read. Only webhook deliveries that
 fail signature verification count against the webhook's limit, so Stripe's own
 deliveries are never refused by it.
@@ -1473,15 +1525,15 @@ feature needs them.
 
 - **Take the site off Caddy:** restore the backed-up Caddyfile and reload (above).
 - **Stop the web stack:** `docker compose -f web/docker-compose.yml down`
-  (removes only the `aura-web` containers and its own network; the external
-  `aura-billing` network and the bot are untouched).
+  (removes only the `lyvure-web` containers and its own network; the external
+  `lyvure-billing` network and the bot are untouched).
 - **Disconnect the bot:** remove the `INTERNAL_API_SECRET` line from `.env` and
-  `docker compose up -d aura`; the log then says the internal billing API is
+  `docker compose up -d lyvure`; the log then says the internal billing API is
   not started.
 
 ## Restart policy: what `unless-stopped` actually guarantees
 
-Both Aura and Epiphyte use `restart: unless-stopped`. This **does**
+Both Lyvure and Epiphyte use `restart: unless-stopped`. This **does**
 auto-recover, unattended, from:
 - The containerized process crashing on its own (unhandled exception, OOM)
 - A Docker daemon restart or VPS reboot
@@ -1489,16 +1541,15 @@ auto-recover, unattended, from:
 This **does not** auto-recover from an operator-issued `docker kill` or
 `docker stop` — Docker treats that as explicit intent and will not restart
 the container again until a manual `docker start` (or
-`docker compose up -d`). This is standard, documented Docker behavior, not
-a gap in this setup — verified directly: killing `aura-aura-1` via
-`docker kill` left it in `Exited (137)` with `RestartCount=0` until manually
-restarted, while the data in `data/aura.db` was confirmed intact throughout.
+`docker compose up -d`). In the pre-6q.5 drill, running `docker kill` on
+`aura-aura-1` left it in `Exited (137)` with `RestartCount=0` until manually
+restarted. The data in `data/aura.db` was confirmed intact throughout.
 If you deliberately stop the container, you must deliberately start it
 again.
 
 ## Troubleshooting checklist
 
-- **Container won't start / exits immediately:** `docker logs aura-aura-1`
+- **Container won't start / exits immediately:** `docker logs lyvure-lyvure-1`
   first. Most likely cause is a missing or malformed `.env` value. If the log
   instead shows `discord.errors.PrivilegedIntentsRequired`, this deploy added
   or already contains a request for a privileged intent (Message Content,
@@ -1507,22 +1558,22 @@ again.
   below. This takes down the **whole bot** in a crash-loop, not just the one
   feature that needed the intent; enable the portal setting and redeploy,
   it is not a code bug.
-- **`/aura-ask` returns nothing / errors:** check `LLM_API_KEY` and
+- **`/lyvure-ask` returns nothing / errors:** check `LLM_API_KEY` and
   `LLM_PROVIDER` in `.env`, and confirm the OpenRouter key is funded.
-- **`/aura-ask` says today's AI answers are used up:** a daily cap was reached
-  (see "Daily limits for `/aura-ask`"), or the operator budget is in `hard`
-  mode and exceeded. `docker logs aura-aura-1 | grep "/aura-ask in guild"`
+- **`/lyvure-ask` says today's AI answers are used up:** a daily cap was reached
+  (see "Daily limits for `/lyvure-ask`"), or the operator budget is in `hard`
+  mode and exceeded. `docker logs lyvure-lyvure-1 | grep "/lyvure-ask in guild"`
   shows which cap and the counts.
-- **`/aura-pending` always reports nothing to review:** confirm the channel
-  was actually opted into extraction via `/aura-config` — a channel enabled
+- **`/lyvure-pending` always reports nothing to review:** confirm the channel
+  was actually opted into extraction via `/lyvure-config` — a channel enabled
   only for proactive relief never feeds the extraction queue. Also check
   `EXTRACTION_DAILY_CAP` hasn't hit 0 for the day and that `EXTRACTION_MODEL`
   (or its `SYNTHESIS_MODEL` fallback) is configured.
-- **`/aura-pending` shows a dedup hint but no judgement:** expected whenever
+- **`/lyvure-pending` shows a dedup hint but no judgement:** expected whenever
   `SUPERSESSION_DAILY_CAP` is spent for the day, no supersession model
   resolves, or the call failed — all three degrade to the plain hint by
-  design. `docker logs aura-aura-1 | grep -i "judge"` distinguishes them.
-- **Missing digest.** Check `/aura-health`, plan access and the target
+  design. `docker logs lyvure-lyvure-1 | grep -i "judge"` distinguishes them.
+- **Missing digest.** Check `/lyvure-health`, plan access and the target
   permissions. Use the private preview to distinguish no changes from a
   disabled schedule. The first interval starts at activation. For an
   unconfirmed handoff, check the destination before taking any action.
@@ -1537,15 +1588,15 @@ again.
   problem in a third. Expected: the synthesis model judged it irrelevant to
   that particular question (it is offered, never forced), or more than five
   linked facts were available and it fell outside the cap. A problem: check
-  the link actually exists by running `/aura-link` on the same pair again — it
+  the link actually exists by running `/lyvure-link` on the same pair again — it
   reports "already linked" if it does. Note that expansion is one hop, so a
   fact linked to a fact linked to the match is not a candidate, by design.
-- **`/aura-link` says a fact is superseded:** that is the command working. The
-  message names the replacement; link that ID instead. Aura resolves existing
+- **`/lyvure-link` says a fact is superseded:** that is the command working. The
+  message names the replacement; link that ID instead. Lyvure resolves existing
   links forward automatically, so this only affects links you are creating now.
 - **Suspect two instances are live on the same token:** check
-  `docker logs aura-aura-1 | grep -i identify` for gateway resume/identify
+  `docker logs lyvure-lyvure-1 | grep -i identify` for gateway resume/identify
   conflicts, and confirm no local ThinkPad process is running (see step 6).
 - **Resource pressure:** `ssh netcup-vps "docker stats --no-stream"` and
-  `free -h` — Aura's CPU-based embedding model adds a few hundred MB of RAM;
+  `free -h` — Lyvure's CPU-based embedding model adds a few hundred MB of RAM;
   confirm headroom before adding further services to the same box.

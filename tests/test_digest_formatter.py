@@ -1,4 +1,4 @@
-"""Tests for aura.digest.formatter: one assembled digest as one Discord embed.
+"""Tests for lyvure.digest.formatter: one assembled digest as one Discord embed.
 
 Pure rendering, so every case here is built from plain Fact objects with no
 database and no gateway involved.
@@ -7,7 +7,7 @@ Two groups matter more than the rest. TestDiscordLimits is the one that decides
 whether a digest arrives at all: every limit Discord enforces is a limit that,
 crossed, turns a working weekly summary into a silent 400 -- and the input that
 crosses it (a very long fact, or a very busy week) is ordinary rather than
-exotic. TestHostileFactText is the adversarial pass over content Aura does not
+exotic. TestHostileFactText is the adversarial pass over content Lyvure does not
 control: a fact's text is written by a server member and only ever passed
 through a distillation model, so it can contain newlines, markdown, brackets
 and mentions.
@@ -19,11 +19,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from aura.db.models import Fact, FactStatus
-from aura.digest.builder import DigestChange, DigestContent
-from aura.digest.formatter import build_digest_embed
-from aura.digest.intervals import DigestInterval
-from aura.i18n import SUPPORTED_LOCALES
+from lyvure.db.models import Fact, FactStatus
+from lyvure.digest.builder import DigestChange, DigestContent
+from lyvure.digest.formatter import build_digest_embed
+from lyvure.digest.intervals import DigestInterval
+from lyvure.i18n import SUPPORTED_LOCALES
 
 GUILD_A = 100000000000000001
 CHANNEL = 300000000000000003
@@ -309,10 +309,10 @@ class TestHostileFactText:
 
     def test_a_link_in_a_fact_cannot_hijack_the_source_link(self) -> None:
         # The attack: a fact whose text is itself markdown link syntax. An
-        # unescaped `]` would end Aura's own label early, leaving the member's
+        # unescaped `]` would end Lyvure's own label early, leaving the member's
         # URL as the thing the digest line links to. Escaping the brackets makes
         # the whole of the fact text inert label content, so the only link
-        # target on the line is still the Discord permalink Aura appended.
+        # target on the line is still the Discord permalink Lyvure appended.
         subject = fact(1, "see [here](https://evil.example) for details")
 
         embed = build_digest_embed(
@@ -401,7 +401,7 @@ class TestLocalization:
 
     def test_fact_text_is_never_translated(self) -> None:
         # A fact stays in the language it was written in, whatever the reader's
-        # locale -- the same rule /aura-pending follows.
+        # locale -- the same rule /lyvure-pending follows.
         german_fact = fact(1, "Die Regeln stehen in #regeln.")
 
         embed = build_digest_embed(

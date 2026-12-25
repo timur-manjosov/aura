@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
-RUN groupadd --gid 1000 aura \
-    && useradd --uid 1000 --gid aura --create-home --shell /usr/sbin/nologin aura
+RUN groupadd --gid 1000 lyvure \
+    && useradd --uid 1000 --gid lyvure --create-home --shell /usr/sbin/nologin lyvure
 
 WORKDIR /app
 
@@ -11,9 +11,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Chowned here, before switching users, so both the model bake below and
 # the later source copy can run as the actual runtime user without
 # bouncing back to root.
-RUN chown -R aura:aura /app
+RUN chown -R lyvure:lyvure /app
 
-USER aura
+USER lyvure
 
 # Bake the default embedding model's weights into the image right after the
 # dependency layer and before COPY src/, so editing source code during
@@ -27,12 +27,12 @@ USER aura
 # a performance nicety, not a hard dependency.
 RUN python -c "from fastembed import TextEmbedding; TextEmbedding('sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
 
-COPY --chown=aura:aura src/ ./src/
+COPY --chown=lyvure:lyvure src/ ./src/
 
 # LITELLM_MODE=PRODUCTION stops `import litellm` from running its own
 # load_dotenv(), which copies any .env it finds into os.environ (it searches
 # upward from litellm's install directory). The container's configuration
-# comes from compose's env_file and aura.config alone; a second, implicit
+# comes from compose's env_file and lyvure.config alone; a second, implicit
 # loader in a dependency is not something the bot should rely on or be
 # surprised by. It changes nothing else in litellm, and nothing today (no .env
 # is in the image or above site-packages), so the image still reads its
@@ -42,4 +42,4 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/src \
     LITELLM_MODE=PRODUCTION
 
-ENTRYPOINT ["python", "-m", "aura.main"]
+ENTRYPOINT ["python", "-m", "lyvure.main"]

@@ -15,9 +15,11 @@ from typing import Any
 import httpx
 import pytest
 
-from aura_web.config import WebSettings
-from aura_web.price_book import REFRESH_RETRY_SECONDS, PriceBook, PriceVerificationError
-from aura_web.price_plans import (
+from fake_stripe import FakeStripeState, create_fake_stripe
+from helpers import FAKE_STRIPE_BASE
+from lyvure_web.config import WebSettings
+from lyvure_web.price_book import REFRESH_RETRY_SECONDS, PriceBook, PriceVerificationError
+from lyvure_web.price_plans import (
     REGULAR_KEYS,
     PriceCatalog,
     PriceConfigurationError,
@@ -25,16 +27,14 @@ from aura_web.price_plans import (
     parse_founder_until,
     parse_price_map,
 )
-from aura_web.stripe_api import StripeClient, StripeUnavailableError, parse_subscription
-from aura_web.stripe_prices import InvalidPriceError, StripePrice, parse_price, price_problems
-from aura_web.stripe_schedules import (
+from lyvure_web.stripe_api import StripeClient, StripeUnavailableError, parse_subscription
+from lyvure_web.stripe_prices import InvalidPriceError, StripePrice, parse_price, price_problems
+from lyvure_web.stripe_schedules import (
     InvalidScheduleError,
     is_resumable_own_schedule,
     parse_schedule,
     planned_change,
 )
-from fake_stripe import FakeStripeState, create_fake_stripe
-from helpers import FAKE_STRIPE_BASE
 
 PRICES = (
     "pro:month=price_proM,pro:year=price_proY,pro_plus:month=price_plusM,pro_plus:year=price_plusY"
@@ -248,7 +248,7 @@ class TestReadingAPrice:
             {"currency_options": []},
         ],
     )
-    def test_anything_aura_will_not_sell_with_is_refused(self, overrides) -> None:
+    def test_anything_lyvure_will_not_sell_with_is_refused(self, overrides) -> None:
         with pytest.raises(InvalidPriceError):
             parse_price(price_object(**overrides), expected_id="price_proM")
 

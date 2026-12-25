@@ -1,7 +1,7 @@
-"""Evaluate /aura-ask's fact retrieval offline, through the production code path. Free.
+"""Evaluate /lyvure-ask's fact retrieval offline, through the production code path. Free.
 
-Three modes, each comparing hybrid retrieval (aura.retrieval.hybrid, what
-/aura-ask does now) with the similarity-only selection /aura-ask used before,
+Three modes, each comparing hybrid retrieval (lyvure.retrieval.hybrid, what
+/lyvure-ask does now) with the similarity-only selection /lyvure-ask used before,
 on identical similarity scores:
 
 * ``public``  -- a case file with invented facts (tests/fixtures/
@@ -20,7 +20,7 @@ Usage (from the repository root)::
 
     .venv/bin/python scripts/evaluate_ask_retrieval.py public
     .venv/bin/python scripts/evaluate_ask_retrieval.py private \\
-        --db <copy>/aura-before.db \\
+        --db <copy>/lyvure-before.db \\
         --cases reports/quality-diagnosis-2026-10-02/eval-set.private.json
     .venv/bin/python scripts/evaluate_ask_retrieval.py scale --sizes 300 500 2000
 
@@ -61,13 +61,13 @@ from ask_retrieval_eval.production_path import (  # noqa: E402
     seed_invented_guild,
 )
 from ask_retrieval_eval.scale_corpus import build_scale_corpus  # noqa: E402
-from aura.config import Settings  # noqa: E402
-from aura.db.repository import init_schema  # noqa: E402
-from aura.embeddings import SYNTHESIS_FACT_LIMIT  # noqa: E402
-from aura.retrieval.hybrid import HybridRetrievalConfig  # noqa: E402
-from aura.retrieval.index_cache import LexicalIndexCache  # noqa: E402
-from aura.retrieval.lexical import LexicalIndex  # noqa: E402
-from aura.retrieval.stopwords import shipped_stopwords  # noqa: E402
+from lyvure.config import Settings  # noqa: E402
+from lyvure.db.repository import init_schema  # noqa: E402
+from lyvure.embeddings import SYNTHESIS_FACT_LIMIT  # noqa: E402
+from lyvure.retrieval.hybrid import HybridRetrievalConfig  # noqa: E402
+from lyvure.retrieval.index_cache import LexicalIndexCache  # noqa: E402
+from lyvure.retrieval.lexical import LexicalIndex  # noqa: E402
+from lyvure.retrieval.stopwords import shipped_stopwords  # noqa: E402
 
 PRODUCTION_EMBEDDING_MODEL: Final = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 PUBLIC_SET: Final = REPO_ROOT / "tests" / "fixtures" / "ask_retrieval_public_set.json"
@@ -379,7 +379,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     int
         Process exit code.
     """
-    parser = argparse.ArgumentParser(description="Offline /aura-ask retrieval evaluation (free).")
+    parser = argparse.ArgumentParser(description="Offline /lyvure-ask retrieval evaluation (free).")
     modes = parser.add_subparsers(dest="mode", required=True)
     public = modes.add_parser("public")
     public.add_argument("--cases", type=Path, default=PUBLIC_SET)

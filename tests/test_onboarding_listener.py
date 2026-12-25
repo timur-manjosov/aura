@@ -1,4 +1,4 @@
-"""Tests for aura.onboarding.listener: on_member_join, end to end.
+"""Tests for lyvure.onboarding.listener: on_member_join, end to end.
 
 End to end over a real in-memory database and a fake gateway, mirroring
 tests/test_digest_scheduler.py's approach for the same reason: the interesting
@@ -9,7 +9,7 @@ a real channel does can show.
 This file is also where the brief's "Attack It" section is answered directly:
 
   * TestBotJoins -- can a bot itself trigger onboarding.
-  * TestCrossGuildRefusal -- the same leak aura.digest.scheduler refuses.
+  * TestCrossGuildRefusal -- the same leak lyvure.digest.scheduler refuses.
   * TestMassJoin -- many joins in quick succession; the daily cap and no
     unnecessary channel flood.
   * TestDuplicateJoin -- a redelivered on_member_join must not post twice.
@@ -29,13 +29,13 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.config import Settings
-from aura.db.connection import utc_iso
-from aura.db.onboarding_config import set_onboarding_config
-from aura.db.pending_facts import FactCategory
-from aura.db.repository import init_schema
-from aura.onboarding.listener import handle_member_join
+from lyvure.billing import PlanGate
+from lyvure.config import Settings
+from lyvure.db.connection import utc_iso
+from lyvure.db.onboarding_config import set_onboarding_config
+from lyvure.db.pending_facts import FactCategory
+from lyvure.db.repository import init_schema
+from lyvure.onboarding.listener import handle_member_join
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -363,7 +363,7 @@ class TestBotJoins:
 
 
 class TestCrossGuildRefusal:
-    """The exact leak aura.digest.scheduler._resolve_target refuses, refused here too."""
+    """The exact leak lyvure.digest.scheduler._resolve_target refuses, refused here too."""
 
     async def test_a_channel_belonging_to_another_guild_is_refused(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
@@ -505,7 +505,7 @@ class TestDuplicateJoin:
         self, conn: aiosqlite.Connection
     ) -> None:
         # A member who leaves and rejoins is treated as context-free as a new
-        # one -- the deliberate product decision in aura.db.onboarding_state.
+        # one -- the deliberate product decision in lyvure.db.onboarding_state.
         gateway = FakeGateway()
         await ready_guild(conn, gateway)
 

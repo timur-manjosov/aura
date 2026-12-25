@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from aura.care.dates import (
+from lyvure.care.dates import (
     MAX_SCANNED_CHARS,
     current_for_welcome,
     is_past_event,

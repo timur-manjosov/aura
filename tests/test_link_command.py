@@ -1,4 +1,4 @@
-"""Tests for aura.commands.links: /aura-link and /aura-unlink, the mod-facing surface.
+"""Tests for lyvure.commands.links: /lyvure-link and /lyvure-unlink, the mod-facing surface.
 
 CLAUDE.md's fourth knowledge-model component had a table since Phase 1b and no
 way for a human to write to it. These are the two commands that changed that,
@@ -21,9 +21,9 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.links import _handle_link_command_error, link_command, unlink_command
-from aura.db.models import Fact
-from aura.db.repository import (
+from lyvure.commands.links import _handle_link_command_error, link_command, unlink_command
+from lyvure.db.models import Fact
+from lyvure.db.repository import (
     create_fact,
     get_linked_facts,
     init_schema,
@@ -65,7 +65,7 @@ def _make_interaction(
     interaction.followup = MagicMock()
     interaction.followup.send = AsyncMock()
     interaction.command = MagicMock()
-    interaction.command.name = "aura-link"
+    interaction.command.name = "lyvure-link"
     return interaction
 
 
@@ -167,11 +167,11 @@ class TestErrorHandler:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         interaction = _make_interaction(db=None)
-        with caplog.at_level(logging.ERROR, logger="aura.commands.links"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.commands.links"):
             await _handle_link_command_error(
                 interaction, app_commands.AppCommandError("something broke")
             )
-        assert "aura-link" in caplog.text
+        assert "lyvure-link" in caplog.text
 
     async def test_an_error_with_no_command_still_logs(
         self, caplog: pytest.LogCaptureFixture
@@ -180,7 +180,7 @@ class TestErrorHandler:
         # .name off None would turn a logged error into a second one.
         interaction = _make_interaction(db=None)
         interaction.command = None
-        with caplog.at_level(logging.ERROR, logger="aura.commands.links"):
+        with caplog.at_level(logging.ERROR, logger="lyvure.commands.links"):
             await _handle_link_command_error(
                 interaction, app_commands.AppCommandError("something broke")
             )
@@ -314,7 +314,7 @@ class TestLinkCommand:
         self, conn: aiosqlite.Connection
     ) -> None:
         # The isolation property, asserted by comparing the two messages
-        # rather than by inspecting either: /aura-link must not be usable as
+        # rather than by inspecting either: /lyvure-link must not be usable as
         # an oracle for which fact IDs exist in other servers.
         mine = await _make_fact(conn, guild_id=GUILD_A, content="mine")
         theirs = await _make_fact(conn, guild_id=GUILD_B, content="theirs")
@@ -336,7 +336,7 @@ class TestLinkCommand:
         self, conn: aiosqlite.Connection
     ) -> None:
         # Both facts pass the pre-flight checks, then another moderator's
-        # /aura-supersede lands before the write. The repository's atomic
+        # /lyvure-supersede lands before the write. The repository's atomic
         # re-check is what catches it; this asserts the command turns that
         # into a sentence instead of a traceback.
         a = await _make_fact(conn, content="a")
@@ -345,7 +345,7 @@ class TestLinkCommand:
         interaction = _make_interaction(db=conn)
 
         real_get_fact_by_id = __import__(
-            "aura.commands.links", fromlist=["get_fact_by_id"]
+            "lyvure.commands.links", fromlist=["get_fact_by_id"]
         ).get_fact_by_id
 
         async def _supersede_after_lookup(*args: object, **kwargs: object):
@@ -356,7 +356,7 @@ class TestLinkCommand:
                 )
             return fact
 
-        import aura.commands.links as links_module
+        import lyvure.commands.links as links_module
 
         links_module.get_fact_by_id = _supersede_after_lookup  # type: ignore[assignment]
         try:
@@ -412,7 +412,7 @@ class TestUnlinkCommand:
     async def test_a_superseded_fact_can_still_be_unlinked(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # The asymmetry with /aura-link, and the reason for it: these are
+        # The asymmetry with /lyvure-link, and the reason for it: these are
         # exactly the links a moderator most wants to clean up.
         a = await _make_fact(conn, content="a")
         b = await _make_fact(conn, content="b")

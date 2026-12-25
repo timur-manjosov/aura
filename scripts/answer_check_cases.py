@@ -1,4 +1,4 @@
-"""The corpus for the v2 answer check (aura.answer_check): adapted P3 cases plus v2-shaped cases.
+"""The corpus for the v2 answer check (lyvure.answer_check): adapted P3 cases plus v2-shaped cases.
 
 Two parts, both invented throughout -- the repository is public:
 

@@ -10,17 +10,17 @@ import aiosqlite
 import discord
 import pytest
 
-from aura.billing import PlanGate
-from aura.commands import data_admin, privacy
-from aura.commands.operator_privacy import parse_discord_id
-from aura.db.models import Fact
-from aura.db.source_guard import source_allowed
-from aura.digest import scheduler
-from aura.i18n import SUPPORTED_LOCALES, t
-from aura.onboarding import listener
-from aura.privacy.export import csv_safe_cell
-from aura.privacy.ledger import DeletionReason
-from aura.privacy.requests import execute_fact_deletion, reapply_ledger, set_automatic_pause
+from lyvure.billing import PlanGate
+from lyvure.commands import data_admin, privacy
+from lyvure.commands.operator_privacy import parse_discord_id
+from lyvure.db.models import Fact
+from lyvure.db.source_guard import source_allowed
+from lyvure.digest import scheduler
+from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.onboarding import listener
+from lyvure.privacy.export import csv_safe_cell
+from lyvure.privacy.ledger import DeletionReason
+from lyvure.privacy.requests import execute_fact_deletion, reapply_ledger, set_automatic_pause
 from tests import test_digest_scheduler as digest
 from tests import test_onboarding_listener as welcome
 from tests.offline_storage import LocalStore, local_store  # noqa:F401
@@ -259,12 +259,12 @@ async def test_admin_gets_a_private_receipt_on_storage_failure(store: LocalStore
 
 
 async def test_open_reviews_drop_their_timeout_copy_on_erasure(store: LocalStore) -> None:
-    from aura.commands.facts import AddFactModal
-    from aura.commands.pending import PendingReviewView, _next_review
-    from aura.commands.supersede import SupersedeConfirmView
-    from aura.db.models import Fact
-    from aura.db.pending_facts import PendingFact
-    from aura.db.repository import get_fact_by_id
+    from lyvure.commands.facts import AddFactModal
+    from lyvure.commands.pending import PendingReviewView, _next_review
+    from lyvure.commands.supersede import SupersedeConfirmView
+    from lyvure.db.models import Fact
+    from lyvure.db.pending_facts import PendingFact
+    from lyvure.db.repository import get_fact_by_id
     from tests.privacy_data import CHANNEL_A, add_candidate
 
     async with store.open() as db, store.ledger() as ledger:

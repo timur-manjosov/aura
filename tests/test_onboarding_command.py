@@ -1,4 +1,4 @@
-"""Tests for aura.commands.onboarding: /aura-onboarding.
+"""Tests for lyvure.commands.onboarding: /lyvure-onboarding.
 
 Mirrors tests/test_digest_command.py's structure exactly, for the sibling
 command with the same "channel + on/off, compose, nothing named keeps its
@@ -15,13 +15,13 @@ import discord
 import pytest
 from discord import app_commands
 
-from aura.commands.onboarding import (
+from lyvure.commands.onboarding import (
     _handle_onboarding_command_error,
     onboarding_command,
 )
-from aura.db.onboarding_config import get_onboarding_config, set_onboarding_config
-from aura.db.repository import init_schema
-from aura.i18n import SUPPORTED_LOCALES, t
+from lyvure.db.onboarding_config import get_onboarding_config, set_onboarding_config
+from lyvure.db.repository import init_schema
+from lyvure.i18n import SUPPORTED_LOCALES, t
 
 GUILD_A = 100000000000000001
 CHANNEL_A = 300000000000000003
@@ -53,7 +53,7 @@ def _make_interaction(
     interaction.followup = MagicMock()
     interaction.followup.send = AsyncMock()
     interaction.command = MagicMock()
-    interaction.command.name = "aura-onboarding"
+    interaction.command.name = "lyvure-onboarding"
     return interaction
 
 
@@ -237,7 +237,7 @@ class TestRefusals:
 
 
 class TestPermissionWarning:
-    async def test_a_channel_aura_cannot_post_in_is_flagged_but_still_saved(
+    async def test_a_channel_lyvure_cannot_post_in_is_flagged_but_still_saved(
         self, conn: aiosqlite.Connection
     ) -> None:
         interaction = _make_interaction(db=conn)

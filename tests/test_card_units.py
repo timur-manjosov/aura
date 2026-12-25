@@ -8,7 +8,7 @@ from typing import Final
 import discord
 import pytest
 
-from aura.answer_card import (
+from lyvure.answer_card import (
     PLAIN_MESSAGE_LIMIT,
     AnswerCard,
     build_fact_list_card,
@@ -17,9 +17,9 @@ from aura.answer_card import (
     card_to_plain_text,
     compose_description,
 )
-from aura.cards import build_digest_card, build_legacy_answer_card
-from aura.rendering import discord_units, inline_fact_text, shorten
-from aura.theme import (
+from lyvure.cards import build_digest_card, build_legacy_answer_card
+from lyvure.rendering import discord_units, inline_fact_text, shorten
+from lyvure.theme import (
     COMPONENTS_V2_COMPONENT_LIMIT,
     COMPONENTS_V2_TEXT_LIMIT,
     DESCRIPTION_MAX_CHARS,

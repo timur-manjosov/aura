@@ -332,7 +332,7 @@ CASES_EN: Final[tuple[X, ...]] = (
         start=at(2026, 11, 4, 16, 0),
         messages=(
             C("dan", 0, "!daily"),
-            C("sam", 0, "/aura-ask when is karaoke"),
+            C("sam", 0, "/lyvure-ask when is karaoke"),
             C("mod_kai", 2, "Bot commands only work in #bot-commands from now on."),
         ),
         expected=(

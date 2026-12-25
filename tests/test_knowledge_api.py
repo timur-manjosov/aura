@@ -1,4 +1,4 @@
-"""aura.knowledge_api: the dashboard's knowledge and review routes, over HTTP against fakes.
+"""lyvure.knowledge_api: the dashboard's knowledge and review routes, over HTTP against fakes.
 
 Attacked the way the internal network and a compromised or mistaken web
 backend could: no secret, each switch off, actors who are not members or not
@@ -29,11 +29,11 @@ import pytest_asyncio
 from aiohttp.test_utils import TestClient, TestServer
 from pydantic import SecretStr
 
-from aura.billing import GracePolicy, PlanGate
-from aura.billing.internal_api import create_internal_api_app
-from aura.db.extraction_channel_config import set_extraction_enabled
-from aura.db.models import FactStatus
-from aura.db.pending_facts import (
+from lyvure.billing import GracePolicy, PlanGate
+from lyvure.billing.internal_api import create_internal_api_app
+from lyvure.db.extraction_channel_config import set_extraction_enabled
+from lyvure.db.models import FactStatus
+from lyvure.db.pending_facts import (
     FactCategory,
     PendingFactStatus,
     SupersessionRelationship,
@@ -41,7 +41,7 @@ from aura.db.pending_facts import (
     record_relationship_judgement,
     stage_pending_fact,
 )
-from aura.db.repository import (
+from lyvure.db.repository import (
     create_fact,
     get_active_facts,
     init_schema,
@@ -49,7 +49,7 @@ from aura.db.repository import (
     supersede_fact,
     supersede_fact_with_existing_successor,
 )
-from aura.knowledge_api import (
+from lyvure.knowledge_api import (
     KNOWLEDGE_DATA_PATH,
     KNOWLEDGE_FACT_PATH,
     KNOWLEDGE_FACTS_PATH,
@@ -181,7 +181,7 @@ def _gate() -> PlanGate:
 async def _harness(
     tmp_path: Path, *, knowledge: bool = True, review: bool = True, model: object = "model"
 ) -> Harness:
-    conn = await aiosqlite.connect(tmp_path / "aura.db")
+    conn = await aiosqlite.connect(tmp_path / "lyvure.db")
     await init_schema(conn)
     fake = FakeDiscord(guilds={GUILD: _guild(GUILD), OTHER_GUILD: _guild(OTHER_GUILD)})
     api = KnowledgeApi(
@@ -212,7 +212,7 @@ async def harness(tmp_path: Path) -> AsyncIterator[Harness]:
 @pytest.fixture(autouse=True)
 def no_variant_generation() -> Any:
     with patch(
-        "aura.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
+        "lyvure.facts_service.generate_variants_for_fact", AsyncMock(return_value=[])
     ) as mocked:
         yield mocked
 
@@ -422,10 +422,10 @@ class TestWhoMayAct:
         response = await harness.post(KNOWLEDGE_DATA_PATH, ident())
         assert await response.json() == {"error": "bot_not_ready"}
 
-    async def test_a_server_aura_is_not_in_is_refused(self, harness: Harness) -> None:
+    async def test_a_server_lyvure_is_not_in_is_refused(self, harness: Harness) -> None:
         response = await harness.post(KNOWLEDGE_FACTS_PATH, page(guild_id="900000000000000009"))
         assert response.status == 404
-        assert await response.json() == {"error": "aura_not_in_guild"}
+        assert await response.json() == {"error": "lyvure_not_in_guild"}
 
     async def test_the_admin_of_one_server_cannot_read_another(self, harness: Harness) -> None:
         harness.discord.guilds[OTHER_GUILD] = _guild(OTHER_GUILD, {MEMBER: discord.Permissions()})
@@ -885,7 +885,7 @@ class TestDecide:
             await conn.commit()
             return snapshot
 
-        with patch("aura.knowledge_api.get_pending_fact", stale_read):
+        with patch("lyvure.knowledge_api.get_pending_fact", stale_read):
             response = await harness.post(REVIEW_CONFIRM_PATH, confirm(candidate.id))
         assert await response.json() == {"error": "candidate_resolved"}
         assert await get_active_facts(harness.conn, GUILD) == []
@@ -894,12 +894,12 @@ class TestDecide:
         candidate = await add_candidate(harness.conn, "Raids start at 8.")
         with (
             patch(
-                "aura.db.pending_facts.insert_fact_within_transaction",
+                "lyvure.db.pending_facts.insert_fact_within_transaction",
                 AsyncMock(side_effect=RuntimeError("disk gone")),
             ),
             pytest.raises(RuntimeError),
         ):
-            from aura.db.pending_facts import confirm_pending_fact
+            from lyvure.db.pending_facts import confirm_pending_fact
 
             await confirm_pending_fact(
                 harness.conn, guild_id=GUILD, pending_id=candidate.id, resolved_by_id=ADMIN
@@ -921,7 +921,7 @@ class TestDecide:
             await harness.conn.close()
 
     async def test_a_busy_server_is_told_so(self, harness: Harness) -> None:
-        from aura.internal_access import GuildLocks
+        from lyvure.internal_access import GuildLocks
 
         harness.api.locks = GuildLocks(wait_seconds=0.05)
         candidate = await add_candidate(harness.conn, "Raids start at 8.")
@@ -932,7 +932,7 @@ class TestDecide:
     async def test_the_log_names_no_member_server_or_text(
         self, harness: Harness, caplog: pytest.LogCaptureFixture
     ) -> None:
-        caplog.set_level(logging.DEBUG, logger="aura")
+        caplog.set_level(logging.DEBUG, logger="lyvure")
         candidate = await add_candidate(harness.conn, "Raids start at eight sharp.")
         await harness.ok(REVIEW_CONFIRM_PATH, confirm(candidate.id))
         await harness.post(REVIEW_CONFIRM_PATH, confirm(candidate.id, actor_user_id=str(MEMBER)))
@@ -1058,9 +1058,9 @@ def test_status_values_match_the_model() -> None:
 
 
 async def test_digest_preview_is_a_gated_read_of_the_saved_window(harness: Harness) -> None:
-    from aura.config import MessageLook
-    from aura.db.connection import utc_now
-    from aura.db.digest_state import get_digest_runs
+    from lyvure.config import MessageLook
+    from lyvure.db.connection import utc_now
+    from lyvure.db.digest_state import get_digest_runs
     from tests.test_digest_scheduler import FakeGateway, add_fact, ready_guild
     from tests.test_plans_cost_brakes import _gate as tiered_gate
     from tests.test_plans_cost_brakes import _settings
@@ -1091,8 +1091,8 @@ async def test_fact_page_is_one_vector_free_snapshot(harness: Harness) -> None:
     """The dashboard must not fetch every category or wait three times per page."""
     from unittest.mock import patch
 
-    from aura.db.connection import connection_lock
-    from aura.knowledge_api import MAX_PREDECESSOR_IDS
+    from lyvure.db.connection import connection_lock
+    from lyvure.knowledge_api import MAX_PREDECESSOR_IDS
 
     target = await add_fact(harness.conn, "Current auditorium.", msg=1000)
     predecessors: list[int] = []

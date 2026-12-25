@@ -12,7 +12,6 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from aura_web.discord_api import REQUIRED_SCOPES
 from fake_discord import FakeDiscordState
 from helpers import (
     FRONTEND_BASE,
@@ -21,6 +20,7 @@ from helpers import (
     set_cookie_header,
     start_login,
 )
+from lyvure_web.discord_api import REQUIRED_SCOPES
 
 
 class TestLoginRedirect:
@@ -54,7 +54,7 @@ class TestLoginRedirect:
     ) -> None:
         response = await app_client.get("/api/auth/login")
 
-        raw = set_cookie_header(response, "aura_oauth_state").lower()
+        raw = set_cookie_header(response, "lyvure_oauth_state").lower()
         assert "httponly" in raw
         assert "secure" in raw
         assert "samesite=lax" in raw
@@ -66,7 +66,7 @@ class TestLoginRedirect:
         response = await app_client.get("/api/auth/login")
 
         state_in_url = httpx.URL(response.headers["location"]).params["state"]
-        assert app_client.cookies["aura_oauth_state"] == state_in_url
+        assert app_client.cookies["lyvure_oauth_state"] == state_in_url
 
     async def test_two_logins_mint_two_different_states(
         self, app_client: httpx.AsyncClient
@@ -85,7 +85,7 @@ class TestSuccessfulCallback:
 
         assert response.status_code == 303
         assert response.headers["location"] == f"{FRONTEND_BASE}/"
-        assert app_client.cookies.get("aura_session")
+        assert app_client.cookies.get("lyvure_session")
 
     async def test_the_session_cookie_carries_every_protective_flag(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -93,7 +93,7 @@ class TestSuccessfulCallback:
         """The brief's explicit check: httpOnly, Secure and SameSite in the real response."""
         response = await complete_login(app_client, discord_state, "5000")
 
-        raw = set_cookie_header(response, "aura_session").lower()
+        raw = set_cookie_header(response, "lyvure_session").lower()
         assert "httponly" in raw
         assert "secure" in raw
         assert "samesite=lax" in raw
@@ -105,14 +105,14 @@ class TestSuccessfulCallback:
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
 
-        assert not app_client.cookies.get("aura_oauth_state")
+        assert not app_client.cookies.get("lyvure_oauth_state")
 
     async def test_the_session_identifier_is_not_the_discord_token(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
 
-        session_cookie = app_client.cookies["aura_session"]
+        session_cookie = app_client.cookies["lyvure_session"]
         assert session_cookie not in discord_state.access_tokens
         assert session_cookie not in discord_state.refresh_tokens
 
@@ -137,7 +137,7 @@ class TestStateRejection:
 
         assert response.status_code == 400
         assert response.json() == {"error": "invalid_state"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_tampered_state_is_refused(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -152,7 +152,7 @@ class TestStateRejection:
 
         assert response.status_code == 400
         assert response.json() == {"error": "invalid_state"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_never_issued_state_is_refused(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -164,7 +164,7 @@ class TestStateRejection:
         )
 
         assert response.status_code == 400
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_state_cannot_be_replayed(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -227,20 +227,20 @@ class TestStateRejection:
 
                     assert response.status_code == 400
                     assert response.json() == {"error": "invalid_state"}
-                    assert not victim.cookies.get("aura_session")
+                    assert not victim.cookies.get("lyvure_session")
 
     async def test_a_state_without_its_cookie_is_refused(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         """A genuinely issued state, presented by a browser that never got the cookie."""
         state = await start_login(app_client)
-        app_client.cookies.delete("aura_oauth_state")
+        app_client.cookies.delete("lyvure_oauth_state")
         code = discord_state.issue_code("5000")
 
         response = await app_client.get("/api/auth/callback", params={"code": code, "state": state})
 
         assert response.status_code == 400
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_an_empty_state_is_refused(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -279,7 +279,7 @@ class TestStateRejection:
 
         assert response.status_code == 400
         assert response.json() == {"error": "oauth_denied"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_valid_state_with_no_code_is_refused(
         self, app_client: httpx.AsyncClient
@@ -290,7 +290,7 @@ class TestStateRejection:
 
         assert response.status_code == 400
         assert response.json() == {"error": "oauth_failed"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
 
 class TestCodeRejection:
@@ -305,7 +305,7 @@ class TestCodeRejection:
 
         assert response.status_code == 400
         assert response.json() == {"error": "oauth_failed"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_reused_authorization_code_is_refused(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -333,7 +333,7 @@ class TestCodeRejection:
 
         assert response.status_code == 503
         assert response.json() == {"error": "discord_unavailable"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
     async def test_a_token_granted_without_the_guilds_scope_is_refused(
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
@@ -351,7 +351,7 @@ class TestCodeRejection:
 
         assert response.status_code == 400
         assert response.json() == {"error": "oauth_failed"}
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
 
 
 class TestLogout:
@@ -363,7 +363,7 @@ class TestLogout:
         response = await app_client.post("/api/auth/logout")
 
         assert response.status_code == 204
-        assert not app_client.cookies.get("aura_session")
+        assert not app_client.cookies.get("lyvure_session")
         assert (await app_client.get("/api/me")).status_code == 401
 
     async def test_logout_revokes_the_token_at_discord(
@@ -387,7 +387,9 @@ class TestLogout:
     async def test_logout_with_an_unknown_identifier_is_indistinguishable(
         self, app_client: httpx.AsyncClient
     ) -> None:
-        app_client.cookies.set("aura_session", "definitely-not-a-real-session", domain="testserver")
+        app_client.cookies.set(
+            "lyvure_session", "definitely-not-a-real-session", domain="testserver"
+        )
 
         response = await app_client.post("/api/auth/logout")
 
@@ -406,10 +408,10 @@ class TestLogout:
         self, app_client: httpx.AsyncClient, discord_state: FakeDiscordState
     ) -> None:
         await complete_login(app_client, discord_state, "5000")
-        stolen = app_client.cookies["aura_session"]
+        stolen = app_client.cookies["lyvure_session"]
         await app_client.post("/api/auth/logout")
 
-        app_client.cookies.set("aura_session", stolen, domain="testserver")
+        app_client.cookies.set("lyvure_session", stolen, domain="testserver")
         response = await app_client.get("/api/me")
 
         assert response.status_code == 401

@@ -8,12 +8,12 @@ from typing import Final
 import aiosqlite
 import pytest
 
-from aura.db.deletion import MemberDeletionMode
-from aura.db.encryption import DatabaseOpenError
-from aura.db.pending_facts import confirm_pending_fact
-from aura.privacy.author_lookup import lookup_missing_authors
-from aura.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
-from aura.privacy.requests import execute_member_deletion, reapply_ledger
+from lyvure.db.deletion import MemberDeletionMode
+from lyvure.db.encryption import DatabaseOpenError
+from lyvure.db.pending_facts import confirm_pending_fact
+from lyvure.privacy.author_lookup import lookup_missing_authors
+from lyvure.privacy.ledger import DeletionKind, DeletionLedger, DeletionReason, LedgerEntry
+from lyvure.privacy.requests import execute_member_deletion, reapply_ledger
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.privacy_data import (
     AFTER,

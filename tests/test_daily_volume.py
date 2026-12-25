@@ -10,18 +10,18 @@ import aiosqlite
 import pytest
 from fastembed import TextEmbedding
 
-from aura.config import CrossGuildBudgetMode
-from aura.db.connection import utc_day, utc_iso, write_transaction
-from aura.db.cross_guild_budget import (
+from lyvure.config import CrossGuildBudgetMode
+from lyvure.db.connection import utc_day, utc_iso, write_transaction
+from lyvure.db.cross_guild_budget import (
     BudgetExhausted,
     Ledger,
     cost_per_call_usd,
     get_cross_guild_status,
     require_capacity_locked,
 )
-from aura.db.proactive_state import record_extra_answer_call
-from aura.plans.answers import claim_ask_on_plan
-from aura.plans.cost_brake import free_brake_locked, free_daily_spend_usd
+from lyvure.db.proactive_state import record_extra_answer_call
+from lyvure.plans.answers import claim_ask_on_plan
+from lyvure.plans.cost_brake import free_brake_locked, free_daily_spend_usd
 from tests.db_observers import watch_progress
 from tests.offline_storage import LocalStore, local_store  # noqa: F401
 from tests.test_cross_guild_budget import (
@@ -210,8 +210,8 @@ async def test_global_reservation_work_is_bounded_even_across_many_guilds(
 
 async def test_cost_preflight_does_not_acquire_write_access(store: LocalStore) -> None:
     """A read-only check can run on a pinned database snapshot."""
-    from aura.db.connection import connection_lock
-    from aura.plans.answers import AnswerBrake, answer_brake_locked
+    from lyvure.db.connection import connection_lock
+    from lyvure.plans.answers import AnswerBrake, answer_brake_locked
 
     async with store.open() as db:
         await _spend_ask(db, guild_id=FREE_A)
@@ -238,7 +238,7 @@ async def test_cost_preflight_does_not_acquire_write_access(store: LocalStore) -
 
 async def test_temporary_charges_follow_erase_and_purge(store: LocalStore) -> None:
     """A detached charge retains its price. A purged guild leaves no working rows."""
-    from aura.db.deletion import purge_guild
+    from lyvure.db.deletion import purge_guild
     from tests.privacy_data import BEFORE, GUILD_A, MEMBER, REQUEST, add_candidate, add_fact
     from tests.test_privacy_recovery import remove_member
 

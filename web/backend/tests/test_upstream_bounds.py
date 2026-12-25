@@ -1,6 +1,6 @@
 """Every outbound call has a total deadline and a response size ceiling.
 
-The service's shared httpx client is bounded by aura_web.upstream_http: an
+The service's shared httpx client is bounded by lyvure_web.upstream_http: an
 upstream answer that is too large, or that trickles in past the deadline, is
 refused as an httpx error, which each client module already turns into its
 "upstream unavailable" error.
@@ -17,10 +17,10 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from aura_web.app import create_app
-from aura_web.config import WebSettings
-from aura_web.discord_api import DiscordClient, DiscordUnavailableError
-from aura_web.upstream_http import (
+from lyvure_web.app import create_app
+from lyvure_web.config import WebSettings
+from lyvure_web.discord_api import DiscordClient, DiscordUnavailableError
+from lyvure_web.upstream_http import (
     MAX_UPSTREAM_RESPONSE_BYTES,
     UpstreamDeadlineExceededError,
     UpstreamResponseTooLargeError,
@@ -142,7 +142,7 @@ async def test_the_service_bounds_the_client_every_outbound_call_shares(
         kwargs["transport"] = httpx.MockTransport(lambda request: oversized)
         return real_client(*args, **kwargs)
 
-    monkeypatch.setattr("aura_web.app.httpx.AsyncClient", client_with_oversized_upstream)
+    monkeypatch.setattr("lyvure_web.app.httpx.AsyncClient", client_with_oversized_upstream)
     captured: list[httpx.AsyncClient] = []
 
     def discord_factory(http: httpx.AsyncClient, settings: WebSettings) -> DiscordClient:

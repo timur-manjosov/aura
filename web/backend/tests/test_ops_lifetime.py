@@ -11,15 +11,15 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from aura_web import app as service
-from aura_web.config import WebSettings
-from aura_web.context import ServiceContext
-from aura_web.discord_api import DiscordClient, DiscordUnavailableError, PartialGuild
-from aura_web.rate_limit import BucketPolicy, RateLimitBucket, RateLimiter
-from aura_web.sessions import DiscordTokens, DiscordUser, OAuthStateStore, SessionStore
-from aura_web.setup_limits import SetupLimiter
-from aura_web.user_guilds import UserGuildCache
 from helpers import build_app
+from lyvure_web import app as service
+from lyvure_web.config import WebSettings
+from lyvure_web.context import ServiceContext
+from lyvure_web.discord_api import DiscordClient, DiscordUnavailableError, PartialGuild
+from lyvure_web.rate_limit import BucketPolicy, RateLimitBucket, RateLimiter
+from lyvure_web.sessions import DiscordTokens, DiscordUser, OAuthStateStore, SessionStore
+from lyvure_web.setup_limits import SetupLimiter
+from lyvure_web.user_guilds import UserGuildCache
 
 _POLICY: Final = BucketPolicy(burst=2, per_minute=1)
 _BUCKET: Final = RateLimitBucket.WEBHOOK
@@ -188,7 +188,7 @@ async def test_one_failed_cleanup_is_visible_until_next_complete_pass(
     app = app_client._transport.app
     ctx: ServiceContext = app.state.context
     expiration = AsyncMock()
-    with caplog.at_level(logging.INFO, logger="aura_web.health"):
+    with caplog.at_level(logging.INFO, logger="lyvure_web.health"):
         with monkeypatch.context() as local:
 
             def unavailable() -> None:
@@ -203,7 +203,7 @@ async def test_one_failed_cleanup_is_visible_until_next_complete_pass(
             assert (await app_client.get("/api/health?ready=1")).status_code == 503
         await service._expire_once(ctx, app.state.rate_limiter)
         assert (await app_client.get("/api/health?ready=1")).status_code == 200
-    events = [r.getMessage() for r in caplog.records if r.name == "aura_web.health"]
+    events = [r.getMessage() for r in caplog.records if r.name == "lyvure_web.health"]
     assert len(events) == 2 and "99" in events[1]
     assert "local marker" not in caplog.text
 
