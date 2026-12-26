@@ -1,43 +1,43 @@
 [
   {
     "nr": "Profil",
-    "file": "discord/aura-logo-1024.png",
+    "file": "discord/lyvure-avatar-1024.png",
     "width": 1024,
     "height": 1024,
-    "size_kb": 688,
-    "usage": "Discord profile until 6q.7",
-    "alt_en": "Aura logo: an open gold ring with a solid gold square in its gap",
-    "note": "Retained outside public web assets."
+    "size_kb": 44,
+    "usage": "Discord profile",
+    "alt_en": "Lyvure cut Y with a mint wedge on Carbon Black",
+    "note": "Use the full square. Discord applies the circular mask."
   },
   {
     "nr": "1",
-    "file": "discord/banner-network-1360x480.png",
+    "file": "discord/lyvure-cut-1360x480.png",
     "width": 1360,
     "height": 480,
-    "size_kb": 587,
-    "usage": "Discord-Banner des Bots (gewählt)",
-    "alt_en": "Gold squares joined by thin lines converge into the open ring logo",
-    "note": "Links bewusst ruhig, dort sitzt das Profilbild"
+    "size_kb": 27,
+    "usage": "Primary Discord banner",
+    "alt_en": "Lyvure signature between diagonal mint cuts on Carbon Black",
+    "note": "Space for the avatar at the lower left."
   },
   {
     "nr": "2",
-    "file": "discord/banner-alt-cipher-1360x480.png",
+    "file": "discord/lyvure-porcelain-1360x480.png",
     "width": 1360,
     "height": 480,
-    "size_kb": 845,
-    "usage": "Alternatives Discord-Banner",
-    "alt_en": "Grid of small gold squares forming a diagonal wave",
-    "note": ""
+    "size_kb": 30,
+    "usage": "Alternative Discord banner",
+    "alt_en": "Lyvure signature framed by Deep Pine cuts on Porcelain",
+    "note": "Light signature with the original Pine wedge."
   },
   {
     "nr": "3",
-    "file": "discord/banner-alt-city-1360x480.png",
+    "file": "discord/lyvure-layers-1360x480.png",
     "width": 1360,
     "height": 480,
-    "size_kb": 807,
-    "usage": "Alternatives Discord-Banner",
-    "alt_en": "Isometric night city with a gold ring on the central plaza",
-    "note": ""
+    "size_kb": 27,
+    "usage": "Alternative Discord banner",
+    "alt_en": "Lyvure wordmark and stacked mint-edged planes on Deep Pine",
+    "note": "Illustration with the same 22.5 degree cut as the Y."
   },
   {
     "nr": "4",
