@@ -191,6 +191,7 @@
     "plan_state_complimentary": "This server is on **Pro**, provided by Lyvure's operator. No subscription is needed.",
     "plan_state_no_subscription": "This server is on the **Free** plan.",
     "plan_state_ended": "This server is on the **Free** plan: its Pro subscription has ended. Settings made on Pro are kept and pick up again if Pro is renewed.",
+    "plan_first_payment_pending": "Your first payment hasn’t been confirmed yet. Your paid plan starts after confirmation. Please don’t subscribe again.",
     "plan_billing_review": "Paid access has stopped. The payer should check the existing subscription in the dashboard or contact support before anyone subscribes again.",
     "plan_state_active": "This server is on **Pro**. The current period is paid through {date} and renews automatically.",
     "plan_state_renewal_pending": "This server is on **Pro**. The renewal hasn't been confirmed yet, so Pro stays on until {date} while it is.",

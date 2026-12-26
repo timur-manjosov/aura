@@ -30,6 +30,7 @@ export const REFRESH_AFTER_CHANGE_ERROR: ReadonlySet<string> = new Set([
   "payment_provider_error",
   "network_unreachable",
   "plan_change_conflict",
+  "upgrade_payment_pending",
   "no_planned_change",
 ]);
 

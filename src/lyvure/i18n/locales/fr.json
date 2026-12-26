@@ -191,6 +191,7 @@
     "plan_state_complimentary": "Ce serveur est sur **Pro**, offert par l'opérateur de Lyvure. Aucun abonnement n'est nécessaire.",
     "plan_state_no_subscription": "Ce serveur est sur l'offre **Free**.",
     "plan_state_ended": "Ce serveur est sur l'offre **Free** : son abonnement Pro a pris fin. Les réglages faits avec Pro sont conservés et reprennent si Pro est renouvelé.",
+    "plan_first_payment_pending": "Votre premier paiement est en attente de confirmation. Votre forfait payant sera alors activé. Ne souscrivez pas de nouvel abonnement.",
     "plan_billing_review": "L’accès payant est suspendu. Avant tout nouvel abonnement, la personne qui paie doit vérifier l’abonnement existant dans le tableau de bord ou contacter l’assistance.",
     "plan_state_active": "Ce serveur est sur **Pro**. La période en cours est payée jusqu'au {date} et se renouvelle automatiquement.",
     "plan_state_renewal_pending": "Ce serveur est sur **Pro**. Le renouvellement n'est pas encore confirmé, donc en attendant Pro reste actif jusqu'au {date}.",

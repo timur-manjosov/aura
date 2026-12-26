@@ -191,6 +191,7 @@
     "plan_state_complimentary": "Este servidor está no **Pro**, oferecido pelo operador do Lyvure. Nenhuma assinatura é necessária.",
     "plan_state_no_subscription": "Este servidor está no plano **Free**.",
     "plan_state_ended": "Este servidor está no plano **Free**: a assinatura Pro terminou. As configurações feitas no Pro são mantidas e voltam a valer se o Pro for renovado.",
+    "plan_first_payment_pending": "O primeiro pagamento aguarda confirmação. Seu plano pago será ativado assim que o pagamento for confirmado. Não faça outra assinatura.",
     "plan_billing_review": "O acesso pago foi interrompido. Antes de uma nova assinatura, quem paga deve conferir a assinatura existente no painel ou falar com o suporte.",
     "plan_state_active": "Este servidor está no **Pro**. O período atual está pago até {date} e é renovado automaticamente.",
     "plan_state_renewal_pending": "Este servidor está no **Pro**. A renovação ainda não foi confirmada, então enquanto isso o Pro continua ativo até {date}.",

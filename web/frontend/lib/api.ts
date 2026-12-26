@@ -78,6 +78,7 @@ export type GuildPlan = {
   active_subscription_count: number;
   can_subscribe: boolean;
   billing_review?: boolean;
+  first_payment_pending?: boolean;
   is_billing_owner: boolean;
 };
 
