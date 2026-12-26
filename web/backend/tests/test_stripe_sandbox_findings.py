@@ -4,9 +4,8 @@ reports/phase-4c-stripe-verification.md ran the whole billing path against
 Stripe itself. Three of its findings live on this side of the service:
 
   * V-01: an account whose default is Managed Payments refuses the card-only
-    checkout outright, and the log said only "HTTP 400". The app now switches
-    Managed Payments off for its own sessions, and a refusal names the
-    parameter Stripe objected to.
+    checkout outright, and the log said only "HTTP 400". Managed Payments now selects the
+    methods and the app requires its explicit confirmation.
   * V-02: expanding `latest_invoice` needs the Invoices (read) permission; a
     key without it fails every sync. The service now says so once, at startup.
   * V-12: the stand-in was more permissive or simpler than Stripe in ways that
@@ -70,6 +69,7 @@ def client_for(
         checkout_success_url="https://frontend.test/ok",
         checkout_cancel_url="https://frontend.test/no",
         portal_return_url="https://frontend.test/",
+        portal_configuration_id="bpc_safe",
     )
 
 
@@ -104,16 +104,16 @@ async def create_checkout(client: StripeClient) -> CheckoutSession:
 # --- V-01: Managed Payments ---------------------------------------------------
 
 
-class TestTheCheckoutSwitchesManagedPaymentsOff:
-    async def test_the_form_sends_the_flag_beside_the_card_only_list(
+class TestTheCheckoutRequiresManagedPayments:
+    async def test_the_form_enables_dynamic_managed_payments(
         self, stripe_client: StripeClient, stripe_state: FakeStripeState
     ) -> None:
         await create_checkout(stripe_client)
 
         (form,) = stripe_state.received_forms
-        assert form[CHECKOUT_MANAGED_PAYMENTS_FIELD] == "false"
+        assert form[CHECKOUT_MANAGED_PAYMENTS_FIELD] == "true"
         assert CHECKOUT_MANAGED_PAYMENTS_FIELD == "managed_payments[enabled]"
-        assert form["payment_method_types[0]"] == "card"
+        assert not any("payment_method_types" in key for key in form)
 
     @pytest.mark.parametrize("account_default", [True, False], ids=["default-on", "default-off"])
     async def test_the_apps_exact_form_is_accepted_whatever_the_account_default(
@@ -124,8 +124,8 @@ class TestTheCheckoutSwitchesManagedPaymentsOff:
         session = await create_checkout(stripe_client)
 
         created = stripe_state.checkout_sessions[session.session_id]
-        assert created["managed_payments_enabled"] is False
-        assert created["form"]["payment_method_types[0]"] == "card"
+        assert created["managed_payments_enabled"] is True
+        assert not any("payment_method_types" in key for key in created["form"])
 
     async def test_the_stand_in_ships_with_managed_payments_on_like_a_new_sandbox(self) -> None:
         assert FakeStripeState().managed_payments_default is True
@@ -143,6 +143,7 @@ class TestTheStandInRefusesWhatStripeRefuses:
         self, stripe_client: StripeClient, stripe_state: FakeStripeState
     ) -> None:
         form = await self.app_form(stripe_client, stripe_state)
+        form["payment_method_types[0]"] = "card"
         del form[CHECKOUT_MANAGED_PAYMENTS_FIELD]
 
         async with stripe_http(stripe_state) as http:
@@ -162,6 +163,7 @@ class TestTheStandInRefusesWhatStripeRefuses:
         self, stripe_client: StripeClient, stripe_state: FakeStripeState
     ) -> None:
         form = await self.app_form(stripe_client, stripe_state)
+        form["payment_method_types[0]"] = "card"
         del form[CHECKOUT_MANAGED_PAYMENTS_FIELD]
         stripe_state.managed_payments_default = False
 
@@ -180,6 +182,7 @@ class TestTheStandInRefusesWhatStripeRefuses:
         self, stripe_client: StripeClient, stripe_state: FakeStripeState, account_default: bool
     ) -> None:
         form = await self.app_form(stripe_client, stripe_state)
+        form["payment_method_types[0]"] = "card"
         form[CHECKOUT_MANAGED_PAYMENTS_FIELD] = "true"
         stripe_state.managed_payments_default = account_default
 

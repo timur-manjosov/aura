@@ -540,6 +540,11 @@ def record(**overrides: object) -> SubscriptionRecord:
         "confirmed_at": NOW,
     }
     values.update(overrides)
+    values.setdefault("paid_period_start", values["current_period_start"])
+    values.setdefault("paid_through", values["current_period_end"])
+    values.setdefault("managed_payments", False)
+    values.setdefault("paid_invoice_id", "in_proof")
+    values.setdefault("confirmed_tier", values.get("plan_tier") or "pro")
     return SubscriptionRecord(**values)  # type: ignore[arg-type]
 
 

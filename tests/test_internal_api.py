@@ -59,6 +59,9 @@ def snapshot(**overrides: Any) -> dict[str, Any]:
         "on_pro_price": True,
     }
     values.update(overrides)
+    values.setdefault("managed_payments", False)
+    if values["latest_invoice_status"] == "paid" and values["on_pro_price"]:
+        values.setdefault("paid_invoice_id", "in_proof")
     return values
 
 
@@ -557,7 +560,7 @@ class TestOnProPriceOnTheWire:
 
 
 class TestPaymentPendingOnTheWire:
-    async def test_an_unpaid_period_is_payment_pending_with_no_paid_through(self, setup) -> None:
+    async def test_an_unpaid_first_period_never_grants(self, setup) -> None:
         client, _, _ = setup
         await client.post(
             "/internal/v1/subscriptions/apply",
@@ -570,10 +573,11 @@ class TestPaymentPendingOnTheWire:
         )
 
         plan = (await response.json())["plans"][GUILD]
-        assert plan["tier"] == "pro"
-        assert plan["standing"] == "payment_pending"
+        assert plan["tier"] == "free"
+        assert plan["standing"] == "ended"
+        assert plan["first_payment_pending"] and plan["billing_review"]
         assert plan["paid_through"] is None
-        assert plan["access_until"] is not None
+        assert plan["access_until"] is None
 
 
 class TestNoListenerRunsOpen:

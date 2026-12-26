@@ -191,6 +191,7 @@
     "plan_state_complimentary": "Bu sunucu, Lyvure'un işletmecisi tarafından sağlanan **Pro** planında. Abonelik gerekmiyor.",
     "plan_state_no_subscription": "Bu sunucu **Free** planında.",
     "plan_state_ended": "Bu sunucu **Free** planında: Pro aboneliği sona erdi. Pro sırasında yapılan ayarlar korunur ve Pro yenilenirse yeniden devreye girer.",
+    "plan_first_payment_pending": "İlk ödemeniz henüz onaylanmadı. Ücretli planınız ödeme onaylandığında başlayacak. Lütfen tekrar abone olmayın.",
     "plan_billing_review": "Ücretli erişim durdu. Yeniden abone olmadan önce ödemeyi yapan kişi panelden mevcut aboneliği kontrol etmeli veya destekle iletişime geçmeli.",
     "plan_state_active": "Bu sunucu **Pro** planında. Mevcut dönemin ödemesi {date} tarihine kadar yapıldı ve otomatik olarak yenilenir.",
     "plan_state_renewal_pending": "Bu sunucu **Pro** planında. Yenileme henüz onaylanmadı; bu arada Pro {date} tarihine kadar açık kalır.",

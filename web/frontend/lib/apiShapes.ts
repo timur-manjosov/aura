@@ -280,6 +280,8 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
     !Number.isSafeInteger(value.active_subscription_count) ||
     value.active_subscription_count < 0 ||
     typeof value.can_subscribe !== "boolean" ||
+    (value.first_payment_pending !== undefined &&
+      (value.first_payment_pending !== true || value.billing_review !== true)) ||
     (value.billing_review !== undefined &&
       (value.billing_review !== true || value.can_subscribe || value.active_subscription_count !== 0)) ||
     typeof value.is_billing_owner !== "boolean"
@@ -309,6 +311,7 @@ export function parseGuildPlan(value: unknown): GuildPlan | null {
     paid_through: value.paid_through,
     active_subscription_count: value.active_subscription_count,
     can_subscribe: value.can_subscribe,
+    ...(value.first_payment_pending ? { first_payment_pending: true } : {}),
     ...(value.billing_review ? { billing_review: true } : {}),
     is_billing_owner: value.is_billing_owner,
   };

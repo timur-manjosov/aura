@@ -331,7 +331,7 @@ use, nothing older) and every deletion path reaches them; questions and
 proactive messages are cut to `PLAN_MESSAGE_PROMPT_CHARS` without ever
 splitting a character.
 
-## Plans in Stripe and the web (Stufe 6b)
+## Plans in Stripe and the web (6b and 7e)
 
 The web sells Pro and Pro Plus, monthly or yearly, in Stripe test mode, and
 lets the payer upgrade (immediate, prorated) or downgrade (at the period end,
@@ -346,8 +346,9 @@ through a subscription schedule). Four rules hold it together:
   the prices Stripe says its items are on (`SubscriptionSnapshot.plan`); a
   mix, an unknown price or a quantity of 0 is no plan and grants nothing.
 - **The bot stays the only writer.** The web sends snapshots through the
-  internal API (`plan` only for Pro Plus, so a Pro snapshot keeps the Phase 4c
-  shape), and every plan change is checked twice: a fresh Manage Server check
+  internal API with the billing model and invoice evidence. Only a verified
+  service period can start or extend access. Check every change twice with
+  a fresh Manage Server check
   in the web, then the bot's own (`/internal/v1/guilds/billing/authorize`);
   only the payer named in Stripe's metadata may change a subscription.
 - **One checkout at a time.** The bot's `checkout_leases` row binds the
@@ -698,12 +699,22 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   `localhost:2019` (its default, predating Lyvure) lets any local user
   reconfigure it.
 
-- **Billing is built, verified in test mode, and switched off (Phase 4c).**
-  `BILLING_MODE` defaults to `disabled` and the web backend refuses live Stripe
-  keys unless `LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE=true`. Enforcing plans on real
-  guilds and taking real money are two separate, deliberate operator steps;
-  DEPLOYMENT.md has the order. Before live payments: Stripe Tax and a tax
-  registration, which this code does not configure.
+- **Stage 7.** The operator completed Discord setup (7a). Keep app cutover,
+  command sync, real payments and removal of `noindex` separate. 7e.1–7e.4
+  cover the Stripe contract, implementation, portal and offline checks.
+  Next are targeted 6p follow-up (7e.5) and a real sandbox run (7e.6)
+  after merge and Stripe confirmation. See DEPLOYMENT.md for prerequisites.
+- **Billing defaults to disabled.** Each new Checkout requires Managed
+  Payments on `2026-08-26.dahlia`. Methods are dynamic. Keep
+  `LYVURE_WEB_STRIPE_MANAGED_PAYMENTS_COUNTRY_BLOCK=off` until Stripe
+  Support confirms native country enforcement for the account. Select
+  `test` or `live` only for that mode. Live keys still require
+  `LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE=true`. No local Radar rule.
+- **Payment evidence.** Verify the paid service invoice and zero balance
+  against the subscription, mode, customer, item, price and period.
+  An initial payment has no grace. Renewals use the stored paid end and
+  oldest missed payment. Never grant a pending upgrade or retry it with
+  different payment behavior. Standard agreements remain distinguishable.
 
 - **Test plan changes locally** with `python scripts/billing_acceptance.py`.
   A portal visit requires both current Manage Server rights and payment
@@ -738,14 +749,12 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   the two switches (`INTERNAL_KNOWLEDGE_API_ENABLED`,
   `INTERNAL_REVIEW_API_ENABLED`) to close it.
 
-- **The billing portal and plan switching — RESOLVED in the Phase 4c audit
-  fixes.** The entitlement rules used to ignore which Price a subscription was
-  on. Now every item must be on `LYVURE_WEB_STRIPE_PRICE_ID` at quantity ≥ 1, or
-  the subscription is pushed to the bot as granting nothing
-  (`on_pro_price=false`). Portal sessions can additionally be pinned to a
-  configuration without plan switching
-  (`LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`). A permissive portal now costs
-  only the customer who switches, never the operator.
+- **Customer portal.** Require `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`.
+  Verify the active configuration in the right mode before every session.
+  Block billing address, plan and quantity editing. Require payment method
+  updates and period-end cancellation. Treat missing or uncovered country
+  signals as warnings only. Link may omit customer updates. Review changes
+  before renewal and check proposed address changes before applying them.
 
 # GitHub-Workflow
 - Arbeite bei GitHub-Aufgaben eigenständig über gh-CLI/GitHub-MCP-Tools, wie ein Senior Developer.

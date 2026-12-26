@@ -97,12 +97,13 @@ class TestTheDefaultClientsAreBuiltFromTheSettings:
         assert login.status_code == 303
 
         # Checkout: the real StripeClient, with the configured key and price,
-        # cards only; the plan came from the real BotBillingClient.
+        # dynamic payment methods. The plan came from the real BotBillingClient.
         checkout = await post_json(browser, "/api/billing/checkout", b'{"guild_id": "1000"}')
         assert checkout.status_code == 200
         (form,) = stripe_state.received_forms
         assert form["line_items[0][price]"] == stripe_state.price_id
-        assert form["payment_method_types[0]"] == "card"
+        assert not any("payment_method" in key for key in form)
+        assert form["managed_payments[enabled]"] == "true"
         assert stripe_state.received_headers[-1]["authorization"] == (
             f"Bearer {stripe_state.secret_key}"
         )

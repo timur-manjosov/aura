@@ -185,6 +185,8 @@ class TestThePriceSettings:
                 discord_bot_token="t",
                 oauth_redirect_uri="https://frontend.test/api/auth/callback",
                 post_login_redirect_url="https://frontend.test/",
+                stripe_portal_configuration_id="bpc_safe",
+                stripe_managed_payments_country_block="test",
                 stripe_secret_key="sk_test_x",
                 stripe_webhook_secret="whsec_x",
                 stripe_prices="pro:month=price_x",

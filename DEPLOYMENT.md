@@ -1077,7 +1077,8 @@ Billing ships switched off (`BILLING_MODE=disabled`): a redeploy with this code
 changes nothing for any guild until the steps below are taken on purpose.
 
 **Deploy the bot and both web services at the same revision.** The web
-backend requires Stripe test credentials, a price catalog, the bot API URL
+backend requires Stripe test credentials, a price catalog, the dedicated
+portal configuration ID, the bot API URL
 and its shared secret even when plan enforcement is disabled. Use
 `LYVURE_WEB_STRIPE_PRICES` (see the test setup below) or the legacy single
 price alone. Check the protected configuration against
@@ -1113,7 +1114,7 @@ against the provider before resuming sales.
    | Checkout Sessions | Write | creates the subscription checkout |
    | Subscriptions | Write | Read subscriptions, update prices and create, change or release schedules. Stripe includes schedules under this permission. |
    | Invoices | Read | each of those fetches expands `latest_invoice`; without this Stripe refuses it (403), every webhook answers `503` and no paying guild ever reaches Pro |
-   | Customer portal | Write | opens the payer's billing portal |
+   | Customer portal | Write | Read the dedicated configuration and open the payer’s portal. |
    | Prices | Read | Stufe 6b: the configured prices are read and checked at startup and shown on the plan page |
 
 
@@ -1124,22 +1125,15 @@ against the provider before resuming sales.
    server, after the bot confirmed that payer's permission.
    The backend probes the key once at startup (`GET /v1/invoices?limit=1`) and
    logs one `ERROR` naming the missing permission if Invoices (read) is
-   absent; an unreachable Stripe at that moment is only a warning. To check the
-   whole set against a test key, run `python scripts/verify_stripe_sandbox.py`
-   (its step A1 probes each permission without creating anything and refuses
-   a key that can create payouts). Create the live key the same way.
-   Point a webhook endpoint at
-   `https://<your-domain>/api/stripe/webhook` with the events listed in
-   `web/.env.example`, and apply the account settings in `web/README.md`
-   ("Stripe account settings this code relies on"). Create a customer portal
-   configuration with plan switching and quantity changes disabled and put its
-   `bpc_…` ID in `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Checkout offers
-   cards only (wallets such as Apple Pay and Google Pay included) and keeps
-   Lyvure as merchant of record by switching Stripe's Managed Payments off for
-   each session; both are set in code, not in the dashboard, so the account's
-   "Managed Payments by default" setting does not matter. Under **Billing →
-   Revenue recovery → Retries**, set "If all retries for a payment fail" to
-   **Cancel the subscription** (see below).
+   absent; an unreachable Stripe at that moment is only a warning. Check the full permission set during
+   [7e.6](#managed-payments-verification-7e6). Register the 17 events in
+   `web/.env.example` at `https://<your-domain>/api/stripe/webhook` with
+   the same API version as the service (`2026-08-26.dahlia`). Set
+   `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID` before starting the backend.
+   Leave `LYVURE_WEB_STRIPE_MANAGED_PAYMENTS_COUNTRY_BLOCK=off` pending
+   confirmation from Stripe Support. See the [account settings](web/README.md#stripe-account-settings-this-code-relies-on).
+   Under **Billing → Revenue recovery → Retries**, choose **Cancel the
+   subscription** after the last failed retry.
 4. **Bring the web interface up:** `docker compose -f web/docker-compose.yml up -d --build`.
    Check for `Stripe billing configured: test mode` and `Stripe billing ready` separately.
 5. **Enforce, with your own servers complimentary.** Put your own servers into
@@ -1150,14 +1144,15 @@ against the provider before resuming sales.
    up again with Pro. Enforcement comes first because the checkout refuses
    every guild whose plan no subscription decides (`409 nothing_to_buy`):
    with billing disabled, nothing can be bought.
-6. **Subscribe a test server** that is not complimentary, from the dashboard
+6. **Only after the 7e.6 checks**, subscribe a test server that is not complimentary, from the dashboard
    with a Stripe test card, and check `/lyvure-plan` in that server: Free
    before, Pro paid through a date after.
 
 Live keys are refused by the web backend unless
 `LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE=true` — a separate decision from everything
-above, with its own checklist (Stripe's go-live checklist, tax registration,
-the live webhook endpoint's own signing secret).
+above. Repeat the account checks for live, including tax review, Stripe
+approval, separate native country restriction confirmation and the live
+endpoint’s own signing secret. Never copy a sandbox confirmation to live.
 
 **The retry setting.** Stripe's "If all retries for a payment fail" has three
 possible final actions, and Lyvure's entitlement is correct under each:
@@ -1182,8 +1177,8 @@ subscribe again cleanly.
 permission` in the web log means exactly that: add the permission (step 3); no
 restart is needed for syncs to recover, but the check itself only runs at
 startup. `Stripe refused a checkout … (HTTP 400: …, param <name>)` names the
-parameter Stripe objected to, when Stripe names one; some refusals (the
-Managed Payments one among them) carry only their type, and Stripe's
+parameter Stripe objected to, when Stripe names one; some refusals
+carry only their type, and Stripe’s
 Dashboard request log (Developers → Logs) shows the full message the
 backend deliberately never writes. `The bot's billing API refused this service's shared secret`
 in the web log means the two secrets differ. Webhooks answered `503` are safe:
@@ -1196,8 +1191,8 @@ subscription.
 
 Stufe 6b sells Pro and Pro Plus, each monthly or yearly, and lets the payer
 move between them. Everything here is **test mode**: `BILLING_MODE` stays as
-it is, the live-key lock (`LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE`) stays, Managed
-Payments stays off. No amount is written in this repository; the amounts live
+it is and the live-key lock stays on. New Checkout Sessions require
+Managed Payments. Stripe selects the payment methods. No amount is written in this repository; the amounts live
 in Stripe only, and the public page says prices are announced at launch.
 
 **Deploy order.** Stop new checkouts while upgrading. Dry-run the bot
@@ -1233,39 +1228,116 @@ sessions and rollback.
        LYVURE_WEB_FOUNDER_UNTIL=2027-03-31T23:59:59Z
 
    `LYVURE_WEB_STRIPE_PRICE_ID` (Phase 4c) is still read when
-   `LYVURE_WEB_STRIPE_PRICES` is empty, as Pro monthly alone; setting both
-   refuses to start. Subscriptions on the old price stay Pro as long as that
-   price is one of the configured Pro prices.
-5. **Portal configuration without plan switching.** Settings → Billing →
-   Customer portal: "Customers can switch plans" **off**, quantity changes
-   off, cancellation at period end on. Put its `bpc_…` ID in
-   `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Plan changes go through the
-   dashboard only, where Lyvure checks who may make them.
-6. **The restricted key** needs, besides the Phase 4c set, Prices (read),
-   Subscriptions (write, including schedules). See step 3 of
-   "Plans and billing (Phase 4c)". `python scripts/verify_stripe_sandbox.py`
-   step A1 probes them.
+   `LYVURE_WEB_STRIPE_PRICES` is empty, as Pro monthly alone. If both are set, the
+   legacy ID must match the configured Pro monthly ID. Subscriptions on the old price stay Pro as long as that
+   price is one of the configured Pro prices and payment is verified.
+5. **Dedicated portal.** In Settings → Billing → Customer portal, disable
+   billing address, plan and quantity changes. Allow payment method updates
+   and cancellation at period end. Supply the active configuration ID in
+   `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. A missing ID prevents
+   startup. An unsafe or unreadable configuration prevents portal access.
+   Offer verified support for cancellation even after loss of Discord roles.
+6. **Restricted key.** Use the five permissions in step 3 of “Plans and
+   billing (Phase 4c)”. No Invoice Payments or Customers permission is needed.
 7. **Start the web.** The log shows `Stripe billing ready: pro/month price_…
    (… eur, … usd minor units); …` once every configured price was read and
    checked. A missing, archived or inconsistent price blocks startup.
    If Stripe times out at startup, the backend warns and waits for a
    successful read before selling.
 
-**Upgrades, downgrades and cancellation.** An upgrade (Pro → Pro Plus, same
-interval) takes effect at once and charges the prorated difference
-immediately (`proration_behavior=always_invoice`,
-`payment_behavior=pending_if_incomplete`): a declined card leaves the plan
-where it was, and the page says the change waits for its payment. A downgrade
-(Pro Plus → Pro) is planned for the period end through a subscription
-schedule (`from_subscription`, then a second phase on the Pro price,
-`end_behavior=release`); taking it back releases the schedule. Cancelling is
-the portal's "cancel at period end". Nothing is deleted by any of them.
-Changing the interval is not offered (cancel and buy again).
+**Upgrades, downgrades and cancellation.** An upgrade invoices the
+prorated difference immediately (`proration_behavior=always_invoice`,
+`payment_behavior=pending_if_incomplete`). Preserve the paid plan until the
+proration is verified. For a pending payment, wait for the next sync. For
+an unsupported method or a definitive failure, update the payment method in
+the portal. Never retry with looser payment rules. Schedule Pro Plus → Pro at
+the period boundary with `from_subscription`, `proration_behavior=none` and
+`end_behavior=release`. Release to withdraw the downgrade. The portal
+cancels at period end. Keep the interval until cancellation.
 
 **Refunds are manual.** Lyvure issues no refund. To refund a payment, open the
 invoice in the Stripe Dashboard and refund it there; cancel the subscription
 there too if it should end now. The next webhook brings the result to the
 bot.
+
+### Managed Payments verification (7e.6)
+
+The operator completed **7a**. The final team-owned Discord application
+has its branding, Guild Install and `https://lyvure.app/api/auth/callback`.
+Credential changes, invite and controlled command sync wait for the separate
+cutover. Keep `noindex` active until public launch. **7e.1–7e.4** cover the
+contract and offline implementation. Complete targeted **7e.5** review first.
+**7e.6 requires the merged PR, Stripe confirmation and explicit operator approval.**
+
+1. Keep Checkout closed while migrating. Drain open sessions, back up and
+   rehearse restore. Upgrade the bot first, then the backend and frontend
+   together. The additive columns on `guild_subscriptions` hold
+   `managed_payments`, `paid_period_start`, `paid_through`, `paid_invoice_id`
+   and `confirmed_tier`. Older rows begin with unknown evidence and grant
+   no paid rights until verified. A standard subscription remains standard.
+   Reconcile and compare existing agreements before reopening. Check any
+   missing proof manually. Recovery can inspect up to ten paid invoices
+   when a renewal or proration obscures the service invoice. If rollback
+   is needed, keep sales closed and restore matching service versions.
+   Reconcile later payments and replay newer erasures before serving again.
+2. Verify Managed Payments eligibility in this sandbox. The operator has
+   requested the native country restriction from Stripe Support. An open
+   ticket is insufficient. Only after written confirmation for this account,
+   set `LYVURE_WEB_STRIPE_MANAGED_PAYMENTS_COUNTRY_BLOCK=test`. This is an
+   operator assertion. Stripe enforces the block in hosted Checkout.
+   Changing the account requires resetting it to `off`. For live, request
+   activation separately and set `live` only after approval. No custom Radar
+   rule, shipping-country list or client-supplied country participates.
+3. In the Dashboard assign both products the same eligible personal-use
+   tax code. Review Cloud AIaaS (`txcd_10105001`) versus SaaS
+   (`txcd_10103000`) with the tax adviser in 7b. Existing `exclusive`
+   test prices remain readable. Create new `inclusive` prices for consumer
+   totals and check all four slots, any founder offers, currency options
+   and Adaptive Pricing where enabled. Verify the final total and invoice.
+   A fixed tax behavior requires a replacement Price. Plan the transition
+   of existing subscriptions before removing any referenced ID from the
+   catalog. Never silently remap a price. Live launch requires inclusive prices.
+4. Verify the active, mode-matched `bpc_…` from step 5 above. Confirm there
+   is no billing address edit, price switch or quantity change. Verify payment
+   methods and period-end cancellation in the hosted UI. Check the five
+   restricted permissions and the 17 webhook types in `web/.env.example`.
+   Confirm signatures and retry handling with the correct endpoint secret.
+5. On a private local desktop with Python dependencies, installed frontend,
+   Stripe CLI authenticated to this sandbox and free ports 3000, 3001, 8080,
+   18081 and 18090, use isolated local env files. Match both internal secrets.
+   Supply the restricted test key, four-price map without a legacy override,
+   dedicated portal ID, confirmed `test` gate and listener signing secret.
+   Use only synthetic identities and test payment data. Keep credentials,
+   account IDs, receipts and the transcript out of Git and chat.
+
+       stripe listen --forward-to http://127.0.0.1:3000/api/stripe/webhook
+       # In a second terminal, with the expected sandbox ID and a new private file
+       python scripts/verify_stripe_sandbox.py --run-sandbox --account acct_… --out /private/path/check.txt
+
+   The guided run uses local Discord fixtures, Next.js, the backend and
+   a disposable bot database. It makes real sandbox requests. Confirm
+   Stripe explicitly refuses an uncovered country before completing the
+   same hosted Checkout with a supported test address. Abandonment alone
+   is insufficient. Stop if Stripe accepts the uncovered country. Check
+   the signed event, confirmed invoice, portal, upgrade, scheduled change
+   and release. By default the harness expires its open session or cancels
+   its own subscription. Review any interrupted cleanup in the Dashboard.
+   A test customer and historical billing records can remain.
+6. Separately exercise delayed success and failure where available,
+   authentication, rejected upgrade, renewal, cancellation and reconciliation.
+   Verify no first-payment grace, one renewal clock, and agreement between
+   dashboard and Discord. Record unavailable methods as unverified. Keep
+   checkout closed on any unresolved tax or payment discrepancy.
+
+The country restriction only covers purchase. Check proposed Dashboard or
+API address changes before applying them. Review missing or uncovered
+country warnings in Stripe before renewal. The latest invoice may show an
+older address and Link can change addresses without `customer.updated`.
+Stripe may continue renewal with tax obligations falling back to the
+merchant. Review exposure with the tax adviser. Warnings never change access
+or cancel a subscription. Recheck the diagnostic country list against
+[Stripe tax coverage](https://docs.stripe.com/payments/managed-payments/tax-compliance)
+before rollout and whenever coverage changes.
 
 ### Two payers for one server
 
@@ -1454,7 +1526,7 @@ and the OAuth callback's `code` and `state`.
 
 In the Stripe Dashboard, **in the sandbox** (the sandbox banner is visible):
 Developers → Webhooks → add an endpoint at
-`https://lyvure.app/api/stripe/webhook` with the 13 events listed in
+`https://lyvure.app/api/stripe/webhook` with the 17 events listed in
 `web/.env.example`. Reveal its signing secret, type it into the server's
 `web/.env` as `LYVURE_WEB_STRIPE_WEBHOOK_SECRET` (with an editor on the server, so
 it never passes through a chat or a terminal history on another machine), then

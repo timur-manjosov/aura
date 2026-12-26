@@ -302,7 +302,11 @@ def standing_lines(plan: GuildPlan, *, locale: str) -> list[str]:
     # complimentary guild with a forgotten subscription could never find out.
     if plan.basis is PlanBasis.SUBSCRIPTION or standing.grants_access:
         key = (
-            "plan_billing_review" if standing.billing_review else _STANDING_KEYS[standing.standing]
+            "plan_first_payment_pending"
+            if standing.first_payment_pending
+            else "plan_billing_review"
+            if standing.billing_review
+            else _STANDING_KEYS[standing.standing]
         )
         shown_date = _shown_date(plan)
         if shown_date is None:
@@ -492,7 +496,9 @@ def tiered_plan_lines(usage: PlanUsage, *, locale: str) -> list[str]:
         shown_date = _shown_date(plan)
         lines.append(
             t(
-                "plan_billing_review"
+                "plan_first_payment_pending"
+                if standing.first_payment_pending
+                else "plan_billing_review"
                 if standing.billing_review
                 else f"plan_standing_{standing.standing.value}",
                 locale,

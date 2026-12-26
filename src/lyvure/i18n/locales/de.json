@@ -191,6 +191,7 @@
     "plan_state_complimentary": "Dieser Server nutzt **Pro**, bereitgestellt vom Betreiber von Lyvure. Ein Abo ist nicht nötig.",
     "plan_state_no_subscription": "Dieser Server nutzt den **Free**-Plan.",
     "plan_state_ended": "Dieser Server nutzt den **Free**-Plan: Sein Pro-Abo ist beendet. Einstellungen aus der Pro-Zeit bleiben erhalten und greifen wieder, sobald Pro verlängert wird.",
+    "plan_first_payment_pending": "Deine erste Zahlung ist noch nicht bestätigt. Dein bezahlter Tarif startet nach der Bestätigung. Bitte schließe kein weiteres Abo ab.",
     "plan_billing_review": "Der bezahlte Zugang ist pausiert. Vor einem neuen Abo sollte die zahlende Person das bestehende Abo im Dashboard prüfen oder den Support kontaktieren.",
     "plan_state_active": "Dieser Server nutzt **Pro**. Der aktuelle Zeitraum ist bis {date} bezahlt und verlängert sich automatisch.",
     "plan_state_renewal_pending": "Dieser Server nutzt **Pro**. Die Verlängerung ist noch nicht bestätigt, deshalb bleibt Pro so lange bis {date} aktiv.",

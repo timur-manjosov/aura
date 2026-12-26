@@ -58,10 +58,11 @@ _RECORD_COLUMNS = (
     "subscription_id, guild_id, customer_id, purchaser_user_id, status, "
     "cancel_at_period_end, cancel_at, collection_paused, latest_invoice_status, "
     "current_period_start, current_period_end, livemode, version, confirmed_at, "
-    "on_pro_price, past_due_since, plan_tier"
+    "on_pro_price, past_due_since, plan_tier, managed_payments, paid_period_start, "
+    "paid_through, paid_invoice_id, confirmed_tier"
 )
 
-# The two columns Phase 4c's audit fixes added to guild_subscriptions, with the
+# The columns added to guild_subscriptions, with the
 # exact definitions schema.sql gives a fresh table. verify_subscriptions_schema
 # adds them to a table created before they existed, in this order, so a
 # migrated table and a fresh one end up with identical column lists.
@@ -76,6 +77,11 @@ _ADDITIVE_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
     # Stufe 6b. NULL for every pre-existing row, which paid_tier reads as Pro
     # while on_pro_price is 1 -- exactly what each of those rows meant.
     ("plan_tier", "TEXT CHECK (plan_tier IS NULL OR plan_tier IN ('pro', 'pro_plus'))"),
+    ("managed_payments", "INTEGER CHECK (managed_payments IN (0, 1))"),
+    ("paid_period_start", "INTEGER"),
+    ("paid_through", "INTEGER"),
+    ("paid_invoice_id", "TEXT"),
+    ("confirmed_tier", "TEXT CHECK (confirmed_tier IN ('pro', 'pro_plus'))"),
 )
 
 
@@ -102,6 +108,10 @@ class SubscriptionSnapshot(BaseModel):
     collection_paused: bool
     latest_invoice_status: InvoiceStatus | None
     latest_is_plan_change: bool = False
+    managed_payments: bool | None = None
+    paid_invoice_id: str | None = None
+    paid_change_invoice_id: str | None = None
+    previous_paid_start: datetime | None = None
     current_period_start: datetime
     current_period_end: datetime
     livemode: bool
@@ -128,7 +138,11 @@ class SubscriptionSnapshot(BaseModel):
         return value
 
     @field_validator(
-        "cancel_at", "current_period_start", "current_period_end", "oldest_open_period_start"
+        "cancel_at",
+        "current_period_start",
+        "current_period_end",
+        "oldest_open_period_start",
+        "previous_paid_start",
     )
     @classmethod
     def _timezone_aware(cls, value: datetime | None) -> datetime | None:
@@ -178,6 +192,7 @@ class SyncState:
 
     event_processed: bool
     version: int
+    needs_payment_lookup: bool = False
 
 
 def _record_from_row(row: aiosqlite.Row | tuple[object, ...]) -> SubscriptionRecord:
@@ -199,6 +214,11 @@ def _record_from_row(row: aiosqlite.Row | tuple[object, ...]) -> SubscriptionRec
         on_pro_price,
         past_due_since,
         plan_tier,
+        managed_payments,
+        paid_period_start,
+        paid_through,
+        paid_invoice_id,
+        confirmed_tier,
     ) = row
     return SubscriptionRecord(
         subscription_id=str(subscription_id),
@@ -220,6 +240,13 @@ def _record_from_row(row: aiosqlite.Row | tuple[object, ...]) -> SubscriptionRec
         confirmed_at=datetime.fromisoformat(str(confirmed_at)),
         past_due_since=None if past_due_since is None else _from_unix(int(past_due_since)),  # type: ignore[arg-type]
         plan_tier=None if plan_tier is None else PlanTier(str(plan_tier)),
+        managed_payments=None if managed_payments is None else bool(managed_payments),
+        paid_period_start=_from_unix(paid_period_start)
+        if isinstance(paid_period_start, int)
+        else None,
+        paid_through=_from_unix(paid_through) if isinstance(paid_through, int) else None,
+        paid_invoice_id=None if paid_invoice_id is None else str(paid_invoice_id),
+        confirmed_tier=None if confirmed_tier is None else PlanTier(str(confirmed_tier)),
     )
 
 
@@ -259,41 +286,86 @@ async def get_sync_state(
             ) as cursor:
                 event_processed = await cursor.fetchone() is not None
         async with conn.execute(
-            "SELECT version FROM guild_subscriptions WHERE subscription_id = ?", (subscription_id,)
+            "SELECT version, paid_invoice_id FROM guild_subscriptions WHERE subscription_id = ?",
+            (subscription_id,),
         ) as cursor:
             row = await cursor.fetchone()
-    return SyncState(event_processed=event_processed, version=int(row[0]) if row else 0)
+    return SyncState(
+        event_processed=event_processed,
+        version=int(row[0]) if row else 0,
+        needs_payment_lookup=row is None or row[1] is None,
+    )
 
 
-def _period_invoice(
-    existing: SubscriptionRecord | None, snapshot: SubscriptionSnapshot
-) -> InvoiceStatus | None:
-    """Preserve the period invoice when an adjustment becomes the latest invoice.
-
-    Notes
-    -----
-    An adjustment can neither settle nor revoke the original invoice. Carry
-    evidence only within one active service period for the same payer and
-    subscription. An unknown first observation stays unknown. Never move a
-    payment across periods or resolve a previous collection failure here.
-    """
-    if (
-        snapshot.latest_is_plan_change
-        and existing is not None
-        and existing.status is snapshot.status is SubscriptionStatus.ACTIVE
-        and existing.past_due_since is None
-        and existing.on_pro_price
-        and snapshot.on_pro_price
-        and existing.subscription_id == snapshot.subscription_id
+def _same_agreement(existing: SubscriptionRecord, snapshot: SubscriptionSnapshot) -> bool:
+    """Never move evidence between payers, modes or guilds."""
+    return (
+        existing.subscription_id == snapshot.subscription_id
         and existing.livemode == snapshot.livemode
         and existing.customer_id == snapshot.customer_id
         and existing.guild_id == snapshot.guild_id
         and existing.purchaser_user_id == snapshot.purchaser_user_id
-        and existing.current_period_start == snapshot.current_period_start
-        and existing.current_period_end == snapshot.current_period_end
+        and existing.managed_payments == snapshot.managed_payments
+    )
+
+
+@dataclass(frozen=True)
+class _Payment:
+    """Evidence from a service invoice, plus any settled same-period upgrade."""
+
+    start: int | None = None
+    end: int | None = None
+    invoice: str | None = None
+    tier: PlanTier | None = None
+
+
+def _payment(previous: SubscriptionRecord | None, snapshot: SubscriptionSnapshot) -> _Payment:
+    """Only a verified service invoice starts or extends a paid period."""
+    tier = snapshot.plan_tier or PlanTier.PRO
+    if (
+        snapshot.paid_invoice_id
+        and snapshot.managed_payments is not None
+        and snapshot.on_pro_price
+        and snapshot.current_period_start < snapshot.current_period_end
     ):
-        return existing.latest_invoice_status
-    return snapshot.latest_invoice_status
+        if snapshot.previous_paid_start is not None:
+            return _Payment(
+                _to_unix(snapshot.previous_paid_start),
+                _to_unix(snapshot.current_period_start),
+                snapshot.paid_invoice_id,
+                tier,
+            )
+        if (
+            not snapshot.latest_is_plan_change
+            and snapshot.latest_invoice_status is not InvoiceStatus.PAID
+        ):
+            return _Payment()
+        return _Payment(
+            _to_unix(snapshot.current_period_start),
+            _to_unix(snapshot.current_period_end),
+            snapshot.paid_invoice_id,
+            tier,
+        )
+    if previous is None or not previous.has_payment:
+        return _Payment()
+    assert previous.paid_period_start is not None and previous.paid_through is not None
+    confirmed = previous.confirmed_tier
+    if (
+        snapshot.latest_is_plan_change
+        and snapshot.paid_change_invoice_id
+        and snapshot.on_pro_price
+        and snapshot.status is SubscriptionStatus.ACTIVE
+        and previous.past_due_since is None
+        and previous.paid_period_start == snapshot.current_period_start
+        and previous.paid_through == snapshot.current_period_end
+    ):
+        confirmed = tier
+    return _Payment(
+        _to_unix(previous.paid_period_start),
+        _to_unix(previous.paid_through),
+        previous.paid_invoice_id,
+        confirmed,
+    )
 
 
 async def apply_subscription_snapshot(
@@ -384,11 +456,30 @@ async def apply_subscription_snapshot(
         if current_version != expected_version:
             return ApplyResult(ApplyOutcome.VERSION_CONFLICT, current_version, None, None)
         new_version = current_version + 1
-        period_status = _period_invoice(existing, snapshot)
+        previous = existing if existing and _same_agreement(existing, snapshot) else None
+        proof = _payment(previous, snapshot)
+        period_status = snapshot.latest_invoice_status
+        if period_status is InvoiceStatus.PAID and not snapshot.paid_invoice_id:
+            # An unverified label cannot clear a write-off or enter the paid standing.
+            period_status = None
+        if snapshot.latest_is_plan_change and snapshot.paid_invoice_id:
+            period_status = InvoiceStatus.PAID
+        elif (
+            previous
+            and snapshot.latest_is_plan_change
+            and previous.current_period_start == snapshot.current_period_start
+            and previous.current_period_end == snapshot.current_period_end
+            and previous.status is snapshot.status is SubscriptionStatus.ACTIVE
+            and previous.on_pro_price
+            and snapshot.on_pro_price
+            and previous.past_due_since is None
+        ):
+            period_status = previous.latest_invoice_status
+        # Keep the more restrictive unpaid anchor even across metadata repairs.
         past_due_since = next_unpaid_since(
             existing,
             status=snapshot.status,
-            latest_invoice_status=period_status,
+            latest_invoice_status=period_status if snapshot.paid_invoice_id else None,
             current_period_start=period_start,
         )
         if snapshot.oldest_open_period_start is not None:
@@ -413,14 +504,20 @@ async def apply_subscription_snapshot(
             int(snapshot.on_pro_price),
             None if past_due_since is None else _to_unix(past_due_since),
             None if snapshot.plan_tier is None else snapshot.plan_tier.value,
+            snapshot.managed_payments,
+            proof.start,
+            proof.end,
+            proof.invoice,
+            proof.tier,
         )
         if existing is None:
             await conn.execute(
                 "INSERT INTO guild_subscriptions (guild_id, customer_id, purchaser_user_id, "
                 "status, cancel_at_period_end, cancel_at, collection_paused, "
                 "latest_invoice_status, current_period_start, current_period_end, livemode, "
-                "version, confirmed_at, on_pro_price, past_due_since, plan_tier, subscription_id, "
-                "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "version, confirmed_at, on_pro_price, past_due_since, plan_tier, managed_payments, "
+                "paid_period_start, paid_through, paid_invoice_id, confirmed_tier, subscription_id, "
+                "first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, snapshot.subscription_id, confirmed_at),
             )
         else:
@@ -429,7 +526,8 @@ async def apply_subscription_snapshot(
                 "purchaser_user_id = ?, status = ?, cancel_at_period_end = ?, cancel_at = ?, "
                 "collection_paused = ?, latest_invoice_status = ?, current_period_start = ?, "
                 "current_period_end = ?, livemode = ?, version = ?, confirmed_at = ?, "
-                "on_pro_price = ?, past_due_since = ?, plan_tier = ? "
+                "on_pro_price = ?, past_due_since = ?, plan_tier = ?, managed_payments = ?, "
+                "paid_period_start = ?, paid_through = ?, paid_invoice_id = ?, confirmed_tier = ? "
                 "WHERE subscription_id = ? AND version = ?",
                 (*values, snapshot.subscription_id, current_version),
             )
@@ -455,26 +553,14 @@ async def apply_subscription_snapshot(
                 (snapshot.guild_id, snapshot.purchaser_user_id),
             )
 
+        async with conn.execute(
+            f"SELECT {_RECORD_COLUMNS} FROM guild_subscriptions WHERE subscription_id = ?",
+            (snapshot.subscription_id,),
+        ) as cursor:
+            stored = await cursor.fetchone()
+        assert stored is not None
+        record = _record_from_row(stored)
     previous_guild_id = existing.guild_id if existing is not None else None
-    record = SubscriptionRecord(
-        subscription_id=snapshot.subscription_id,
-        guild_id=snapshot.guild_id,
-        customer_id=snapshot.customer_id,
-        purchaser_user_id=snapshot.purchaser_user_id,
-        status=snapshot.status,
-        cancel_at_period_end=snapshot.cancel_at_period_end,
-        cancel_at=None if snapshot.cancel_at is None else _from_unix(_to_unix(snapshot.cancel_at)),
-        collection_paused=snapshot.collection_paused,
-        latest_invoice_status=period_status,
-        current_period_start=period_start,
-        current_period_end=_from_unix(_to_unix(snapshot.current_period_end)),
-        livemode=snapshot.livemode,
-        on_pro_price=snapshot.on_pro_price,
-        version=new_version,
-        confirmed_at=datetime.fromisoformat(confirmed_at),
-        past_due_since=past_due_since,
-        plan_tier=snapshot.plan_tier,
-    )
     return ApplyResult(
         ApplyOutcome.APPLIED,
         new_version,
@@ -571,7 +657,8 @@ async def verify_subscriptions_schema(conn: aiosqlite.Connection) -> None:
     lyvure.billing.entitlement.unpaid_since reads exactly as the pre-fix rule did
     --, `on_pro_price` is 1, which is what every pre-existing row already
     meant, and `plan_tier` (Stufe 6b) is NULL, which with `on_pro_price` 1
-    reads as Pro (see _ADDITIVE_COLUMNS).
+    reads as a Pro price (see _ADDITIVE_COLUMNS). Payment evidence and
+    Managed Payments start NULL. Reconcile before reopening sales.
 
     Idempotent: a table already at the current shape adds nothing, and a
     partially migrated one (a crash between two ALTERs) is completed in one

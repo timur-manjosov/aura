@@ -112,6 +112,9 @@ class FakeSubscription:
     pause_collection: dict[str, Any] | None = None
     latest_invoice_id: str = field(default_factory=lambda: _stripe_id("in"))
     latest_invoice_status: str | None = "paid"
+    managed_payments: bool = False
+    billing_country: str | None = "DE"
+    amount_remaining: int | None = None
     earlier_invoices: list[dict[str, Any]] = field(default_factory=list)
     # A new subscription's first invoice, as Stripe bills it. Renewals switch
     # this to subscription_cycle (see renew).
@@ -151,6 +154,11 @@ class FakeSubscription:
         return {
             "id": self.latest_invoice_id,
             "object": "invoice",
+            "livemode": self.livemode,
+            "customer_address": {"country": self.billing_country},
+            "amount_remaining": self.amount_remaining
+            if self.amount_remaining is not None
+            else (0 if self.latest_invoice_status == "paid" else 500),
             "status": self.latest_invoice_status,
             "billing_reason": self.latest_invoice_billing_reason,
             "customer": self.customer,
@@ -158,11 +166,18 @@ class FakeSubscription:
             "lines": {
                 "data": [
                     {
+                        "amount": 500,
+                        "quantity": self.quantity,
+                        "pricing": {
+                            "type": "price_details",
+                            "price_details": {"price": self.price_id},
+                        },
                         "parent": {
                             "type": "subscription_item_details",
                             "subscription_item_details": {
                                 "subscription_item": self.item_id,
-                                "proration": False,
+                                "proration": self.latest_invoice_billing_reason
+                                == "subscription_update",
                             },
                         },
                         "period": {
@@ -219,6 +234,7 @@ class FakeSubscription:
         return {
             "id": self.id,
             "object": "subscription",
+            "managed_payments": {"enabled": self.managed_payments},
             "currency": self.currency,
             "customer": self.customer,
             "status": self.status,
@@ -280,6 +296,11 @@ class FakeStripeState:
     fail_schedule_update_status: int | None = None
     # With pending_if_incomplete, a declined card leaves the price unchanged.
     decline_upgrade_payment: bool = False
+    reject_upgrade_method: bool = False
+    upgrade_requires_action: bool = False
+    blocked_countries: set[str] = field(default_factory=lambda: {"BR"})
+    portal_overrides: dict[str, Any] = field(default_factory=dict)
+    portal_read_permission: bool = True
 
     fail_checkout_status: int | None = None
     fail_retrieve_status: int | None = None
@@ -380,16 +401,31 @@ class FakeStripeState:
         return subscription
 
     def complete_checkout(
-        self, session_id: str, *, now: int, currency: str = "eur"
+        self,
+        session_id: str,
+        *,
+        now: int,
+        currency: str = "eur",
+        country: str = "DE",
+        delayed: bool = False,
     ) -> FakeSubscription:
         """What paying on the hosted page does: a subscription carrying the session's subscription_data."""
         session = self.checkout_sessions[session_id]
+        if session["managed_payments_enabled"] and (
+            not country or country in self.blocked_countries
+        ):
+            raise ValueError("Managed Payments country blocked before completion")
+        if session.get("subscription"):
+            return self.subscriptions[str(session["subscription"])]
         metadata = session["subscription_data_metadata"]
         price = self.prices[session["form"]["line_items[0][price]"]]
         if currency not in price["_currency_options"]:
             raise ValueError("Currency absent from the synthetic price")
         subscription = self.add_subscription(
             currency=currency,
+            managed_payments=session["managed_payments_enabled"],
+            billing_country=country,
+            latest_invoice_status="open" if delayed else "paid",
             period_days=365 if price["recurring"]["interval"] == "year" else 30,
             guild_id=metadata.get("aura_guild_id"),
             purchaser_user_id=metadata.get("aura_discord_user_id"),
@@ -397,10 +433,19 @@ class FakeStripeState:
             price_id=session["form"].get("line_items[0][price]", self.price_id),
         )
         session["status"] = "complete"
-        session["payment_status"] = "paid"
+        session["payment_status"] = "unpaid" if delayed else "paid"
         session["subscription"] = subscription.id
         session["customer"] = subscription.customer
         return subscription
+
+    def settle_checkout(self, session_id: str, *, paid: bool) -> dict[str, Any]:
+        """Resolve a delayed first payment without relying on event delivery order."""
+        session = self.checkout_sessions[session_id]
+        subscription = self.subscriptions[session["subscription"]]
+        subscription.latest_invoice_status = "paid" if paid else "void"
+        session["payment_status"] = "paid" if paid else "unpaid"
+        kind = "succeeded" if paid else "failed"
+        return self.event(f"checkout.session.async_payment_{kind}", _session_object(session))
 
     def event(
         self, event_type: str, data_object: dict[str, Any], *, event_id: str | None = None
@@ -568,7 +613,7 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
                 return _stripe_error(400, "idempotency_error", "idempotency_key_in_use")
             return JSONResponse(previous_response)
 
-        session_id = f"cs_test_{secrets.token_hex(16)}"
+        session_id = f"cs_{'live' if state.livemode else 'test'}_{secrets.token_hex(16)}"
         session = {
             "id": session_id,
             "status": "open",
@@ -628,6 +673,7 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
             subscription
             for subscription in state.subscriptions.values()
             if subscription.test_clock == test_clock
+            and request.query_params.get("customer", subscription.customer) == subscription.customer
         ]
         starting_after = request.query_params.get("starting_after")
         if starting_after is not None:
@@ -661,6 +707,27 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
             {"object": "list", "data": invoices[:limit], "has_more": len(invoices) > limit}
         )
 
+    @app.get("/v1/billing_portal/configurations/{config_id}")
+    async def portal_configuration(config_id: str, request: Request) -> JSONResponse:
+        state.request_log.append(f"GET /v1/billing_portal/configurations/{config_id}")
+        if not authorized(request) or not state.portal_read_permission:
+            return _stripe_error(403, "invalid_request_error", "permission_error")
+        return JSONResponse(
+            {
+                "object": "billing_portal.configuration",
+                "id": config_id,
+                "active": True,
+                "livemode": state.livemode,
+                "features": {
+                    "customer_update": {"enabled": False, "allowed_updates": []},
+                    "subscription_update": {"enabled": False},
+                    "subscription_cancel": {"enabled": True, "mode": "at_period_end"},
+                    "payment_method_update": {"enabled": True},
+                },
+                **state.portal_overrides,
+            }
+        )
+
     @app.post("/v1/billing_portal/sessions")
     async def create_portal_session(request: Request) -> JSONResponse:
         state.request_log.append("POST /v1/billing_portal/sessions")
@@ -678,6 +745,8 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
             {
                 "id": _stripe_id("bps"),
                 "object": "billing_portal.session",
+                "configuration": form.get("configuration"),
+                "livemode": state.livemode,
                 "customer": form["customer"],
                 "return_url": form.get("return_url"),
                 # The real shape: the session's bearer secret in the query.
@@ -743,6 +812,16 @@ def create_fake_stripe(state: FakeStripeState) -> FastAPI:
         # Every price change with always_invoice bills its own invoice; a later
         # update replaces a pending one and voids its invoice (Stripe's
         # "Pending updates" page).
+        if state.upgrade_requires_action:
+            return _stripe_error(402, "card_error", "invoice_payment_intent_requires_action")
+        if state.reject_upgrade_method:
+            return _stripe_error(
+                400,
+                "invalid_request_error",
+                "payment_method_unsupported_type",
+                param="payment_method",
+            )
+        subscription.earlier_invoices.insert(0, subscription.invoice_object())
         subscription.latest_invoice_id = _stripe_id("in")
         subscription.latest_invoice_billing_reason = "subscription_update"
         if state.decline_upgrade_payment:

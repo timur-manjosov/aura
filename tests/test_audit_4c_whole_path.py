@@ -153,6 +153,8 @@ async def stack(bot: RealBot) -> AsyncIterator[Stack]:
         discord_api_base="https://discord.test/api/v10",
         oauth_redirect_uri=f"{FRONTEND}/api/auth/callback",
         post_login_redirect_url=f"{FRONTEND}/",
+        stripe_portal_configuration_id="bpc_safe",
+        stripe_managed_payments_country_block="test",
         stripe_secret_key=stripe_state.secret_key,  # type: ignore[arg-type]
         stripe_webhook_secret=stripe_state.webhook_secret,  # type: ignore[arg-type]
         stripe_price_id=stripe_state.price_id,
@@ -186,6 +188,7 @@ async def stack(bot: RealBot) -> AsyncIterator[Stack]:
                 checkout_success_url=s.checkout_success_url,
                 checkout_cancel_url=s.checkout_cancel_url,
                 portal_return_url=s.billing_portal_return_url,
+                portal_configuration_id=s.stripe_portal_configuration_id,
             ),
             bot_billing_client_factory=lambda _unused_http, s: BotBillingClient(
                 bot_http, base_url=s.bot_internal_api_url, secret=s.bot_internal_api_secret

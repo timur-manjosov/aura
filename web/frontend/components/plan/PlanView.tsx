@@ -227,7 +227,9 @@ function PlanSections(props: SectionsProps) {
         {pending.kind === "idle" && unfinishedSwitch(page, pending) && (
           <Notice tone="info">{translate("plan_incomplete_downgrade")}</Notice>
         )}
-        {own?.upgrade_payment_pending && <Notice tone="info">{translate("plan_upgrade_payment_pending")}</Notice>}
+        {own?.upgrade_payment_pending && !(pending.kind === "error" && pending.code === "upgrade_payment_pending") && (
+          <Notice tone="info">{translate("plan_upgrade_payment_pending")}</Notice>
+        )}
         {page.own_subscription_unavailable && <Notice tone="info">{translate("plan_own_unavailable")}</Notice>}
         {page.usage !== null && (
           <div className={styles.usage}>
@@ -280,6 +282,10 @@ function PlanSections(props: SectionsProps) {
             ))}
           </fieldset>
         )}
+        {page.checkout_countries_unconfirmed && (
+          <Notice tone="info">{translate("plan_checkout_countries_unconfirmed")}</Notice>
+        )}
+        {page.actions.buy && <p className={knowledgeStyles.muted}>{translate("plan_country_restriction")}</p>}
         {page.offers === null && <Notice tone="info">{translate("plan_prices_unavailable")}</Notice>}
         {page.founder_until !== null && (
           <p className={knowledgeStyles.muted}>
@@ -336,7 +342,7 @@ function PendingNotice({ page, locale, translate, interval, pending, onConfirm, 
       return <Notice tone="warning" live>{translate("plan_incomplete_downgrade")}</Notice>;
     }
     return (
-      <Notice tone="danger" live>
+      <Notice tone={["first_payment_pending", "upgrade_payment_pending"].includes(pending.code) ? "info" : "danger"} live>
         {translate(planErrorKey(pending.code))}
       </Notice>
     );

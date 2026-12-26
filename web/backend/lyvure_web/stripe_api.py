@@ -86,15 +86,6 @@ KNOWN_SUBSCRIPTION_STATUSES = frozenset(
 )
 KNOWN_INVOICE_STATUSES = frozenset({"draft", "open", "paid", "uncollectible", "void"})
 
-# The only payment method type a Checkout Session offers (F-05). Cards -- and
-# the wallets Stripe runs on top of them, Apple Pay and Google Pay -- confirm
-# while the customer is still on the page. Delayed methods (SEPA and other bank
-# debits) can make a subscription `active` days before any money arrives, so
-# they are excluded here rather than left to whatever the dashboard enables.
-CHECKOUT_PAYMENT_METHOD_TYPES: Final[tuple[str, ...]] = ("card",)
-
-# The form field that switches Stripe's Managed Payments off for one Checkout
-# Session; sent as "false" on every checkout (see create_checkout_session).
 CHECKOUT_MANAGED_PAYMENTS_FIELD: Final = "managed_payments[enabled]"
 
 # Only an invoice that bills the subscription's own period -- its first invoice
@@ -127,6 +118,10 @@ _ERROR_VOCABULARY: Final = frozenset(
         "resource_missing",
         "payment_intent_authentication_failure",
         "card_declined",
+        "payment_method_not_available",
+        "payment_method_unsupported_type",
+        "payment_method_type_invalid",
+        "payment_method_unactivated",
         "incorrect_number",
         "expired_card",
         "rate_limit",
@@ -149,6 +144,7 @@ _ERROR_PARAMETERS: Final = frozenset(
         "customer",
         "configuration",
         "payment_behavior",
+        "payment_method",
         "proration_behavior",
         "from_subscription",
         "subscription",
@@ -171,12 +167,29 @@ class StripeUnavailableError(StripeAPIError):
     """Stripe could not be reached, or answered in a way this service cannot act on."""
 
 
+class UnsafePortalError(StripeAPIError):
+    """The configured portal could not be verified. No session may be issued."""
+
+
+class UpgradeFailedError(StripeAPIError):
+    """The invoice for a requested upgrade was voided or written off."""
+
+
 class StripeRejectedError(StripeAPIError):
     """Stripe refused the request itself (HTTP 4xx) -- not transient, an operator must look."""
 
-    def __init__(self, message: str, *, status_code: int, summary: str = "") -> None:
+    def __init__(
+        self, message: str, *, status_code: int, summary: str = "", code: str = ""
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.requires_action = code == "invoice_payment_intent_requires_action"
+        self.method_unsupported = code in {
+            "payment_method_not_available",
+            "payment_method_unsupported_type",
+            "payment_method_type_invalid",
+            "payment_method_unactivated",
+        }
         self.diagnostic = f"(HTTP {status_code}{summary})"
 
 
@@ -285,6 +298,18 @@ class SubscriptionSnapshot:
     latest_invoice_id: str | None = None
     oldest_open_period_start: int | None = None
     latest_is_plan_change: bool = False
+    change_invoice_open: bool = False
+    managed_payments: bool = False
+    billing_country: str | None = None
+    paid_invoice_id: str | None = None
+    paid_change_invoice_id: str | None = None
+    renewal_unsettled: bool = False
+    previous_paid_start: int | None = None
+
+    @property
+    def change_pending(self) -> bool:
+        """A missing pending_update does not make an open proration safe to repeat."""
+        return self.pending_update_expires_at is not None or self.change_invoice_open
 
     @property
     def on_pro_price(self) -> bool:
@@ -329,12 +354,13 @@ class SubscriptionSnapshot:
             "livemode": self.livemode,
             "on_pro_price": self.on_pro_price,
         }
-        # Only for Pro Plus (Stufe 6b): a Pro snapshot stays byte for byte the
-        # Phase 4c shape, which a bot older than Stufe 6b accepts, while that
-        # bot -- whose internal API refuses unknown fields -- refuses a Pro Plus
-        # one, which only a Stufe 6b bot can store correctly. The web offers
-        # Pro Plus only when the bot says three plans are on, which an older
-        # bot never says.
+        payload["managed_payments"] = self.managed_payments
+        if self.paid_invoice_id:
+            payload["paid_invoice_id"] = self.paid_invoice_id
+        if self.previous_paid_start is not None:
+            payload["previous_paid_start"] = self.previous_paid_start
+        if self.paid_change_invoice_id:
+            payload["paid_change_invoice_id"] = self.paid_change_invoice_id
         if self.plan == "pro_plus":
             payload["plan"] = self.plan
         if self.latest_is_plan_change:
@@ -398,6 +424,74 @@ def _item_plan(item: dict[str, Any], *, catalog: PriceCatalog, subscription_id: 
     if slot is None or quantity is None or quantity < 1:
         return _ItemPlan(item_id, price_id, None, None)
     return _ItemPlan(item_id, price_id, slot.plan, slot.interval)
+
+
+def _field(value: object, key: str) -> Any:
+    return value.get(key) if isinstance(value, dict) else None
+
+
+def _verified_invoice(
+    invoice: object, snapshot: SubscriptionSnapshot, *, change: bool
+) -> str | None:
+    """Bind a settled Dahlia invoice to one configured item and its service period.
+
+    Invoice-level period_start/end describe activity, not the service bought.
+    A proration can only prove the upgrade, never the underlying subscription.
+    """
+    if (
+        not isinstance(invoice, dict)
+        or not snapshot.item_id
+        or not snapshot.price_id
+        or not snapshot.plan
+    ):
+        return None
+    parent = invoice.get("parent")
+    details = _field(parent, "subscription_details")
+    lines = invoice.get("lines")
+    data = _field(lines, "data")
+    reason = invoice.get("billing_reason")
+    if (
+        invoice.get("object") != "invoice"
+        or not is_stripe_id(invoice.get("id"), "in")
+        or invoice.get("status") != "paid"
+        or _strict_int(invoice.get("amount_remaining")) != 0
+        or invoice.get("livemode") is not snapshot.livemode
+        or _object_id(invoice.get("customer"), "cus") != snapshot.customer_id
+        or _field(parent, "type") != "subscription_details"
+        or _object_id(_field(details, "subscription"), "sub") != snapshot.subscription_id
+        or not isinstance(reason, str)
+        or (reason != "subscription_update" if change else reason not in PERIOD_BILLING_REASONS)
+        or _field(lines, "has_more") is not False
+        or not isinstance(data, list)
+    ):
+        return None
+    for line in data:
+        parent = _field(line, "parent")
+        item = _field(parent, "subscription_item_details")
+        pricing = _field(line, "pricing")
+        period = _field(line, "period")
+        start = _strict_int(_field(period, "start"))
+        if (
+            _field(parent, "type") == "subscription_item_details"
+            and isinstance(line, dict)
+            and line.get("livemode", snapshot.livemode) is snapshot.livemode
+            and isinstance(item, dict)
+            and _object_id(item.get("subscription", snapshot.subscription_id), "sub")
+            == snapshot.subscription_id
+            and _object_id(_field(item, "subscription_item"), "si") == snapshot.item_id
+            and _field(item, "proration") is change
+            and _field(pricing, "type") == "price_details"
+            and _object_id(_field(_field(pricing, "price_details"), "price"), "price")
+            == snapshot.price_id
+            and _strict_int(_field(line, "quantity")) == 1
+            and start is not None
+            and snapshot.current_period_start <= start < snapshot.current_period_end
+            and (change or start == snapshot.current_period_start)
+            and _strict_int(_field(period, "end")) == snapshot.current_period_end
+            and (not change or (_strict_int(_field(line, "amount")) or 0) > 0)
+        ):
+            return str(invoice["id"])
+    return None
 
 
 def parse_subscription(payload: object, *, catalog: PriceCatalog) -> SubscriptionSnapshot:
@@ -558,7 +652,19 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
             raw_pending.get("expires_at"), field_name="pending_update.expires_at"
         )
 
-    return SubscriptionSnapshot(
+    managed = payload.get("managed_payments")
+    if managed is not None and not isinstance(_field(managed, "enabled"), bool):
+        raise StripeUnavailableError("Stripe returned malformed Managed Payments settings")
+    customer = payload.get("customer")
+    address = (
+        _field(customer, "address")
+        if isinstance(customer, dict) and "address" in customer
+        else _field(latest_invoice, "customer_address")
+    )
+    country = _field(address, "country")
+    snapshot = SubscriptionSnapshot(
+        managed_payments=_field(managed, "enabled") is True,
+        billing_country=country if isinstance(country, str) else None,
         subscription_id=subscription_id,
         customer_id=customer_id,
         guild_id=_discord_id_from_metadata(metadata, GUILD_METADATA_KEY),
@@ -579,6 +685,26 @@ def parse_subscription(payload: object, *, catalog: PriceCatalog) -> Subscriptio
         pending_update_expires_at=pending_update_expires_at,
         latest_invoice_id=latest_invoice_id,
         latest_is_plan_change=latest_is_plan_change,
+        change_invoice_open=latest_is_plan_change
+        and _field(latest_invoice, "status") in {"draft", "open"},
+    )
+    if (
+        single is None
+        or _strict_int(item_data[0].get("quantity")) != 1
+        or _field(items, "has_more") is True
+    ):
+        # Without a single known unit, neither recovery nor a plan change is safe.
+        return replace(snapshot, item_id=None)
+    return replace(
+        snapshot,
+        renewal_unsettled=_field(latest_invoice, "billing_reason") == "subscription_cycle"
+        and latest_invoice_status in {"draft", "open"},
+        paid_invoice_id=_verified_invoice(latest_invoice, snapshot, change=False),
+        paid_change_invoice_id=(
+            _verified_invoice(latest_invoice, snapshot, change=True)
+            if pending_update_expires_at is None
+            else None
+        ),
     )
 
 
@@ -641,13 +767,15 @@ def _https_url_on(value: object, hosts: frozenset[str], *, context: str) -> str:
     return value
 
 
-def parse_checkout_session(payload: object) -> CheckoutSession:
+def parse_checkout_session(payload: object, *, live_mode: bool) -> CheckoutSession:
     """Validate a created Checkout Session down to its ID and its hosted URL.
 
     Parameters
     ----------
     payload
         A created Stripe Checkout Session object.
+    live_mode
+        The mode of the calling Stripe key.
 
     Returns
     -------
@@ -662,7 +790,13 @@ def parse_checkout_session(payload: object) -> CheckoutSession:
     if not isinstance(payload, dict) or payload.get("object") != "checkout.session":
         raise StripeUnavailableError("Stripe did not return a checkout session")
     session_id = payload.get("id")
-    if not is_stripe_id(session_id, "cs_test") and not is_stripe_id(session_id, "cs_live"):
+    if (
+        payload.get("mode") != "subscription"
+        or payload.get("livemode") is not live_mode
+        or _field(payload.get("managed_payments"), "enabled") is not True
+    ):
+        raise StripeUnavailableError("Unconfirmed Managed Payments checkout or wrong mode")
+    if not is_stripe_id(session_id, "cs_live" if live_mode else "cs_test"):
         raise StripeUnavailableError("Stripe checkout session has no usable id")
     assert isinstance(session_id, str)
     return CheckoutSession(
@@ -689,6 +823,7 @@ class StripeClient:
         self._http = http
         self._api_base = api_base.rstrip("/")
         self._secret_key = secret_key
+        self._live_mode = secret_key.get_secret_value().startswith(("sk_live_", "rk_live_"))
         self._catalog = catalog
         self._checkout_success_url = checkout_success_url
         self._checkout_cancel_url = checkout_cancel_url
@@ -760,13 +895,8 @@ class StripeClient:
         -- renewal, failure, cancellation -- is resolved through, and it cannot
         be changed by the customer, only by the operator in Stripe.
 
-        Cards only (CHECKOUT_PAYMENT_METHOD_TYPES), sent explicitly so the
-        dashboard's payment method settings cannot widen them: a delayed method
-        would let a subscription turn `active`, and Pro start, days before its
-        first payment settles. The entitlement rules still treat a voided
-        invoice as unpaid, and the webhook still handles the asynchronous
-        payment events -- defence for a state card-only Checkout should never
-        produce, not a path it relies on.
+        Managed Payments selects payment methods dynamically. Only verified
+        invoice evidence can grant the plan, even when payment is delayed.
         """
         if self._catalog.slot_of(price_id) is None:
             raise ValueError("not a price this deployment sells")
@@ -784,17 +914,7 @@ class StripeClient:
             "integration_identifier": CHECKOUT_INTEGRATION_IDENTIFIER,
             "expires_at": str(expires_at),
         }
-        for index, method_type in enumerate(CHECKOUT_PAYMENT_METHOD_TYPES):
-            data[f"payment_method_types[{index}]"] = method_type
-        # Lyvure stays the merchant of record (V-01). On an account whose default
-        # is Stripe's Managed Payments, Stripe refuses payment_method_types
-        # outright -- every checkout failed in the sandbox as delivered -- and
-        # without the list it would choose the methods itself, which undoes
-        # the card-only rule above. Sending the flag explicitly makes checkout
-        # independent of that account default, today and after anyone changes
-        # it. Adopting Managed Payments is a tax and business decision that is
-        # still open; it would replace both parameters, not just this one.
-        data[CHECKOUT_MANAGED_PAYMENTS_FIELD] = "false"
+        data[CHECKOUT_MANAGED_PAYMENTS_FIELD] = "true"
         # No `currency` (Stufe 6b): Stripe documents that a session given one
         # is always in it, while a session without one presents the
         # customer's local currency whenever every price carries it as a
@@ -806,7 +926,7 @@ class StripeClient:
             idempotency_key=idempotency_key,
             context="checkout session creation",
         )
-        return parse_checkout_session(payload)
+        return parse_checkout_session(payload, live_mode=self._live_mode)
 
     async def retrieve_subscription(self, subscription_id: str) -> SubscriptionSnapshot:
         """Fetch one subscription's current state, with its latest invoice expanded.
@@ -841,6 +961,63 @@ class StripeClient:
             raise StripeUnavailableError(
                 "Stripe returned a different subscription than was asked for"
             )
+        return snapshot
+
+    async def recover_service_invoice(self, snapshot: SubscriptionSnapshot) -> SubscriptionSnapshot:
+        """Recover missing service evidence after migration or a missed first delivery.
+
+        Only the existing Invoices read scope is used. A proration requires its
+        own verified upgrade plus the base invoice covering this exact period.
+        A pending renewal can recover at most the immediately preceding period.
+        """
+        if (
+            not snapshot.item_id
+            or not snapshot.plan
+            or not (snapshot.latest_is_plan_change or snapshot.renewal_unsettled)
+        ):
+            return snapshot
+        result = await self._request(
+            "GET",
+            "/v1/invoices",
+            params=[
+                ("subscription", snapshot.subscription_id),
+                ("status", "paid"),
+                ("limit", "10"),
+            ],
+            context="service invoice recovery",
+        )
+        invoices = _field(result, "data")
+        if not isinstance(invoices, list) or len(invoices) > 10:
+            raise StripeUnavailableError("Malformed service invoice list")
+        for invoice in invoices:
+            data = _field(_field(invoice, "lines"), "data")
+            if not isinstance(data, list):
+                continue
+            for line in data:
+                start = _strict_int(_field(_field(line, "period"), "start"))
+                price = _object_id(
+                    _field(_field(_field(line, "pricing"), "price_details"), "price"), "price"
+                )
+                if not price or start is None or start < 0:
+                    continue
+                candidate = snapshot
+                if snapshot.renewal_unsettled:
+                    candidate = replace(
+                        snapshot,
+                        current_period_start=start,
+                        current_period_end=snapshot.current_period_start,
+                    )
+                elif snapshot.paid_change_invoice_id and snapshot.plan == "pro_plus":
+                    slot = self._catalog.slot_of(price)
+                    if slot and slot.plan == "pro" and slot.interval == snapshot.interval:
+                        candidate = replace(snapshot, price_id=price, plan="pro")
+                proof = _verified_invoice(invoice, candidate, change=False)
+                if proof:
+                    return replace(
+                        snapshot,
+                        paid_invoice_id=proof,
+                        previous_paid_start=start if snapshot.renewal_unsettled else None,
+                    )
         return snapshot
 
     async def include_unpaid_periods(self, snapshot: SubscriptionSnapshot) -> SubscriptionSnapshot:
@@ -929,6 +1106,66 @@ class StripeClient:
         )
         return found
 
+    async def has_managed_subscription(self, customer_id: str) -> bool:
+        """Check a diagnostic event against current subscriptions without Customers access."""
+        if not is_stripe_id(customer_id, "cus"):
+            raise ValueError("Invalid customer")
+        result = await self._request(
+            "GET",
+            "/v1/subscriptions",
+            params=[("customer", customer_id), ("limit", str(SUBSCRIPTION_LIST_PAGE_SIZE))],
+            context="customer billing country review",
+        )
+        rows = _field(result, "data")
+        if not isinstance(rows, list) or _field(result, "has_more") is not False:
+            raise StripeUnavailableError("Incomplete country review")
+        return any(
+            _object_id(_field(row, "customer"), "cus") == customer_id
+            and _field(row, "livemode") is self._live_mode
+            and _field(_field(row, "managed_payments"), "enabled") is True
+            and _field(row, "status") not in ("canceled", "incomplete_expired")
+            and _field(_field(row, "metadata"), GUILD_METADATA_KEY)
+            for row in rows
+        )
+
+    async def verify_portal_configuration(self) -> str:
+        """Read the exact configuration immediately before issuing a portal link."""
+        config_id = self._portal_configuration_id
+        if not is_stripe_id(config_id, "bpc"):
+            raise UnsafePortalError("A dedicated billing portal configuration is required")
+        try:
+            config = await self._request(
+                "GET",
+                f"/v1/billing_portal/configurations/{config_id}",
+                context="billing portal configuration",
+            )
+        except StripeAPIError as exc:
+            raise UnsafePortalError("Cannot verify billing portal configuration") from exc
+        features = _field(config, "features")
+        customer = _field(features, "customer_update")
+        updates = _field(customer, "allowed_updates")
+        cancel = _field(features, "subscription_cancel")
+        if not (
+            _field(config, "object") == "billing_portal.configuration"
+            and _field(config, "id") == config_id
+            and _field(config, "active") is True
+            and _field(config, "livemode") is self._live_mode
+            and (
+                _field(customer, "enabled") is False
+                or (
+                    _field(customer, "enabled") is True
+                    and isinstance(updates, list)
+                    and all(field in ("name", "email", "phone") for field in updates)
+                )
+            )
+            and _field(_field(features, "subscription_update"), "enabled") is False
+            and _field(cancel, "enabled") is True
+            and _field(cancel, "mode") == "at_period_end"
+            and _field(_field(features, "payment_method_update"), "enabled") is True
+        ):
+            raise UnsafePortalError("Unsafe billing portal configuration")
+        return config_id
+
     async def create_portal_session(self, *, customer_id: str) -> str:
         """Create a Stripe billing portal session for one customer and return its URL.
 
@@ -951,16 +1188,17 @@ class StripeClient:
 
         Notes
         -----
-        Opened with the configured portal configuration when there is one, so
-        what the portal lets a customer change -- in particular, not the plan
-        and not the quantity -- is fixed by this deployment's configuration
-        rather than by whatever the account's default portal allows.
+        No account-default fallback. The selected configuration is checked
+        again on every request because operators can edit it in place.
         """
         if not is_stripe_id(customer_id, "cus"):
             raise ValueError("not a customer ID")
-        data = {"customer": customer_id, "return_url": self._portal_return_url}
-        if self._portal_configuration_id is not None:
-            data["configuration"] = self._portal_configuration_id
+        config_id = await self.verify_portal_configuration()
+        data = {
+            "customer": customer_id,
+            "return_url": self._portal_return_url,
+            "configuration": config_id,
+        }
         payload = await self._request(
             "POST",
             "/v1/billing_portal/sessions",
@@ -969,6 +1207,12 @@ class StripeClient:
         )
         if not isinstance(payload, dict) or payload.get("object") != "billing_portal.session":
             raise StripeUnavailableError("Stripe did not return a billing portal session")
+        if (
+            _object_id(payload.get("configuration"), "bpc") != config_id
+            or _object_id(payload.get("customer"), "cus") != customer_id
+            or payload.get("livemode") is not self._live_mode
+        ):
+            raise UnsafePortalError("Stripe did not confirm the requested portal")
         return _https_url_on(
             payload.get("url"), BILLING_PORTAL_HOSTS, context="billing portal session"
         )
@@ -1063,17 +1307,23 @@ class StripeClient:
             context="subscription price change",
         )
         snapshot = parse_subscription(payload, catalog=self._catalog)
-        if snapshot.subscription_id != subscription_id or snapshot.item_id != item_id:
+        if (
+            snapshot.subscription_id != subscription_id
+            or snapshot.item_id != item_id
+            or snapshot.livemode != self._live_mode
+        ):
             raise StripeUnavailableError("Stripe did not confirm the requested subscription item")
-        if snapshot.pending_update_expires_at is not None:
-            return False
         # The period invoice field deliberately excludes prorations. Check
         # this change's expanded invoice directly, independently of renewal.
         invoice = payload.get("latest_invoice") if isinstance(payload, dict) else None
         if not isinstance(invoice, dict) or snapshot.latest_invoice_id is None:
             raise StripeUnavailableError("Stripe did not confirm the change invoice")
-        if invoice.get("status") != "paid":
+        if invoice.get("status") in ("void", "uncollectible"):
+            raise UpgradeFailedError("Upgrade payment failed")
+        if snapshot.change_pending or invoice.get("status") in ("open", "draft"):
             return False
+        if not snapshot.paid_change_invoice_id:
+            raise StripeUnavailableError("Stripe did not confirm the paid proration")
         if snapshot.status != "active" or snapshot.price_id != price_id:
             raise StripeUnavailableError("Stripe did not confirm the new price")
         return True
@@ -1352,11 +1602,12 @@ class StripeClient:
                 f"Stripe returned HTTP {response.status_code} for {context}"
             )
         if response.status_code >= 400:
-            summary = _error_summary(response)
+            summary, code = _error_summary(response)
             raise StripeRejectedError(
                 f"Stripe rejected {context} (HTTP {response.status_code}{summary})",
                 status_code=response.status_code,
                 summary=summary,
+                code=code,
             )
         if response.status_code >= 300:
             raise StripeUnavailableError(
@@ -1368,7 +1619,7 @@ class StripeClient:
             raise StripeUnavailableError(f"Stripe returned a non-JSON body for {context}") from exc
 
 
-def _error_summary(response: httpx.Response) -> str:
+def _error_summary(response: httpx.Response) -> tuple[str, str]:
     """Stripe's error type, code and parameter name, for the operator's log.
 
     Parameters
@@ -1378,7 +1629,8 @@ def _error_summary(response: httpx.Response) -> str:
 
     Returns
     -------
-    str
+    tuple[str, str]
+        A redacted summary and the recognized error code. The summary contains
         ``": <type>/<code>, param <name>"`` with whichever of the three Stripe
         sent in its fixed vocabulary, or an empty string when it sent none.
         Never Stripe's free-text ``message``.
@@ -1397,10 +1649,10 @@ def _error_summary(response: httpx.Response) -> str:
     try:
         body = response.json()
     except ValueError:
-        return ""
+        return "", ""
     error = body.get("error") if isinstance(body, dict) else None
     if not isinstance(error, dict):
-        return ""
+        return "", ""
     parts = [
         str(error[key])
         for key in ("type", "code")
@@ -1410,4 +1662,8 @@ def _error_summary(response: httpx.Response) -> str:
     param = error.get("param")
     if isinstance(param, str) and param in _ERROR_PARAMETERS:
         summary = f"{summary}, param {param}" if summary else f"param {param}"
-    return f": {summary}" if summary else ""
+    code = error.get("code")
+    return (
+        f": {summary}" if summary else "",
+        code if isinstance(code, str) and code in _ERROR_VOCABULARY else "",
+    )
