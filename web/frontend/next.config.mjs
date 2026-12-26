@@ -48,11 +48,9 @@ const nextConfig = {
   // in production; this covers every other way the server is reached.
   poweredByHeader: false,
   /**
-   * Images are served as the files in public/images, without Next's runtime
-   * optimiser. They are already compressed WebP at their display sizes, and
-   * the optimiser would add a server-side image pipeline (CPU, a cache on
-   * disk, an endpoint that takes a URL parameter) for no visible gain.
-   * next/image still reserves each image's box and lazy-loads it.
+   * The social preview is a fixed-size PNG served from public/images.
+   * Keep the runtime optimiser off so the standalone server needs no
+   * image transformation endpoint or disk cache.
    */
   images: { unoptimized: true },
   async rewrites() {
