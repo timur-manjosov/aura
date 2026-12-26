@@ -337,18 +337,26 @@ stopped retrying while something was down.
 
 ### When the bot decides a guild is Pro
 
-In `lyvure.billing.entitlement`, tested to the microsecond. Every boundary
-leans towards the paying guild by a fixed amount and no further.
+Only a verified service invoice can start or extend paid access. The backend
+checks a paid invoice with integer `amount_remaining=0`, matching customer,
+subscription, Stripe mode, item, configured price, unit quantity and service
+period on a complete Dahlia line list. The redirect, Checkout completion,
+subscription status and payment events alone prove no payment. No Invoice
+Payments API call is required. Keep standard and managed histories separate.
 
-| Stripe state | Pro until |
+| Stripe state | Subscription access |
 |---|---|
-| `active` / `trialing` | period end **+ 72 h** (`BILLING_RENEWAL_GRACE_HOURS`) — the delay a renewal confirmation can have while Stripe is still retrying it. Shown as "paid through" only while the period's invoice is `paid`; before that (a renewal between draft and charge, a payment still processing) it is shown as **payment pending**, with the same access |
-| … but with an unpaid period still recorded against it (see `past_due` below) and this period's invoice not `paid` | Free immediately, until a payment is seen. Stripe answers a written-off invoice with `active`, and the next renewal's invoice then sits as a draft for an hour or more before it is charged; that window used to read as payment pending (V-05) |
-| … set to cancel at period end, or with a cancel date | exactly that date, no grace |
-| `past_due` (a renewal payment failed) | start of the **oldest period still unpaid** **+ 7 days** (`BILLING_PAYMENT_GRACE_DAYS`), and never past a cancel date. The start is recorded the first time the bot stores the subscription `past_due` and kept until a **paid** period is seen: later failed retries, a late webhook, Stripe rolling the still-unpaid subscription into its next period, and a written-off invoice (which Stripe answers with `active`) all leave it where it is. One grace per lapsed payment, not one per period |
-| `unpaid`, `canceled`, `incomplete`, `incomplete_expired`, `paused` | Free immediately |
-| collection paused, or the invoice billing the current period (its first or a renewal invoice) `void` / `uncollectible` | Free immediately (a failed bank debit voids the invoice while the subscription still reads `active`); a voided proration or one-off invoice does not count |
-| any item not on `LYVURE_WEB_STRIPE_PRICE_ID`, or at quantity 0 | Free immediately, whatever the status: the subscription is pushed to the bot as granting nothing (`on_pro_price=false`) and a warning is logged |
+| First invoice unverified, pending, delayed or failed | No paid access and zero grace. Wait for verification. A recoverable agreement blocks a second purchase. |
+| Confirmed period, `active` or `trialing` | Through the stored paid end plus `BILLING_RENEWAL_GRACE_HOURS` (72 hours). Advancing the subscription period alone never advances this date. |
+| Failed renewal, `past_due` | The earlier of the oldest missed period and the paid end plus `BILLING_PAYMENT_GRACE_DAYS` (seven days). Repeated deliveries, retries and rollovers never restart the clock. |
+| Cancellation date or cancellation at period end | Respect the cancellation boundary. No renewal grace for a scheduled period-end cancellation. |
+| Paused collection, unpaid, canceled, incomplete, expired or paused subscription | No paid access. |
+| Void or uncollectible service invoice, outstanding write-off or unknown plan | No paid access. A failed upgrade proration leaves the previously paid tier intact. |
+
+A paid proration can change the confirmed tier during the same paid period.
+It cannot start a service period. Missing historical evidence can be recovered
+from a bounded read of paid invoices during sync. Unverified legacy records
+remain closed until reconciled.
 
 For a `past_due` subscription, sync also reads open invoices and anchors
 grace to the earliest recurring service period and the existing unpaid
@@ -382,36 +390,29 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 | Live keys refused unless `LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE=true`; live events refused in test mode | `config.py`, `routes/stripe_webhook.py` | Going live is a separate, deliberate step |
 | `hide_input_in_errors` on both settings classes | `config.py`, `lyvure.config` | A refused setting never echoes a secret into a log |
 | Every credential typed `SecretStr`, unwrapped only where a request is authenticated | `config.py`, `lyvure.config`, the three clients | `repr()`/`str()` of the settings (or anything holding them) prints `**********`, never a secret |
-| Every subscription item checked against a single configured plan, quantity ≥ 1 | `stripe_api.parse_subscription` | Unknown or mixed plans grant no paid access |
-| Checkout offers cards only, with Managed Payments switched off per session | `StripeClient.create_checkout_session` | No delayed payment method can grant Pro before money arrives, and no account default can break or widen checkout |
+| Service proof requires one configured subscription item at quantity one | `stripe_api.parse_subscription` | Unknown or mixed plans grant no paid access |
+| Checkout requires the native restriction confirmation and a mode-matched Managed Payments response | `routes/billing.py`, `StripeClient.create_checkout_session` | Dynamic methods may settle later. Verify the service invoice independently. |
 | Stripe refusals logged by type, code and parameter name only, never Stripe's message | `stripe_api._error_summary` | Stripe's messages quote request values and a key's last four characters |
 | Internal API: shared secret checked before routing, strict schemas, duplicate JSON keys refused; no listener can be built around a secret shorter than 32 characters | `lyvure.billing.internal_api` | It is the only way a plan changes |
 
 ### Stripe account settings this code relies on
 
-- **Customer portal:** create a portal configuration that allows cancellation
-  and payment-method updates and does **not** allow switching products or
-  prices or changing the quantity, and set its `bpc_…` ID as
-  `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID`. Every portal session is then
-  opened with it. When omitted, the account default applies. Verify that
-  configuration before selling. Plan changes must go through Lyvure and
-  cancellation should take effect at the period boundary.
-- **Payment methods:** nothing to configure. Checkout sends
-  `payment_method_types[]=card` itself, so a bank debit enabled in the
-  dashboard is never offered: it would make a subscription `active` days
-  before its first payment settles.
-- **Managed Payments:** nothing to configure either, and the account default
-  does not matter. Checkout sends `managed_payments[enabled]=false` beside the
-  card-only list, so Lyvure stays merchant of record. The reason is
-  operational, found against the real sandbox (V-01): on an account whose
-  default is Managed Payments, Stripe refuses `payment_method_types`
-  outright, so every checkout failed; and dropping the list instead would
-  hand the choice of payment methods to Stripe, undoing the card-only rule
-  above. Adopting Managed Payments (Stripe as merchant of record, handling
-  VAT, at higher fees and with Link-branded receipts) is a tax and business
-  decision that is still open; it would replace both parameters, and the
-  set of methods it allows would need its own check for anything that
-  confirms late.
+- **Customer portal.** Set `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID` to a
+  dedicated `bpc_…`. Before each session, verify the configuration ID, mode,
+  active state, disabled billing address, price and quantity edits, enabled
+  payment method updates and cancellation at period end. If verification
+  fails, refer the payer to support. There is no default configuration fallback.
+- **Managed Payments.** On API `2026-08-26.dahlia` Checkout requests
+  `managed_payments[enabled]=true` without `payment_method_types`. Stripe
+  selects eligible methods and enforces the supported tax countries on the
+  hosted page. Reject a missing or disabled flag, wrong mode or unexpected
+  response. Keep `LYVURE_WEB_STRIPE_MANAGED_PAYMENTS_COUNTRY_BLOCK=off`
+  until Stripe Support confirms the native country restriction on the current
+  account. Select `test` or `live` accordingly. The flag records operator
+  confirmation and cannot query or activate Stripe’s setting. The dashboard
+  explains the restriction before redirect and after cancellation. Stripe
+  displays a country refusal on its own page. A cancel redirect cannot
+  identify a refusal.
 - **Restricted key:** created from zero permissions with exactly Checkout
   Sessions (write), Subscriptions (write, including schedules), Prices
   (read), Invoices (read) and Customer portal
@@ -432,11 +433,16 @@ subscription store was unreachable" is not a state a Pro trigger can observe.
 - **Webhook endpoint:** the event list in `web/.env.example`, pointed at
   `/api/stripe/webhook`. A reverse proxy in front must forward that path with
   the body byte-for-byte unchanged, or every signature fails.
-- **Tax:** not configured by this code. Before charging real customers in the
-  US or EU, set up Stripe Tax and a tax registration; enabling `automatic_tax`
-  without a registration silently collects nothing.
+- **Tax.** Configure eligible product tax codes and inclusive launch prices
+  in Stripe. Both exclusive sandbox prices and inclusive prices are readable.
+  Check the [7e.6 checklist](../DEPLOYMENT.md#managed-payments-verification-7e6)
+  before any account test. `customer.updated` and subscription reads warn
+  about missing or uncovered billing countries on managed agreements. These
+  checks never alter access. The native restriction applies only at purchase.
+  Link updates might not reach the webhook. Review changed addresses before
+  renewal and check coverage before editing an address through Stripe.
 
-### Known limits of Phase 4c
+### Operational limits
 
 - **A payer who loses Manage Server** needs an independent way to manage
   payment, for example through Stripe's customer emails or support. The
@@ -496,9 +502,11 @@ Administrator check with Discord, Lyvure in the server, then the bot's own
 permission check (`/internal/v1/guilds/billing/authorize`), then Stripe's own
 copy: only the payer named in the subscription's metadata may change it, and
 only an active, paid, uncancelled single-item subscription of that server.
-An upgrade is immediate and prorated, charged at once; a declined card
-leaves the plan unchanged (`402 upgrade_payment_failed`). A confirmed paid
-upgrade syncs immediately. `202 upgrade_sync_pending` means wait for sync,
+An upgrade invoices the proration immediately. A pending payment returns
+`409 upgrade_payment_pending`. A definitive failure returns
+`402 upgrade_payment_failed`. A recognized unsupported method returns
+`409 upgrade_method_unsupported`. Keep the old paid tier and avoid any
+fallback charge. A confirmed paid upgrade syncs immediately. `202 upgrade_sync_pending` means wait for sync,
 without another payment. The offer uses the current subscription’s interval
 and the regular target price, even during a founder window.
 

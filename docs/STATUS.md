@@ -1,5 +1,33 @@
 # Project status
 
+## Stage 7 · Discord foundation and Managed Payments (base `503ea23`)
+
+- The operator completed **7a** in the Discord Developer Portal. The new
+  team owns the branded application. The test application remains in use.
+  Switching credentials, inviting the bot and syncing commands belong to
+  the later cutover. Public indexing stays disabled.
+- **7e.1** settled the contract with Stripe. The request to activate the
+  native sandbox country restriction is pending. Live requires a second
+  confirmation. Checkout defaults to closed.
+- **7e.2** adds Managed Payments Checkout on `2026-08-26.dahlia`, validated
+  service invoices and persistent paid periods for standard and managed
+  subscriptions. Open first invoices earn zero grace. An unpaid renewal
+  cannot move the paid end or restart the 72-hour or seven-day clocks.
+  Pending upgrades keep the paid tier. The future sandbox harness uses
+  hosted Checkout and a local Discord fixture.
+- **7e.3** checks the actual dedicated portal configuration on every visit.
+  Billing country warnings from subscription reads and customer updates are
+  diagnostic only. Address changes via Link can go unreported.
+- **7e.4** covers all nine locales, offline acceptance and the
+  [operator checklist](../DEPLOYMENT.md#managed-payments-verification-7e6).
+  The scope excludes real payments, sandbox changes and production rollout.
+- **Next** are targeted launch-critical 6p findings and dashboard / Discord
+  parity (**7e.5**), then a real sandbox run after merge and Stripe
+  confirmation (**7e.6**). Verify both country cases, tax codes, inclusive
+  prices, portal controls and payment lifecycle. Final tax classification
+  and legal pages remain with the operator in **7b**.
+
+
 ## Run 4 · Integrated rehearsal (6p) on the branch based on `9b0bb7c` (#37)
 
 ### Reproduced locally
@@ -743,8 +771,8 @@ setup pages, which show "not switched on yet" while the bot switch is off).
 | `PLAN_TIERS_ENABLED` | `false` | Free, Pro and Pro Plus with quotas, trial and cost brakes |
 
 **Planned or open** (from CLAUDE.md, "Open Items", and DEPLOYMENT.md): the
-legal texts before Gate 3 of the data obligations; Stripe Tax before live
-payments; a calibration before `PROACTIVE_ANSWER_FORMAT=v2`; hybrid retrieval for proactive relief and dedup
+legal texts before Gate 3 of the data obligations, the Stage 7 Managed
+Payments release gates, a calibration before `PROACTIVE_ANSWER_FORMAT=v2`; hybrid retrieval for proactive relief and dedup
 (needs a recalibration); native-speaker review of the non-German card, P7a and
 knowledge-care texts; the Stufe 6h decisions (a durable expiry date,
 automatic supersession, confirming suggestions on the web); durable web sessions when a feature needs them; Discord verification
