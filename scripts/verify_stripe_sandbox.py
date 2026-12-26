@@ -1,68 +1,26 @@
-"""Phase 4c-F01: repeatable round trips of the billing path against a Stripe SANDBOX.
+"""Guided 7e.6 verification, only after Stripe confirms the sandbox country block.
 
-Reruns every automatable part of reports/phase-4c-stripe-verification.md --
-everything except the two browser steps (paying on the hosted Checkout page,
-looking at the customer portal) -- against real Stripe, and writes a
-transcript in the format of reports/phase-4b-verification.txt.
+Usage
+-----
+Run `stripe listen --forward-to http://127.0.0.1:3000/api/stripe/webhook`
+on the same sandbox and copy its signing secret to web/.env locally.
+Use the restricted sandbox key, all four prices, the dedicated portal ID,
+and an explicit test confirmation. See DEPLOYMENT.md before running
+`python scripts/verify_stripe_sandbox.py --run-sandbox --account acct_... --out /private/report.txt` on a local desktop.
 
-WHAT RUNS WHERE. The application under test is the real code: the web backend
-(lyvure_web.app.create_app) with every Stripe value from web/.env, behind the
-real Next.js dev server, and the bot's real internal billing API and plan gate
-(lyvure.billing) on a throwaway SQLite file with BILLING_MODE=enforced. Only
-Discord is replaced, by the repository's own stand-in (verify_oauth_fixtures),
-so nothing here can reach Discord or start the bot. The app talks to Stripe
-with the restricted key from web/.env and nothing else. The Stripe CLI, with
-its own full sandbox permissions, is the harness: it creates customers, test
-clocks, subscriptions and prices, and resends events.
-
-    stripe listen --> 127.0.0.1:3000 capture hop --> Next.js :3001 --> backend :8080
-                                                                      +--> bot API :18081
-
-The capture hop records each delivery's exact bytes before Next.js sees them,
-which is what the tampering checks replay, and what proves Next.js passes a
-signed body through unchanged.
-
-PREREQUISITES
-  * `stripe listen --forward-to localhost:3000/api/stripe/webhook --events <the
-    13 handled types>` running in another terminal (web/.env.example lists them);
-    its signing secret must equal LYVURE_WEB_STRIPE_WEBHOOK_SECRET.
-  * web/.env: a sandbox restricted key, the webhook secret, the Pro price.
-  * the root .env: INTERNAL_API_SECRET equal to LYVURE_WEB_BOT_INTERNAL_API_SECRET.
-  * Ports 3000, 3001, 8080, 8091, 8092, 18081, 18090, 18099 free on 127.0.0.1.
-
-MANAGED PAYMENTS (V-01). The app must create its checkout whatever the
-account's "Managed Payments by default" setting is. Stripe exposes that setting
-through no API field, so step A3 detects it by behaviour: one card-only
-Checkout Session request WITHOUT managed_payments[enabled], sent with the
-application's key. Default on: Stripe refuses it (nothing is created) and the
-refusal's type/code/param are recorded. Default off: the session is created
-and expired at once. The app's own checkout is then required to succeed either
-way. To test both states, the operator switches the setting in the Dashboard
-(Settings -> Payments -> Managed Payments) between two runs, and may pass
---managed-payments-default on|off so the run fails if the account is not in
-the state the operator meant to test.
-
-REFUSES TO RUN unless: the key is rk_test_/sk_test_, no live key value exists
-in either .env, the key's own account and the CLI's account are the expected
-sandbox, the key cannot create payouts, the CLI reports that sandbox on every
-call, every object it returns has livemode=false, and the listener's secret
-hashes equal to the configured one.
-
-NEVER PRINTS A SECRET. Every line of output passes through `redact`, which
-replaces the exact values of every credential on this machine, Stripe's
-masked key form, portal-session URLs and Checkout fragments. The last step
-scans every file the run produced for those exact values, with a planted
-canary as the positive control.
-
-Usage:  python scripts/verify_stripe_sandbox.py [--out PATH] [--keep-objects]
-                                                [--managed-payments-default on|off]
+Notes
+-----
+Real Stripe, real Next.js, backend and bot writer, disposable SQLite.
+Discord is simulated on both sides. Only a human using hosted Checkout
+can create the subscription. No direct subscription creation, test clock,
+live keys, card data handling or fabricated proof of tax coverage.
+The temporary captures are deleted on exit. Only the redacted report remains.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import hmac
 import json
 import os
@@ -71,16 +29,15 @@ import secrets
 import signal
 import socket
 import sqlite3
-import string
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-from collections.abc import Callable, Iterator
+import webbrowser
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -94,54 +51,17 @@ for _extra_path in (str(REPO_ROOT / "src"), str(BACKEND_DIR), str(SCRIPTS_DIR)):
 
 import httpx  # noqa: E402  -- after the sys.path edit, like every harness here
 
-EXPECTED_ACCOUNT: Final[str] = "acct_1UF7PdPVSNHvCZiz"
 STRIPE_API: Final[str] = "https://api.stripe.com"
 STRIPE_VERSION: Final[str] = "2026-08-26.dahlia"
 
 CAPTURE_PORT: Final[int] = 3000
 FRONTEND_PORT: Final[int] = 3001
 BACKEND_PORT: Final[int] = 8080
-WRONG_KEY_PORT: Final[int] = 8091
-LIVE_KEY_PORT: Final[int] = 8092
 BOT_PORT: Final[int] = 18081
 DISCORD_PORT: Final[int] = 18090
-RECORDER_PORT: Final[int] = 18099
+FIXTURE_USER: Final = "5000"
+FIXTURE_GUILD: Final = "1000"
 
-FIXTURE_USER: Final[str] = "5000"
-FIXTURE_GUILD: Final[str] = "1000"
-RENEWAL_GRACE: Final[timedelta] = timedelta(hours=72)
-PAYMENT_GRACE: Final[timedelta] = timedelta(days=7)
-# Stripe finalizes a renewal draft about an hour after creating it; two hours
-# past a period boundary is safely past the first charge attempt.
-PAST_BOUNDARY_SECONDS: Final[int] = 2 * 3600
-# ...but not always: in the Phase 4c-F01 fixes acceptance run a renewal was
-# still a draft at +2 h, the next step's failing card then paid for it, and the
-# whole lifecycle shifted by a period. A step that lands on a draft therefore
-# advances an hour at a time until Stripe has finalized it, never further than
-# Stripe's own limit (automatically_finalizes_at: created + 72 h).
-DRAFT_SETTLE_STEP_SECONDS: Final[int] = 3600
-DRAFT_SETTLE_LIMIT_SECONDS: Final[int] = 72 * 3600
-DAY: Final[int] = 86400
-
-HANDLED_EVENT_TYPES: Final[frozenset[str]] = frozenset(
-    {
-        "checkout.session.completed",
-        "checkout.session.async_payment_succeeded",
-        "checkout.session.async_payment_failed",
-        "customer.subscription.created",
-        "customer.subscription.updated",
-        "customer.subscription.deleted",
-        "customer.subscription.paused",
-        "customer.subscription.resumed",
-        "invoice.paid",
-        "invoice.payment_failed",
-        "invoice.payment_action_required",
-        "invoice.voided",
-        "invoice.marked_uncollectible",
-    }
-)
-
-_ALPHANUMERIC: Final[str] = string.ascii_letters + string.digits
 _CREDENTIAL_SHAPE: Final[re.Pattern[str]] = re.compile(
     r"((?:sk|rk|pk|oak|rak)_(?:test|live)_|whsec_)[A-Za-z0-9_]{6,}"
 )
@@ -195,46 +115,60 @@ class Secrets:
 
     web: dict[str, str]
     root: dict[str, str]
-    extra: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def load(cls) -> Secrets:
-        """Read web/.env, the root .env and the Stripe CLI's credential store.
-
-        Returns
-        -------
-        Secrets
-            The loaded values. Nothing is printed.
-        """
-        extra: dict[str, str] = {}
-        cli_store = Path.home() / ".config" / "stripe" / "credentials.json"
-        with suppress(OSError, ValueError):
-            for key, value in json.loads(cli_store.read_text(encoding="utf-8")).items():
-                if isinstance(value, str):
-                    extra[f"Stripe CLI {key}"] = value
-        return cls(
-            read_env_file(REPO_ROOT / "web" / ".env"), read_env_file(REPO_ROOT / ".env"), extra
-        )
+        """Read only the two local configuration files."""
+        return cls(read_env_file(REPO_ROOT / "web" / ".env"), read_env_file(REPO_ROOT / ".env"))
 
     @property
     def restricted_key(self) -> str:
         """The application's Stripe key (web/.env)."""
-        return self.web["LYVURE_WEB_STRIPE_SECRET_KEY"]
+        return self.web.get("LYVURE_WEB_STRIPE_SECRET_KEY", "")
 
     @property
     def webhook_secret(self) -> str:
         """The webhook endpoint secret (web/.env)."""
-        return self.web["LYVURE_WEB_STRIPE_WEBHOOK_SECRET"]
+        return self.web.get("LYVURE_WEB_STRIPE_WEBHOOK_SECRET", "")
 
     @property
     def internal_secret(self) -> str:
         """The bot's internal API secret (root .env)."""
-        return self.root["INTERNAL_API_SECRET"]
+        return self.root.get("INTERNAL_API_SECRET", "")
 
-    @property
-    def price_id(self) -> str:
-        """The configured Pro price."""
-        return self.web["LYVURE_WEB_STRIPE_PRICE_ID"]
+    def validate(self) -> None:
+        """Reject the wrong mode, legacy catalog or unconfirmed restriction before networking."""
+        if (
+            not self.restricted_key.startswith("rk_test_")
+            or any(_LIVE_VALUE.search(v) for env in (self.root, self.web) for v in env.values())
+            or self.web.get("LYVURE_WEB_STRIPE_ALLOW_LIVE_MODE", "false").lower() != "false"
+            or self.web.get("LYVURE_WEB_STRIPE_API_BASE", STRIPE_API).rstrip("/") != STRIPE_API
+            or self.web.get("LYVURE_WEB_STRIPE_MANAGED_PAYMENTS_COUNTRY_BLOCK") != "test"
+            or not self.web.get("LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID", "").startswith("bpc_")
+            or not self.web.get("LYVURE_WEB_STRIPE_PRICES")
+            or not self.webhook_secret.startswith("whsec_")
+            or len(self.internal_secret) < 32
+            or not hmac.compare_digest(
+                self.internal_secret, self.web.get("LYVURE_WEB_BOT_INTERNAL_API_SECRET", "")
+            )
+        ):
+            raise SandboxRefusal(
+                "Check sandbox-only settings, four prices, internal secret, portal and country confirmation."
+            )
+        if self.web.get("LYVURE_WEB_STRIPE_PRICE_ID"):
+            raise SandboxRefusal("Use only the four-price catalog for this run.")
+        self.catalog()
+
+    def catalog(self) -> Any:
+        """Use production catalog validation, including optional founder prices."""
+        from lyvure_web.price_plans import build_catalog
+
+        return build_catalog(
+            prices=self.web["LYVURE_WEB_STRIPE_PRICES"],
+            founder_prices=self.web.get("LYVURE_WEB_STRIPE_FOUNDER_PRICES", ""),
+            founder_until=self.web.get("LYVURE_WEB_FOUNDER_UNTIL", ""),
+            legacy_price_id=self.web.get("LYVURE_WEB_STRIPE_PRICE_ID", ""),
+        )
 
     def labelled(self) -> dict[str, str]:
         """Every secret value by label, high-entropy values only (a date is not a secret).
@@ -259,7 +193,6 @@ class Secrets:
             "web Discord bot token": self.web.get("LYVURE_WEB_DISCORD_BOT_TOKEN", ""),
             "bot DISCORD_TOKEN": self.root.get("DISCORD_TOKEN", ""),
             "bot LLM_API_KEY": self.root.get("LLM_API_KEY", ""),
-            **self.extra,
         }
         return {label: value for label, value in values.items() if len(value) >= 16}
 
@@ -285,22 +218,6 @@ class Secrets:
         return _CREDENTIAL_SHAPE.sub(lambda match: f"{match.group(1)}<REDACTED>", text)
 
 
-def fingerprint(value: str) -> str:
-    """Return the first 12 hex digits of a value's SHA-256, for comparing secrets without showing them.
-
-    Parameters
-    ----------
-    value
-        The value to fingerprint.
-
-    Returns
-    -------
-    str
-        A 12-character hex prefix.
-    """
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12]
-
-
 # --------------------------------------------------------------------------- report
 
 
@@ -312,7 +229,6 @@ class Report:
     lines: list[str] = field(default_factory=list)
     passed: int = 0
     failed: int = 0
-    unverifiable: list[str] = field(default_factory=list)
 
     def section(self, title: str) -> None:
         """Start a titled section."""
@@ -350,11 +266,6 @@ class Report:
             self.note(f"  [FAIL] {description}" + (f" -- {detail}" if detail else ""))
         return condition
 
-    def not_verifiable(self, description: str, reason: str) -> None:
-        """Record a check that cannot be made here, with why."""
-        self.unverifiable.append(description)
-        self.note(f"  [NOT VERIFIABLE] {description} -- {reason}")
-
 
 # --------------------------------------------------------------------------- Stripe CLI (harness)
 
@@ -362,19 +273,19 @@ class Report:
 class StripeCli:
     """The Stripe CLI as the harness: full sandbox permissions, never the application's key.
 
-    Every call checks the sandbox banner and refuses a livemode object. Every
-    object created with `record` is remembered for cleanup.
+    Every call checks the sandbox banner and refuses a livemode object. The Checkout
+    Session ID is retained only for this run’s cleanup.
     """
 
-    def __init__(self, report: Report) -> None:
-        self.report = report
-        self.created: list[tuple[str, str]] = []
+    def __init__(self, account: str) -> None:
+        self.account = account
+        self.checkout_id: str | None = None
 
     def _run(self, arguments: list[str]) -> Any:
         completed = subprocess.run(
             ["stripe", *arguments], capture_output=True, text=True, timeout=180
         )
-        if f"({EXPECTED_ACCOUNT})" not in completed.stderr:
+        if completed.returncode or f"({self.account})" not in completed.stderr:
             raise SandboxRefusal(
                 "the Stripe CLI did not report the expected sandbox account; stopping"
             )
@@ -391,8 +302,6 @@ class StripeCli:
         method: str,
         path: str,
         params: dict[str, str] | list[tuple[str, str]] | None = None,
-        *,
-        record: str | None = None,
     ) -> Any:
         """Call the API through the CLI.
 
@@ -404,9 +313,6 @@ class StripeCli:
             The API path.
         params
             Form parameters (not secrets; the CLI supplies its own credential).
-        record
-            When given, the created object's ID is remembered for cleanup.
-
         Returns
         -------
         Any
@@ -417,72 +323,20 @@ class StripeCli:
         RuntimeError
             For a Stripe error body.
         """
-        arguments = [method, path] + (["--confirm"] if method == "delete" else [])
+        arguments = [method, path, "--stripe-version", STRIPE_VERSION] + (
+            ["--confirm"] if method == "delete" else []
+        )
         items = params.items() if isinstance(params, dict) else (params or [])
         for key, value in items:
             arguments += ["-d", f"{key}={value}"]
         data = self._run(arguments)
         if isinstance(data, dict) and "error" in data:
-            raise RuntimeError(
-                f"Stripe error on {method.upper()} {path}: {json.dumps(data['error'])[:500]}"
-            )
-        if record and isinstance(data, dict) and "id" in data:
-            self.created.append((str(data["id"]), record))
+            raise RuntimeError("Sandbox CLI request failed")
         return data
 
     def get(self, path: str, params: dict[str, str] | list[tuple[str, str]] | None = None) -> Any:
         """GET through the CLI."""
         return self.call("get", path, params)
-
-    def post(
-        self,
-        path: str,
-        params: dict[str, str] | list[tuple[str, str]] | None = None,
-        *,
-        record: str | None = None,
-    ) -> Any:
-        """POST through the CLI."""
-        return self.call("post", path, params, record=record)
-
-    def resend(self, event_id: str) -> None:
-        """Ask Stripe to redeliver one event to the listening CLI."""
-        self._run(["events", "resend", event_id, "--confirm"])
-
-    def advance(self, clock_id: str, frozen_time: int) -> int:
-        """Advance a test clock and wait until it is ready.
-
-        Parameters
-        ----------
-        clock_id
-            The clock.
-        frozen_time
-            The target time (Unix seconds).
-
-        Returns
-        -------
-        int
-            The clock's frozen time once ready.
-        """
-        self.post(
-            f"/v1/test_helpers/test_clocks/{clock_id}/advance", {"frozen_time": str(frozen_time)}
-        )
-        deadline = time.monotonic() + 300
-        while time.monotonic() < deadline:
-            clock = self.get(f"/v1/test_helpers/test_clocks/{clock_id}")
-            if clock["status"] == "ready":
-                return int(clock["frozen_time"])
-            if clock["status"] == "internal_failure":
-                raise RuntimeError(f"test clock {clock_id} failed")
-            time.sleep(2)
-        raise TimeoutError(f"test clock {clock_id} is still advancing")
-
-    def events_since(self, created_gte: int) -> list[dict[str, Any]]:
-        """Every event created since a moment, oldest first (one page of 100)."""
-        page = self.get("/v1/events", {"created[gte]": str(created_gte), "limit": "100"})
-        return list(reversed(page["data"]))
-
-
-# --------------------------------------------------------------------------- processes
 
 
 def _listening(port: int) -> bool:
@@ -501,9 +355,11 @@ class Stack:
 
     def _environment(self) -> dict[str, str]:
         environment = {
-            k: v for k, v in os.environ.items() if not k.startswith(("LYVURE_WEB_", "STRIPE_"))
+            k: os.environ[k]
+            for k in ("PATH", "HOME", "LANG", "TMPDIR", "SYSTEMROOT")
+            if k in os.environ
         }
-        environment.pop("INTERNAL_API_SECRET", None)
+        environment["HF_HUB_OFFLINE"] = "1"
         environment["PYTHONPATH"] = os.pathsep.join(
             [str(BACKEND_DIR), str(SCRIPTS_DIR), str(REPO_ROOT / "src")]
         )
@@ -559,7 +415,14 @@ class Stack:
                 BACKEND_PORT,
             ),
             "frontend": (
-                ["npx", "next", "dev", "-p", str(FRONTEND_PORT), "-H", "127.0.0.1"],
+                [
+                    str(FRONTEND_DIR / "node_modules" / ".bin" / "next"),
+                    "dev",
+                    "-p",
+                    str(FRONTEND_PORT),
+                    "-H",
+                    "127.0.0.1",
+                ],
                 FRONTEND_DIR,
                 {
                     **environment,
@@ -636,9 +499,7 @@ def build_backend() -> Any:
     Notes
     -----
     The Discord client secret and bot token are replaced by the stand-in's
-    fixtures, so this process cannot reach Discord. Everything Stripe-related
-    comes from web/.env (or from the environment, which pydantic-settings
-    prefers -- the wrong-key probe relies on exactly that).
+    fixtures. The isolated backend uses validated Stripe values from web/.env.
     """
     import logging
 
@@ -654,7 +515,18 @@ def build_backend() -> Any:
         stream=sys.stdout,
         force=True,
     )
+    bag = Secrets.load()
+    bag.validate()
     settings = WebSettings(  # type: ignore[call-arg]
+        _env_file=None,
+        stripe_secret_key=SecretStr(bag.restricted_key),
+        stripe_webhook_secret=SecretStr(bag.webhook_secret),
+        stripe_prices=bag.web["LYVURE_WEB_STRIPE_PRICES"],
+        stripe_founder_prices=bag.web.get("LYVURE_WEB_STRIPE_FOUNDER_PRICES", ""),
+        founder_until=bag.web.get("LYVURE_WEB_FOUNDER_UNTIL", ""),
+        stripe_managed_payments_country_block="test",
+        stripe_portal_configuration_id=bag.web["LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID"],
+        bot_internal_api_secret=SecretStr(bag.internal_secret),
         discord_client_id=CLIENT_ID,
         discord_client_secret=SecretStr(CLIENT_SECRET),
         discord_bot_token=SecretStr(BOT_TOKEN),
@@ -665,18 +537,38 @@ def build_backend() -> Any:
     return create_app(settings)
 
 
+class FixtureDiscord:
+    """The same single manageable guild and human as verify_oauth_fixtures."""
+
+    def is_ready(self) -> bool:
+        """Return the readiness of the fixed local roster."""
+        return True
+
+    def get_guild(self, guild_id: int, /) -> Any:
+        """Expose the gateway view only for the test guild."""
+        return self if guild_id == int(FIXTURE_GUILD) else None
+
+    unavailable = False
+
+    async def fetch_member(self, actor_id: int) -> Any:
+        """Emulate the independent fresh member check on every billing write."""
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            bot=False,
+            guild_permissions=SimpleNamespace(
+                administrator=False, manage_guild=actor_id == int(FIXTURE_USER)
+            ),
+        )
+
+
 def serve_bot_harness(work: Path) -> None:
     """The bot's side: the real internal API and plan gate, enforced, on a throwaway database.
 
     Parameters
     ----------
     work
-        The run's work directory: database and clock file live there.
-
-    Notes
-    -----
-    If clock.txt holds a Unix time, that is "now" for the gate and every apply
-    -- the bot side follows a Stripe test clock that way.
+        Private temporary directory for the disposable database.
     """
     import logging
 
@@ -690,10 +582,6 @@ def serve_bot_harness(work: Path) -> None:
     from lyvure.db.subscriptions import load_subscription_records, verify_subscriptions_schema
 
     def clock() -> datetime:
-        with suppress(OSError):
-            raw = (work / "clock.txt").read_text().strip()
-            if raw.isdigit():
-                return datetime.fromtimestamp(int(raw), tz=UTC)
         return datetime.now(UTC)
 
     async def run() -> None:
@@ -707,6 +595,7 @@ def serve_bot_harness(work: Path) -> None:
             _env_file=None,
             discord_token=SecretStr("sandbox-harness-never-connects-to-discord"),
             billing_mode=BillingMode.ENFORCED,
+            plan_tiers_enabled=True,
             internal_api_secret=SecretStr(read_env_file(REPO_ROOT / ".env")["INTERNAL_API_SECRET"]),
             internal_api_host="127.0.0.1",
             internal_api_port=BOT_PORT,
@@ -725,6 +614,7 @@ def serve_bot_harness(work: Path) -> None:
             secret=settings.internal_api_secret,
             host="127.0.0.1",
             port=BOT_PORT,
+            discord=FixtureDiscord(),
             clock=clock,
         )
         stop = asyncio.Event()
@@ -766,7 +656,7 @@ def serve_capture_hop(work: Path) -> None:
                 os.chmod(captures / f"{stamp}{suffix}", 0o600)
         headers = {k: v for k, v in request.headers.items() if k.lower() not in hop}
         async with (
-            aiohttp.ClientSession(auto_decompress=False) as session,
+            aiohttp.ClientSession(auto_decompress=True) as session,
             session.request(
                 request.method,
                 f"http://127.0.0.1:{FRONTEND_PORT}{request.path_qs}",
@@ -804,19 +694,6 @@ class Run:
     stack: Stack
     work: Path
     session_cookie: str = ""
-    # What the operator says the account's Managed Payments default is set to,
-    # if they said; step A3 fails when the detected default disagrees.
-    expected_managed_payments_default: bool | None = None
-    # Every run uses its own guild IDs: the backend's reconciler syncs every Lyvure
-    # subscription in the account into the fresh database, and an earlier run's
-    # subscription on the same guild would otherwise decide this run's plan.
-    guild_base: int = field(default_factory=lambda: 10**15 + secrets.randbelow(10**12) * 1000)
-
-    # ---- small helpers ----------------------------------------------------
-
-    def guild(self, suffix: int) -> str:
-        """This run's guild ID for a scenario number."""
-        return str(self.guild_base + suffix)
 
     def key_headers(self, key: str | None = None) -> dict[str, str]:
         """Authorization and version headers for a direct call with the application's key."""
@@ -824,10 +701,6 @@ class Run:
             "Authorization": f"Bearer {key or self.secrets.restricted_key}",
             "Stripe-Version": STRIPE_VERSION,
         }
-
-    def set_bot_clock(self, seconds: int | None) -> None:
-        """Move the bot side's clock (None: real time)."""
-        (self.work / "clock.txt").write_text("" if seconds is None else str(seconds))
 
     def db(self) -> sqlite3.Connection:
         """A read-only connection to the bot harness's database."""
@@ -855,23 +728,6 @@ class Run:
                 ).fetchall()
         return [row[0] for row in rows]
 
-    def db_fingerprint(self) -> str:
-        """A hash over every stored subscription and ledger row."""
-        with self.db() as connection:
-            rows = [
-                tuple(r)
-                for r in connection.execute(
-                    "SELECT * FROM guild_subscriptions ORDER BY subscription_id"
-                )
-            ]
-            rows += [
-                tuple(r)
-                for r in connection.execute(
-                    "SELECT * FROM stripe_processed_events ORDER BY event_id"
-                )
-            ]
-        return hashlib.sha256(json.dumps(rows, default=str).encode()).hexdigest()[:16]
-
     def settle(self, *, timeout: float = 60.0, quiet: float = 6.0) -> None:
         """Wait until the ledger has stopped growing for `quiet` seconds."""
         deadline = time.monotonic() + timeout
@@ -894,40 +750,8 @@ class Run:
         )
         return dict(response.json()["plans"][guild_id])
 
-    def plan_text(self, guild_id: int, at: datetime) -> str:
-        """The German /lyvure-plan text the bot would send for a guild at a moment."""
-        from lyvure.billing import PlanGate
-        from lyvure.billing.entitlement import GracePolicy
-        from lyvure.commands.plan import describe_plan
-        from lyvure.db.subscriptions import load_subscription_records
-
-        async def records() -> list[Any]:
-            import aiosqlite
-
-            async with aiosqlite.connect(
-                f"file:{self.work / 'bot.db'}?mode=ro", uri=True
-            ) as connection:
-                return list(await load_subscription_records(connection))
-
-        gate = PlanGate(
-            enforced=True,
-            policy=GracePolicy(renewal_grace=RENEWAL_GRACE, payment_failure_grace=PAYMENT_GRACE),
-            complimentary_guild_ids=frozenset(),
-            records=asyncio.run(records()),
-            clock=lambda: at,
-        )
-        return describe_plan(gate.plan_for(guild_id), locale="de", dashboard_url=None).replace(
-            "\n", " / "
-        )
-
-    def parse(self, payload: dict[str, Any]) -> Any:
-        """Feed a real subscription object through the REAL parser."""
-        from lyvure_web.stripe_api import parse_subscription
-
-        return parse_subscription(payload, pro_price_id=self.secrets.price_id)
-
     def subscription(self, subscription_id: str) -> dict[str, Any]:
-        """Fetch a subscription with its latest invoice expanded, and save it (redacted)."""
+        """Fetch a subscription with its latest invoice expanded in memory."""
         payload: dict[str, Any] = self.cli.get(
             f"/v1/subscriptions/{subscription_id}", [("expand[]", "latest_invoice")]
         )
@@ -942,6 +766,7 @@ class Run:
                     "Content-Type": "application/json",
                     "Origin": "http://localhost:3000",
                     "Sec-Fetch-Site": "same-origin",
+                    "X-Lyvure-Request": "setup",
                 }
             )
         return httpx.request(
@@ -966,7 +791,7 @@ class Run:
             callback = http.get(
                 f"http://localhost:{CAPTURE_PORT}/api/auth/callback",
                 params={"code": code, "state": state},
-                headers={"Cookie": f"lyvure_oauth_state={state}"},
+                headers={"Cookie": f"lyvure_oauth_state={start.cookies['lyvure_oauth_state']}"},
             )
         self.session_cookie = next(
             value.split(";", 1)[0].split("=", 1)[1]
@@ -974,162 +799,29 @@ class Run:
             if value.startswith("lyvure_session=")
         )
 
-    def _let_a_renewal_draft_finalize(
-        self, subscription_id: str, clock: str, frozen_time: int
-    ) -> None:
-        """Advance the clock an hour at a time while the latest invoice is still a draft."""
-        target = frozen_time
-        while target - frozen_time < DRAFT_SETTLE_LIMIT_SECONDS:
-            latest = self.subscription(subscription_id).get("latest_invoice") or {}
-            if latest.get("status") != "draft":
-                return
-            plan_while_draft = self.plan_for_subscription(subscription_id)
-            self.report.note(
-                "  the renewal invoice is still a draft (Stripe has not finalized it yet); gate "
-                f"meanwhile: {plan_while_draft}; advancing the clock one more hour"
-            )
-            target += DRAFT_SETTLE_STEP_SECONDS
-            now = self.cli.advance(clock, target)
-            self.set_bot_clock(now)
-            self.settle()
-        self.report.note("  the renewal draft was still not finalized at Stripe's own limit")
-
-    def plan_for_subscription(self, subscription_id: str) -> str:
-        """The gate's tier and standing for the guild a stored subscription belongs to."""
-        row = self.stored(subscription_id) or {}
-        if "guild_id" not in row:
-            return "(not stored yet)"
-        plan = self.plan(str(row["guild_id"]))
-        return f"tier={plan['tier']} standing={plan['standing']}"
-
-    def lifecycle_step(
-        self,
-        label: str,
-        *,
-        subscription_id: str,
-        guild: str,
-        clock: str | None = None,
-        frozen_time: int | None = None,
-        action: Callable[[], None] | None = None,
-    ) -> dict[str, Any]:
-        """Run one step: act, advance a clock, follow it on the bot side, and record the evidence.
-
-        Parameters
-        ----------
-        label
-            Printed step name.
-        subscription_id, guild
-            What to observe.
-        clock, frozen_time
-            A test clock to advance, and where to.
-        action
-            Something to do before advancing.
-
-        Returns
-        -------
-        dict[str, Any]
-            The subscription as Stripe returns it afterwards.
-        """
-        self.report.note(f"--- {label}")
-        began = int(time.time()) - 2
-        if action is not None:
-            action()
-        if clock is not None and frozen_time is not None:
-            now = self.cli.advance(clock, frozen_time)
-            self.set_bot_clock(now)
-            self.report.note(f"  test clock at {_utc(now)}")
-        self.settle()
-        if clock is not None and frozen_time is not None:
-            self._let_a_renewal_draft_finalize(subscription_id, clock, frozen_time)
-        for event in self.cli.events_since(began):
-            if event["type"] in HANDLED_EVENT_TYPES and subscription_id in json.dumps(
-                event["data"]["object"]
-            ):
-                self.report.note(
-                    f"  event {event['id']} {event['type']} (in ledger: {event['id'] in self.ledger()})"
-                )
-        payload = self.subscription(subscription_id)
-        (self.work / "raw" / f"subscription_{label}.json").write_text(
-            self.secrets.redact(json.dumps(payload, indent=1))
-        )
-        snapshot = self.parse(payload)
-        row = self.stored(subscription_id) or {}
-        latest = payload.get("latest_invoice") or {}
-        self.report.note(
-            f"  Stripe: status={payload['status']} latest_invoice={latest.get('status')} "
-            f"({latest.get('billing_reason')}) attempts={latest.get('attempt_count')}"
-        )
-        self.report.note(
-            f"  parser: status={snapshot.status} latest_invoice_status={snapshot.latest_invoice_status} "
-            f"on_pro_price={snapshot.on_pro_price} period {_utc(snapshot.current_period_start)} -> "
-            f"{_utc(snapshot.current_period_end)}"
-        )
-        plan = self.plan(guild)
-        self.report.note(
-            f"  stored: status={row.get('status')} latest_invoice_status={row.get('latest_invoice_status')} "
-            f"past_due_since={_utc(row.get('past_due_since'))} version={row.get('version')}"
-        )
-        self.report.note(
-            f"  gate:   tier={plan['tier']} standing={plan['standing']} "
-            f"access_until={_utc(plan['access_until'])} paid_through={_utc(plan['paid_through'])}"
-        )
-        self.report.check(
-            "stored status equals Stripe's",
-            row.get("status") == payload["status"],
-            f"{row.get('status')} vs {payload['status']}",
-        )
-        return payload
-
-
-def _utc(seconds: object) -> str:
-    if not isinstance(seconds, int):
-        return "None"
-    return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(seconds))
-
-
-def _fabricated(prefix: str) -> str:
-    return prefix + "".join(secrets.choice(_ALPHANUMERIC) for _ in range(99))
-
-
-# --------------------------------------------------------------------------- steps
-
 
 def step_safety(run: Run) -> None:
     """Refuse to go on unless every sandbox precondition holds."""
     report, bag = run.report, run.secrets
     report.section("STEP 0 -- sandbox-only preconditions")
-    key = bag.restricted_key
-    report.note(f"  LYVURE_WEB_STRIPE_SECRET_KEY: length {len(key)}, prefix {key[:8]}")
-    if not report.check(
-        "the application's key is a test-mode key (rk_test_/sk_test_)",
-        key.startswith(("rk_test_", "sk_test_")),
-    ):
-        raise SandboxRefusal("not a test-mode key")
-    live = [
-        name
-        for name, env in (("web/.env", bag.web), (".env", bag.root))
-        for value in env.values()
-        if _LIVE_VALUE.search(value)
-    ]
-    if not report.check("no live key VALUE in web/.env or .env", not live, ", ".join(live)):
-        raise SandboxRefusal("a live key value is present")
-    probe = httpx.post(
+    bag.validate()
+    probe = httpx.get(
         f"{STRIPE_API}/v1/payouts",
         headers=run.key_headers(),
-        data={"lyvure_verification_probe": "1"},
+        params={"limit": "1"},
         timeout=30,
     )
     message = str((probe.json().get("error") or {}).get("message", ""))
     accounts = set(re.findall(r"acct_[A-Za-z0-9]+", message))
     if not report.check(
-        "the key cannot create payouts, and Stripe names its account as the sandbox",
-        probe.status_code == 403 and accounts == {EXPECTED_ACCOUNT},
-        f"HTTP {probe.status_code}, accounts {sorted(accounts)}",
+        "the key cannot read payouts, and Stripe names its account as the sandbox",
+        probe.status_code == 403 and accounts == {run.cli.account},
+        f"HTTP {probe.status_code}",
     ):
         raise SandboxRefusal("the key's account or its breadth is not what this run requires")
     account = run.cli.get("/v1/account")
-    report.check(
-        "the Stripe CLI is logged in to the same sandbox", account.get("id") == EXPECTED_ACCOUNT
+    _require(
+        run, "the Stripe CLI is logged in to the same sandbox", account.get("id") == run.cli.account
     )
     listeners = subprocess.run(
         ["pgrep", "-f", "stripe listen"], capture_output=True, text=True
@@ -1139,9 +831,6 @@ def step_safety(run: Run) -> None:
     printed = subprocess.run(
         ["stripe", "listen", "--print-secret"], capture_output=True, text=True, timeout=60
     ).stdout.strip()
-    report.note(
-        f"  listener secret fingerprint {fingerprint(printed)}, configured {fingerprint(bag.webhook_secret)}"
-    )
     if not report.check(
         "the listener's signing secret equals LYVURE_WEB_STRIPE_WEBHOOK_SECRET (by hash)",
         hmac.compare_digest(printed, bag.webhook_secret),
@@ -1171,7 +860,7 @@ def step_permissions(run: Run) -> None:
         # Stufe 6b: reading the prices, changing a plan (Subscriptions: Write)
         # and planning a downgrade (also covered by Subscriptions: Write).
         ("GET", "/v1/prices", True),
-        ("POST", "/v1/subscriptions", True),
+        ("GET", "/v1/billing_portal/configurations", True),
         ("POST", "/v1/subscription_schedules", True),
         ("GET", "/v1/customers", False),
         ("GET", "/v1/refunds", False),
@@ -1191,10 +880,10 @@ def step_permissions(run: Run) -> None:
             response = httpx.get(
                 f"{STRIPE_API}{path}", headers=run.key_headers(), params={"limit": "1"}, timeout=30
             )
-        granted = response.status_code in (200, 400)
+        granted = response.status_code == (400 if method == "POST" else 200)
         report.check(
             f"{method} {path}: {'allowed' if allowed else 'denied'}",
-            granted == allowed,
+            granted if allowed else response.status_code == 403,
             f"HTTP {response.status_code}",
         )
     listing = httpx.get(
@@ -1226,833 +915,241 @@ def _wait_for_log_line(path: Path, needle: str, *, timeout: float) -> bool:
     return False
 
 
-def detect_managed_payments_default(run: Run) -> bool | None:
-    """Whether the account's Managed Payments default is on, found by Stripe's own answer.
+def _open_hosted(url: str, *, host: str) -> None:
+    """Open bearer URLs locally without exposing them in the transcript."""
+    parsed = httpx.URL(url)
+    if parsed.scheme != "https" or parsed.host != host or not webbrowser.open(url):
+        raise SandboxRefusal("Could not open Stripe in the local browser")
 
-    Returns
-    -------
-    bool or None
-        True when Stripe refuses a card-only checkout that does not switch
-        Managed Payments off, False when it accepts one (the session is then
-        expired at once), None for any other answer.
+
+def _require(run: Run, description: str, ok: bool) -> None:
+    if not run.report.check(description, ok):
+        raise SandboxRefusal(description)
+
+
+def step_catalog(run: Run) -> None:
+    """Check all configured prices and their dashboard tax settings before a purchase.
+
+    The operator's CLI can expand the product. The application key never
+    needs Products access. The final choice of tax category belongs to 7b.
     """
-    report = run.report
-    form = {
-        "mode": "subscription",
-        "line_items[0][price]": run.secrets.price_id,
-        "line_items[0][quantity]": "1",
-        "success_url": "http://localhost:3000/?checkout=success",
-        "payment_method_types[0]": "card",
-    }
-    response = httpx.post(
-        f"{STRIPE_API}/v1/checkout/sessions", headers=run.key_headers(), data=form, timeout=30
+    from lyvure_web.stripe_prices import parse_price, price_problems
+
+    catalog = run.secrets.catalog()
+    prices = {}
+    codes: set[str] = set()
+    for price_id in catalog.all_price_ids():
+        payload = run.cli.get(
+            f"/v1/prices/{price_id}", [("expand[]", "product"), ("expand[]", "currency_options")]
+        )
+        prices[price_id] = parse_price(payload, expected_id=price_id)
+        product = payload.get("product")
+        _require(
+            run,
+            "Active sandbox product and sandbox price",
+            payload.get("livemode") is False
+            and isinstance(product, dict)
+            and product.get("livemode") is False
+            and product.get("active") is True,
+        )
+        tax_code = product.get("tax_code")
+        if isinstance(tax_code, dict):
+            tax_code = tax_code.get("id")
+        _require(
+            run,
+            "Explicit tax category on the product",
+            isinstance(tax_code, str) and re.fullmatch(r"txcd_[0-9]+", tax_code) is not None,
+        )
+        codes.add(tax_code)
+        behavior = payload.get("tax_behavior")
+        _require(
+            run,
+            "Explicit tax behavior on the sandbox price",
+            behavior in ("exclusive", "inclusive"),
+        )
+        run.report.note("  Tax behavior is " + behavior)
+        for option in (payload.get("currency_options") or {}).values():
+            _require(
+                run,
+                "No conflicting currency tax behavior",
+                option.get("tax_behavior") in (None, "unspecified", behavior),
+            )
+    _require(run, "Both plans use the same tax category", len(codes) == 1)
+    _require(
+        run,
+        "Configured recurring catalog matches the web contract",
+        not price_problems(catalog, prices),
     )
-    if response.status_code == 200:
-        session_id = response.json()["id"]
-        run.cli.post(f"/v1/checkout/sessions/{session_id}/expire")
-        report.note("  probe without managed_payments[enabled]: 200 (session expired at once)")
-        return False
-    error = (response.json() or {}).get("error") or {}
-    fields = {key: error.get(key) for key in ("type", "code", "param", "decline_code")}
-    report.note(
-        f"  probe without managed_payments[enabled]: HTTP {response.status_code}, "
-        f"error fields present {sorted(error)}, values (message aside) {fields}"
-    )
-    report.note(f"  Stripe's message: {str(error.get('message', ''))[:400]}")
-    if response.status_code == 400 and "Managed Payments" in str(error.get("message", "")):
-        return True
-    return None
 
 
 def step_checkout(run: Run) -> None:
-    """A3: a Checkout Session through the real web service; its real object read back."""
-    report = run.report
-    report.section("STEP A3 -- POST /api/billing/checkout through Next.js, as a browser does")
-    default_on = detect_managed_payments_default(run)
-    report.note(
-        "  the account's Managed Payments default (detected): "
-        + {True: "ON", False: "OFF", None: "UNKNOWN"}[default_on]
+    """Exercise the two country cases in one real hosted Checkout Session."""
+    from lyvure_web.stripe_api import (
+        CHECKOUT_INTEGRATION_IDENTIFIER,
+        GUILD_METADATA_KEY,
+        PURCHASER_METADATA_KEY,
+        is_stripe_id,
+        parse_subscription,
     )
-    if run.expected_managed_payments_default is not None:
-        report.check(
-            "the detected Managed Payments default is the one the operator set",
-            default_on is run.expected_managed_payments_default,
-            f"expected {'ON' if run.expected_managed_payments_default else 'OFF'}",
-        )
+
     run.login()
-    plans = run.browser("GET", "/api/billing/guilds")
-    report.note(f"  GET /api/billing/guilds -> {plans.status_code} {plans.text[:160]}")
-    response = run.browser("POST", "/api/billing/checkout", {"guild_id": FIXTURE_GUILD})
-    report.note(f"  POST /api/billing/checkout -> {response.status_code} {response.text[:120]}")
-    if response.status_code == 409:
-        report.not_verifiable(
-            "a fresh Checkout Session for the fixture guild",
-            "the guild already holds a subscription the bot knows (already_subscribed)",
-        )
-        return
-    state = {True: "ON", False: "OFF", None: "UNKNOWN"}[default_on]
-    if not report.check(
-        f"the app created a session (200) with the Managed Payments default {state}",
-        response.status_code == 200,
-        response.text[:200],
-    ):
-        refusals = [
-            line
-            for line in (run.work / "logs" / "backend.log").read_text(errors="replace").splitlines()
-            if "Stripe refused a checkout" in line
-        ]
-        report.note(f"  backend's log of the refusal: {refusals[-1] if refusals else '(none)'}")
-        form = {
-            "mode": "subscription",
-            "line_items[0][price]": run.secrets.price_id,
-            "line_items[0][quantity]": "1",
-            "success_url": "http://localhost:3000/?checkout=success",
-            "payment_method_types[0]": "card",
-            "integration_identifier": "aura_guild_pro_checkout_qxmvrtlk",
-        }
-        reproduction = httpx.post(
-            f"{STRIPE_API}/v1/checkout/sessions", headers=run.key_headers(), data=form, timeout=30
-        )
-        report.note(
-            f"  Stripe's reason (reproduced, nothing created): {reproduction.json().get('error', {}).get('message', '')[:400]}"
-        )
-        return
-    session_id = re.search(r"cs_test_[A-Za-z0-9]+", response.text)
-    assert session_id is not None
-    session = run.cli.get(f"/v1/checkout/sessions/{session_id.group(0)}")
-    report.check(
-        "payment_method_types echoes exactly ['card']", session["payment_method_types"] == ["card"]
+    body = {"guild_id": FIXTURE_GUILD}
+    page = run.browser("GET", f"/api/billing/guilds/{FIXTURE_GUILD}/plan")
+    _require(
+        run,
+        "All four offers visible to the fixture manager",
+        page.status_code == 200
+        and len(page.json().get("offers") or []) == 4
+        and page.json()["actions"]["buy"] is True,
     )
-    report.check(
-        "integration_identifier is echoed",
-        session.get("integration_identifier") == "aura_guild_pro_checkout_qxmvrtlk",
+    response = run.browser(
+        "POST", "/api/billing/checkout", body | {"plan": "pro", "interval": "month"}
     )
-    report.check(
-        "session metadata carries the guild and the purchaser",
-        session["metadata"]
-        == {"aura_guild_id": FIXTURE_GUILD, "aura_discord_user_id": FIXTURE_USER},
+    _require(run, "Checkout through the dashboard", response.status_code == 200)
+    url = response.json()["url"]
+    match = re.search(r"/(cs_test_[a-zA-Z0-9]+)(?:[#?]|$)", url)
+    if match is None:
+        raise SandboxRefusal("Missing sandbox session ID")
+    session_id = match.group(1)
+    run.cli.checkout_id = session_id
+    path = f"/v1/checkout/sessions/{session_id}"
+    session = run.cli.get(path)
+    _require(
+        run,
+        "Test subscription Checkout with Managed Payments and Lyvure metadata",
+        (
+            session.get("id") == session_id
+            and session.get("livemode") is False
+            and session.get("mode") == "subscription"
+            and session.get("status") == "open"
+            and (session.get("managed_payments") or {}).get("enabled") is True
+            and session.get("integration_identifier") == CHECKOUT_INTEGRATION_IDENTIFIER
+            and bool(session.get("payment_method_types"))
+            and session.get("metadata")
+            == {GUILD_METADATA_KEY: FIXTURE_GUILD, PURCHASER_METADATA_KEY: FIXTURE_USER}
+        ),
     )
-    report.check(
-        "the session was created with Managed Payments off (V-01)",
-        session.get("managed_payments") == {"enabled": False},
-        str(session.get("managed_payments")),
+    _open_hosted(url, host="checkout.stripe.com")
+    answer = input(
+        "Use synthetic data for an uncovered country. Only after Stripe explicitly blocks the country, type BLOCKED: "
     )
-    run.cli.post(f"/v1/checkout/sessions/{session['id']}/expire")
-    report.note("  the session was expired again (nobody pays in an automated run)")
-
-
-@dataclass
-class Clock:
-    """One test clock with one customer holding a working and an always-failing card."""
-
-    clock_id: str
-    customer: str
-    visa: str
-    failing: str
-
-
-def new_clock(run: Run, name: str) -> Clock:
-    """Create a test clock, a customer on it, and both test cards attached (visa default)."""
-    now = int(time.time())
-    clock = run.cli.post(
-        "/v1/test_helpers/test_clocks",
-        {"frozen_time": str(now), "name": name},
-        record=f"clock {name}",
+    blocked = run.cli.get(path)
+    _require(
+        run,
+        "Operator witnessed native refusal and session remains unpaid without a subscription",
+        answer == "BLOCKED"
+        and blocked.get("status") == "open"
+        and not blocked.get("subscription")
+        and blocked.get("payment_status") == "unpaid"
+        and run.plan(FIXTURE_GUILD)["tier"] == "free",
     )
-    customer = run.cli.post("/v1/customers", {"test_clock": clock["id"], "name": name})
-    visa = run.cli.post("/v1/payment_methods/pm_card_visa/attach", {"customer": customer["id"]})
-    failing = run.cli.post(
-        "/v1/payment_methods/pm_card_chargeCustomerFail/attach", {"customer": customer["id"]}
+    input(
+        "Use a supported test address and a successful Stripe test payment in the same session. Press Enter after completion. "
     )
-    run.cli.post(
-        f"/v1/customers/{customer['id']}", {"invoice_settings[default_payment_method]": visa["id"]}
-    )
-    run.set_bot_clock(now)
-    return Clock(clock["id"], customer["id"], visa["id"], failing["id"])
-
-
-def lyvure_subscription(
-    run: Run,
-    customer: str,
-    guild: str,
-    *,
-    record: str,
-    extra: dict[str, str] | None = None,
-    items: list[tuple[str, int]] | None = None,
-) -> dict[str, Any]:
-    """A subscription carrying exactly the metadata create_checkout_session's subscription_data writes."""
-    params: dict[str, str] = {
-        "customer": customer,
-        "metadata[aura_guild_id]": guild,
-        "metadata[aura_discord_user_id]": FIXTURE_USER,
-        **(extra or {}),
-    }
-    for index, (price, quantity) in enumerate(items or [(run.secrets.price_id, 1)]):
-        params[f"items[{index}][price]"] = price
-        params[f"items[{index}][quantity]"] = str(quantity)
-    subscription: dict[str, Any] = run.cli.post("/v1/subscriptions", params, record=record)
-    return subscription
-
-
-def step_first_subscription_and_tamper(run: Run) -> tuple[Clock, dict[str, Any]]:
-    """A2/B5 without a browser, A4 on its captured deliveries, B7 by resending one."""
-    report = run.report
-    report.section(
-        "STEP B5/A2 -- a subscription with the app's metadata reaches the bot through real webhooks"
-    )
-    report.note("  Created by the CLI instead of by paying on the hosted page: it differs from a")
-    report.note(
-        "  Checkout-created subscription only in how it was created (metadata, price and shape are the same)."
-    )
-    clock = new_clock(run, "lyvure-verify-lifecycle")
-    subscription = lyvure_subscription(
-        run, clock.customer, run.guild(1100), record="lifecycle subscription (guild +1100)"
+    completed = run.cli.get(path)
+    sub_id = completed.get("subscription")
+    _require(
+        run,
+        "Checkout created a paid sandbox subscription",
+        completed.get("status") == "complete"
+        and completed.get("payment_status") == "paid"
+        and is_stripe_id(sub_id, "sub"),
     )
     run.settle()
-    payload = run.lifecycle_step(
-        "B5_created", subscription_id=subscription["id"], guild=run.guild(1100)
-    )
-    item = payload["items"]["data"][0]
-    report.check(
-        "every item carries price as an object with an id, and a quantity",
-        isinstance(item.get("price"), dict)
-        and "id" in item["price"]
-        and isinstance(item.get("quantity"), int),
-    )
-    report.check(
-        "the billing period sits on the item, not on the subscription",
-        "current_period_end" in item and "current_period_end" not in payload,
-    )
-    report.check(
-        "the invoice names its subscription under parent.subscription_details",
-        ((payload["latest_invoice"].get("parent") or {}).get("subscription_details") or {}).get(
-            "subscription"
-        )
-        == subscription["id"],
-    )
-    report.check(
-        "the gate says Pro with basis subscription",
-        run.plan(run.guild(1100))["tier"] == "pro"
-        and run.plan(run.guild(1100))["basis"] == "subscription",
-    )
-    report.note(f"  /lyvure-plan: {run.plan_text(int(run.guild(1100)), datetime.now(UTC))}")
-
-    report.section(
-        "STEP A4 -- tampering with a real, correctly signed delivery (full chain via Next.js)"
-    )
-    body, header = _newest_accepted_delivery(run)
-    parts = dict(part.split("=", 1) for part in header.split(",") if "=" in part)
-    stamp = int(parts["t"])
-    expected = hmac.new(
-        run.secrets.webhook_secret.encode(), f"{stamp}.".encode() + body, hashlib.sha256
-    ).hexdigest()
-    report.check(
-        "the captured bytes are exactly what Stripe signed (HMAC equals v1)",
-        hmac.compare_digest(expected, parts["v1"]),
-    )
-    before = run.db_fingerprint()
-    index = body.index(b'"livemode"')
-    variants = [
+    snapshot = parse_subscription(run.subscription(sub_id), catalog=run.secrets.catalog())
+    _require(
+        run,
+        "Dahlia service invoice, price, payer, mode and customer match",
         (
-            "one byte altered",
-            body[: index + 1] + bytes([body[index + 1] ^ 0x20]) + body[index + 2 :],
-            header,
+            snapshot.managed_payments
+            and not snapshot.livemode
+            and snapshot.paid_invoice_id is not None
+            and snapshot.subscription_id == sub_id
+            and snapshot.customer_id == completed.get("customer")
+            and snapshot.guild_id == FIXTURE_GUILD
+            and snapshot.purchaser_user_id == FIXTURE_USER
+            and snapshot.plan == "pro"
+            and snapshot.interval == "month"
         ),
-        ("trailing newline appended", body + b"\n", header),
-        ("timestamp +1 s", body, header.replace(f"t={stamp}", f"t={stamp + 1}")),
-        (
-            "v1 digit changed",
-            body,
-            header.replace(
-                parts["v1"], parts["v1"][:-1] + ("0" if parts["v1"][-1] != "0" else "1")
-            ),
-        ),
-        ("no Stripe-Signature header", body, None),
-    ]
-    for label, variant_body, variant_header in variants:
-        headers = {"Content-Type": "application/json"}
-        if variant_header is not None:
-            headers["Stripe-Signature"] = variant_header
-        response = httpx.post(
-            f"http://localhost:{CAPTURE_PORT}/api/stripe/webhook",
-            content=variant_body,
-            headers=headers,
-            timeout=30,
+    )
+    row = run.stored(sub_id) or {}
+    _require(
+        run,
+        "Webhook ledger and persisted period agree with the live gate",
+        bool(run.ledger(sub_id))
+        and row.get("managed_payments") == 1
+        and row.get("paid_invoice_id") == snapshot.paid_invoice_id
+        and row.get("paid_through") == snapshot.current_period_end
+        and run.plan(FIXTURE_GUILD)["paid_through"] == snapshot.current_period_end,
+    )
+    _require(
+        run,
+        "Duplicate purchase refused",
+        run.browser("POST", "/api/billing/checkout", body).status_code == 409,
+    )
+    verify_delivery(run, sub_id)
+    portal = run.browser("POST", "/api/billing/portal", body)
+    _require(run, "Portal configuration verified by backend", portal.status_code == 200)
+    _open_hosted(portal.json()["url"], host="billing.stripe.com")
+    _require(
+        run,
+        "Portal UI matches configuration",
+        input(
+            "Confirm payment method editing and period-end cancellation, no billing address, plan or quantity editing. Type SAFE: "
         )
-        report.check(
-            f"{label}: refused with 400",
-            response.status_code == 400,
-            f"HTTP {response.status_code}",
+        == "SAFE",
+    )
+    for action in ("upgrade", "downgrade", "downgrade/cancel"):
+        result = run.browser("POST", f"/api/billing/plan/{action}", body)
+        _require(run, f"Dashboard {action} completed", result.status_code == 200)
+        current = run.subscription(sub_id)
+        view = parse_subscription(current, catalog=run.secrets.catalog())
+        _require(
+            run,
+            "Managed Payments retained after change",
+            view.managed_payments
+            and not view.livemode
+            and view.plan == "pro_plus"
+            and (view.schedule_id is not None) == (action == "downgrade"),
         )
-    report.check("no state changed after the forgeries", run.db_fingerprint() == before)
-    genuine = httpx.post(
-        f"http://localhost:{CAPTURE_PORT}/api/stripe/webhook",
-        content=body,
-        headers={"Content-Type": "application/json", "Stripe-Signature": header},
-        timeout=30,
-    )
-    report.check(
-        "contrast: the unmodified body is accepted (as a duplicate)",
-        genuine.status_code == 200 and "duplicate" in genuine.text,
-        genuine.text,
-    )
-    report.check("and it changed nothing either", run.db_fingerprint() == before)
-
-    report.section("STEP B7 -- a real redelivery (stripe events resend) has exactly-once effect")
-    created = next(
-        e
-        for e in run.cli.events_since(int(time.time()) - 900)
-        if e["type"] == "customer.subscription.created"
-        and e["data"]["object"]["id"] == subscription["id"]
-    )
-    before = run.db_fingerprint()
-    run.cli.resend(created["id"])
-    run.settle(quiet=5)
-    report.check("the resent event changed nothing", run.db_fingerprint() == before)
-    return clock, subscription
+        if action == "upgrade":
+            _require(
+                run,
+                "Confirmed proration before Pro Plus",
+                view.paid_change_invoice_id is not None
+                and run.plan(FIXTURE_GUILD)["plan"] == "pro_plus",
+            )
 
 
-def _newest_accepted_delivery(run: Run) -> tuple[bytes, str]:
+def verify_delivery(run: Run, subscription_id: str) -> None:
+    """Replay only a fresh signed delivery for the subscription under test."""
+    ledger = set(run.ledger(subscription_id))
     captures = run.work / "captures"
-    for response_file in sorted(captures.glob("*.response.json"), reverse=True):
-        stamp = response_file.name[: -len(".response.json")]
-        if json.loads(response_file.read_text())["status"] != 200:
+    for path in sorted(captures.glob("*.body"), reverse=True):
+        payload = path.read_bytes()
+        if json.loads(payload).get("id") not in ledger:
             continue
-        headers = dict(json.loads((captures / f"{stamp}.headers.json").read_text()))
-        signature = next(v for k, v in headers.items() if k.lower() == "stripe-signature")
-        return (captures / f"{stamp}.body").read_bytes(), signature
-    raise RuntimeError("no accepted delivery was captured")
+        headers = httpx.Headers(json.loads(path.with_suffix(".headers.json").read_text()))
 
-
-def step_lifecycle(run: Run, clock: Clock, subscription: dict[str, Any]) -> None:
-    """C8-C12 on one test clock: renewal, failure and grace, retries, rollover, write-off, recovery."""
-    report = run.report
-    sub_id = subscription["id"]
-    period_end = int(subscription["items"]["data"][0]["current_period_end"])
-
-    report.section("STEP C8 -- a successful renewal")
-    payload = run.lifecycle_step(
-        "C08_renewal",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        clock=clock.clock_id,
-        frozen_time=period_end + PAST_BOUNDARY_SECONDS,
-    )
-    report.check(
-        "renewed: active, paid, next period stored",
-        payload["status"] == "active"
-        and payload["latest_invoice"]["status"] == "paid"
-        and run.plan(run.guild(1100))["tier"] == "pro",
-    )
-    period_end = int(payload["items"]["data"][0]["current_period_end"])
-
-    report.section("STEP C9 -- a failed renewal: past_due, the anchor, the grace boundary")
-    payload = run.lifecycle_step(
-        "C09_failed",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        clock=clock.clock_id,
-        frozen_time=period_end + PAST_BOUNDARY_SECONDS,
-        action=lambda: run.cli.post(
-            f"/v1/customers/{clock.customer}",
-            {"invoice_settings[default_payment_method]": clock.failing},
-        ),
-    )
-    failed_period_end = int(payload["items"]["data"][0]["current_period_end"])
-    row = run.stored(sub_id) or {}
-    report.check(
-        "past_due, anchored at the unpaid period's start",
-        payload["status"] == "past_due" and row.get("past_due_since") == period_end,
-    )
-    grace_end = period_end + int(PAYMENT_GRACE.total_seconds())
-    for offset, tier in ((-1, "pro"), (0, "free"), (1, "free")):
-        run.set_bot_clock(grace_end + offset)
-        report.check(
-            f"gate at grace end {offset:+d} s: {tier}", run.plan(run.guild(1100))["tier"] == tier
-        )
-    report.note(
-        f"  /lyvure-plan inside the grace: {run.plan_text(int(run.guild(1100)), datetime.fromtimestamp(grace_end - 60, tz=UTC))}"
-    )
-    payload = run.lifecycle_step(
-        "C09_retries_exhausted",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        clock=clock.clock_id,
-        frozen_time=period_end + 15 * DAY,
-    )
-    row = run.stored(sub_id) or {}
-    report.check("retries never moved the anchor", row.get("past_due_since") == period_end)
-    report.note(f"  Stripe's final action after the last retry: status={payload['status']}")
-    if payload["status"] != "past_due":
-        report.not_verifiable(
-            "C10-C12 (rollover while past_due, write-off, recovery)",
-            f"the account's retry setting ends in {payload['status']!r}; set 'If all retries for a "
-            "payment fail' to 'Leave the subscription past-due' to run them",
-        )
-        return
-
-    report.section("STEP C10 -- the period rolls over while past_due: no new grace")
-    payload = run.lifecycle_step(
-        "C10_rollover",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        clock=clock.clock_id,
-        frozen_time=failed_period_end + PAST_BOUNDARY_SECONDS,
-    )
-    row = run.stored(sub_id) or {}
-    new_start = int(payload["items"]["data"][0]["current_period_start"])
-    report.check(
-        "a new period began while past_due",
-        new_start > period_end and payload["status"] == "past_due",
-    )
-    report.check("the anchor did not move", row.get("past_due_since") == period_end)
-    report.check("no new grace: Free", run.plan(run.guild(1100))["tier"] == "free")
-
-    report.section(
-        "STEP C11 -- write-off: Stripe's status after it, and the anchor at the next failure"
-    )
-    latest = payload["latest_invoice"]["id"]
-    payload = run.lifecycle_step(
-        "C11_write_off",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        action=lambda: run.cli.post(f"/v1/invoices/{latest}/mark_uncollectible"),
-    )
-    report.note(
-        f"  observed: marking the latest invoice uncollectible leaves the subscription {payload['status']!r}"
-    )
-    report.check(
-        "written off: the gate grants nothing, the anchor survives",
-        run.plan(run.guild(1100))["tier"] == "free"
-        and (run.stored(sub_id) or {}).get("past_due_since") == period_end,
-    )
-    next_end = int(payload["items"]["data"][0]["current_period_end"])
-    payload = run.lifecycle_step(
-        "C11_next_failure",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        clock=clock.clock_id,
-        frozen_time=next_end + PAST_BOUNDARY_SECONDS,
-    )
-    report.check(
-        "the next failure kept the old anchor (no fresh grace)",
-        (run.stored(sub_id) or {}).get("past_due_since") == period_end
-        and run.plan(run.guild(1100))["tier"] == "free",
-    )
-
-    report.section("STEP C12 -- recovery clears the anchor; a later failure earns its own grace")
-    latest = payload["latest_invoice"]["id"]
-    payload = run.lifecycle_step(
-        "C12_paid",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        action=lambda: run.cli.post(f"/v1/invoices/{latest}/pay", {"payment_method": clock.visa}),
-    )
-    report.check(
-        "paid: anchor cleared, Pro",
-        (run.stored(sub_id) or {}).get("past_due_since") is None
-        and run.plan(run.guild(1100))["tier"] == "pro",
-    )
-    later_end = int(payload["items"]["data"][0]["current_period_end"])
-    run.lifecycle_step(
-        "C12_later_failure",
-        subscription_id=sub_id,
-        guild=run.guild(1100),
-        clock=clock.clock_id,
-        frozen_time=later_end + PAST_BOUNDARY_SECONDS,
-    )
-    report.check(
-        "the later failure is anchored at its own period start",
-        (run.stored(sub_id) or {}).get("past_due_since") == later_end
-        and run.plan(run.guild(1100))["standing"] == "payment_grace",
-    )
-
-
-def step_cancel_at_period_end(run: Run) -> None:
-    """C13: cancel at period end ends Pro exactly at the period end; then the deletion event."""
-    report = run.report
-    report.section(
-        "STEP C13 -- cancel_at_period_end, the period end, customer.subscription.deleted"
-    )
-    clock = new_clock(run, "lyvure-verify-cancel")
-    subscription = lyvure_subscription(
-        run, clock.customer, run.guild(1300), record="cancel subscription (guild +1300)"
-    )
-    run.settle()
-    payload = run.lifecycle_step(
-        "C13_cancel_requested",
-        subscription_id=subscription["id"],
-        guild=run.guild(1300),
-        action=lambda: run.cli.post(
-            f"/v1/subscriptions/{subscription['id']}", {"cancel_at_period_end": "true"}
-        ),
-    )
-    end = int(payload["items"]["data"][0]["current_period_end"])
-    report.note(
-        f"  real shape: cancel_at={_utc(payload.get('cancel_at'))} alongside cancel_at_period_end=true"
-    )
-    report.check(
-        "standing canceling, access until exactly the period end",
-        run.plan(run.guild(1300))["standing"] == "canceling"
-        and run.plan(run.guild(1300))["access_until"] == end,
-    )
-    for offset, tier in ((-1, "pro"), (0, "free")):
-        run.set_bot_clock(end + offset)
-        report.check(
-            f"gate at period end {offset:+d} s: {tier}", run.plan(run.guild(1300))["tier"] == tier
-        )
-    payload = run.lifecycle_step(
-        "C13_after_end",
-        subscription_id=subscription["id"],
-        guild=run.guild(1300),
-        clock=clock.clock_id,
-        frozen_time=end + 3600,
-    )
-    report.check(
-        "Stripe deleted it; stored canceled; Free",
-        payload["status"] == "canceled" and run.plan(run.guild(1300))["tier"] == "free",
-    )
-
-
-def step_wrong_price_retry_race(run: Run) -> None:
-    """C14 wrong price, C15 retry behaviour, C16 / Attack 4 races -- no clock needed."""
-    report = run.report
-    report.section("STEP C14 -- subscriptions carrying Lyvure metadata but not on the Pro price")
-    product = run.cli.post(
-        "/v1/products", {"name": "Lyvure Verify Other Plan (sandbox test)"}, record="second product"
-    )
-    price = run.cli.post(
-        "/v1/prices",
-        {
-            "product": product["id"],
-            "unit_amount": "199",
-            "currency": "eur",
-            "recurring[interval]": "month",
-        },
-        record="second price",
-    )
-    customer = run.cli.post(
-        "/v1/customers", {"name": "lyvure-verify-no-clock"}, record="customer without clock"
-    )
-    visa = run.cli.post("/v1/payment_methods/pm_card_visa/attach", {"customer": customer["id"]})
-    run.cli.post(
-        f"/v1/customers/{customer['id']}", {"invoice_settings[default_payment_method]": visa["id"]}
-    )
-    run.set_bot_clock(None)
-    other = lyvure_subscription(
-        run, customer["id"], run.guild(1400), record="other price", items=[(price["id"], 1)]
-    )
-    mixed = lyvure_subscription(
-        run,
-        customer["id"],
-        run.guild(1401),
-        record="Pro + other",
-        items=[(run.secrets.price_id, 1), (price["id"], 1)],
-    )
-    switched = lyvure_subscription(
-        run, customer["id"], run.guild(1402), record="Pro, then switched"
-    )
-    run.settle()
-    item_id = run.cli.get(f"/v1/subscriptions/{switched['id']}")["items"]["data"][0]["id"]
-    run.cli.post(
-        f"/v1/subscriptions/{switched['id']}",
-        {"items[0][id]": item_id, "items[0][price]": price["id"], "proration_behavior": "none"},
-    )
-    run.settle()
-    for guild, sub in (
-        (run.guild(1400), other),
-        (run.guild(1401), mixed),
-        (run.guild(1402), switched),
-    ):
-        snapshot = run.parse(run.subscription(sub["id"]))
-        report.check(
-            f"guild {guild}: real parser on_pro_price=False, gate Free",
-            snapshot.on_pro_price is False and run.plan(guild)["tier"] == "free",
-        )
-
-    report.section("STEP C15 -- the bot's API is down: 503, then recovery by resend")
-    run.stack.stop("bot")
-    began = time.time()
-    run.cli.post(
-        f"/v1/subscriptions/{switched['id']}",
-        {
-            "items[0][id]": item_id,
-            "items[0][price]": run.secrets.price_id,
-            "items[0][quantity]": "0",
-            "proration_behavior": "none",
-        },
-    )
-    time.sleep(12)
-    answered = [
-        json.loads(f.read_text())
-        for f in sorted((run.work / "captures").glob("*.response.json"))
-        if float(f.name.split(".response")[0]) >= began
-    ]
-    report.check(
-        "the delivery was answered 503",
-        any(a["status"] == 503 for a in answered),
-        json.dumps(answered)[:200],
-    )
-    report.not_verifiable(
-        "Stripe's retry schedule and endpoint-disabling threshold",
-        "a CLI listener is not a registered endpoint (pending_webhooks=0); Stripe does not retry to it",
-    )
-    event = next(
-        e
-        for e in run.cli.events_since(int(began) - 2)
-        if e["type"] == "customer.subscription.updated"
-        and e["data"]["object"]["id"] == switched["id"]
-    )
-    run.stack.start("bot")
-    run.cli.resend(event["id"])
-    run.settle(quiet=5)
-    report.check(
-        "after restart and resend the event is applied", event["id"] in run.ledger(switched["id"])
-    )
-    report.check(
-        "Pro price at quantity 0 grants nothing",
-        run.parse(run.subscription(switched["id"])).on_pro_price is False,
-    )
-
-    report.section("STEP C16 / ATTACK 4 -- racing real state changes; read-after-write")
-    racer = lyvure_subscription(
-        run, customer["id"], run.guild(1500), record="race subscription (guild +1500)"
-    )
-    run.settle()
-    began_race = int(time.time()) - 2
-    path = f"/v1/subscriptions/{racer['id']}"
-    run.cli.post(path, {"cancel_at_period_end": "true"})
-    run.cli.post(path, {"pause_collection[behavior]": "mark_uncollectible"})
-    run.cli.post(path, {"pause_collection": ""})
-    run.cli.post(path, {"cancel_at_period_end": "false"})
-    run.cli.call("delete", path)
-    run.settle(timeout=120, quiet=10)
-    final = run.subscription(racer["id"])
-    row = run.stored(racer["id"]) or {}
-    report.check(
-        "stored end state equals Stripe's",
-        row.get("status") == final["status"]
-        and bool(row.get("cancel_at_period_end")) == final["cancel_at_period_end"]
-        and bool(row.get("collection_paused")) == (final["pause_collection"] is not None),
-    )
-    emitted = {
-        e["id"]
-        for e in run.cli.events_since(began_race - 60)
-        if e["type"] in HANDLED_EVENT_TYPES and racer["id"] in json.dumps(e["data"]["object"])
-    }
-    ledger = run.ledger(racer["id"])
-    report.check(
-        "every handled event in the ledger exactly once",
-        emitted <= set(ledger) and len(ledger) == len(set(ledger)),
-        f"missing {sorted(emitted - set(ledger))}",
-    )
-    reader = lyvure_subscription(
-        run, customer["id"], run.guild(1501), record="read-after-write subscription (guild +1501)"
-    )
-    stale = 0
-    for number in range(1, 26):
-        run.cli.post(f"/v1/subscriptions/{reader['id']}", {"metadata[lyvure_seq]": str(number)})
-        read = httpx.get(
-            f"{STRIPE_API}/v1/subscriptions/{reader['id']}",
-            headers=run.key_headers(),
-            params=(("expand[]", "latest_invoice"),),
-            timeout=30,
-        ).json()
-        stale += read["metadata"].get("lyvure_seq") != str(number)
-    report.check(
-        "25 writes each read back immediately with the app's key: no stale read",
-        stale == 0,
-        f"{stale} stale",
-    )
-    report.note("  (absence of a stale read in 25 tries is evidence, not proof)")
-
-
-def step_statuses(run: Run) -> None:
-    """A2: trialing, paused, incomplete and incomplete_expired through the real parser."""
-    report = run.report
-    report.section("STEP A2 -- statuses not produced by the lifecycle")
-    now = int(time.time())
-    clock = run.cli.post(
-        "/v1/test_helpers/test_clocks",
-        {"frozen_time": str(now), "name": "lyvure-verify-statuses"},
-        record="clock lyvure-verify-statuses",
-    )
-    trial_customer = run.cli.post("/v1/customers", {"test_clock": clock["id"], "name": "trial"})
-    incomplete_customer = run.cli.post(
-        "/v1/customers", {"test_clock": clock["id"], "name": "incomplete"}
-    )
-    run.set_bot_clock(now)
-    trial = lyvure_subscription(
-        run,
-        trial_customer["id"],
-        run.guild(1600),
-        record="trial",
-        extra={
-            "trial_period_days": "1",
-            "trial_settings[end_behavior][missing_payment_method]": "pause",
-        },
-    )
-    incomplete = lyvure_subscription(
-        run,
-        incomplete_customer["id"],
-        run.guild(1601),
-        record="incomplete",
-        extra={"payment_behavior": "default_incomplete"},
-    )
-    run.settle()
-    for sub, expected in ((trial, "trialing"), (incomplete, "incomplete")):
-        snapshot = run.parse(run.subscription(sub["id"]))
-        report.check(f"{expected}: parsed", snapshot.status == expected)
-    run.set_bot_clock(run.cli.advance(clock["id"], now + 2 * DAY))
-    run.settle()
-    for sub, expected, guild in (
-        (trial, "paused", run.guild(1600)),
-        (incomplete, "incomplete_expired", run.guild(1601)),
-    ):
-        snapshot = run.parse(run.subscription(sub["id"]))
-        report.check(
-            f"{expected}: parsed, stored, gate Free",
-            snapshot.status == expected
-            and (run.stored(sub["id"]) or {}).get("status") == expected
-            and run.plan(guild)["tier"] == "free",
-        )
-
-
-def step_wrong_credentials(run: Run) -> list[str]:
-    """Attack 3: a wrong restricted key (503), a live-looking key (refused, no connection)."""
-    report = run.report
-    report.section("ATTACK 3 -- a wrong restricted key, and a live-looking key")
-    wrong_key, live_key = _fabricated("rk_test_"), _fabricated("sk_live_")
-    environment = {**run.stack.commands()["backend"][2], "LYVURE_WEB_STRIPE_SECRET_KEY": wrong_key}
-    log_path = run.work / "logs" / "backend_wrong_key.log"
-    with log_path.open("wb") as log:
-        process = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "verify_stripe_sandbox:build_backend",
-                "--factory",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(WRONG_KEY_PORT),
-            ],
-            cwd=REPO_ROOT,
-            env=environment,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
-        try:
-            deadline = time.monotonic() + 30
-            while not _listening(WRONG_KEY_PORT) and time.monotonic() < deadline:
-                time.sleep(0.2)
-            some_subscription = next(s for s, label in run.cli.created if s.startswith("sub_"))
-            event = {
-                "id": "evt_lyvureVerifyWrongKey" + secrets.token_hex(6),
-                "object": "event",
-                "livemode": False,
-                "type": "customer.subscription.updated",
-                "created": int(time.time()),
-                "api_version": STRIPE_VERSION,
-                "data": {"object": {"id": some_subscription, "object": "subscription"}},
-            }
-            body = json.dumps(event).encode()
-            stamp = int(time.time())
-            digest = hmac.new(
-                run.secrets.webhook_secret.encode(), f"{stamp}.".encode() + body, hashlib.sha256
-            ).hexdigest()
-            before = run.db_fingerprint()
-            response = httpx.post(
-                f"http://127.0.0.1:{WRONG_KEY_PORT}/api/stripe/webhook",
-                content=body,
-                timeout=30,
+        def replay(data: bytes, headers: httpx.Headers = headers) -> httpx.Response:
+            return httpx.post(
+                f"http://127.0.0.1:{CAPTURE_PORT}/api/stripe/webhook",
+                content=data,
                 headers={
+                    "Stripe-Signature": headers["Stripe-Signature"],
                     "Content-Type": "application/json",
-                    "Stripe-Signature": f"t={stamp},v1={digest}",
                 },
+                timeout=30,
             )
-            report.check(
-                "wrong key: a correctly signed delivery is answered 503",
-                response.status_code == 503,
-                response.text,
-            )
-            report.check("wrong key: nothing changed", run.db_fingerprint() == before)
-        finally:
-            process.terminate()
-            process.wait(timeout=15)
-    report.check(
-        "wrong key: its startup self-check named a rejected key (HTTP 401), without the key",
-        "Stripe rejected LYVURE_WEB_STRIPE_SECRET_KEY itself (HTTP 401)" in log_path.read_text(),
-    )
-    report.check(
-        "wrong key: not in its log, not even its last 8 characters",
-        wrong_key[-8:] not in log_path.read_text(),
-    )
 
-    connections: list[str] = []
-    recorder = socket.socket()
-    recorder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    recorder.bind(("127.0.0.1", RECORDER_PORT))
-    recorder.listen()
-    recorder.settimeout(0.5)
-    done = threading.Event()
-
-    def record() -> None:
-        while not done.is_set():
-            with suppress(OSError):
-                connection, address = recorder.accept()
-                connections.append(str(address))
-                connection.close()
-
-    thread = threading.Thread(target=record, daemon=True)
-    thread.start()
-    live_env = {
-        **run.stack.commands()["backend"][2],
-        "LYVURE_WEB_STRIPE_SECRET_KEY": live_key,
-        "LYVURE_WEB_STRIPE_API_BASE": f"http://127.0.0.1:{RECORDER_PORT}",
-        "LYVURE_WEB_DISCORD_API_BASE": f"http://127.0.0.1:{RECORDER_PORT}",
-        "LYVURE_WEB_BOT_INTERNAL_API_URL": f"http://127.0.0.1:{RECORDER_PORT}",
-    }
-    live_log = run.work / "logs" / "backend_live_key.log"
-    with live_log.open("wb") as log:
-        code = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "lyvure_web.app:build_app",
-                "--factory",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(LIVE_KEY_PORT),
-            ],
-            cwd=REPO_ROOT,
-            env=live_env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            timeout=60,
-        ).returncode
-    time.sleep(1)
-    done.set()
-    thread.join()
-    recorder.close()
-    text = live_log.read_text()
-    report.check(
-        "live-looking key: startup refused (non-zero exit, 'Startup aborted')",
-        code != 0 and "Startup aborted" in text,
-    )
-    report.check(
-        "live-looking key: zero connections to anything",
-        not connections,
-        f"{len(connections)} connection(s)",
-    )
-    report.check(
-        "live-looking key: not in the log, not even its last 8 characters",
-        live_key[-8:] not in text,
-    )
-    return [wrong_key, live_key]
+        _require(
+            run,
+            "Signed duplicate is idempotent",
+            replay(payload).json().get("status") == "duplicate",
+        )
+        _require(run, "Modified body refused", replay(payload + b" ").status_code == 400)
+        return
+    raise SandboxRefusal("No signed Checkout delivery captured")
 
 
 def step_leak_scan(run: Run, fabricated: list[str], extra_files: list[Path]) -> None:
@@ -2069,9 +1166,6 @@ def step_leak_scan(run: Run, fabricated: list[str], extra_files: list[Path]) -> 
     files = [p for p in run.work.rglob("*") if p.is_file() and p.suffix != ".db"] + [
         p for p in extra_files if p.exists()
     ]
-    for history in (".bash_history", ".zsh_history", ".python_history"):
-        if (Path.home() / history).exists():
-            files.append(Path.home() / history)
     transcript = "\n".join(report.lines)
     hits: dict[str, list[str]] = {label: [] for label in values}
     for path in files:
@@ -2096,29 +1190,26 @@ def step_leak_scan(run: Run, fabricated: list[str], extra_files: list[Path]) -> 
 
 
 def cleanup(run: Run) -> None:
-    """Delete clocks (and with them their customers and subscriptions), cancel the rest, archive the extra price."""
-    report = run.report
-    report.section("CLEANUP -- every Stripe object this run created")
-    for object_id, label in reversed(run.cli.created):
-        try:
-            if object_id.startswith("clock_"):
-                run.cli.call("delete", f"/v1/test_helpers/test_clocks/{object_id}")
-            elif object_id.startswith("cus_"):
-                run.cli.call("delete", f"/v1/customers/{object_id}")
-            elif object_id.startswith("price_"):
-                run.cli.post(f"/v1/prices/{object_id}", {"active": "false"})
-            elif object_id.startswith("prod_"):
-                run.cli.post(f"/v1/products/{object_id}", {"active": "false"})
-            else:
-                continue
-            report.note(f"  removed/archived {object_id} ({label})")
-        except RuntimeError as exc:
-            report.note(f"  could not remove {object_id} ({label}): {exc}")
-    clocks = [o for o, _ in run.cli.created if o.startswith("clock_")]
-    remaining = run.cli.get("/v1/test_helpers/test_clocks", {"limit": "100"})["data"]
-    report.check(
-        "none of this run's test clocks remains", not {c["id"] for c in remaining} & set(clocks)
+    """Expire the current session or cancel only the subscription it created."""
+    from lyvure_web.stripe_api import is_stripe_id
+
+    session_id = run.cli.checkout_id
+    if not session_id:
+        return
+    path = f"/v1/checkout/sessions/{session_id}"
+    session = run.cli.get(path)
+    _require(
+        run,
+        "Cleanup identifies this run's test session",
+        session.get("id") == session_id and session.get("livemode") is False,
     )
+    sub = session.get("subscription")
+    if is_stripe_id(sub, "sub"):
+        canceled = run.cli.call("delete", f"/v1/subscriptions/{sub}")
+        _require(run, "Test subscription canceled", canceled.get("status") == "canceled")
+    elif session.get("status") == "open":
+        expired = run.cli.call("post", path + "/expire")
+        _require(run, "Open checkout expired", expired.get("status") == "expired")
 
 
 @contextmanager
@@ -2143,16 +1234,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--account", help="expected sandbox account ID")
+    parser.add_argument("--out", type=Path, help="new private report file outside the repository")
     parser.add_argument(
-        "--out", default=str(REPO_ROOT / "reports" / "phase-4c-stripe-verification-rerun.txt")
+        "--run-sandbox", action="store_true", help="authorize the guided test-mode purchase"
     )
     parser.add_argument(
-        "--keep-objects", action="store_true", help="skip the Stripe cleanup (for inspection)"
-    )
-    parser.add_argument(
-        "--managed-payments-default",
-        choices=["on", "off"],
-        help="the state the operator set in the Dashboard; the run fails if Stripe disagrees",
+        "--keep-objects", action="store_true", help="leave test subscription for inspection"
     )
     parser.add_argument("--serve", choices=["bot", "capture"], help=argparse.SUPPRESS)
     arguments = parser.parse_args()
@@ -2162,48 +1250,54 @@ def main() -> int:
         (serve_bot_harness if arguments.serve == "bot" else serve_capture_hop)(work)
         return 0
 
+    if not arguments.run_sandbox:
+        parser.error("7e.6 only. Explicit --run-sandbox required.")
+    if not re.fullmatch(r"acct_[a-zA-Z0-9]+", arguments.account or ""):
+        parser.error("Pass --account with the expected sandbox account ID")
+    if os.environ.get("STRIPE_API_KEY"):
+        parser.error("Remove the Stripe CLI key override before running")
+    if (
+        arguments.out is None
+        or arguments.out.exists()
+        or not arguments.out.parent.is_dir()
+        or arguments.out.resolve().is_relative_to(REPO_ROOT)
+    ):
+        parser.error("Choose a new private transcript path outside the repository")
     bag = Secrets.load()
     report = Report(bag)
-    work = Path(tempfile.mkdtemp(prefix="lyvure-stripe-verify-"))
-    for sub in ("logs", "captures", "raw"):
-        (work / sub).mkdir(mode=0o700)
-    report.note("PHASE 4c-F01 -- STRIPE SANDBOX VERIFICATION (automated rerun)")
-    report.note(f"  started {datetime.now(UTC):%Y-%m-%d %H:%M:%S} UTC; work directory {work}")
-    cli = StripeCli(report)
-    fabricated: list[str] = []
-    try:
-        run = Run(bag, report, cli, Stack(work), work)
-        if arguments.managed_payments_default is not None:
-            run.expected_managed_payments_default = arguments.managed_payments_default == "on"
-        step_safety(run)
-        with running_stack(work) as stack:
-            run.stack = stack
-            step_permissions(run)
-            step_checkout(run)
-            clock, subscription = step_first_subscription_and_tamper(run)
-            step_lifecycle(run, clock, subscription)
-            step_cancel_at_period_end(run)
-            step_wrong_price_retry_race(run)
-            step_statuses(run)
-            fabricated = step_wrong_credentials(run)
-    except SandboxRefusal as refusal:
-        report.note(f"REFUSED: {refusal}")
-        Path(arguments.out).write_text("\n".join(report.lines) + "\n", encoding="utf-8")
-        return 2
-    finally:
-        if not arguments.keep_objects and cli.created:
-            with suppress(Exception):
-                cleanup(Run(bag, report, cli, Stack(work), work))
-    output = Path(arguments.out)
-    step_leak_scan(Run(bag, report, cli, Stack(work), work), fabricated, [output])
-    report.section("SUMMARY")
-    report.note(f"  checks passed : {report.passed}")
-    report.note(f"  checks failed : {report.failed}")
-    report.note(f"  not verifiable: {len(report.unverifiable)}")
-    report.note("  RESULT: " + ("ALL CHECKS PASSED" if report.failed == 0 else "FAILURES PRESENT"))
-    output.write_text("\n".join(report.lines) + "\n", encoding="utf-8")
-    print(f"\nTranscript written to {output}; logs and raw objects in {work}")
-    return 0 if report.failed == 0 else 1
+    with tempfile.TemporaryDirectory(prefix="lyvure-stripe-verify-") as directory:
+        work = Path(directory)
+        for sub in ("logs", "captures"):
+            (work / sub).mkdir(mode=0o700)
+        run = Run(bag, report, StripeCli(arguments.account), Stack(work), work)
+        try:
+            step_safety(run)
+            if report.failed:
+                raise SandboxRefusal("Sandbox safety checks failed")
+            with running_stack(work) as stack:
+                run.stack = stack
+                step_permissions(run)
+                if report.failed:
+                    raise SandboxRefusal("Restricted key permissions failed")
+                step_catalog(run)
+                step_checkout(run)
+        except SandboxRefusal as exc:
+            report.check("Guided run completed", False, str(exc))
+        except (Exception, KeyboardInterrupt) as exc:
+            report.check("Guided run completed", False, type(exc).__name__)
+        finally:
+            if not arguments.keep_objects:
+                try:
+                    cleanup(run)
+                except (SandboxRefusal, Exception):
+                    report.check("Check sandbox manually for the test subscription", False)
+            step_leak_scan(run, [], [])
+    report.note(f"Checks passed {report.passed}, failed {report.failed}")
+    with os.fdopen(
+        os.open(arguments.out, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8"
+    ) as output:
+        output.write("\n".join(report.lines) + "\n")
+    return 1 if report.failed else 0
 
 
 if __name__ == "__main__":
