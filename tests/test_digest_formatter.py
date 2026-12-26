@@ -119,7 +119,7 @@ class TestSections:
         )
 
         names = [field.name or "" for field in embed.fields]
-        assert "🏆" in names[0]  # highlighted, and first
+        assert "◆" in names[0]  # highlighted, and first
         milestone_value = field_named(embed, "Milestones")
         new_value = field_named(embed, "New")
         assert milestone_value is not None and "500 members" in milestone_value
@@ -206,7 +206,7 @@ class TestDiscordLimits:
     """Every bound Discord enforces, checked against inputs that actually reach them."""
 
     def test_a_maximum_length_fact_stays_inside_the_field_budget(self) -> None:
-        # 4000 characters is what the "Add as Aura Fact" modal allows, so this
+        # 4000 characters is what the "Add as Lyvure Fact" modal allows, so this
         # is an ordinary fact rather than a contrived one.
         embed = build_digest_embed(
             content(new_facts=[fact(1, "x" * 4000)]), locale="en-US", interval_seconds=WEEK

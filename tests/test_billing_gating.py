@@ -628,7 +628,7 @@ class TestPlanDescription:
         text = describe_plan(plan([failing]), locale="en-US", dashboard_url=None)
 
         assert discord_timestamp(NOW - timedelta(days=2) + timedelta(days=7)) in text
-        assert "⚠️" in text
+        assert "△" in text
 
     def test_free_lists_what_free_still_includes(self) -> None:
         text = describe_plan(plan([]), locale="de", dashboard_url=None)

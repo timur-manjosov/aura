@@ -252,7 +252,7 @@ class TestShouldClassify:
     def test_lyvures_own_message_is_excluded(self) -> None:
         # Lyvure's own author is a bot user, which is what makes the single
         # author.bot check cover self as well as everyone else's bots.
-        assert should_classify(_make_message(author_is_bot=True, content="Pong! 🏓")) is False
+        assert should_classify(_make_message(author_is_bot=True, content="Pong! ▰")) is False
 
     def test_a_webhook_message_is_excluded(self) -> None:
         assert should_classify(_make_message(webhook_id=123456)) is False
@@ -270,7 +270,7 @@ class TestShouldClassify:
     def test_a_bot_editing_its_own_earlier_message_stays_excluded(self) -> None:
         # An edit arrives as the same message with the same author; nothing
         # about the edit path can turn a bot message into a classifiable one.
-        edited = _make_message(author_is_bot=True, content="Pong! 🏓 (edited)")
+        edited = _make_message(author_is_bot=True, content="Pong! ▰ (edited)")
         assert should_classify(edited) is False
 
     @pytest.mark.parametrize(

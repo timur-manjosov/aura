@@ -181,7 +181,7 @@ class TestCategoryPriority:
     async def test_a_hand_entered_fact_with_no_category_lands_in_other(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # Never categorised by anything (added through "Add as Aura Fact"), so
+        # Never categorised by anything (added through "Add as Lyvure Fact"), so
         # it cannot be routed to rules or status_changes -- only "other" reads
         # a missing category as a valid bucket.
         await add_fact(conn, content="We just hit 1000 members!")

@@ -805,7 +805,7 @@ async def _distill_and_stage(
         # bounds a reliably-failing model) and the cursor still advances, so a
         # batch the model cannot handle cannot loop forever spending a slot per
         # tick. The messages behind it are reachable through the manual "Add as
-        # Aura Fact" context menu, exactly as on the live path.
+        # Lyvure Fact" context menu, exactly as on the live path.
         logger.warning(
             "Distillation produced no usable result for a %d-message backfill batch "
             "in run %s; moving past it",

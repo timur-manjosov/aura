@@ -196,10 +196,10 @@ class TestLabels:
 
     def test_legacy_embeds_get_the_same_label_and_line(self) -> None:
         embed = discord.Embed(description="x")
-        embed.set_author(name="💡 Aura noticed a question in this channel")
+        embed.set_author(name="▱ Lyvure noticed a question in this channel")
         embed.set_footer(text="automatic")
         label_legacy_embed(embed, locale="en-US", ai_label=True, privacy_line=True)
-        assert embed.author.name == "🤖 AI-generated · 💡 Aura noticed a question in this channel"
+        assert embed.author.name == "▰ AI-generated · ▱ Lyvure noticed a question in this channel"
         assert embed.footer.text == "automatic · Privacy: /lyvure-privacy"
         untouched = discord.Embed(description="x")
         before = untouched.to_dict()
@@ -228,7 +228,7 @@ class TestWelcomeLine:
         notice = t("privacy_welcome_line", locale)
         if locale == "en-US":
             assert notice == (
-                "Aura can use messages in configured channels to keep server facts current. "
+                "Lyvure can use messages in configured channels to keep server facts current. "
                 "Details in /lyvure-privacy."
             )
         assert notice.count("/lyvure-privacy") == 1
@@ -270,7 +270,7 @@ class TestCaptureNotice:
         assert not await post_capture_notice_once(db, channel, locale="de")
         channel.send.assert_awaited_once()
         text = channel.send.call_args.args[0]
-        assert text.startswith("📝 Ab jetzt liest Aura") and "/lyvure-privacy" in text
+        assert text.startswith("■ Ab jetzt liest Lyvure") and "/lyvure-privacy" in text
         assert channel.send.call_args.kwargs["allowed_mentions"].everyone is False
 
     async def test_two_moderators_at_once_post_one_notice(self, db: aiosqlite.Connection) -> None:

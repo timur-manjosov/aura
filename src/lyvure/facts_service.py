@@ -2,7 +2,7 @@
 
 This exists as a seam, not for its own sake: a fact's embedding has to be
 computed at the exact moment it's created, and that has to happen in exactly
-one place. Commands must call add_fact() (the manual "Add as Aura Fact" path)
+one place. Commands must call add_fact() (the manual "Add as Lyvure Fact" path)
 or confirm_fact() (the automatic /lyvure-pending confirmation path) here, never
 lyvure.db.repository.create_fact() or lyvure.db.pending_facts.confirm_pending_fact()
 directly, so that a hook that must run whenever ANY fact becomes active only
@@ -91,7 +91,7 @@ async def add_fact(
     transaction.
 
     Schedules variant generation as background enrichment once the fact exists
-    (see `_schedule_variant_generation`) -- the manual "Add as Aura Fact" half of
+    (see `_schedule_variant_generation`) -- the manual "Add as Lyvure Fact" half of
     Multi-Representation Indexing Part 1's single trigger point.
     """
     embedding = await embed_text(model, content)

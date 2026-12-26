@@ -266,7 +266,7 @@ async def test_server_check_and_page_permissions(conn: aiosqlite.Connection) -> 
         response["ephemeral"]
         and response["allowed_mentions"].to_dict() == discord.AllowedMentions.none().to_dict()
     )
-    assert "Add as Aura Fact" in response["embed"].description
+    assert "Add as Lyvure Fact" in response["embed"].description
     assert "/lyvure-setup" in response["embed"].description
     view = HealthPages(pages=("one", "two"), locale="en-US", actor=101, guild_id=PRO)
     assert await view.interaction_check(interaction)

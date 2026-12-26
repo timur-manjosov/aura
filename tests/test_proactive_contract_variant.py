@@ -2,8 +2,8 @@
 
 What must hold, hermetically:
 
-* the /lyvure-ask contract is untouched: its instruction block is byte for byte
-  P4's (fingerprint pinned), its replies may not carry `message_kind`, and a
+* the /lyvure-ask instruction block matches P4 byte for byte except for the
+  product name. Its replies may not carry `message_kind`, and a
   call without `proactive_posted_at` builds exactly the /lyvure-ask messages;
 * the proactive variant requires `message_kind` from a closed list, and
   `answers_unprompted` is true only for a sincere request -- whatever else the
@@ -85,8 +85,12 @@ def _response(payload: object) -> MagicMock:
 
 
 class TestTheAskContractIsUntouched:
-    def test_the_ask_instruction_block_is_p4s_frozen_one(self) -> None:
-        fingerprint = hashlib.sha256(_SYSTEM_PROMPT_TEMPLATE.encode()).hexdigest()[:16]
+    def test_the_ask_instruction_block_only_renames_the_bot_since_p4(self) -> None:
+        # Keep the original fingerprint. Normalize only the bot's own name.
+        assert "Aura" not in _SYSTEM_PROMPT_TEMPLATE
+        assert _SYSTEM_PROMPT_TEMPLATE.startswith("You are Lyvure,")
+        original = _SYSTEM_PROMPT_TEMPLATE.replace("Lyvure", "Aura")
+        fingerprint = hashlib.sha256(original.encode()).hexdigest()[:16]
 
         assert fingerprint == "1e779df72861e958"
 

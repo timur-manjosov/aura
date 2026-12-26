@@ -257,7 +257,7 @@ class TestAddFactModalConstruction:
             message_id=1,
             prefill_content="",
         )
-        assert modal.title == "Add as Aura Fact"
+        assert modal.title == "Add as Lyvure Fact"
 
 
 class TestAddFactContextMenuCallback:
@@ -533,7 +533,7 @@ class TestListFactsCommandSearch:
 
         _, kwargs = interaction.response.send_message.call_args
         embed = kwargs["embed"]
-        assert embed.title == "Aura's Active Facts"
+        assert embed.title == "Active facts in Lyvure"
         assert embed.fields[0].value == "fact one"
 
     async def test_blank_query_falls_back_to_list_all_behavior(
@@ -548,7 +548,7 @@ class TestListFactsCommandSearch:
 
         _, kwargs = interaction.response.send_message.call_args
         embed = kwargs["embed"]
-        assert embed.title == "Aura's Active Facts"
+        assert embed.title == "Active facts in Lyvure"
 
     async def test_query_against_an_empty_guild_shows_localized_no_matches(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding

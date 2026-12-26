@@ -28,7 +28,7 @@ _PLACEHOLDER_RE = re.compile(r"\{[a-zA-Z_][a-zA-Z0-9_]*\}")
 
 # Keys that are deliberately identical across every locale, and why:
 #
-# - ping_response ("Pong! 🏓"): paired with the "/ping" command name, which is
+# - ping_response ("Pong! ▰"): paired with the "/ping" command name, which is
 #   also never translated (see below). "Ping"/"Pong" is standard, untranslated
 #   network-debug jargon in every one of these languages' tech communities;
 #   translating only the reply while the command stays "/ping" would read as
@@ -87,10 +87,10 @@ class TestRealShippedLocales:
     def test_all_supported_locales_load_without_error(self) -> None:
         translator = get_translator()
         for locale in SUPPORTED_LOCALES:
-            assert translator.t("ping_response", locale) == "Pong! 🏓"
+            assert translator.t("ping_response", locale) == "Pong! ▰"
 
     def test_module_level_convenience_function_works(self) -> None:
-        assert t("ping_response", DEFAULT_LOCALE) == "Pong! 🏓"
+        assert t("ping_response", DEFAULT_LOCALE) == "Pong! ▰"
 
     def test_get_translator_returns_the_same_cached_instance(self) -> None:
         assert get_translator() is get_translator()
@@ -241,8 +241,8 @@ class TestFormatting:
         _write_locale(tmp_path, "en-US", {"welcome": "Welcome, {name}!"})
         return Translator(locales_dir=tmp_path, supported_locales=supported, default_locale="en-US")
 
-    def test_only_template_commands_change(self, tmp_path: Path) -> None:
-        _write_locale(tmp_path, "en-US", {"example": "/aura-ask {message}"})
+    def test_member_commands_are_preserved(self, tmp_path: Path) -> None:
+        _write_locale(tmp_path, "en-US", {"example": "/lyvure-ask {message}"})
         translator = Translator(
             locales_dir=tmp_path, supported_locales=frozenset({"en-US"}), default_locale="en-US"
         )

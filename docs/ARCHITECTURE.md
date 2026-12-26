@@ -190,7 +190,7 @@ flowchart TD
     PREVIEW[Private preview] --> READ[Render saved configuration<br/>without claiming a window]
 ```
 
-The knowledge model is filled by moderators ("Add as Aura Fact",
+The knowledge model is filled by moderators ("Add as Lyvure Fact",
 `/lyvure-pending`) and by automatic extraction and backfill, which only ever
 stage candidates:
 

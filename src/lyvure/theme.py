@@ -84,26 +84,29 @@ class MessageKind(StrEnum):
     CONFIRM = "confirm"
 
 
-# One accent per kind (Stufe 6d: the brand's palette). Lyvure's own voice -- an
-# answer, a proactive answer, the digest, onboarding, the plan, a confirmation --
-# is a bronze-gold drawn from the brand gradient (#F5C542 > #B8860B > #8A6414);
-# the replies no model wrote are neutral greys, an error a muted red. Each is
-# tuned to the same luminance band (WCAG relative luminance 0.23) so it keeps at
-# least 3:1 contrast -- the WCAG 2.x bar for a non-text graphical element --
-# against Discord's light theme, its embed background and every dark variant at
-# once (the brand's own #B8860B falls just short of that on white). The strip is
-# a line, never a fill, and hue alone never separates two kinds: the symbols
-# below do.
+# Discord accepts one RGB strip across all client themes. Mix flat tints in
+# sRGB so every strip clears 3:1 on all six surfaces below. Lettering and
+# controls use native Discord colours. Text and symbols carry the status.
+def _discord_accent(mint: int, porcelain: int) -> int:
+    """Mix whole percentages of Electric Mint and Porcelain into Deep Pine."""
+    pine = 100 - mint - porcelain
+    channels = (
+        (a * pine + b * mint + c * porcelain + 50) // 100
+        for a, b, c in zip((25, 52, 52), (81, 239, 186), (241, 247, 245), strict=True)
+    )
+    return int.from_bytes(bytes(channels), "big")
+
+
 ACCENT_COLORS: Final[dict[MessageKind, int]] = {
-    MessageKind.ANSWER: 0xA0802B,  # gold
-    MessageKind.RELATED: 0x858585,  # neutral grey
-    MessageKind.LIMIT: 0x938270,  # warm grey
-    MessageKind.PROACTIVE: 0xA18033,  # gold, a shade warmer
-    MessageKind.ERROR: 0xC56B63,  # muted red
-    MessageKind.DIGEST: 0x988154,  # sand gold
-    MessageKind.ONBOARDING: 0xA27F3F,  # amber gold
-    MessageKind.PLAN: 0xAB7D0A,  # deep gold
-    MessageKind.CONFIRM: 0x8D8659,  # olive gold
+    MessageKind.ANSWER: _discord_accent(50, 1),
+    MessageKind.RELATED: _discord_accent(10, 35),
+    MessageKind.LIMIT: _discord_accent(5, 39),
+    MessageKind.PROACTIVE: _discord_accent(40, 10),
+    MessageKind.ERROR: _discord_accent(0, 43),
+    MessageKind.DIGEST: _discord_accent(30, 18),
+    MessageKind.ONBOARDING: _discord_accent(25, 22),
+    MessageKind.PLAN: _discord_accent(20, 27),
+    MessageKind.CONFIRM: _discord_accent(45, 5),
 }
 
 # The leading symbol of each kind (Stufe 6d). Monochrome text symbols only --
@@ -111,10 +114,10 @@ ACCENT_COLORS: Final[dict[MessageKind, int]] = {
 # colour emoji (lyvure.glyphs keeps the approved list and the check). One per kind
 # and no others in the chrome: a vocabulary of nine is learnable.
 KIND_SYMBOLS: Final[dict[MessageKind, str]] = {
-    MessageKind.ANSWER: "\u25ef",  # ◯ the ring: Lyvure answers
+    MessageKind.ANSWER: "▰",  # the solid cut for direct answers
     MessageKind.RELATED: "\u25a1",  # □ open: possibly related, nothing certain
     MessageKind.LIMIT: "\u25d4",  # ◔ a clock face: a limit until a time
-    MessageKind.PROACTIVE: "\u25ce",  # ◎ the ring, noticing
+    MessageKind.PROACTIVE: "▱",  # the open cut for suggestions
     MessageKind.ERROR: "\u2715",  # ✕ refused or failed
     MessageKind.DIGEST: "\u2261",  # ≡ a short page of lines
     MessageKind.ONBOARDING: "\u2192",  # → the way in

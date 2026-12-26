@@ -59,7 +59,7 @@ from lyvure.commands.preview_samples import (
 )
 from lyvure.db.connection import utc_day, utc_now
 from lyvure.db.cross_guild_budget import get_cross_guild_status
-from lyvure.glyphs import BRAND_ACCENT
+from lyvure.glyphs import BRAND_ACCENT, CROSS, TRIANGLE
 from lyvure.i18n import t
 from lyvure.llm_failures import KEY_ALARM, CallFailureKind, KeyAlarmStatus
 
@@ -127,10 +127,10 @@ def key_alarm_line(status: KeyAlarmStatus) -> str:
     if status.succeeded_since_refusal:
         assert status.last_success_at is not None  # implied by succeeded_since_refusal
         since = f"model calls have succeeded again since {_discord_time(status.last_success_at)}"
-        marker = "⚠️"
+        marker = TRIANGLE
     else:
         since = "**no model call has succeeded since**"
-        marker = "🚨"
+        marker = CROSS
     return (
         f"{marker} Last refusal of the LLM key: **{reason}** {_discord_time(status.last_refusal_at)} "
         f"(call: {status.last_refusal_purpose}); {status.refusals} refused call(s) since the bot "
@@ -211,7 +211,8 @@ async def operator_budget_command(interaction: discord.Interaction[LyvureClient]
     )
 
     embed = discord.Embed(
-        title="Cross-Guild Operator Budget (Phase 4a-2)",
+        title="Lyvure · Cross-Guild Operator Budget",
+        color=BRAND_ACCENT,
         description=(
             f"UTC day {status.day} · mode = {status.mode.value}\n"
             f"Rough, conservative estimate from documented worst-case per-call "

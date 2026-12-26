@@ -758,7 +758,7 @@ async def get_milestone_fact_ids(conn: aiosqlite.Connection, *, guild_id: int) -
     knowledge-model components, so it stays on the candidate and the confirmed
     fact keeps only a pointer back to it. The consequence, stated plainly
     because it is a real limitation rather than an oversight: a fact a moderator
-    typed in by hand through "Add as Aura Fact" was never categorised by
+    typed in by hand through "Add as Lyvure Fact" was never categorised by
     anything, so it can never appear in a digest's milestone section, however
     milestone-like its wording. Only automatically extracted, moderator-
     confirmed facts can.
@@ -812,7 +812,7 @@ async def get_confirmed_fact_categories(
     The same limitation applies here as there, restated because it matters
     just as much for a caller reading a full category map as for one reading
     only the milestone slice: a fact a moderator typed in by hand through "Add
-    as Aura Fact" was never categorised by anything, so it is simply absent
+    as Lyvure Fact" was never categorised by anything, so it is simply absent
     from the returned mapping. Callers must treat a missing key as
     "uncategorised", not as an error or as evidence the fact does not exist.
 

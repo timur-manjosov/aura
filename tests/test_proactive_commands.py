@@ -246,7 +246,7 @@ class TestDecisionTrailRendering:
 
         [field] = _sent_embed(interaction).fields
         assert "-0.456" in (field.value or "")
-        assert "✗" in (field.value or "")
+        assert "✕" in (field.value or "")
 
     async def test_a_passing_stage_shows_a_pass_marker(self, conn: aiosqlite.Connection) -> None:
         await _seed(conn, 1, decision=ELIGIBLE_TRAIL)
@@ -463,7 +463,7 @@ class TestSynthesisOutcomeRendering:
         await _invoke(interaction)
 
         value = _sent_embed(interaction).fields[0].value or ""
-        assert "✓" in value and "✗" in value
+        assert "✓" in value and "✕" in value
 
     async def test_no_synthesis_result_shows_the_no_answer_label_not_two_crosses(
         self, conn: aiosqlite.Connection

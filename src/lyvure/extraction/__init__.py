@@ -1,5 +1,5 @@
 """Automatic fact extraction (CLAUDE.md's Phase 3a): populating the knowledge model
-without waiting for a moderator to run the "Add as Aura Fact" context menu.
+without waiting for a moderator to run the "Add as Lyvure Fact" context menu.
 
 Phase 3a-1 built only the free, local first filter
 (lyvure.extraction.fact_worthiness) and the channel-scoping gate it would need

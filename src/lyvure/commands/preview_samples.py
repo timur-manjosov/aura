@@ -637,7 +637,7 @@ def screen_samples(locale: str, *, dashboard_url: str | None) -> list[ScreenSamp
     )
     return [
         ScreenSample(
-            "6d · /lyvure-help for an admin (with the Set up Aura button)",
+            "6d · /lyvure-help for an admin (with the Set up Lyvure button)",
             t("help_title", locale),
             build_help_text(settings, locale=locale, can_manage=True, dashboard_url=dashboard_url),
         ),

@@ -160,11 +160,11 @@ def build_statements(
 
 
 _SYSTEM_PROMPT: Final = """\
-You check an answer that a Discord bot called Aura is about to send. Aura \
+You check an answer that a Discord bot called Lyvure is about to send. Lyvure \
 answers questions about one server using only facts its members recorded. A \
 different model wrote the answer as separate statements: the lead (L), which \
 may use any of the numbered facts -- it need not mention all of them -- and \
-points (P1, P2, ...), each resting only on the facts listed after it. Aura \
+points (P1, P2, ...), each resting only on the facts listed after it. Lyvure \
 shows the facts as sources and adds any note about missing or conflicting \
 information itself; you see only what the model wrote.
 

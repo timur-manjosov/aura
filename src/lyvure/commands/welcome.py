@@ -1,4 +1,4 @@
-"""The message Lyvure posts once when it joins a server, and its "Set up Aura" button.
+"""The message Lyvure posts once when it joins a server, and its "Set up Lyvure" button.
 
 A freshly invited Lyvure reads nothing and posts nothing until someone configures
 it (every switch defaults to off), so without a word it looks broken. On its

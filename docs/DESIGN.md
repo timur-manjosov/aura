@@ -1,4 +1,4 @@
-# Lyvure web design system
+# Lyvure design system
 
 Stage 6q.6 uses the same components for the website and dashboard in
 `web/frontend`. The [brand guidelines](brand/BRAND.md) define the colours,
@@ -86,10 +86,25 @@ document title and visible text together. Choosing another language in the
 header applies to the current page and leaves the server's post language
 alone.
 
+## Discord · 6q.7
+
+Use the [Discord artwork](brand/IMAGE-MAPPING.md#discord) and the
+[client contrast rules](brand/BRAND.md#discord). Classic embeds and
+Components V2 share the same palette. Keep Discord text and controls native.
+The state stays legible in words even when two colour strips look similar.
+A filled cut ▰ introduces an answer, an open cut ▱ a proactive suggestion.
+A filled square ■ marks a current fact and an outline □ an open or replaced
+one. During review, a contradiction carries a warning, an explanation and
+an explicit moderator decision.
+
+Use the localized `fact_add_modal_title` for the Discord message menu,
+the modal and the guidance in help, setup, server health and the dashboard.
+The English registration is **Add as Lyvure Fact**.
+
 ---
 
 The following sections preserve historical decisions for 6d and 6e. Use
-the guidance above for current web work.
+the guidance above for current web and Discord work.
 
 ## Stufe 6d
 

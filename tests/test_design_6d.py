@@ -318,7 +318,10 @@ class TestTheAnswerLook:
         card = build_legacy_answer_card(
             "x", [_fact(1, "y")], question=None, locale="de", channel_names={}, proactive=True
         )
-        assert card.top_line == f"◎ {t('proactive_card_label', 'de')}"
+        assert (
+            card.top_line
+            == f"{KIND_SYMBOLS[MessageKind.PROACTIVE]} {t('proactive_card_label', 'de')}"
+        )
         assert unapproved_symbols(card.top_line or "") == set()
 
 
@@ -345,8 +348,11 @@ class TestEveryNewViewInEveryLocale:
             ask_caps=(10, 5, 25),
             dashboard_url=None,
         )
-        for sample in samples[:2]:  # digest and onboarding: no plan text in them
+        for sample in samples:
             embed = card_to_embed(sample.card)
+            _embed_within_limits(embed, sample.caption)
+            assert embed.colour is not None
+            assert embed.colour.value == ACCENT_COLORS[sample.card.kind]
             assert unapproved_symbols(embed.author.name or "") == set(), sample.caption
             assert unapproved_symbols(embed.footer.text or "") == set(), sample.caption
 

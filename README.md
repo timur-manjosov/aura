@@ -23,7 +23,7 @@ status (active, or superseded by a successor) and links between related facts:
    a static welcome message.
 4. **Periodic digest.** A post of what changed since the last one.
 
-Facts come from moderators ("Add as Aura Fact") and from automatic extraction
+Facts come from moderators ("Add as Lyvure Fact") and from automatic extraction
 of channel messages, which only proposes candidates for a moderator to
 confirm.
 
@@ -58,7 +58,7 @@ for both modes.
 | `/lyvure-ask question` | Ask about this server, with sources and a private fact list at the limit | everyone (30 s cooldown) | Free |
 | `/lyvure-help [welcome_dm]` | List commands or request one private copy of a recent welcome | everyone | Free |
 | `/lyvure-facts [query]` | List active facts, or the ones closest to a text | Manage Server | Free |
-| "Add as Aura Fact" (message menu) | Turn a message into a fact | Manage Server | Free |
+| "Add as Lyvure Fact" (message menu) | Turn a message into a fact | Manage Server | Free |
 | `/lyvure-supersede old_fact_id new_fact_id` | Retire a fact in favour of another | Manage Server | Free |
 | `/lyvure-link`, `/lyvure-unlink` | Mark or unmark two facts as related | Manage Server | Free |
 | `/lyvure-pending` | Review candidate facts and care suggestions | Manage Server | Free |

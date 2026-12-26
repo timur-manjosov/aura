@@ -30,6 +30,7 @@ from lyvure.db.source_guard import SourceWithdrawn, source_allowed, watch_snapsh
 from lyvure.display_safety import safe_inline
 from lyvure.embeddings import find_similar_facts
 from lyvure.facts_service import add_fact
+from lyvure.glyphs import BRAND_ACCENT
 from lyvure.i18n import t
 
 if TYPE_CHECKING:
@@ -361,7 +362,7 @@ async def list_facts_command(
     shown = facts[start : start + _LIST_DISPLAY_LIMIT]
     remaining = len(facts) - start - len(shown)
 
-    embed = discord.Embed(title=t("fact_list_title", locale))
+    embed = discord.Embed(color=BRAND_ACCENT, title=t("fact_list_title", locale))
     for fact_id, content, _status in shown:
         embed.add_field(
             name=f"#{fact_id}",
@@ -414,7 +415,9 @@ async def _respond_with_search_results(
         )
         return
 
-    embed = discord.Embed(title=t("fact_search_results_header", locale, query=display_query))
+    embed = discord.Embed(
+        color=BRAND_ACCENT, title=t("fact_search_results_header", locale, query=display_query)
+    )
     listed: set[int] = set()
     for fact_id, content in word_hits[:_LIST_DISPLAY_LIMIT]:
         listed.add(fact_id)
@@ -458,6 +461,7 @@ async def _respond_with_fact_detail(
         )
         return
     embed = discord.Embed(
+        color=BRAND_ACCENT,
         title=t("fact_detail_title", locale, fact_id=found.id),
         description=safe_inline(found.content, _DETAIL_FACT_LIMIT),
     )

@@ -52,6 +52,7 @@ from lyvure.db.backfill_runs import (
 from lyvure.db.backfill_state import count_backfill_calls_on
 from lyvure.db.connection import utc_day, utc_now
 from lyvure.db.extraction_channel_config import is_extraction_enabled
+from lyvure.glyphs import BRAND_ACCENT
 from lyvure.i18n import t
 
 if TYPE_CHECKING:
@@ -460,7 +461,7 @@ async def backfill_status(
     else:
         runs = await get_recent_runs(db, guild_id=interaction.guild_id, limit=_RECENT_RUN_LIMIT)
 
-    embed = discord.Embed(title=t("backfill_status_title", locale))
+    embed = discord.Embed(color=BRAND_ACCENT, title=t("backfill_status_title", locale))
     embed.description = t(
         "backfill_status_budget",
         locale,

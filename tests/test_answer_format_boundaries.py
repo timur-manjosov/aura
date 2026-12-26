@@ -100,7 +100,10 @@ _LEGACY_MODEL_CALLING_MODULES = frozenset(
 
 
 def test_only_the_answering_triggers_and_the_preview_use_the_new_format() -> None:
+    # Classic embeds share the palette, without importing answer logic.
+    assert set(_imports(_SRC / "glyphs.py")) & _NEW_MODULES == {"lyvure.theme"}
     assert _files_importing_new_modules() == {
+        "lyvure.glyphs",
         "lyvure.commands.ask",
         "lyvure.commands.operator",
         "lyvure.commands.preview_samples",

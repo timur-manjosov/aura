@@ -182,7 +182,7 @@ def _build_messages(candidates: list[QueuedMessage], channel_name: str) -> list[
     )
 
     system_prompt = (
-        "You are Aura's fact extractor for a Discord server. You are shown a "
+        "You are Lyvure's fact extractor for a Discord server. You are shown a "
         "batch of messages that a cheap pre-filter flagged as POSSIBLY worth "
         "remembering. Most of them are not. Your job is to find the ones that "
         "genuinely are, and to write each one as a single distilled "

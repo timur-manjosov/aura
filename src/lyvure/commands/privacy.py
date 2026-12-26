@@ -34,6 +34,7 @@ from lyvure.cooldown_stamps import claim, member_bucket
 from lyvure.db.connection import utc_now
 from lyvure.db.deletion import DeletionCounts, MemberDeletionMode, member_counts
 from lyvure.db.source_guard import watch_snapshot
+from lyvure.glyphs import BRAND_ACCENT
 from lyvure.i18n import t
 from lyvure.privacy.ledger import DeletionReason
 from lyvure.privacy.requests import execute_member_deletion, set_automatic_pause
@@ -418,7 +419,9 @@ async def privacy_command(interaction: discord.Interaction[LyvureClient]) -> Non
     locale = str(interaction.locale)
     settings = interaction.client.settings
     embed = discord.Embed(
-        title=t("privacy_title", locale), description=privacy_text(settings, locale)
+        color=BRAND_ACCENT,
+        title=t("privacy_title", locale),
+        description=privacy_text(settings, locale),
     )
     view = PrivacyView(
         settings=settings,

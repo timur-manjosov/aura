@@ -146,7 +146,7 @@
   "health_unknown": "점검할 수 없어요. ‘{retry}’을 누르거나 Discord에서 /lyvure-health를 실행하세요.",
   "health_threads_off": "스레드의 자동 답변이 꺼져 있어요. 상위 채널에서 테스트하세요.",
   "health_no_channels": "선택한 채널이 없어요. 아래에서 Lyvure가 학습하거나 답할 채널을 선택하고 ‘{apply}’을 누르세요.",
-  "health_no_facts": "활성 사실이 없어요. ‘{review}’ 탭에서 제안을 승인하거나 Discord 메시지의 앱 메뉴에서 Lyvure에 사실을 추가하세요.",
+  "health_no_facts": "활성 팩트가 없어요. ‘{review}’ 탭에서 제안을 승인하거나 Discord 메시지의 앱 메뉴에서 ‘Lyvure 팩트로 추가’를 선택하세요.",
   "health_locale": "지원되지 않는 언어여서 미국 영어를 사용해요. 설정에서 언어를 선택하세요.",
   "health_missing": "채널이 없거나 텍스트 채널이 아니에요. 설정에서 해제하거나 다른 채널을 선택하세요.",
   "health_archived": "보관된 대상이에요. 설정에서 활성 텍스트 채널을 선택하세요.",
