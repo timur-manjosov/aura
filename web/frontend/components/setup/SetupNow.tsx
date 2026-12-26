@@ -8,7 +8,7 @@ import { channelLabel, intervalLabel } from "@/lib/setupText";
 import styles from "./setup.module.css";
 
 type SetupNowProps = {
-  /** The setup as Aura has it now: the last read or the last apply, never the page's draft. */
+  /** The setup as Lyvure has it now: the last read or the last apply, never the page's draft. */
   state: SetupState;
   channelsById: ReadonlyMap<string, SetupChannel>;
   translate: Translate;
@@ -17,7 +17,7 @@ type SetupNowProps = {
 type Row = { key: string; title: string; on: boolean; value: string };
 
 /**
- * "What applies on this server right now": the four settings as Aura has
+ * "What applies on this server right now": the four settings as Lyvure has
  * them, one line each, before any change on this page. Each line carries its
  * state in words as well as in its mark (solid while on, outlined while off),
  * so the meaning never rests on shape or colour alone.

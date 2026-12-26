@@ -1,0 +1,18 @@
+.signature, .light, .dark {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.signature { margin-left: -5px; }
+.dark, :global([data-theme="dark"]) .light { display: none; }
+:global([data-theme="dark"]) .dark { display: inline-flex; }
+
+@media (max-width: 740px) {
+  .signature { margin-left: -4px; }
+  .light, .dark { gap: 6px; }
+  .signature svg:first-child { width: 32px; height: 32px; }
+}
+@media (max-width: 365px) {
+  .light, .dark { gap: 3px; }
+}

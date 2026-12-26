@@ -1,328 +1,56 @@
-/*
- * The hero. Mobile first: text, then the lit ring with the example record.
- * From 56rem the two stand side by side. The record's entries settle in one
- * after another as the page arrives; their base styles are where they end.
- */
-
-.hero {
-  position: relative;
-  overflow: hidden;
-  padding-block: clamp(var(--space-12), 7vw, var(--space-24)) clamp(var(--space-16), 8vw, var(--space-24));
-}
-
-.texture {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  opacity: 0.22;
-  mask-image: radial-gradient(60% 70% at 70% 40%, #000 0%, transparent 80%);
-}
-
-.textureImage {
-  object-fit: cover;
-}
-
-.inner {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-12);
-  max-width: var(--container-max);
-  margin-inline: auto;
-  padding-inline: var(--container-padding);
-}
-
-.content {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-6);
-  min-width: 0;
-}
-
-.eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0.3rem 0.8rem 0.3rem 0.5rem;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-full);
-  background: rgb(245 197 66 / 0.05);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--color-gold-300);
-}
-
-.eyebrowRing {
-  width: 0.7rem;
-  height: 0.7rem;
-  border: 2px solid currentColor;
-  border-top-color: transparent;
-  border-radius: 50%;
-  transform: rotate(45deg);
-}
-
-/* The display heading: warm white into gold, set tight. */
-.title {
-  max-width: 13ch;
-  font-size: var(--text-display);
-  font-weight: 600;
-  line-height: var(--leading-display);
-  letter-spacing: var(--tracking-display);
-  color: var(--color-gold-100);
-  background: var(--gradient-display);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+.intro { container-type: inline-size; text-align: center; padding: clamp(28px, 3vw, 56px) 0 40px; }
+.intro h1 {
+  font-size: clamp(64px, 5.95vw, 96px);
+  line-height: 1.04;
+  letter-spacing: -0.042em;
   text-wrap: balance;
-  /* Room for descenders, which background-clip would otherwise cut. */
-  padding-bottom: 0.08em;
+  hyphens: none;
 }
-
-:lang(ja) .title,
-:lang(ko) .title {
-  max-width: 16ch;
-  line-height: 1.15;
-  letter-spacing: -0.01em;
-}
-
-.body {
-  max-width: 34rem;
-  font-size: clamp(var(--text-base), 0.9rem + 0.4vw, var(--text-lg));
+.intro h1:lang(ja), .intro h1:lang(ko) { line-height: 1.18; letter-spacing: -0.04em; }
+.intro p {
+  margin: 20px auto 0;
+  max-width: 548px;
   color: var(--color-text-muted);
-  text-wrap: pretty;
+  font-size: clamp(18px, 1.42vw, 22px);
+  letter-spacing: -0.014em;
+  line-height: 1.46;
+  text-wrap: balance;
 }
-
-.actions {
+.actions, .actions a:last-child {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 550;
+  text-decoration: none;
+  color: var(--color-accent);
+  min-height: 40px;
 }
+.actions { flex-wrap: wrap; gap: 28px; margin-top: 24px; }
+.actions a:last-child:hover { text-decoration: underline; }
 
-.note {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  max-width: 30rem;
-  font-size: var(--text-sm);
-  color: var(--color-text-subtle);
+@media (min-width: 1000px) and (max-height: 820px) {
+  .intro { padding: 22px 0 32px; }
+  .intro h1 { font-size: clamp(62px, 5.25vw, 80px); }
+  .intro p { margin-top: 16px; font-size: 18px; }
+  .actions { margin-top: 20px; }
 }
-
-.noteMark {
-  flex: none;
-  width: 0.55rem;
-  height: 0.55rem;
-  margin-top: 0.45em;
-  border: 1.5px solid var(--color-gold-500);
-  transform: rotate(45deg);
+@media (max-width: 740px) {
+  .intro { padding: 32px 0; }
+  .intro h1 { font-size: min(11.6cqi, 10.45vw, 63px); line-height: 1.065; letter-spacing: -0.04em; }
+  .intro h1:lang(fr), .intro h1:lang(pl), .intro h1:lang(tr) { font-size: min(10.3cqi, 9.25vw, 56px); }
+  .intro p { max-width: 450px; font-size: 17px; }
 }
-
-/* --- the stage: the ring in a lit frame, the record over it ---------------- */
-
-.stage {
-  position: relative;
-  display: grid;
-  min-width: 0;
-  padding-bottom: var(--space-10);
+@media (max-width: 580px) {
+  .intro { padding: 24px 0 28px; }
+  .intro p { font-size: 16px; margin-top: 16px; }
+  .actions { gap: 10px; margin-top: 20px; }
+  .actions a:first-child { padding-inline: 12px; min-height: 46px; gap: 7px; font-size: 14px; }
+  .actions a:first-child svg:last-child { display: none; }
+  .actions a:last-child { font-size: 13px; gap: 4px; }
 }
-
-/* One warm light behind the ring. Static: it never pulses. */
-.halo {
-  position: absolute;
-  inset: 5% 10% 20%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgb(245 197 66 / 0.16), rgb(184 134 11 / 0.06) 55%, transparent 100%);
-  filter: blur(10px);
-  pointer-events: none;
-}
-
-.visual {
-  position: relative;
-  width: min(100%, 26rem);
-  aspect-ratio: 1;
-  margin-inline: auto;
-}
-
-.visualImage {
-  object-fit: contain;
-  /* Both pictures are 16:9 inside a square box, with their own dark ground:
-     fade that ground's edges into the page. */
-  mask-image: radial-gradient(50% 28% at 50% 50%, #000 55%, transparent 100%);
-}
-
-.record {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  width: min(100%, 22rem);
-  margin: calc(-1 * var(--space-16)) auto 0;
-  padding: var(--space-4);
-  background: var(--color-surface-glass);
-  border: 1px solid var(--color-line-hair);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-float);
-  backdrop-filter: blur(16px) saturate(130%);
-  -webkit-backdrop-filter: blur(16px) saturate(130%);
-}
-
-.recordLabel {
-  align-self: flex-end;
-  padding: 0 0.4rem;
-  border: 1px dashed var(--color-text-subtle);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--color-text-muted);
-}
-
-.entry {
-  position: relative;
-  display: flex;
-  gap: var(--space-3);
-  align-items: flex-start;
-  padding: var(--space-3);
-  border: 1px solid var(--color-line-hair);
-  border-radius: var(--radius-md);
-  background: rgb(255 255 255 / 0.02);
-}
-
-.entry > :first-child,
-.entryLinked > :nth-child(2) {
-  margin-top: 0.3rem;
-}
-
-.entryCurrent {
-  border-color: var(--color-line-strong);
-  background: linear-gradient(90deg, rgb(245 197 66 / 0.08), transparent 70%);
-}
-
-.entryOld {
-  border-style: dashed;
-  border-color: rgb(184 134 11 / 0.45);
-}
-
-.entryLinked {
-  margin-inline-start: var(--space-6);
-}
-
-/* The thin line that ties the linked fact to the current one. */
-.linkTick {
-  position: absolute;
-  top: -0.6rem;
-  bottom: 50%;
-  left: calc(-1 * var(--space-4));
-  width: var(--space-4);
-  border-left: 1px solid var(--color-line-strong);
-  border-bottom: 1px solid var(--color-line-strong);
-  border-bottom-left-radius: 6px;
-}
-
-[dir="rtl"] .linkTick {
-  left: auto;
-  right: calc(-1 * var(--space-4));
-  border-left: 0;
-  border-right: 1px solid var(--color-line-strong);
-}
-
-.entryMeta {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--color-text-subtle);
-}
-
-.entryText {
-  font-size: var(--text-sm);
-  line-height: var(--leading-snug);
-  color: var(--color-text);
-  overflow-wrap: anywhere;
-}
-
-.struck {
-  color: var(--color-text-muted);
-  text-decoration: line-through;
-  text-decoration-color: rgb(184 134 11 / 0.7);
-}
-
-@media (min-width: 56.0625rem) {
-  .inner {
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  }
-
-  .visual {
-    width: min(100%, 34rem);
-  }
-
-  .record {
-    position: absolute;
-    bottom: 0;
-    left: -8%;
-    margin: 0;
-  }
-}
-
-/* The entries settle in after the headline: the newest fact, then the one
-   it replaced, then the link. Only on arrival, never again. */
-@media (prefers-reduced-motion: no-preference) {
-  .visual {
-    animation: hero-ring-in 1200ms var(--ease-out) 120ms both;
-  }
-
-  .record {
-    animation: hero-rise 900ms var(--ease-out) 420ms both;
-  }
-
-  .entryCurrent {
-    animation: hero-rise 700ms var(--ease-out) 760ms both;
-  }
-
-  .entryOld {
-    animation: hero-settle 900ms var(--ease-out) 980ms both;
-  }
-
-  .entryLinked {
-    animation: hero-rise 700ms var(--ease-out) 1200ms both;
-  }
-}
-
-@keyframes hero-ring-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94) rotate(-8deg);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes hero-rise {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes hero-settle {
-  from {
-    opacity: 1;
-    transform: translateY(-46px) scale(1.02);
-  }
-  60% {
-    opacity: 0.6;
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+@media (max-width: 365px) {
+  .actions { flex-direction: column; gap: 4px; }
+  .actions a:last-child { font-size: 12px; }
 }

@@ -13,7 +13,7 @@ import {
 } from "@/components/knowledge/GuildNav";
 import { enterStyle } from "@/components/motion/useScrollReveal";
 import { Badge } from "@/components/ui/Badge";
-import { StatusMark } from "@/components/ui/StatusMark";
+import { Icon } from "@/components/ui/Icon";
 import { cleanDisplayText } from "@/lib/displayText";
 
 import styles from "./GuildCard.module.css";
@@ -23,7 +23,7 @@ export type GuildLine = {
   tone: "plain" | "warning" | "danger";
 };
 
-/** Whether Aura is in the server, in the shape language; null when unknown. */
+/** Whether Lyvure is in the server, in the shape language; null when unknown. */
 export type GuildPresence = { present: boolean; label: string } | null;
 
 type GuildCardProps = {
@@ -32,11 +32,12 @@ type GuildCardProps = {
   iconUrl: string | null;
   iconAlt: string;
   initial: string;
+  compactStatus?: string;
   /** Shown when a server name is empty after cleaning. */
   fallbackName: string;
   presence: GuildPresence;
   /** The plan badge, or null when plan information is unavailable. */
-  badge: { label: string; tone: "neutral" | "gold" } | null;
+  badge: { label: string; tone: "neutral" | "accent" } | null;
   lines: readonly GuildLine[];
   /** The card's main action, such as "Set up". */
   primaryAction?: ReactNode;
@@ -59,16 +60,14 @@ const GUILD_ICON_SIZE_PX = 48;
  * which actions a server gets is decided by the page from the backend's
  * answers.
  *
- * The name is cleaned once more here (lib/displayText) and isolated in a
- * `<bdi>`, so a right-to-left name cannot reorder the text around it. The
- * presence mark follows the shape language: a solid square when Aura is in
- * the server, a dashed one when it is not. No ID is ever shown.
+ * The name is cleaned, isolated with bdi and never replaced with an ID.
  */
 export function GuildCard({
   name,
   iconUrl,
   iconAlt,
   initial,
+  compactStatus,
   fallbackName,
   presence,
   badge,
@@ -80,6 +79,7 @@ export function GuildCard({
 }: GuildCardProps) {
   const { translate } = useTranslation();
   const headingId = useId();
+  const overview = areaLinks && guildSectionHref(areaLinks.guildId, "overview");
   const shownName = cleanDisplayText(name, fallbackName);
   // A stale or unreachable icon falls back to the initial instead of the
   // browser's broken-image glyph.
@@ -114,54 +114,51 @@ export function GuildCard({
             {initial}
           </span>
         )}
-        <div className={styles.heading}>
-          <h3 id={headingId} className={styles.name} title={shownName}>
-            <bdi>{shownName}</bdi>
-          </h3>
-          <div className={styles.meta}>
-            {presence && <StatusMark status={presence.present ? "current" : "outdated"} label={presence.label} showLabel />}
-            {badge && <Badge tone={badge.tone}>{badge.label}</Badge>}
-          </div>
-        </div>
+        <h3 id={headingId} className={styles.name}>
+          {overview ? <Link href={overview}><bdi>{shownName}</bdi></Link> : <bdi>{shownName}</bdi>}
+        </h3>
+        <div>{badge && <Badge tone={badge.tone}>{badge.label}</Badge>}</div>
+        {presence && (
+          <span className={styles.presence}>
+            <Icon name={presence.present ? "check" : "setup"} size={16} />
+            {compactStatus ? <><span className="visually-hidden">{presence.label}</span>{compactStatus}</> : presence.label}
+          </span>
+        )}
+        {overview && (
+          <Link className={styles.open} href={overview} aria-describedby={headingId}>
+            {translate("guilds_open")}<Icon name="right" size={16} />
+          </Link>
+        )}
       </div>
       {lines.length > 0 && (
         <div className={styles.lines}>
           {lines.map((line, index) => (
-            <p key={index} className={`${styles.line} ${styles[line.tone]}`}>
+            <p key={index} className={styles[line.tone]} role={line.tone === "danger" ? "alert" : undefined}>
               {line.text}
             </p>
           ))}
         </div>
       )}
-      {areaLinks && areaLinks.sections.length > 0 && (
-        <ul className={styles.areas}>
-          {areaLinks.sections.map((section) => (
-            <li key={section}>
-              {/* The card's heading names the server, so every "Knowledge"
-                  link is also told apart by assistive technology. */}
-              <Link
-                className={styles.area}
-                href={guildSectionHref(areaLinks.guildId, section)}
-                aria-describedby={headingId}
-              >
-                <SectionGlyph section={section} />
-                <span>{translate(SECTION_LABEL_KEYS[section])}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      {(primaryAction || secondaryActions) && (
-        <div className={styles.actions}>
-          {primaryAction}
-          {secondaryActions}
-        </div>
-      )}
+      {areaLinks ? (
+        <details className={styles.details}>
+          <summary aria-describedby={headingId}>{translate("guilds_details")}<Icon name="down" size={15} /></summary>
+          <ul className={styles.areas}>
+            {areaLinks.sections.map((section) => (
+              <li key={section}>
+                <Link className={styles.area} href={guildSectionHref(areaLinks.guildId, section)} aria-describedby={headingId}>
+                  <SectionGlyph section={section} />
+                  {translate(SECTION_LABEL_KEYS[section])}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <div className={styles.actions}>{primaryAction}{secondaryActions}</div>
+        </details>
+      ) : primaryAction}
     </li>
   );
 }
 
-/** The grid the cards sit in. */
-export function GuildGrid({ children }: { children: ReactNode }) {
-  return <ul className={styles.grid}>{children}</ul>;
+export function GuildGrid({ children, compact }: { children: ReactNode; compact: boolean }) {
+  return <ul className={styles.grid} data-compact={compact}>{children}</ul>;
 }

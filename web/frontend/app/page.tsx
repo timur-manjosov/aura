@@ -118,25 +118,26 @@ function summaryFigures(
   translate: Translate,
 ): SummaryFigure[] {
   const known = guilds.map((guild) => plans[guild.id]).filter((plan): plan is GuildPlan => plan !== undefined);
+  if (known.length !== guilds.length) {
+    return [{ key: "servers", label: translate("overview_stat_servers"), value: guilds.length }];
+  }
   return [
-    { key: "servers", label: translate("overview_stat_servers"), value: guilds.length, mark: "ring" },
+    { key: "servers", label: translate("overview_stat_servers"), value: guilds.length },
     {
       key: "paid",
       label: translate("overview_stat_pro"),
       value: known.filter((plan) => plan.tier === "pro").length,
-      mark: "solid",
     },
     {
       key: "free",
       label: translate("overview_stat_free"),
       value: known.filter((plan) => plan.tier === "free").length,
-      mark: "outline",
     },
     {
       key: "attention",
       label: translate("overview_stat_attention"),
       value: known.filter(needsAttention).length,
-      mark: "warning",
+      warning: true,
     },
   ];
 }
@@ -195,7 +196,7 @@ export default function HomePage() {
   // first client paint disagree with the HTML.
   useEffect(() => {
     const outcome = new URLSearchParams(window.location.search).get("checkout");
-    if (outcome !== null && outcome in CHECKOUT_NOTICES) {
+    if (outcome !== null && Object.hasOwn(CHECKOUT_NOTICES, outcome)) {
       setNotice(CHECKOUT_NOTICES[outcome]);
       setExpectSession(true);
     }
@@ -228,6 +229,7 @@ export default function HomePage() {
   }, [load]);
 
   const signOut = useCallback(async () => {
+    setNotice(null);
     await logout();
     setState({ status: "anonymous" });
   }, []);
@@ -249,7 +251,12 @@ export default function HomePage() {
   );
 
   const allGuilds = useMemo(() => (state.status === "signed-in" ? state.guilds : []), [state]);
-  const list = useGuildList(allGuilds);
+  const plans = state.status === "signed-in" ? state.plans : null;
+  const filters = useMemo<Partial<Record<string, (guild: ManageableGuild) => boolean>>>(() => plans ? {
+    overview_stat_free: (guild: ManageableGuild) => plans[guild.id]?.tier === "free",
+    overview_stat_pro: (guild: ManageableGuild) => plans[guild.id]?.tier === "pro",
+  } : {}, [plans]);
+  const list = useGuildList<ManageableGuild>(allGuilds, filters);
 
   const anyFreeGuild =
     state.status === "signed-in" &&
@@ -287,24 +294,22 @@ export default function HomePage() {
     <PageShell headerAction={headerAction} mode="app">
       <Container className={styles.dashboard}>
         <header className={`${styles.header} enter`}>
-          <p className={styles.kicker}>
-            <span className={styles.kickerMark} aria-hidden="true" />
-            {translate("dashboard_heading")}
-          </p>
-          <h1>
-            {state.status === "signed-in" && displayName(state.user) !== ""
-              ? translate("dashboard_greeting", { name: displayName(state.user) })
-              : translate("dashboard_heading")}
-          </h1>
-          <p className={styles.lead}>{translate("dashboard_lead")}</p>
+          <div>
+            <p className="eyebrow">{translate("my_servers")}</p>
+            <h1>
+              {state.status === "signed-in" && displayName(state.user) !== ""
+                ? translate("dashboard_greeting", { name: displayName(state.user) })
+                : translate("dashboard_heading")}
+            </h1>
+            <p className={styles.lead}>{translate("dashboard_lead")}</p>
+          </div>
+          {state.status === "signed-in" && state.plans !== null && state.guilds.length > 0 && (
+            <OverviewSummary
+              label={translate("overview_summary_label")}
+              figures={summaryFigures(state.guilds, state.plans, translate)}
+            />
+          )}
         </header>
-
-        {state.status === "signed-in" && state.plans !== null && state.guilds.length > 0 && (
-          <OverviewSummary
-            label={translate("overview_summary_label")}
-            figures={summaryFigures(state.guilds, state.plans, translate)}
-          />
-        )}
 
         {notice !== null && (
           <Notice tone={notice === "checkout_success_notice" ? "success" : "info"} live>
@@ -316,34 +321,33 @@ export default function HomePage() {
 
         {loadError}
 
-
         {state.status === "signed-in" && (
           <section className={styles.guilds} aria-labelledby="guilds-heading">
-            <h2 id="guilds-heading">{translate("guilds_heading")}</h2>
+            <h2 className="visually-hidden" id="guilds-heading">{translate("guilds_heading")}</h2>
             {state.plans === null && <Notice tone="warning">{translate("billing_unavailable")}</Notice>}
-            {anyFreeGuild && <p className={styles.lead}>{translate("pro_features_note")}</p>}
             {state.guilds.length > 0 && <GuildListToolbar total={state.guilds.length} list={list} />}
             {state.guilds.length === 0 ? (
-              <EmptyState
-                title={translate("guilds_empty_title")}
-                body={translate("guilds_empty_body")}
-                imageAlt={translate("image_alt_empty")}
-              />
+              <EmptyState title={translate("guilds_empty_title")} body={translate("guilds_empty_body")}>
+                <LinkButton href="/setup">{translate("my_servers")}</LinkButton>
+              </EmptyState>
             ) : list.shown.length === 0 ? (
               <p className={styles.lead} role="status">
                 {translate("guilds_filter_empty")}
               </p>
             ) : (
-              <GuildGrid>
+              <GuildGrid compact={list.compact}>
                 {list.shown.map((guild, order) => {
                   const plan = state.plans?.[guild.id] ?? null;
                   const description = plan ? planDescription(plan, translate, locale) : null;
                   const busy = busyGuild === guild.id;
                   const lines: GuildLine[] = [];
+                  if (!plan && state.plans !== null) {
+                    lines.push({ text: translate("billing_unavailable"), tone: "warning" });
+                  }
                   if (description) {
                     lines.push({
                       text: description,
-                      tone: plan?.standing === "payment_grace" ? "warning" : "plain",
+                      tone: plan && needsAttention(plan) ? "warning" : "plain",
                     });
                   }
                   if (plan && plan.active_subscription_count > 1) {
@@ -365,7 +369,7 @@ export default function HomePage() {
                       iconUrl={guildIconUrl(guild)}
                       iconAlt={translate("guild_icon_alt", { name: shownName })}
                       initial={guildInitial(shownName)}
-                      // The backend lists only servers Aura is a member of.
+                      // The backend lists only servers Lyvure is a member of.
                       presence={{ present: true, label: translate("guild_status_present") }}
                       badge={
                         plan
@@ -377,7 +381,7 @@ export default function HomePage() {
                                     ? "plan_badge_pro"
                                     : "plan_badge_free",
                               ),
-                              tone: plan.tier === "pro" ? "gold" : "neutral",
+                              tone: plan.tier === "pro" ? "accent" : "neutral",
                             }
                           : null
                       }
@@ -414,6 +418,7 @@ export default function HomePage() {
                 })}
               </GuildGrid>
             )}
+            {anyFreeGuild && <p className={styles.lead}>{translate("pro_features_note")}</p>}
             <GuildListMore remaining={list.remaining} onMore={list.showMore} />
           </section>
         )}

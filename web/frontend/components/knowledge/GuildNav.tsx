@@ -4,16 +4,17 @@ import Link from "next/link";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 
-import setupStyles from "@/components/setup/setup.module.css";
+import { Icon, type IconName } from "@/components/ui/Icon";
 
 import styles from "./knowledge.module.css";
 
-/** The five areas of one server's dashboard (the plan since Stufe 6b). */
-export type GuildSection = "setup" | "knowledge" | "review" | "data" | "plan";
+/** The server overview and its five dedicated areas. */
+export type GuildSection = "overview" | "setup" | "knowledge" | "review" | "data" | "plan";
 
-export const GUILD_SECTIONS: readonly GuildSection[] = ["setup", "knowledge", "review", "data", "plan"];
+export const GUILD_SECTIONS: readonly GuildSection[] = ["overview", "knowledge", "review", "setup", "data", "plan"];
 
 export const SECTION_LABEL_KEYS: Readonly<Record<GuildSection, string>> = {
+  overview: "nav_section_overview",
   setup: "nav_section_setup",
   knowledge: "nav_section_knowledge",
   review: "nav_section_review",
@@ -32,20 +33,23 @@ export function guildSectionHref(guildId: string, section: GuildSection): string
   return section === "setup" ? base : `${base}&section=${section}`;
 }
 
-/** An area's glyph, drawn from the brand's shapes; decoration only. */
+const GLYPHS: Record<GuildSection, IconName> = {
+  overview: "grid",
+  knowledge: "book",
+  review: "review",
+  setup: "setup",
+  data: "shield",
+  plan: "card",
+};
+
 export function SectionGlyph({ section }: { section: GuildSection }) {
-  return <span className={`${setupStyles.kickerGlyph} ${setupStyles[`glyph_${section}`]}`} aria-hidden="true" />;
+  return <Icon name={GLYPHS[section]} />;
 }
 
-/**
- * The calm row of links between a server's areas; the current one is marked
- * for every reader (aria-current, a raised surface and its glyph in gold).
- * On a narrow screen the row scrolls sideways rather than wrapping.
- */
 export function GuildNav({ guildId, current }: { guildId: string; current: GuildSection }) {
   const { translate } = useTranslation();
   return (
-    <nav className={styles.nav} aria-label={translate("nav_guild_label")}>
+    <nav aria-label={translate("nav_guild_label")}>
       <ul className={styles.navList}>
         {GUILD_SECTIONS.map((section) => (
           <li key={section}>

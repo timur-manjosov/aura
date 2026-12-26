@@ -41,7 +41,7 @@ SOURCE_DIRECTORIES: Final = ("app", "components", "lib")
 IMAGE_SUFFIXES: Final = {".webp", ".png"}
 IMAGE_PATH_IN_SOURCE: Final = re.compile(r"""/images/([A-Za-z0-9_./-]+\.(?:webp|png))""")
 REGISTRY_ENTRY: Final = re.compile(
-    r"""image\(\s*"(?P<path>[^"]+)",\s*(?P<width>\d+),\s*(?P<height>\d+),"""
+    r'url: "/images/(?P<path>[^"]+)",\s*width: (?P<width>\d+),\s*height: (?P<height>\d+),'
 )
 
 EXPECTED_RUNTIME_COPIES: Final = {
@@ -167,7 +167,20 @@ class TestEveryReferencedImageExists:
         assert missing == []
 
     def test_the_registry_lists_images(self) -> None:
-        assert len(registry_entries()) >= 10
+        registered = {name for name, _, _ in registry_entries()}
+        documented = {
+            str(entry["file"])
+            for entry in manifest_entries()
+            if not str(entry["file"]).startswith(DISCORD_PREFIX)
+        }
+        published = {
+            path.relative_to(PUBLIC_IMAGES).as_posix()
+            for path in PUBLIC_IMAGES.rglob("*")
+            if path.is_file()
+        }
+        assert registered == documented == published == {"social/lyvure-v1-1200x630.png"}
+        assert image_size(FRONTEND / "app/icon.png") == (192, 192)
+        assert image_size(FRONTEND / "app/apple-icon.png") == (180, 180)
 
     @pytest.mark.parametrize("entry", registry_entries(), ids=lambda entry: entry[0])
     def test_every_registered_image_exists_at_its_declared_size(
@@ -183,3 +196,20 @@ class TestEveryReferencedImageExists:
             resolved = (PUBLIC_IMAGES / name).resolve()
             assert resolved.is_relative_to(PUBLIC_IMAGES.resolve()), name
             assert ".." not in Path(name).parts, name
+
+
+def test_inline_lyvure_signatures_match_the_four_original_masters() -> None:
+    source = (FRONTEND / "components/brand/LyvureMark.tsx").read_bytes()
+    variants = re.findall(rb"<span className=\{styles\.(light|dark)\}>(.*?)</span>", source, re.S)
+    assert [mode for mode, _ in variants] == [b"light", b"dark"]
+    for mode, pair in variants:
+        images = re.findall(rb"<svg.*?</svg>", pair, re.S)
+        for part, image in zip(("monogram", "wordmark"), images, strict=True):
+            path = MANIFEST.parent / "lyvure" / f"{part}-{mode.decode()}.svg"
+            master = path.read_bytes()
+            assert re.findall(rb'viewBox="[^"]+"', image) == re.findall(rb'viewBox="[^"]+"', master)
+            # Compare the complete path data as bytes, including whitespace and precision.
+            assert re.findall(rb' d="([^"]+)"', image) == re.findall(rb' d="([^"]+)"', master)
+            assert re.findall(rb' fill="([^"]+)"', image) == re.findall(rb' fill="([^"]+)"', master)
+            assert image.count(b'fillRule="evenodd"') == master.count(b'fill-rule="evenodd"')
+            assert b'aria-hidden="true"' in image

@@ -82,7 +82,7 @@ export function fetchCandidatePage(guildId: string, cursor: number | null): Prom
   return requestParsed(`${path}${suffix}`, (value) => parseCandidatePage(value, guildId));
 }
 
-/** What Aura keeps for a server, counted, and how long. */
+/** What Lyvure keeps for a server, counted, and how long. */
 export function fetchDataOverview(guildId: string): Promise<ApiResult<DataOverview>> {
   const path = knowledgePath(guildId, "/data");
   if (path === null) {

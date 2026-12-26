@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { AccountMenu } from "@/components/dashboard/AccountMenu";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { PageShell } from "@/components/site/PageShell";
+import { Icon } from "@/components/ui/Icon";
 import { LinkButton } from "@/components/ui/Button";
 import { Container } from "@/components/ui/Container";
 import { logout, type CurrentUser } from "@/lib/api";
@@ -54,13 +55,13 @@ const SIGN_IN_STEPS: readonly string[] = ["signin_step_scopes", "signin_step_ser
  * Both cases reach the page as the same answer ("not signed in"), so the
  * panel names both rather than guessing which one it is. The steps describe
  * the backend's Discord login as it is: the `identify` and `guilds` scopes,
- * only servers the user may manage, and no password through Aura.
+ * only servers the user may manage, and no password through Lyvure.
  */
 export function SignedOutNotice() {
   const { translate } = useTranslation();
   return (
     <section className={styles.signIn} aria-labelledby="sign-in-heading">
-      <span className={styles.signInRing} aria-hidden="true" />
+      <Icon name="server" size={32} />
       <div className={styles.signInBody}>
         <h2 id="sign-in-heading" className={styles.signInTitle}>
           {translate("signin_title")}

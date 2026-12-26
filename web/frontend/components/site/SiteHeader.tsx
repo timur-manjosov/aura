@@ -1,143 +1,84 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { AuraMark } from "@/components/brand/AuraMark";
+import { LyvureMark } from "@/components/brand/LyvureMark";
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { LinkButton } from "@/components/ui/Button";
+import { Container } from "@/components/ui/Container";
+import { Icon } from "@/components/ui/Icon";
 import { SUPPORTED_LOCALES } from "@/lib/i18n";
 import { t } from "@/lib/locales";
-import { LOGIN_PATH, REPOSITORY_URL, SECTION_IDS } from "@/lib/site";
+import { LOGIN_PATH, SECTION_IDS } from "@/lib/site";
 
+import { HeaderMenu } from "./HeaderMenu";
+import { ThemeSwitch } from "./ThemeSwitch";
 import styles from "./SiteHeader.module.css";
 
-/**
- * Which links the header carries: the landing page's sections for a visitor,
- * the signed-in areas for an admin.
- */
 export type HeaderMode = "site" | "app";
 
-type SiteHeaderProps = {
-  /**
-   * What sits at the right end of the header. Defaults to "Open dashboard",
-   * which starts the Discord login; signed-in pages pass the account menu.
-   */
-  action?: ReactNode;
-  mode?: HeaderMode;
-};
-
-type HeaderLink = { href: string; key: string; external?: boolean };
-
-const SITE_LINKS: readonly HeaderLink[] = [
-  // Plain anchors: on "/" they scroll, elsewhere they load "/" at the section.
-  { href: `/#${SECTION_IDS.features}`, key: "nav_features" },
-  { href: `/#${SECTION_IDS.privacy}`, key: "nav_privacy" },
-  { href: `/#${SECTION_IDS.pricing}`, key: "nav_pricing" },
-  { href: REPOSITORY_URL, key: "nav_github", external: true },
-];
-
-const APP_LINKS: readonly HeaderLink[] = [
-  { href: "/", key: "nav_app_servers" },
-  { href: "/setup", key: "nav_app_setup" },
-  { href: REPOSITORY_URL, key: "nav_github", external: true },
-];
-
-/**
- * Whether the page has been scrolled past its first pixels, observed on a
- * one-pixel sentinel rather than on every scroll event.
- */
-function useScrolledPast(): [boolean, React.RefObject<HTMLDivElement | null>] {
-  const sentinel = useRef<HTMLDivElement>(null);
-  const [scrolled, setScrolled] = useState(false);
-  useEffect(() => {
-    const target = sentinel.current;
-    if (target === null || typeof IntersectionObserver === "undefined") {
-      return;
-    }
-    const observer = new IntersectionObserver(([entry]) => setScrolled(!entry.isIntersecting));
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, []);
-  return [scrolled, sentinel];
-}
-
-/**
- * The header every page shares: the logo home, the links of the current
- * mode, and the action on the right.
- *
- * It is glass over the page: transparent at the top, and once the page
- * scrolls a blurred surface and a hairline fade in under it, so the header
- * separates itself only when there is something to separate from. On narrow
- * screens the links move to their own row and scroll sideways instead of
- * collapsing into a menu button: three or four short links fit, and a menu
- * would need script and state for no gain.
- */
-export function SiteHeader({ action, mode = "site" }: SiteHeaderProps) {
-  const { locale, chooseLocale, translate } = useTranslation();
-  const [scrolled, sentinel] = useScrolledPast();
-  const links = mode === "app" ? APP_LINKS : SITE_LINKS;
+export function ProductLinks() {
+  const { translate } = useTranslation();
   return (
     <>
-      <div ref={sentinel} className={styles.sentinel} aria-hidden="true" />
-      <header className={styles.header} data-scrolled={scrolled}>
-        <div className={styles.inner}>
-          <Link href="/" className={styles.brand} aria-label={translate("home_link_label")}>
-            <AuraMark size={26} />
-            <span>{translate("app_name")}</span>
-          </Link>
-          <nav className={styles.nav} aria-label={translate("nav_label")}>
-            <ul className={styles.links}>
-              {links.map((link) => (
-                <li key={link.key}>
-                  {link.external ? (
-                    <a className={styles.link} href={link.href} target="_blank" rel="noopener noreferrer">
-                      {translate(link.key)}
-                      <span className={styles.external} aria-hidden="true" />
-                      <span className="visually-hidden"> {translate("external_link_hint")}</span>
-                    </a>
-                  ) : mode === "app" ? (
-                    <Link className={styles.link} href={link.href}>
-                      {translate(link.key)}
-                    </Link>
-                  ) : (
-                    <a className={styles.link} href={link.href}>
-                      {translate(link.key)}
-                    </a>
-                  )}
-                </li>
-              ))}
-            </ul>
-            <label className={styles.language} title={translate("site_language")}>
-              <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
-                strokeWidth="1.5" aria-hidden="true">
-                <circle cx="10" cy="10" r="8" />
-                <ellipse cx="10" cy="10" rx="3.5" ry="8" />
-                <path d="M2 10h16" />
-              </svg>
-              <span aria-hidden="true">{locale.slice(0, 2).toUpperCase()}</span>
-              <select
-                aria-label={translate("site_language")}
-                value={locale}
-                onChange={(event) => chooseLocale(event.target.value)}
-              >
-                {SUPPORTED_LOCALES.map((code) => (
-                  <option key={code} value={code} lang={code}>
-                    {t("setup_language_name", code)}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </nav>
-          <div className={styles.cta}>
-            {action ?? (
-              <LinkButton href={LOGIN_PATH} size="small" plain>
-                {translate("nav_open_dashboard")}
-              </LinkButton>
-            )}
-          </div>
-        </div>
-      </header>
+      <a href={`/#${SECTION_IDS.features}`}>{translate("nav_features")}</a>
+      <a href={`/#${SECTION_IDS.privacy}`}>{translate("nav_privacy")}</a>
+      <a href={`/#${SECTION_IDS.pricing}`}>{translate("nav_pricing")}</a>
     </>
+  );
+}
+
+export function HomeLink() {
+  const { translate } = useTranslation();
+  return <Link href="/" aria-label={translate("home_link_label")} className={styles.brand}><LyvureMark /></Link>;
+}
+
+function LanguageMenu() {
+  const { locale, chooseLocale, translate } = useTranslation();
+  return (
+    <HeaderMenu
+      kind="language"
+      label={`${translate("site_language")} · ${t("setup_language_name", locale)}`}
+      trigger={<><Icon name="globe" /><span>{locale.slice(0, 2).toUpperCase()}</span><Icon name="down" size={14} /></>}
+    >
+      {SUPPORTED_LOCALES.map((code) => (
+        <button type="button" key={code} aria-pressed={locale === code} onClick={() => chooseLocale(code)}>
+          <span lang={code}>{t("setup_language_name", code)}</span>
+          {code === locale && <Icon name="check" size={16} />}
+          <small>{code}</small>
+        </button>
+      ))}
+    </HeaderMenu>
+  );
+}
+
+export function SiteHeader({ action, mode = "site" }: { action?: ReactNode; mode?: HeaderMode }) {
+  const { translate } = useTranslation();
+  const app = mode === "app";
+  return (
+    <header className={styles.header}>
+      <Container className={`${styles.inner} ${app ? styles.app : ""}`}>
+        <HomeLink />
+        {!app && <nav aria-label={translate("nav_label")}><ProductLinks /></nav>}
+        <div className={styles.options}>
+          {app && <Link className={styles.link} href="/setup"><Icon name="server" />{translate("my_servers")}</Link>}
+          <ThemeSwitch />
+          <LanguageMenu />
+          <i aria-hidden="true" />
+          {action ?? (app ? <span className={styles.placeholder} aria-hidden="true" /> : (
+            <>
+              <LinkButton href={LOGIN_PATH} className={styles.login} plain>
+                <Icon name="discord" />{translate("nav_login")}
+              </LinkButton>
+              <HeaderMenu kind="menu" label={translate("nav_label")} trigger={<Icon name="menu" size={22} />}>
+                <ProductLinks />
+                <LinkButton href={LOGIN_PATH} plain><Icon name="discord" />{translate("login_button")}</LinkButton>
+              </HeaderMenu>
+            </>
+          ))}
+        </div>
+      </Container>
+    </header>
   );
 }

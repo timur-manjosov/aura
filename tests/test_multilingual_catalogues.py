@@ -15,7 +15,7 @@ from lyvure.db.backfill_runs import BackfillState
 from lyvure.db.care import SuggestionKind
 from lyvure.db.pending_facts import FactCategory, SupersessionRelationship
 from lyvure.db.proactive_signals import _DELIVERY_STOPS, WITHHELD_REASONS
-from lyvure.i18n import SUPPORTED_LOCALES, t
+from lyvure.i18n import SUPPORTED_LOCALES
 from lyvure.onboarding.listener import WelcomeResult
 from lyvure.setup_flow import ChangeKind
 from lyvure.setup_health import Issue
@@ -78,6 +78,19 @@ def test_web_catalogue_references() -> None:
     dynamic = _shared()
     for prefix in re.findall(r'key: "((?:moment|model)_\w+)"', sources):
         dynamic.update({f"{prefix}_title", f"{prefix}_body"})
+    for prefix in (
+        "change_sources",
+        "control_review",
+        "moment_proactive",
+        "moment_onboarding",
+        "moment_digest",
+        "control_languages",
+        "control_deletion",
+        "control_encryption",
+        "control_logs",
+        "control_open_source",
+    ):
+        dynamic.update({f"{prefix}_title", f"{prefix}_body"})
     for plan in ("free", "pro", "pro_plus"):
         dynamic.update({f"pricing_{plan}_title", f"pricing_{plan}_intro"})
     dynamic.update(
@@ -86,7 +99,23 @@ def test_web_catalogue_references() -> None:
     _check(_WEB / "lib/locales/en-US.json", sources, dynamic)
 
 
-def test_web_health_names_the_discord_menu_entry() -> None:
+def test_web_health_describes_both_paths_to_a_first_fact() -> None:
+    # The Discord action keeps its old name until 6q.7. Point to the Apps
+    # menu and describe the action without quoting a label that is not live.
+    menu = {
+        "de": "Apps-Menü",
+        "en-US": "Apps menu",
+        "es-ES": "Aplicaciones",
+        "fr": "Applications",
+        "ja": "アプリメニュー",
+        "ko": "앱 메뉴",
+        "pl": "Aplikacje",
+        "pt-BR": "Apps",
+        "tr": "Uygulamalar",
+    }
     for locale in SUPPORTED_LOCALES:
         catalogue = json.loads((_WEB / f"lib/locales/{locale}.json").read_text(encoding="utf-8"))
-        assert t("fact_add_modal_title", locale) in catalogue["health_no_facts"]
+        hint = catalogue["health_no_facts"]
+        assert "{review}" in hint
+        assert "Discord" in hint and menu[locale] in hint
+        assert "Lyvure" in hint and "Aur" not in hint

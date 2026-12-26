@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * What Aura keeps for one server, counted, and how a server deletes or
+ * What Lyvure keeps for one server, counted, and how a server deletes or
  * exports it -- in Discord. The web deletes and exports nothing.
  *
  * The commands named here are the bot's own (lyvure.commands.data_admin and
@@ -54,7 +54,8 @@ export function DataView({ guildId }: { guildId: string }) {
     <KnowledgeFrame
       guildId={guildId}
       section="data"
-      heading={data === null ? translate("nav_section_data") : translate("data_page_heading", { name: data.guild.name })}
+      guildName={data?.guild.name}
+      heading={translate("data_title")}
       lead={translate("data_page_lead")}
       user={user}
       onSignedOut={() => setState({ status: "signed-out" })}

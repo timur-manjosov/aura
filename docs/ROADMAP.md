@@ -89,8 +89,13 @@ the affected scenarios after fixes.
   deployment templates, storage defaults, 22 slash commands and internal
   API identifiers. See [compatibility and rollback](../DEPLOYMENT.md#6q5-cutover-and-rollback).
   The public rollout remains gated on the following steps.
-- [ ] **6q.6 Next** — Apply the identity to the public site, dashboard and metadata.
-- [ ] 6q.7 Integrate Discord artwork, embeds and copy across all nine locales.
+- [x] **6q.6 ✅ Complete** — Applied [Concept A](DESIGN.md) to the public
+  site, both server directories and the dashboard. Added a source demo,
+  an optional per-server overview, light and dark themes, new icons and
+  social metadata. Updated all nine web catalogues. Verified the production
+  build in Chromium against local fixtures. Search indexing stays off.
+- [ ] **6q.7 Next** — Integrate Discord artwork, embeds, the fact context
+  menu and bot copy across all nine locales.
 - [ ] 6q.8 Verify the complete transition, including links, redirect, responsive
   layouts, accessibility, residual old names and the rehearsal gates below.
 

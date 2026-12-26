@@ -35,16 +35,7 @@ PLAN_VIEW: Final = COMPONENTS / "plan" / "PlanView.tsx"
 SETUP_NOW: Final = COMPONENTS / "setup" / "SetupNow.tsx"
 
 PLAN_KEYS: Final = ("free", "pro", "pro_plus")
-LANDING_STORY: Final = (
-    "Hero",
-    "ProblemSection",
-    "HowSection",
-    "MomentsSection",
-    "ChangeSection",
-    "ControlSection",
-    "PricingSection",
-    "ClosingSection",
-)
+LANDING_STORY: Final = ("Hero", "MomentsSection", "ControlSection", "PricingSection")
 # A digit next to a currency sign or code, in either order: an amount.
 CURRENCY_AMOUNT: Final = re.compile(
     r"(?:[$€£¥₩₺]|R\$|zł|USD|EUR|TL)\s*\d|\d[\d.,]*\s*(?:[$€£¥₩₺]|R\$|zł|USD|EUR|TL|円|원)"
@@ -91,7 +82,7 @@ class TestPricing:
 
 
 class TestLandingStory:
-    def test_the_sections_tell_problem_solution_proof_trust_plans_way_in(self) -> None:
+    def test_the_sections_show_product_features_privacy_and_plans(self) -> None:
         source = _read(LANDING_PAGE)
         positions = [source.index(f"<{section} />") for section in LANDING_STORY]
         assert positions == sorted(positions)
@@ -101,25 +92,26 @@ class TestExamples:
     def test_the_distill_scene_is_hidden_from_assistive_technology_and_captioned(self) -> None:
         source = _read(DISTILL_SCENE)
         assert 'aria-hidden="true"' in source
-        assert 'translate("distill_caption")' in source
-        assert 'translate("hero_record_label")' in source
+        assert 'translate("distill_caption")' in _read(LANDING / "MomentsSection.tsx")
+        assert 'translate("demo_label")' in _read(LANDING / "AskDemo.tsx")
 
     def test_the_hero_record_is_labelled_as_an_example(self) -> None:
-        assert 'translate("hero_record_label")' in _read(HERO)
+        assert "<AskDemo" in _read(HERO)
+        assert 'translate("demo_card_example")' in _read(LANDING / "AskDemo.tsx")
 
     def test_every_example_label_says_invented_in_english_and_german(self) -> None:
         catalogues = _catalogues()
-        assert "invented" in catalogues["en-US"]["hero_record_label"].lower()
-        assert "erfunden" in catalogues["de"]["hero_record_label"].lower()
+        assert "invented" in catalogues["en-US"]["demo_label"].lower()
+        assert "erfunden" in catalogues["de"]["demo_label"].lower()
         assert "invented" in catalogues["en-US"]["distill_caption"].lower()
         assert "erfunden" in catalogues["de"]["distill_caption"].lower()
 
 
 class TestMotion:
     def test_the_distill_scene_pauses_off_screen_and_lets_go_of_its_observer(self) -> None:
-        source = _read(DISTILL_SCENE)
+        source = _read(LANDING / "useDemo.ts")
         assert "new IntersectionObserver(" in source
-        assert "observer.disconnect()" in source
+        assert "observer?.disconnect()" in source
         assert 'typeof IntersectionObserver === "undefined"' in source
 
     def test_the_overview_staggers_only_the_first_cards(self) -> None:

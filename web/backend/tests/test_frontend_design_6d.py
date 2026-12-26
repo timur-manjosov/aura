@@ -23,7 +23,7 @@ LIB: Final = FRONTEND / "lib"
 LOCALES: Final = LIB / "locales"
 ASK_DEMO: Final = FRONTEND / "components" / "landing" / "AskDemo.tsx"
 ASK_DEMO_STYLES: Final = FRONTEND / "components" / "landing" / "AskDemo.module.css"
-MOMENTS: Final = FRONTEND / "components" / "landing" / "MomentsSection.tsx"
+HERO: Final = FRONTEND / "components" / "landing" / "Hero.tsx"
 FACT_DETAIL: Final = FRONTEND / "components" / "knowledge" / "FactDetail.tsx"
 REVIEW_VIEW: Final = FRONTEND / "components" / "knowledge" / "ReviewView.tsx"
 KNOWLEDGE_STYLES: Final = FRONTEND / "components" / "knowledge" / "knowledge.module.css"
@@ -86,8 +86,8 @@ def _skip(tmp_path: Path, skipped: list[int], candidate_id: int) -> list[int]:
 
 
 class TestTheAskExample:
-    def test_it_sits_in_the_moments_section(self) -> None:
-        assert "<AskDemo />" in MOMENTS.read_text(encoding="utf-8")
+    def test_it_sits_in_the_hero(self) -> None:
+        assert "<AskDemo demo={demo} />" in HERO.read_text(encoding="utf-8")
 
     def test_it_says_twice_that_it_is_an_example(self) -> None:
         source = ASK_DEMO.read_text(encoding="utf-8")
@@ -121,20 +121,25 @@ class TestTheAskExample:
     def test_its_dates_are_fixed_days(self) -> None:
         source = ASK_DEMO.read_text(encoding="utf-8")
         assert "Date.now" not in source and "new Date()" not in source
-        days = re.findall(r'"(\d{4}-\d{2}-\d{2}T12:00:00Z)"', source)
-        assert len(days) >= 4
+        days = re.findall(r'"(\d{4}-\d{2}-\d{2}T\d\d:\d\d:00Z)"', source)
+        assert days == ["2026-05-14T18:04:00Z", "2026-05-12T09:15:00Z"]
+        assert 'timeZone: "UTC"' in source
+        assert "source: null" in source and 'translate("demo_gap")' in source
 
     def test_switching_never_moves_the_page(self) -> None:
-        """All cards share one grid cell; the hidden ones keep their space."""
         css = ASK_DEMO_STYLES.read_text(encoding="utf-8")
-        assert re.search(r"\.card\s*\{[^}]*grid-area:\s*1\s*/\s*1", css)
-        assert re.search(r'\.card\[data-shown="false"\]\s*\{\s*visibility:\s*hidden;', css)
-        assert "display: none" not in css
+        assert re.search(r"\.stack > \*\s*\{[^}]*grid-area:\s*1\s*/\s*1", css)
+        assert re.search(
+            r'\[aria-hidden="true"\]:is\(.message, .result, .waiting\)\s*\{\s*visibility: hidden;',
+            css,
+        )
 
     def test_the_hidden_cards_are_hidden_from_assistive_technology(self) -> None:
         source = ASK_DEMO.read_text(encoding="utf-8")
-        assert "aria-hidden={shown ? undefined : true}" in source
-        assert "aria-pressed={example.id === selected}" in source
+        assert source.count("aria-hidden={i !== index}") == 2
+        assert "aria-hidden={step < 2}" in source
+        assert "aria-pressed={i === step}" in source
+        assert "showModal()" in source and 'aria-haspopup="dialog"' in source
 
     @pytest.mark.parametrize(("key", "limit"), sorted(SHORT_LABELS.items()))
     def test_labels_stay_short_in_every_locale(self, key: str, limit: int) -> None:

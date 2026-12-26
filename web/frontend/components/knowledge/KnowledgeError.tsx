@@ -17,7 +17,7 @@ type KnowledgeErrorProps = {
 /**
  * A refused or failed read, in words.
  *
- * A switched-off area, a server Aura is not in and a server the reader may
+ * A switched-off area, a server Lyvure is not in and a server the reader may
  * not manage are calm states of the page, not failures: they are shown as
  * information and offer no retry, because none would help.
  */

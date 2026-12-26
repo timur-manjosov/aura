@@ -1,189 +1,118 @@
-/* One pixel at the very top of the document: while it is on screen the page
-   has not been scrolled. */
-.sentinel {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-}
-
 .header {
   position: sticky;
   top: 0;
   z-index: 20;
+  background: var(--color-bg);
 }
 
-/* The glass: present from the start (so text under the header never shows
-   through unblurred), but only its surface fades in once scrolled. */
-.header::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  /* Long setting labels can pass directly under the fixed navigation. */
-  background: color-mix(in srgb, var(--color-surface) 85%, var(--color-surface-glass));
-  border-bottom: 1px solid var(--color-line-hair);
-  backdrop-filter: saturate(140%) blur(14px);
-  -webkit-backdrop-filter: saturate(140%) blur(14px);
-  opacity: 0;
-}
-
-.header[data-scrolled="true"]::before {
-  opacity: 1;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .header::before {
-    transition: opacity var(--duration-base) var(--ease-out);
-  }
+.inner, .inner nav, .options, .toggle, .link, .brand {
+  display: flex;
+  align-items: center;
 }
 
 .inner {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  grid-template-areas: "brand nav cta";
-  align-items: center;
-  gap: var(--space-4);
-  max-width: var(--container-max);
-  margin-inline: auto;
-  padding: var(--space-3) var(--container-padding);
-}
-
-.brand {
-  grid-area: brand;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--tap-target);
-  color: var(--color-text);
-  font-size: var(--text-lg);
-  font-weight: 600;
-  letter-spacing: var(--tracking-tight);
-  text-decoration: none;
-}
-
-.nav {
-  grid-area: nav;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-/* A native picker with a compact face. Keep the current selection visible
-   even when the translated section links need to scroll. */
-.language {
+  height: var(--header-height);
+  justify-content: space-between;
+  gap: 24px;
   position: relative;
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-1);
-  min-height: var(--tap-target);
-  min-width: var(--tap-target);
-  margin-left: var(--space-2);
-  padding-inline: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
+  font-size: 14px;
   font-weight: 500;
-  border-radius: var(--radius-md);
 }
 
-.language select {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.language:hover,
-.language:focus-within {
-  color: var(--color-gold-300);
-  background: var(--color-surface-raised);
-}
-
-.language:focus-within {
-  outline: var(--focus-ring);
-  outline-offset: var(--focus-offset);
-}
-
-.links {
-  display: flex;
-  flex: 1;
-  overflow-x: auto;
-  scrollbar-width: none;
-  justify-content: safe center;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-1);
-  list-style: none;
-}
-
+.app { border-bottom: 1px solid var(--color-line); }
+.inner nav { gap: 36px; margin-left: 7%; color: var(--color-text-muted); }
+.inner a { text-decoration: none; }
+.inner nav a:hover, .link:hover { color: var(--color-accent); }
 .link {
-  /* Anchors the link's visually hidden hint: without it the hint's box is
-     placed against the header, outside the scrolling row, and widens the page. */
   position: relative;
-  display: inline-flex;
-  align-items: center;
+  gap: 8px;
+  margin-right: 20px;
+}
+.options { gap: 6px; }
+.options > i { height: 22px; width: 1px; margin: 0 12px; background: var(--color-line); }
+.options .login { min-height: 40px; font-size: 14px; padding: 8px 16px; }
+.toggle {
+  height: 40px;
+  min-width: 40px;
   justify-content: center;
-  gap: var(--space-1);
-  min-height: var(--tap-target);
-  min-width: var(--tap-target);
-  padding-inline: var(--space-3);
-  border-radius: var(--radius-full);
+  gap: 8px;
+  border-radius: 9px;
+}
+
+.toggle:hover, .toggle[aria-expanded="true"], .pop [aria-pressed="true"], .pop button:hover, .pop a:hover {
+  background: var(--color-surface-high);
+  color: var(--color-accent);
+}
+
+.sun, :global([data-theme="dark"]) .moon, .menu { display: none; }
+:global([data-theme="dark"]) .sun { display: block; }
+.account, .menu, .language { position: relative; }
+.language .toggle { font-size: 13px; padding: 0 10px; font-weight: 570; }
+.account .toggle { padding: 4px 8px; }
+.placeholder { width: 116px; }
+.account b {
+  border-radius: 50%;
+  background: var(--color-action);
+  color: var(--color-on-action);
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  font-size: 12px;
+}
+.account bdi { max-width: 12rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+
+.pop {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(254px, 100vw - 32px);
+  max-height: calc(100dvh - var(--header-height) - 16px);
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.pop p {
+  font-size: 13px;
   color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  text-decoration: none;
-  white-space: nowrap;
+  padding: 8px 12px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--color-line);
 }
 
-.link:hover {
-  color: var(--color-text);
-  background: rgb(255 255 255 / 0.04);
-}
-
-/* A small arrow up and out: the link leaves the site. */
-.external {
-  width: 0.4rem;
-  height: 0.4rem;
-  border-top: 1.5px solid currentColor;
-  border-right: 1.5px solid currentColor;
-  opacity: 0.7;
-}
-
-.cta {
-  grid-area: cta;
+.pop button, .pop a {
   display: flex;
-  justify-content: flex-end;
-  min-width: 0;
+  width: 100%;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 12px;
+  text-align: left;
+  border-radius: 8px;
 }
 
-/* Below this width the links no longer fit beside the logo and the button:
-   they move to a row of their own that scrolls sideways. */
-@media (max-width: 52rem) {
-  .inner {
-    grid-template-columns: auto minmax(0, 1fr);
-    grid-template-areas:
-      "brand cta"
-      "nav nav";
-    row-gap: 0;
-    padding-block: var(--space-2) 0;
-  }
+.pop small { margin-left: auto; font: 400 11px var(--font-mono); }
 
-  .links {
-    justify-content: flex-start;
-    padding-inline: 0;
-  }
-
-  .links li:first-child .link {
-    padding-left: 0;
-  }
-
-  /* On a phone the header is always on glass: its second row would
-     otherwise float over the content. */
-  .header::before {
-    opacity: 1;
-  }
+@media (max-width: 1040px) {
+  .inner nav { display: none; }
+  .menu { display: block; }
+  .account bdi { max-width: 7rem; }
+}
+@media (max-width: 740px) {
+  .inner { gap: 0; }
+  .options { gap: 3px; }
+  .placeholder { width: 40px; }
+  .account bdi, .account .toggle svg, .options .login, .options > i,
+  .language .toggle span, .language .toggle svg:last-child, .link { display: none; }
+  .language .toggle, .account .toggle { padding: 0; }
+  .language .pop { right: -43px; }
+  .account b { width: 32px; height: 32px; }
+}
+@media (max-width: 365px) {
+  .options { gap: 0; }
+  .language .pop { right: -40px; }
 }

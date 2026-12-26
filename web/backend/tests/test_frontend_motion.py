@@ -1,7 +1,7 @@
 """The frontend's motion rules, read out of its stylesheets and components.
 
 docs/DESIGN.md, "Motion", makes promises that a browser would never report as
-broken: a reader who asked for less motion sees none, only `opacity` and
+broken: a reader who asked for less motion sees none, except for the optional theme cut, only `opacity` and
 `transform` move, the hero scene is short and pauses off screen, decoration is
 hidden from assistive technology. A design change can quietly break any of
 them, so each is checked here against the files themselves.
@@ -22,11 +22,11 @@ import pytest
 
 FRONTEND: Final = Path(__file__).resolve().parents[2] / "frontend"
 GLOBAL_STYLESHEET: Final = FRONTEND / "app" / "globals.css"
-CHAIN_STYLESHEET: Final = FRONTEND / "components" / "landing" / "KnowledgeChain.module.css"
-CHAIN_COMPONENT: Final = FRONTEND / "components" / "landing" / "KnowledgeChain.tsx"
+DEMO_STYLESHEET: Final = FRONTEND / "components" / "landing" / "AskDemo.module.css"
+SCENE_COMPONENT: Final = FRONTEND / "components" / "landing" / "DistillScene.tsx"
 DECORATIVE_SVG_COMPONENTS: Final = (
-    CHAIN_COMPONENT,
-    FRONTEND / "components" / "brand" / "CipherStrip.tsx",
+    SCENE_COMPONENT,
+    FRONTEND / "components" / "brand" / "Diagram.tsx",
 )
 
 NO_PREFERENCE: Final = re.compile(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*no-preference\s*\)")
@@ -145,19 +145,12 @@ def is_keyframe_step(declaration: Declaration) -> bool:
     return any(at_rule.startswith("@keyframes") for at_rule in declaration.at_rules)
 
 
-def seconds(value: str) -> float:
-    if value.endswith("ms"):
-        return float(value[:-2]) / 1000
-    assert value.endswith("s"), value
-    return float(value[:-1])
-
-
 class TestTheReader:
     def test_it_finds_the_motion_it_must_police(self) -> None:
         """A reader that silently finds nothing would pass every check below."""
         motion = [d for d in all_declarations() if d.property in MOTION_PROPERTIES]
         assert len(motion) >= 10
-        assert len(keyframes(CHAIN_STYLESHEET)) >= 5
+        assert len(keyframes(DEMO_STYLESHEET)) >= 4
 
 
 class TestReducedMotionTurnsEverythingOff:
@@ -195,6 +188,10 @@ class TestOnlyOpacityAndTransformMove:
     def test_keyframes_change_only_opacity_and_transform(self, path: Path) -> None:
         for name, steps in keyframes(path).items():
             changed = {step.property for step in steps}
+            if path == GLOBAL_STYLESHEET and name == "theme-cut":
+                assert changed == {"clip-path"}
+                assert all(is_inside(step, NO_PREFERENCE) for step in steps)
+                continue
             assert changed <= ANIMATABLE, (name, changed - ANIMATABLE)
 
     def test_transitions_name_only_opacity_and_transform(self) -> None:
@@ -225,47 +222,41 @@ class TestOnlyOpacityAndTransformMove:
             assert used <= defined, (declaration.selector, used - defined)
 
 
-class TestTheKnowledgeChainScene:
+class TestTheDemoScene:
     def test_one_cycle_is_shorter_than_twelve_seconds(self) -> None:
-        durations = [
-            seconds(d.value)
-            for d in declarations(CHAIN_STYLESHEET)
-            if d.property == "animation-duration"
-        ]
-        assert durations
-        assert all(0 < duration <= MAX_SCENE_CYCLE_SECONDS for duration in durations)
+        source = (SCENE_COMPONENT.parent / "useDemo.ts").read_text(encoding="utf-8")
+        end = re.search(r"const END = (\d+);", source)
+        assert end is not None
+        assert 0 < int(end.group(1)) <= 1000 * MAX_SCENE_CYCLE_SECONDS
+        assert "if (time < END)" in source
+        assert "cancelAnimationFrame(frame)" in source
 
     def test_it_pauses_off_screen(self) -> None:
-        source = CHAIN_COMPONENT.read_text(encoding="utf-8")
-        assert "IntersectionObserver" in source
-        assert "observer.disconnect()" in source
+        source = (SCENE_COMPONENT.parent / "useDemo.ts").read_text(encoding="utf-8")
+        assert "IntersectionObserver" in source and "observer?.disconnect()" in source
+        assert "inView && !document.hidden" in source
+        assert 'removeEventListener("visibilitychange"' in source
         paused = [
             d
-            for d in declarations(CHAIN_STYLESHEET)
+            for d in declarations(DEMO_STYLESHEET)
             if d.property == "animation-play-state" and d.value == "paused"
         ]
         assert paused and all('data-playing="false"' in d.selector for d in paused)
 
-    def test_its_base_styles_are_the_end_state(self) -> None:
-        """With reduced motion the base styles show: the old fact superseded, the new one linked."""
-        base = {
-            (d.selector, d.property): d.value
-            for d in declarations(CHAIN_STYLESHEET)
-            if not d.at_rules
-        }
-        assert base[(".replacedFill", "opacity")] == "0"
-        assert base[(".oldLink", "opacity")] == "0"
-        assert (".newFact", "opacity") not in base
-        assert (".successorLink", "opacity") not in base
+    def test_reduced_motion_starts_at_the_answer_and_allows_stepping(self) -> None:
+        source = (SCENE_COMPONENT.parent / "useDemo.ts").read_text(encoding="utf-8")
+        assert "seek(media.matches ? 3 : 0, !media.matches)" in source
+        assert "if (reduced) seek((step + 1) % STARTS.length)" in source
+        assert "running && visible && !reduced" in source
 
     def test_its_box_is_reserved_before_it_paints(self) -> None:
         reserved = {
             d.value
-            for d in declarations(CHAIN_STYLESHEET)
-            if d.selector == ".scene" and d.property == "aspect-ratio"
+            for d in declarations(DEMO_STYLESHEET)
+            if d.selector == ".art" and d.property == "aspect-ratio"
         }
-        assert reserved == {"560 / 140"}
-        assert 'viewBox="0 0 560 140"' in CHAIN_COMPONENT.read_text(encoding="utf-8")
+        assert reserved == {"360 / 310"}
+        assert 'viewBox="0 0 360 310"' in SCENE_COMPONENT.read_text(encoding="utf-8")
 
 
 class TestDecorationIsHiddenFromAssistiveTechnology:
@@ -277,4 +268,6 @@ class TestDecorationIsHiddenFromAssistiveTechnology:
         assert all('aria-hidden="true"' in tag for tag in svg_tags)
 
     def test_the_scene_says_in_words_what_it_shows(self) -> None:
-        assert "<figcaption" in CHAIN_COMPONENT.read_text(encoding="utf-8")
+        source = (SCENE_COMPONENT.parent / "AskDemo.tsx").read_text(encoding="utf-8")
+        assert 'role="status"' in source and "translate(steps[step])" in source
+        assert "<figcaption" in (SCENE_COMPONENT.parent / "MomentsSection.tsx").read_text()

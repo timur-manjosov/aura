@@ -7,11 +7,11 @@
  */
 
 /**
- * CONFIGURATION ENTRY, NOT SET: the link that adds Aura to a server.
+ * CONFIGURATION ENTRY, NOT SET: the link that adds Lyvure to a server.
  *
  * `null` until the operator has a real one; while it is null the setup page
- * tells an admin that Aura is not in a server without offering a link, rather
- * than inventing one. Set it to the Discord authorisation URL of Aura's
+ * tells an admin that Lyvure is not in a server without offering a link, rather
+ * than inventing one. Set it to the Discord authorisation URL of Lyvure's
  * application (https://discord.com/oauth2/authorize?client_id=...) before
  * launch; anything that is not an https URL on discord.com is ignored
  * (see `inviteUrl`).

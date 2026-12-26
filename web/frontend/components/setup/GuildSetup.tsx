@@ -6,7 +6,7 @@
  * What the page holds is a draft: the admin's choices, kept in React state
  * only -- never in browser storage or the address -- and gone
  * with the tab. The review list is computed from the setup the page read
- * and the draft, in the order and with the words of the bot's /aura-setup
+ * and the draft, in the order and with the words of the bot's /lyvure-setup
  * summary (lib/setupChanges, lib/setupText). The bot decides: it recomputes
  * the changes from its own current state, checks permissions and every
  * channel again, and its per-change answer is what the result shows.
@@ -17,6 +17,7 @@
  * review shows both what someone else changed and what the admin wants.
  */
 
+import { useDraftGuard } from "./useDraftGuard";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
@@ -227,6 +228,7 @@ export function GuildSetup({ guildId }: { guildId: string }) {
     (draft.digestOn && draft.digestChannel === null) ||
     (draft.onboardingOn && draft.onboardingChannel === null)
   );
+  useDraftGuard(changeCount > 0 || missingChannel, translate("setup_confirm_leave"));
   const refresh = async () => {
     if (applying || missingChannel) return;
     setApplying(true);
@@ -296,18 +298,17 @@ export function GuildSetup({ guildId }: { guildId: string }) {
     <KnowledgeFrame
       guildId={guildId}
       section="setup"
-      heading={
-        view === null ? translate("setup_overview_heading") : translate("setup_page_heading", { name: view.guild.name })
-      }
+      guildName={view?.guild.name}
+      heading={translate("nav_section_setup")}
       lead={translate("setup_page_lead")}
       badge={
         view === null ? undefined : (
-          <Badge tone={view.plan.tier === "free" ? "neutral" : "gold"}>
+          <Badge tone={view.plan.tier === "free" ? "neutral" : "accent"}>
             {translate(view.plan.trial ? "setup_trial_badge" : PLAN_NAME_KEYS[view.plan.tier])}
           </Badge>
         )
       }
-      user={user}
+      user={load.status === "signed-out" ? null : user}
       onSignedOut={() => setLoad({ status: "signed-out" })}
     >
 

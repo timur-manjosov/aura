@@ -11,20 +11,8 @@
   text-align: center;
 }
 
-.visual {
-  width: 100%;
-  max-width: 34rem;
-}
+.visual { width: min(60%, 14rem); color: var(--color-accent); }
 
-/* The picture's own dark ground fades into the page. */
-.image {
-  display: block;
-  width: 100%;
-  height: auto;
-  mask-image: radial-gradient(50% 50% at 50% 50%, #000 55%, transparent 100%);
-}
-
-/* The code between two short hairlines: the page's one gold accent. */
 .code {
   display: inline-flex;
   align-items: center;
@@ -33,7 +21,7 @@
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
-  color: var(--color-gold-300);
+  color: var(--color-accent);
 }
 
 .code::after,
@@ -41,7 +29,7 @@
   content: "";
   width: var(--space-8);
   height: 1px;
-  background: var(--gradient-gold);
+  background: var(--color-accent);
 }
 
 .title {
@@ -69,7 +57,7 @@
   margin-block-end: var(--space-2);
   border: 1px solid var(--color-line-hair);
   border-radius: var(--radius-lg);
-  background: var(--surface-light), var(--color-surface);
+  background: var(--color-surface);
 }
 
 /* Scaled on the child: the parent's own transform belongs to its entrance. */

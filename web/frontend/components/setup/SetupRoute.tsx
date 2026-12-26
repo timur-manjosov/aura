@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 
+import { ServerOverview } from "@/components/dashboard/ServerOverview";
 import { DataView } from "@/components/knowledge/DataView";
 import { isGuildSection } from "@/components/knowledge/GuildNav";
 import { KnowledgeView } from "@/components/knowledge/KnowledgeView";
@@ -29,6 +30,8 @@ export function SetupRoute() {
   const raw = params.get("section");
   const section = isGuildSection(raw) ? raw : "setup";
   switch (section) {
+    case "overview":
+      return <ServerOverview key={guild} guildId={guild} />;
     case "knowledge":
       return <KnowledgeView key={guild} guildId={guild} />;
     case "review":

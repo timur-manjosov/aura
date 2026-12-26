@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
-import { BrandPicture } from "@/components/site/BrandPicture";
+import { Diagram } from "@/components/brand/Diagram";
 import { PageShell } from "@/components/site/PageShell";
 import { LinkButton } from "@/components/ui/Button";
 import { SECTION_IDS } from "@/lib/site";
@@ -10,19 +10,14 @@ import { Container } from "@/components/ui/Container";
 
 import styles from "./NotFoundView.module.css";
 
-/** The 404 page: the square that left the ring, a way back and a way into the product. */
+/** The 404 page: a way back and a way into the product. */
 export function NotFoundView() {
   const { translate } = useTranslation();
   return (
     <PageShell>
       <Container className={styles.inner}>
         <div className={`${styles.visual} enter`}>
-          <BrandPicture
-            name="notFound"
-            sizes="(max-width: 48rem) 100vw, 40rem"
-            className={styles.image}
-            preload
-          />
+          <Diagram />
         </div>
         <p className={`${styles.code} tabular enter`} style={enterStyle(1)}>
           <span className={styles.codeMark} aria-hidden="true" />

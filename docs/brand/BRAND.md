@@ -1,6 +1,6 @@
 # Lyvure · Schnitt
 
-Stage 6q.4 · Approved. The cut Y and the **LYVURE** wordmark form the Lyvure identity. The existing Aura artwork stays in service until the product transition.
+Stage 6q.4 · Approved. The cut Y and the **LYVURE** wordmark form the Lyvure identity. Discord keeps its previous uploads until 6q.7.
 
 ## Design direction for 6q.6 and 6q.7
 
@@ -14,7 +14,7 @@ Write **Lyvure** in prose, app listings, navigation, sender names and plan label
 
 | Colour | Hex | Role |
 | --- | --- | --- |
-| Carbon Black | `#080F10` | Default surface, light theme text |
+| Carbon Black | `#080F10` | Dark surface, light theme text |
 | Deep Pine | `#193434` | Raised dark surface, light theme accent |
 | Electric Mint | `#51EFBA` | Detached Y arm, focus and selected controls on dark surfaces |
 | Porcelain | `#F1F7F5` | Dark theme text, light surface |
@@ -36,7 +36,7 @@ Use the [SVG masters](lyvure/) at their original aspect ratios with the full vie
 | App, Discord, favicon | icon-dark.svg, icon-light.svg | 16 px square |
 | One ink | wordmark-mono-black.svg, wordmark-mono-white.svg, monogram-mono-black.svg, monogram-mono-white.svg, icon-mono-black.svg, icon-mono-white.svg | Same minimum as the corresponding colour mark |
 
-Dark is the default. Use Porcelain with an Electric Mint wedge on Carbon or Pine. Light uses Carbon with a Deep Pine wedge on Porcelain. For single-colour use, choose white on dark or black on light. The opaque monochrome icons use the opposite background colour.
+The website and dashboard start in Light on Porcelain, even on a dark system. Only an explicit saved dark choice switches the initial palette. Use Carbon for primary actions and Pine for focus in Light. The demo, privacy panel, Pro card and server status use dark surfaces in both themes. The square app icons and social preview use Dark. Use Porcelain with an Electric Mint wedge on Carbon or Pine. Light uses Carbon with a Deep Pine wedge on Porcelain. For single-colour use, choose white on dark or black on light. The opaque monochrome icons use the opposite background colour.
 
 Use the complete square icon for Discord, app icons and favicons. Apply circular masks only at display time. The export package contains a 1024 × 1024 PNG for upload and 16, 24 and 32 px PNGs rendered directly from each icon master. Check the open cut in both square and circular views at 100% zoom in all four variants.
 

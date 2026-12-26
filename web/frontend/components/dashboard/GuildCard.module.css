@@ -1,186 +1,99 @@
-/* A calm grid: as many columns as fit at 17rem, one on a phone. */
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
-  gap: var(--space-4);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
   list-style: none;
 }
-
 .guild {
-  position: relative;
+  background: var(--color-surface);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-xl);
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  padding: 24px 22px;
+  gap: 16px;
   min-width: 0;
-  padding: var(--space-5);
-  background: var(--surface-light), var(--color-surface-raised);
-  border: 1px solid var(--color-line-hair);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
-  /* Hundreds of servers: cards far off screen are not laid out or painted
-     until they come near, and keep an estimated size so the scrollbar does
-     not jump. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 12rem;
 }
-
-/* The gold hairline on hover and keyboard focus, as on the landing cards. */
-.guild::after {
-  content: "";
-  position: absolute;
-  inset: 0 var(--space-5) auto;
-  height: 1px;
-  background: var(--gradient-hairline);
-  opacity: 0;
-  transform: scaleX(0.4);
-  pointer-events: none;
-}
-
-.guild:hover::after,
-.guild:focus-within::after {
-  opacity: 1;
-  transform: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .guild::after {
-    transition:
-      opacity var(--duration-base) var(--ease-out),
-      transform var(--duration-base) var(--ease-out);
-  }
-}
-
+.guild:hover, .guild:focus-within { border-color: var(--color-field); }
 .top {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-4);
-}
-
-.icon,
-.initial {
-  width: 48px;
-  height: 48px;
-  border-radius: var(--radius-md);
-}
-
-.icon {
-  background: var(--color-surface);
-  object-fit: cover;
-  /* A broken image (a stale icon hash) keeps its box and shows no glyph. */
-  color: transparent;
-  font-size: 0;
-}
-
-.initial {
-  display: inline-flex;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
   align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  border: 1px dashed var(--color-line-strong);
-  color: var(--color-gold-300);
-  font-family: var(--font-mono);
-  font-size: var(--text-lg);
-  font-weight: 600;
+  gap: 20px 12px;
 }
-
-.heading {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-/* Server names come from Discord: one unbroken string, or 100 characters.
-   Two lines at most; the full name is in the title attribute. */
-.name {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  font-size: var(--text-lg);
-  line-height: var(--leading-snug);
-  overflow-wrap: anywhere;
-}
-
-.name bdi {
-  unicode-bidi: isolate;
-}
-
-.meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-}
-
-.lines {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.line {
-  font-size: var(--text-sm);
-}
-
-.plain {
-  color: var(--color-text-muted);
-}
-
-.warning {
-  color: var(--color-warning);
-}
-
-.danger {
-  color: var(--color-danger);
-}
-
-/* Straight into an area: four quiet links, each with its area's glyph. */
-.areas {
+.name { font-size: 17px; line-height: 1.3; letter-spacing: -.025em; }
+.name a { text-decoration: none; }
+.name a:hover { text-decoration: underline; }
+.initial, .icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-1);
-  list-style: none;
+  place-items: center;
+  background: #193434;
+  color: #8ef5ce;
+  font-weight: 550;
 }
-
-.area {
+.guild:nth-child(4n+2) .initial { background: #e5e9f9; color: #354266; }
+.guild:nth-child(4n+3) .initial { background: #080f10; color: #fff; }
+.guild:nth-child(4n+4) .initial { background: #efe2cf; color: #58492e; }
+.presence, .open, .details summary, .area, .areas, .actions {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 2.25rem;
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
+  gap: 6px;
   color: var(--color-text-muted);
-  text-decoration: none;
-  overflow-wrap: anywhere;
+  font-size: 13px;
 }
-
-.area:hover {
-  background: var(--color-surface-high);
-  color: var(--color-text);
+.presence { grid-column: 1/3; }
+.open, .area, .details summary { color: var(--color-accent); font-weight: 550; text-decoration: none; }
+.open { justify-self: end; min-height: 28px; }
+.open:hover, .area:hover, .details summary:hover { text-decoration: underline; }
+.lines { display: grid; gap: 8px; align-content: start; font-size: 14px; }
+.plain { color: var(--color-text-muted); }
+.warning { color: var(--color-warning); }
+.danger { color: var(--color-danger); }
+.details { margin-top: auto; border-top: 1px solid var(--color-line); padding-top: 8px; }
+.details summary { min-height: 32px; justify-content: space-between; list-style: none; }
+.details[open] summary svg { transform: rotate(180deg); }
+.areas, .actions { flex-wrap: wrap; list-style: none; gap: 4px 16px; }
+.area { min-height: 40px; }
+.actions { margin-top: 8px; gap: 8px; }
+.actions:empty { display: none; }
+.grid[data-compact="true"] { display: flex; flex-direction: column; gap: 0; border-top: 1px solid var(--color-field); }
+.grid[data-compact="true"] .guild {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 20px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  border-radius: 0;
+  padding: 14px 16px;
+  align-items: center;
 }
-
-.area > span:first-child {
-  color: var(--color-gold-300);
+.grid[data-compact="true"] .guild:hover { background: var(--color-surface); }
+.grid[data-compact="true"] .top { grid-template-columns: 36px minmax(0, 2fr) 1fr 1.5fr auto; gap: 16px; }
+.grid[data-compact="true"] .name { font-size: 15px; }
+.grid[data-compact="true"] .initial, .grid[data-compact="true"] .icon { width: 36px; height: 36px; border-radius: 9px; }
+.grid[data-compact="true"] .presence { grid-column: auto; }
+.grid[data-compact="true"] .lines { grid-column: 1/-1; }
+.grid[data-compact="true"] .details { border: 0; margin: 0; padding: 0; grid-area: 1/2; }
+.grid[data-compact="true"] .details[open] { grid-column: 1/-1; grid-row: auto; }
+@media (max-width: 1040px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .guild { padding: 18px; }
 }
-
-/* The main action first and full width; anything else below it. */
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: auto;
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-line-neutral);
+@media (max-width: 740px) {
+  .grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .top { gap: 16px 10px; }
+  .name { font-size: 15px; }
+  .grid[data-compact="true"] .guild { display: flex; align-items: stretch; padding: 12px 4px; }
+  .grid[data-compact="true"] .top { grid-template-columns: 36px minmax(0, 1fr) auto; gap: 4px 10px; }
+  .grid[data-compact="true"] .presence { grid-column: 2; }
+  .grid[data-compact="true"] .initial, .grid[data-compact="true"] .icon { grid-row: 1/3; }
+  .grid[data-compact="true"] .details { margin-left: 46px; }
 }
-
-.actions > :first-child {
-  flex: 1 0 100%;
-}
-
-.actions > * {
-  flex: 1 1 auto;
+@media (max-width: 365px) {
+  .guild { padding: 16px; }
+  .top { grid-template-columns: 44px minmax(0, 1fr) minmax(0, auto); }
 }

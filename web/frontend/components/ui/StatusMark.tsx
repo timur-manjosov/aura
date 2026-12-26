@@ -1,8 +1,8 @@
 import styles from "./StatusMark.module.css";
 
 /**
- * The three states of a fact in Aura's shape language:
- *  - current: a solid gold square, a fact that holds now;
+ * The three states of a fact in Lyvure's shape language:
+ *  - current: a solid accent square, a fact that holds now;
  *  - outdated: a dashed square, a fact that was replaced by a newer one;
  *  - open: an outlined square, a question or a candidate nobody confirmed yet.
  */

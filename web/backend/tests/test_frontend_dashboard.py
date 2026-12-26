@@ -42,7 +42,7 @@ MAX_SHORT_LABEL_LENGTH: Final = 40
 # be a request (or a link) to a host nobody reviewed.
 ALLOWED_URL_PREFIXES: Final = (
     # The site's own origin, for absolute Open Graph URLs; never fetched.
-    "https://aura.timurmanjosov.com",
+    "https://lyvure.app",
     "https://cdn.discordapp.com",
     "https://github.com/timur-manjosov/aura",
     "https://discord.com/oauth2/authorize",
