@@ -137,11 +137,11 @@ class TestMatchesFilter:
     @pytest.mark.parametrize(
         ("name", "query", "expected"),
         [
-            ("Aura Test Lab", "", True),
-            ("Aura Test Lab", "   ", True),
-            ("Aura Test Lab", "test", True),
-            ("Aura Test Lab", "TEST", True),
-            ("Aura Test Lab", "lab x", False),
+            ("Lyvure Test Lab", "", True),
+            ("Lyvure Test Lab", "   ", True),
+            ("Lyvure Test Lab", "test", True),
+            ("Lyvure Test Lab", "TEST", True),
+            ("Lyvure Test Lab", "lab x", False),
             ("Ｆｕｌｌｗｉｄｔｈ", "fullwidth", True),
             ("Café", "café", True),
             ("Server", "\u202eser", True),
@@ -253,7 +253,7 @@ class TestLabelsFitInEveryLanguage:
 
 class TestFormFieldsHaveAVisibleEdge:
     def test_no_field_border_uses_a_decorative_line_token(self) -> None:
-        """The gold line tokens reach about 2:1; a field's edge needs 3:1 (WCAG 1.4.11)."""
+        """Field edges need 3:1 contrast (WCAG 1.4.11). Decorative rules can be fainter."""
         offenders = []
         for path in (FRONTEND / "app").rglob("*.css"):
             offenders += field_border_offenders(path)

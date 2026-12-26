@@ -12,7 +12,7 @@ server's knowledge, review inbox and data"). Facts are not edited here.
 ```
 web/
   backend/    FastAPI: the OAuth2 flow, sessions, the guild filter
-  frontend/   Next.js: a login button and a list
+  frontend/   Next.js: public site, server selection and dashboard
   docker-compose.yml   its own compose project, isolated from the bot
 ```
 
@@ -39,8 +39,10 @@ recreated with that subnet. If the subnet collides with something on a
 particular machine, `up` says so ("Pool overlaps"); change it and both pinned
 addresses together.
 
-The target setup, behind the host's Caddy on `lyvure.app`, is
-described in DEPLOYMENT.md, "The web interface on the server".
+The [deployment template](deploy/Caddyfile.lyvure) proxies `lyvure.app` and
+redirects `lyvure.com` to the same path and query on `https://lyvure.app`
+with status 308. Register callbacks only on the primary domain. See
+[the deployment runbook](../DEPLOYMENT.md#the-web-interface-on-the-server).
 
 For development without Docker:
 

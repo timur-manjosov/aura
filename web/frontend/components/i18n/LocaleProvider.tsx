@@ -14,7 +14,7 @@
  * right dictionary.
  */
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import { DEFAULT_LOCALE, resolveLocale, t } from "@/lib/locales";
@@ -41,7 +41,9 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
     setLocale(resolved);
   }, []);
 
-  useEffect(() => {
+  // Apply :lang() typography in the same frame as the translated text.
+  // A later effect can briefly wrap the mobile heading onto a third line.
+  useLayoutEffect(() => {
     document.documentElement.lang = locale;
   }, [locale]);
 

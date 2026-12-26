@@ -63,14 +63,14 @@
   thresholds or approve a model change on this evidence alone.
 - **Still open.** Complete the [operator rollout](ROLLOUT.md), native-language
   review, controlled beta, independent recovery and billing checks, and
-  [stage 7](ROADMAP.md#return-to-the-main-roadmap). This branch does not
+  [stage 7](ROADMAP.md#stage-7--fixed-decisions-and-release-gates). This branch does not
   enable payments, change plan allowances or authorize launch.
 
 ## Run 3 · Merged in #37
 
 ### End-to-end privacy (6o)
 
-- `/aura-privacy` shows private per-server counts and pause/resume controls
+- `/lyvure-privacy` shows private per-server counts and pause/resume controls
   with privacy information enabled. Deletion is a separate switch. A pause
   keeps existing knowledge. Resuming admits only new automatic input.
   Direct requests and deliberate moderator actions remain separate.
@@ -106,7 +106,7 @@
 
 ### Operation and recovery (6m)
 
-- `aura.db.maintenance` supports encrypted bootstrap, verified paired backup
+- `lyvure.db.maintenance` supports encrypted bootstrap, verified paired backup
   during writes, independent ledger verification and staged restoration
   against a trusted head. The bot and recovery tool use the same schema
   sequence. Check [the first upgrade](../DEPLOYMENT.md#first-upgrade-from-36)
@@ -142,12 +142,12 @@
   transaction rechecks those inputs and the settings together. The bot also
   checks plan access again before handing off to Discord. An empty interval
   advances the cursor. A care count alone never creates a message.
-- `/aura-digest preview:true` and the saved dashboard preview use the delivery
+- `/lyvure-digest preview:true` and the saved dashboard preview use the delivery
   renderer without claiming a window. The dashboard displays the content and
   sources. The Discord client controls the final layout.
 - An interrupted handoff can lose one delivery. The bot records uncertainty
   and skips automatic replay. A definite refusal keeps the window open.
-  Check `/aura-health` or the server check in the dashboard.
+  Check `/lyvure-health` or the server check in the dashboard.
 - `python scripts/benchmark_summaries.py` measures SQL count, elapsed time
   and event-loop delay. It compares immediate sends with a simulated 20 ms
   delay per digest, and exercises 100 arrivals against 2,000 rules.
@@ -160,7 +160,7 @@
   Queued joins can share one failed channel lookup. A new arrival or a
   settings change allows a fresh lookup immediately.
 - Rapid rejoins share a welcome. A recipient can request one updated DM via
-  `/aura-help welcome_dm:true` after an acknowledged welcome while the join
+  `/lyvure-help welcome_dm:true` after an acknowledged welcome while the join
   receipt exists and the channel remains readable. Both routes consume the
   same UTC daily allowance. Member erasure cannot refund it.
 - Both summaries are model-free. The two looks share safe text boundaries,
@@ -198,14 +198,14 @@
 ### Calendar evidence (6g.1)
 
 Both v2 answer paths supply the UTC question time to synthesis and checking.
-`aura.answer_dates` resolves relative facts at their source message, selects
+`lyvure.answer_dates` resolves relative facts at their source message, selects
 eligible evidence before a paid call and checks the dates and numeric times
 of cited statements. A shared time needs a witness for each named day.
 A description such as “in the evening” cannot supply a numeric start time.
 Care and answers separate explicit version labels from dot dates. A different
 release cannot establish a fix. An explicit family such as 2.x can cover 2.5.
 Daytime and all-day availability need evidence for the requested period.
-Missing evidence gives an explicit gap in `/aura-ask` and silence in chat.
+Missing evidence gives an explicit gap in `/lyvure-ask` and silence in chat.
 Legacy formats keep their contract.
 The grammar is bounded. Exceptions, ambiguous dates and unanchored alternating
 weeks can reduce recall. A passing sample cannot prove zero future errors.
@@ -224,7 +224,7 @@ weeks can reduce recall. A passing sample cannot prove zero future errors.
   requested slot. Direct claims and proactive handoffs share one UTC monthly
   allowance. Known failed posts release their slot. An uncertain handoff
   holds capacity until reset. Private usage notices are opt-in.
-- `/aura-plan` distinguishes queued messages from suggestions for review.
+- `/lyvure-plan` distinguishes queued messages from suggestions for review.
   Existing facts and settings survive a plan change. See the [limits and
   migration notes](CONFIGURATION.md).
 
@@ -233,9 +233,9 @@ weeks can reduce recall. A passing sample cannot prove zero future errors.
 - `python scripts/setup_acceptance.py` runs invite, Discord and dashboard
   setup, first fact, first answers, denial and recovery with local doubles.
   Both surfaces recheck access and revision before applying one transaction.
-- `/aura-health` and the web dashboard explain missing channels, permissions,
+- `/lyvure-health` and the web dashboard explain missing channels, permissions,
   intents, language fallback, first steps, plan restrictions and pauses.
-  Unknown health is separate from readiness. `/aura-debug-signals` adds
+  Unknown health is separate from readiness. `/lyvure-debug-signals` adds
   delivery reasons. `python scripts/benchmark_setup.py` measures query counts,
   latency and event-loop delay on synthetic servers.
 - Automatic summaries can use a server language override. Interactive
@@ -249,7 +249,7 @@ enabling changes. Verify application intents, actual Discord delivery,
 provider configuration, customer support for former managers, billing
 emails and recovery in a test deployment. No live settings or launch
 approval follow from these checks. Review the [integrated rehearsal](ROLLOUT.md#run-4--integrated-rehearsal)
-and the [stage 7 gates](ROADMAP.md#return-to-the-main-roadmap).
+and the [stage 7 gates](ROADMAP.md#stage-7--fixed-decisions-and-release-gates).
 
 ---
 

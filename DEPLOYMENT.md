@@ -5,8 +5,8 @@ does not switch the host, domains, Discord application or payment settings.
 
 ## 6q.5 cutover and rollback
 
-**Before a separately approved rollout**, finish the site and Discord copy
-in 6q.6–6q.7 and the checks in 6q.8. Starting the real bot syncs commands.
+**Before a separately approved rollout**, check the [stage 7 gates](docs/ROADMAP.md#stage-7--fixed-decisions-and-release-gates).
+The offline checks cover the templates. Starting the real bot syncs commands.
 Keep the previous commit, image IDs, both private env files, Compose project
 names, mounts, proxy configuration and backup jobs available for rollback.
 
@@ -36,12 +36,12 @@ names, mounts, proxy configuration and backup jobs available for rollback.
    `lyvure_oauth_state`. Restart pending OAuth flows. API, callback and
    webhook paths stay unchanged. Check host-specific provider URLs separately.
 
-Only `/lyvure-*` commands are registered alongside the unchanged `/ping` and
-context menu. Existing `aura:welcome:setup` buttons still work for the same
-application. New messages use `lyvure:welcome:setup`. Quote detection accepts
-both `> Aura:` and `> Lyvure:`. The measured model instructions retain
-their original wording and fingerprints pending a separate copy review and
-re-evaluation. Keep the ledger seed `aura-privacy-v2` and
+The bot registers 22 `/lyvure-*` commands, `/ping` and the localized
+`Add as Lyvure Fact` message menu. Existing `aura:welcome:setup` buttons
+still work for the same application. New messages use `lyvure:welcome:setup`.
+Quote detection accepts both `> Aura:` and `> Lyvure:`. The prompt regression
+check normalizes the product name for comparison with the measured version.
+Keep the ledger seed `aura-privacy-v2` and
 Stripe contracts `aura_guild_id`, `aura_discord_user_id`, `aura-checkout:v3`,
 `aura-plan-change:v1` and `aura_guild_pro_checkout_qxmvrtlk` unchanged.
 
@@ -59,8 +59,12 @@ replacement after the next approved switch.
 
 ## Topology
 
+The examples use `~/projects/lyvure` for a fresh checkout. For an existing
+installation use the actual path throughout, including `~/projects/aura`
+where applicable. Keep mounts, env files and scheduled jobs in place.
+
 - Host: `netcup-vps` (SSH alias; see `~/.ssh/config` on the deploying machine)
-- Directory: `~/projects/aura` — sibling to `~/projects/epiphyte`, not nested
+- Directory: `~/projects/lyvure` — sibling to `~/projects/epiphyte`, not nested
   inside it and not sharing any files with it
 - Container: `lyvure-lyvure-1`, built from this repo's `Dockerfile`, brought up
   via this repo's `docker-compose.yml`
@@ -85,13 +89,13 @@ the portfolio site).
 
 1. **Create the directory** (sibling to Epiphyte's, same ownership):
    ```
-   ssh netcup-vps "mkdir -p ~/projects/aura"
+   ssh netcup-vps "mkdir -p ~/projects/lyvure"
    ```
 
 2. **Clone the repo** (public repo, plain HTTPS — matches Epiphyte's
    git-based deployment convention, no credentials needed):
    ```
-   ssh netcup-vps "cd ~/projects/aura && git clone https://github.com/timur-manjosov/aura.git ."
+   ssh netcup-vps "cd ~/projects/lyvure && git clone https://github.com/timur-manjosov/aura.git ."
    ```
    Confirm `Dockerfile` and `docker-compose.yml` are present and match this
    repo's committed versions (`diff` them against the local copies — they
@@ -104,8 +108,8 @@ the portfolio site).
 4. **Transfer `.env` to the VPS via `scp`** (encrypted, direct copy — never
    via git, never through a logged channel):
    ```
-   scp .env netcup-vps:~/projects/aura/.env
-   ssh netcup-vps "chmod 600 ~/projects/aura/.env"
+   scp .env netcup-vps:~/projects/lyvure/.env
+   ssh netcup-vps "chmod 600 ~/projects/lyvure/.env"
    ```
    Verify the transfer with a checksum comparison (`sha256sum` on both
    sides) and confirm `git check-ignore -v .env` reports it ignored on the
@@ -629,7 +633,7 @@ no database. It works whatever `ANSWER_FORMAT` says.
 P4 report for the measured model choices):
 
 1. Take a backup as in "Redeploying after a code change".
-2. Add the chosen lines to `~/projects/aura/.env`, for example
+2. Add the chosen lines to `~/projects/lyvure/.env`, for example
    `ANSWER_FORMAT=v2`, `ANSWER_V2_CHECK_MODEL=<checker>` and, where the
    report says so, the provider and reasoning lines. Key names only in any
    note or log you keep.
@@ -704,7 +708,7 @@ confirmation), whatever the `*_LOOK` settings say.
 
 1. Backup as in "Redeploying after a code change" (online backup API, integrity
    check, separate secret escrow and a retained image).
-2. Append only that function's lines to `~/projects/aura/.env` (key names only
+2. Append only that function's lines to `~/projects/lyvure/.env` (key names only
    in any note).
 3. `docker compose up -d --force-recreate --no-deps lyvure`; check `Lyvure is
    ready`, no Traceback/CRITICAL, and the running settings.
@@ -1310,15 +1314,19 @@ The offline lifecycle check is `python scripts/billing_acceptance.py`.
 
 The web stack runs as its own compose project next to the bot and behind the
 **Caddy that is already installed on the host** (a systemd service, not a
-container) and already serves the portfolio site on ports 80 and 443. Lyvure's
-site is added to that Caddy as one more site block; there is no second proxy,
-and that Caddy is never stopped or restarted, only gracefully reloaded.
+container) and already serves the portfolio site on ports 80 and 443. Add
+two site blocks to that Caddy and reload it gracefully. Only `lyvure.app`
+serves the application, OAuth callback and Stripe webhook. On HTTPS,
+`lyvure.com` returns a permanent 308 redirect to `https://lyvure.app` with
+the original path and query. Both hosts keep `X-Robots-Tag: noindex` until
+public launch.
 
 ### What is reachable from where
 
 | Component | Listens on | Reachable from |
 |---|---|---|
 | Caddy, site `lyvure.app` | host ports 80, 443 | the internet. Port 80 only redirects to HTTPS |
+| Caddy, site `lyvure.com` | host ports 80, 443 | HTTPS redirect to the primary site. No upstream |
 | Frontend (Next.js) | `127.0.0.1:3000` on the host | the host only. Caddy proxies to it |
 | Backend (FastAPI) | port 8080 on the `lyvure-web` network | the frontend container. No host port |
 | Bot's internal billing API | port 8081 on `lyvure-billing` (internal) | the web backend. No host port |
@@ -1336,10 +1344,9 @@ would put plain HTTP on the internet next to Caddy.
 
 ### Prerequisites
 
-1. **DNS.** An `A` and an `AAAA` record for `lyvure.app` with the
-   same addresses as the main domain. Check from anywhere:
-   `getent ahosts lyvure.app` against `getent ahosts timurmanjosov.com`.
-   Until the name resolves publicly, Caddy cannot obtain a certificate.
+1. **DNS.** Before rollout, verify that both `lyvure.app` and `lyvure.com`
+   resolve to the intended service and that Caddy can complete certificate
+   validation for both. Check any edge redirects for loops.
 2. **Ports 80 and 443 open** on the host firewall and in Netcup's panel. They
    already are for the portfolio; the certificate challenge needs them.
 3. **The bot is up** (it creates the `lyvure-billing` network the web backend
@@ -1379,7 +1386,7 @@ Copy the laptop's `web/.env` with `scp` (never through git, never printed),
 
 ### Bringing it up
 
-    cd ~/projects/aura && git pull --ff-only
+    cd ~/projects/lyvure && git pull --ff-only
     docker compose -f web/docker-compose.yml up -d --build
 
 Only the `lyvure-web` project is touched. Check: both containers healthy with
@@ -1390,8 +1397,10 @@ Only the `lyvure-web` project is touched. Check: both containers healthy with
 ### Adding the site to Caddy
 
 `/etc/caddy/Caddyfile` belongs to root, so the steps that change it need
-`sudo`. The block to add is `web/deploy/Caddyfile.lyvure`: one site, no global
-options, nothing that changes another site's behaviour.
+`sudo`. The template `web/deploy/Caddyfile.lyvure` defines both Lyvure sites
+without global options. The append command below assumes neither host is
+configured yet. If either is present, replace its block in the staged copy
+and add only the missing block. Each hostname must appear exactly once.
 
 1. **Back up** (as the normal user):
 
@@ -1402,10 +1411,10 @@ options, nothing that changes another site's behaviour.
 2. **Stage** the combined file, and confirm the existing sites are untouched:
 
        mkdir -p /tmp/lyvure-caddy
-       { cat /etc/caddy/Caddyfile; printf '\n'; cat ~/projects/aura/web/deploy/Caddyfile.lyvure; } > /tmp/lyvure-caddy/Caddyfile.new
+       { cat /etc/caddy/Caddyfile; printf '\n'; cat ~/projects/lyvure/web/deploy/Caddyfile.lyvure; } > /tmp/lyvure-caddy/Caddyfile.new
        chmod 644 /tmp/lyvure-caddy/Caddyfile.new
 
-   `caddy adapt` both files and compare the JSON routes of every existing
+   `caddy adapt` both files and compare the JSON routes of every unrelated
    hostname: they must be identical except for the path of the configuration
    file itself, which `file_server` hides (and which is the same once the file
    is installed).
@@ -1427,6 +1436,9 @@ options, nothing that changes another site's behaviour.
    certificate, `http://` redirects to `https://`, the response carries
    `X-Robots-Tag: noindex` and an HSTS header **without** `includeSubDomains`,
    and an unsigned `POST /api/stripe/webhook` is answered `400`.
+   Check the redirect without following it. A request to
+   `https://lyvure.com/setup?check=1` must return `308` with
+   `Location: https://lyvure.app/setup?check=1`, HSTS and `noindex`.
 
 **Rolling the Caddy change back** (portfolio not exactly as before, or anything
 unexpected):

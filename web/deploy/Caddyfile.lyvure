@@ -1,11 +1,6 @@
-# Lyvure's web interface: ONE site block for a Caddy that already serves other
-# sites on the same host. Appended to that Caddy's existing Caddyfile, never
-# replacing it; see DEPLOYMENT.md, "The web interface on the server", for the
-# exact steps (backup, validate, graceful reload) and how to take it out again.
-#
-# Self-contained on purpose: no global options block, no snippet shared with
-# another site, nothing that changes how any other site on this Caddy behaves.
-# Everything below applies to this hostname only.
+# Only Lyvure's two hostnames. Use the existing Caddy installation without
+# global options or shared snippets. See DEPLOYMENT.md for cutover and rollback.
+# Only lyvure.app serves the application, OAuth callback and Stripe webhook.
 #
 # What Caddy does here and nowhere else in the chain:
 #   * obtains and renews the certificate, and redirects HTTP to HTTPS (both
@@ -70,4 +65,18 @@ lyvure.app {
 	# interface only (LYVURE_WEB_FRONTEND_PORT, default 3000). It proxies /api/*
 	# to the backend, so every byte reaches the backend through one origin.
 	reverse_proxy localhost:3000
+}
+
+# A fixed origin plus the original path and query. No app, cookies or proxy
+# on the secondary domain. Keep the primary site's indexing policy here too.
+lyvure.com {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		-Server
+	}
+	redir https://lyvure.app{uri} 308
 }

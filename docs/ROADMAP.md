@@ -74,7 +74,7 @@ failures, process interruption and restore on SQLite and SQLCipher.
 model observations. Review the [remaining gates](STATUS.md) and repeat
 the affected scenarios after fixes.
 
-## Stage 6q · Lyvure identity and transition
+## Stage 6q · Lyvure identity and transition ✅ Complete
 
 - [x] 6q.1 Choose Lyvure (LYVURE) and complete the preliminary brand
   and trademark screen brought forward from 7b. Legal clearance remains open.
@@ -88,7 +88,7 @@ the affected scenarios after fixes.
 - [x] **6q.5 ✅ Complete** — Renamed the Python packages, web configuration,
   deployment templates, storage defaults, 22 slash commands and internal
   API identifiers. See [compatibility and rollback](../DEPLOYMENT.md#6q5-cutover-and-rollback).
-  The public rollout remains gated on the following steps.
+  Public rollout still requires the stage 7 checks.
 - [x] **6q.6 ✅ Complete** — Applied [Concept A](DESIGN.md) to the public
   site, both server directories and the dashboard. Added a source demo,
   an optional per-server overview, light and dark themes, new icons and
@@ -99,11 +99,21 @@ the affected scenarios after fixes.
   Components V2. Updated all nine bot catalogues and matched the localized
   **Add as Lyvure Fact** menu to the dashboard guidance. Verified offline.
   Discord uploads and command sync remain separate rollout actions.
-- [ ] **6q.8 Next** — Verify the complete transition, including links, redirect,
-  responsive layouts, accessibility, residual old names and the rehearsal
-  gates below.
+- [x] **6q.8 ✅ Complete** — Verified the repository, artwork, command
+  references and all nine pairs of catalogues. Restored working links
+  in the active docs and aligned mobile typography with the translated
+  text. The [Caddy template](../web/deploy/Caddyfile.lyvure) now redirects
+  `lyvure.com` to `lyvure.app` with the original path and query.
+  Checked both Compose projects, the proxy rules statically and the
+  production web build in Chromium with local fixtures. The full offline
+  suite, ten acceptance scripts, OAuth round trip and integrated rehearsal
+  passed. The repository transition is complete. DNS, TLS, redirects on
+  the target host and application uploads still require operator checks.
 
 ## Stage 7 · Fixed decisions and release gates
+
+**Next stage.** Start with 7a after review. Deployment and public indexing
+remain separate approvals.
 
 - **7a** Create the new Discord application under a Discord Developer Team
   from day one to prepare for Premium Apps. Verify team ownership and access.
