@@ -128,7 +128,7 @@ python scripts/rehearsal_acceptance.py --profile --days 2 --archive-rows 50000 -
    least quarterly during beta. Repeat on reaching 20 active guilds,
    50,000 facts in one guild or twice the last measured peak traffic or
    database size. Keep live payments, the public invite and any clean cutover
-   behind the [stage 7 gates](ROADMAP.md#return-to-the-main-roadmap).
+   behind the [stage 7 gates](ROADMAP.md#stage-7--fixed-decisions-and-release-gates).
 
 ## Run 3 · Privacy and operations
 
@@ -267,9 +267,12 @@ and both styles and holds each message to Discord's limits
 
 ## Switching one setting on
 
+The examples use the fresh checkout path. For an existing installation use
+its actual directory and env file throughout.
+
 1. Take a backup as in DEPLOYMENT.md, "Redeploying after a code change"
    (verified pair, separate secret escrow and the previous image).
-2. Append only this step's line to `~/projects/aura/.env`, for example
+2. Append only this step's line to `~/projects/lyvure/.env`, for example
    `NOTICE_LOOK=card`, or, for the answer format, `ANSWER_FORMAT=v2` together
    with `ANSWER_V2_CHECK_MODEL=<checker>` and, where the P4 report says so, the
    provider and reasoning lines. Keep only key names in any note or log.
@@ -281,7 +284,7 @@ and both styles and holds each message to Discord's limits
 * The log shows `Lyvure is ready` and no `Traceback` or `CRITICAL`. A refused
   value (a typo, `v2` without a checker) shows up here as a validation error
   and the bot does not start; roll back as below.
-* `grep -E '^(DIGEST_LOOK|ONBOARDING_LOOK|PLAN_LOOK|NOTICE_LOOK|ANSWER_FORMAT|PROACTIVE_ANSWER_FORMAT|ANSWER_CARD_STYLE)=' ~/projects/aura/.env`
+* `grep -E '^(DIGEST_LOOK|ONBOARDING_LOOK|PLAN_LOOK|NOTICE_LOOK|ANSWER_FORMAT|PROACTIVE_ANSWER_FORMAT|ANSWER_CARD_STYLE)=' ~/projects/lyvure/.env`
   shows exactly the lines you meant to set.
 * Trigger the changed message once in the test server and compare it with the
   preview: a setting confirmation (`/lyvure-config`) for `NOTICE_LOOK`,
