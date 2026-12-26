@@ -1,63 +1,11 @@
 .card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
   min-width: 0;
-  padding: var(--space-6);
-  background: var(--surface-light), var(--color-surface-raised);
-  border: 1px solid var(--color-line-hair);
+  padding: clamp(16px, 2vw, 24px);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-card);
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
 }
 
-.card:hover {
-  border-color: var(--color-line);
-}
-
-/* The gold hairline along the top edge, drawn on hover and keyboard focus.
-   Only its opacity and scale move. */
-.card::after {
-  content: "";
-  position: absolute;
-  inset: -1px var(--space-6) auto;
-  height: 1px;
-  background: var(--gradient-hairline);
-  opacity: 0;
-  transform: scaleX(0.4);
-  pointer-events: none;
-}
-
-.card:hover::after,
-.card:focus-within::after {
-  opacity: 1;
-  transform: none;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .card::after {
-    transition:
-      opacity var(--duration-base) var(--ease-out),
-      transform var(--duration-slow) var(--ease-out);
-  }
-}
-
-/* A gold edge drawn as a gradient border: padding-box carries the surface,
-   border-box the edge. */
-.highlight {
-  border-color: transparent;
-  background:
-    var(--surface-light) padding-box,
-    linear-gradient(var(--color-surface-raised), var(--color-surface-raised)) padding-box,
-    var(--gradient-edge) border-box;
-  box-shadow: var(--shadow-float);
-}
-
-.highlight:hover {
-  border-color: transparent;
-}
-
-.quiet {
-  background: rgb(255 255 255 / 0.015);
-  box-shadow: none;
-}
+.highlight { border-color: var(--color-accent); }
+.quiet { background: var(--color-bg); }

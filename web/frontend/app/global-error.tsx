@@ -5,7 +5,8 @@ import { GeistSans } from "geist/font/sans";
 
 import { LocaleProvider } from "@/components/i18n/LocaleProvider";
 import { ErrorView } from "@/components/states/ErrorView";
-import { DEFAULT_LOCALE, t } from "@/lib/locales";
+
+import { ThemeHead } from "@/components/site/ThemeHead";
 
 import "./globals.css";
 
@@ -16,9 +17,9 @@ import "./globals.css";
  */
 export default function GlobalError({ retry }: { error: Error & { digest?: string }; retry: () => void }) {
   return (
-    <html lang="en" className={`${GeistSans.variable} ${GeistMono.variable}`}>
+    <html lang="en" data-theme="light" suppressHydrationWarning className={`${GeistSans.variable} ${GeistMono.variable}`}>
+      <ThemeHead />
       <body>
-        <title>{t("error_page_title", DEFAULT_LOCALE)}</title>
         <LocaleProvider>
           <ErrorView onRetry={retry} withShell={false} />
         </LocaleProvider>

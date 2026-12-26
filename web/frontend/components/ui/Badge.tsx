@@ -4,8 +4,8 @@ import styles from "./Badge.module.css";
 
 type BadgeProps = {
   children: ReactNode;
-  /** `gold` for the one thing a reader should notice first, e.g. a Pro plan. */
-  tone?: "neutral" | "gold";
+  /** `accent` for the one thing a reader should notice first, e.g. a Pro plan. */
+  tone?: "neutral" | "accent";
 };
 
 /** A small inline label. */

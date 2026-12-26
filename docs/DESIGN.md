@@ -1,221 +1,95 @@
-# Design system of the web frontend
+# Lyvure web design system
 
-The landing page and the dashboard (`web/frontend`) share one small design
-system: CSS custom properties in `app/globals.css`, CSS Modules per
-component, and a few presentational React components. There is no UI library
-and no CSS framework.
+Stage 6q.6 uses the same components for the website and dashboard in
+`web/frontend`. The [brand guidelines](brand/BRAND.md) define the colours,
+clear space and approved [SVG masters](brand/lyvure/). The earlier design
+notes below describe the releases in which they appeared.
 
 ## Direction
 
-Fintech minimalism with a slight cypherpunk note: near-black surfaces, fine
-gold lines, a mono font for labels and commands. No neon, no glow, no emoji.
-The gold gradient is reserved for the logo, the primary button, important lines
-and heading accents, and is never used as a flat fill for text blocks.
+The public page introduces Lyvure with a question, a source check and a
+cited answer. The demonstration uses invented messages and has a separate
+example for a question without a confirmed source. The features section
+shows how a new fact replaces or links to an existing one. The public plan
+comparison describes what each plan offers. Only the authenticated plan
+page displays prices, using offers returned by the backend.
 
 ## Tokens (`app/globals.css`)
 
-| Group | Tokens |
-|---|---|
-| Colour | `--color-bg` #0A0A0A, `--color-surface` #111111, `--color-surface-raised` #161616, `--color-text` #EDEDED, `--color-text-muted` #A1A1A1, `--color-text-subtle` #8F8F8F, `--color-text-on-gold` #0A0A0A |
-| Gold | `--color-gold-300` #F5C542, `--color-gold-500` #B8860B, `--color-gold-700` #8A6414; `--gradient-gold` (three stops, logo and heading accents), `--gradient-gold-button` (#F5C542 → #B8860B only) |
-| Lines | `--color-line` and `--color-line-strong` (gold at 14 % and 32 % opacity), `--color-line-neutral` |
-| State | `--color-danger` #FF8A80, `--color-warning` #F4C77A, `--color-success` #9FD8A8 |
-| Type | `--font-sans` (Geist Sans), `--font-mono` (Geist Mono); `--text-xs` … `--text-4xl` (the larger steps fluid with `clamp`); `--leading-*`, `--tracking-*` |
-| Space | `--space-1` … `--space-24` on a 4 px grid |
-| Shape | `--radius-sm/md/lg/full`, `--container-max` 72rem, `--container-narrow` 48rem, `--container-padding` |
-| Interaction | `--tap-target` 44px, `--focus-ring`, `--duration-fast/base/slow/reveal`, `--ease-out`, `--stagger-step` |
-| Depth | `--shadow-card` (one soft shadow, never a glow), `--gradient-hairline` (the hover line) |
+Use CSS Modules and semantic custom properties. The page starts in Light
+even when the OS is dark. A static script in `ThemeHead` reads only
+`lyvure.theme` before first paint. The exact value `dark` selects Dark.
+The same HTML attribute controls the palette, colour scheme and signature.
+The script and the header switch keep the browser's theme colour in step.
+Blocked storage leaves the initial palette light and the switch usable.
 
-### Contrast (WCAG 2.1 AA, computed)
+| Surface | Normal text | Action and focus |
+| --- | --- | --- |
+| Porcelain `#F1F7F5` | Carbon Black `#080F10` | Carbon button, Porcelain label, Deep Pine `#193434` focus |
+| Carbon Black `#080F10` | Porcelain | Electric Mint `#51EFBA` button, Carbon label, Mint focus |
+| Deep Pine `#193434` | Porcelain | Electric Mint |
 
-| Foreground on background | Ratio | Use |
-|---|---|---|
-| #EDEDED on #0A0A0A / #161616 | 16.9 / 15.5 | Body text |
-| #A1A1A1 on #0A0A0A / #161616 | 7.7 / 7.0 | Muted text |
-| #8F8F8F on #111111 / #161616 | 5.8 / 5.6 | Subtle text |
-| #F5C542 on #0A0A0A | 12.2 | Gold text, links, labels |
-| #0A0A0A on #F5C542 / #B8860B | 12.2 / 6.1 | Text on the primary button (its gradient uses only these two stops) |
-| #0A0A0A on #8A6414 | 3.7 | Not used for normal text; large text and decoration only |
-| #FF8A80 / #F4C77A / #9FD8A8 on #161616 | 7.9 / 11.5 / 11.1 | Error, warning, success |
+The demo, privacy section, Pro card and server health panel use the dark
+palette in both themes. Carbon on Porcelain has a contrast ratio of 17.83
+to 1, Pine on Porcelain 12.24 to 1 and Mint on Carbon 13.26 to 1. Reserve
+Mint for dark surfaces. Aim for at least 4.5 to 1 for normal text and 3 to
+1 for large text and essential control boundaries.
 
-The hero heading is gold-gradient text at 40–64 px; every stop clears the 3:1
-large-text threshold against the background.
+Use the 8 px grid, half steps for compact controls and 1 px rules. Public
+panels and server cards use 18 px corners. Inside a server, controls and
+panels use 10–12 px corners. Geist Sans and Geist Mono are bundled through
+`geist/font`. Keep the Japanese and Korean system font fallbacks. Use
+monospaced text for commands, timestamps and identifiers.
 
-## Fonts
+## Components and images
 
-Geist Sans and Geist Mono from the `geist` npm package (SIL Open Font
-License), loaded through `next/font/local`: the files are served from
-`/_next/static/media` with `font-display: swap`, so no request leaves the site.
-One variable file per family covers every weight and every Latin glyph the
-nine locales need (checked for German, Spanish, Portuguese, French, Turkish
-and Polish letters). Japanese and Korean fall back to the system fonts named
-in `--font-sans`. Korean wraps between words (`word-break: keep-all`); headings
-and paragraphs hyphenate with the document language and break long words as a
-last resort, so German compounds and long Turkish and Polish words never
-overflow a column.
-
-## Shape language
-
-| Shape | Meaning | Where |
-|---|---|---|
-| Open ring | Aura itself | Logo (`components/brand/AuraMark.tsx`) |
-| Solid gold square | A current fact | `StatusMark status="current"` |
-| Dashed square | An outdated (superseded) fact | `StatusMark status="outdated"` |
-| Outlined square | Open: a candidate awaiting review | `StatusMark status="open"` |
-| Thin lines | Links between facts, sources | Borders, connectors, illustrations |
-
-`StatusMark` always carries its status in words for assistive technology;
-the mark alone never carries meaning.
-
-## Components
-
-| Component | Path | Purpose |
-|---|---|---|
-| `Container` | `components/ui` | Centred content with the page padding; `narrow` for running text |
-| `Section` | `components/ui` | A landing section: numbered eyebrow (`index`), `h2`, subtitle; `aria-labelledby` names the region |
-| `Button`, `LinkButton` | `components/ui` | Primary (gold) and secondary (outlined); as `<button>` or link; `plain` for backend routes such as the login |
-| `Card` | `components/ui` | Raised surface with a fine gold border; a gold hairline on hover and focus; `revealOrder` joins a scroll reveal |
-| `LoadingLine` | `components/ui` | A dashed square and "Loading…", announced politely |
-| `Badge` | `components/ui` | Small label; `gold` for Pro |
-| `StatusMark` | `components/ui` | Current / outdated / open |
-| `CodeChip` | `components/ui` | A slash command in mono, never translated |
-| `EmptyState` | `components/ui` | Illustration, title and text for an empty list |
-| `Notice` | `components/ui` | Success / warning / error / info message; `live` announces it |
-| `PageShell`, `SiteHeader`, `SiteFooter` | `components/site` | Skip link, banner, main, contentinfo |
-| `BrandPicture` | `components/site` | An image from the registry with its size and translated alt text |
-| Landing sections | `components/landing` | One component per section |
-| `AccountMenu`, `GuildCard`, `GuildGrid`, `GuildGridSkeleton` | `components/dashboard` | The server cards of the dashboard and of `/setup`, their grid and their loading state |
-| `KnowledgeChain` | `components/landing` | The hero's animated knowledge-chain scene |
-| `CipherStrip` | `components/brand` | The footer's static ornament of fact shapes |
-| `useScrollReveal`, `revealProps`, `enterStyle` | `components/motion` | Scroll reveal and staggered entrances |
-
-## Images
-
-Every image the site shows is registered in `lib/images.ts` with its
-intrinsic size (copied from `docs/brand/manifest.json`) and the translation
-key of its alt text, or `null` for purely decorative images, which get
-`alt=""`. Images are served as the files in `public/images` through
-`next/image` with `unoptimized: true`: they are pre-compressed WebP, and the
-runtime optimiser would add a server-side image pipeline for no visible gain.
-Only the hero image is preloaded.
-
-| Image | Where |
-|---|---|
-| `hero/hero-3d` | Hero background on wide screens (from 56rem), right of the heading |
-| `hero/hero-flat` | Hero image on narrow screens, under the text |
-| `sections/background-texture` | Behind the hero and the closing section, low opacity, decorative |
-| `sections/city-night` | Band after the problem section |
-| `sections/divider-cipher` | Decorative band before the privacy section |
-| `features/ask`, `proactive`, `onboarding`, `digest` | The four moments |
-| `features/supersession`, `sources`, `linked-facts`, `backfill` | The change section |
-| `features/review`, `trust/privacy`, `trust/languages` | The control and privacy section |
-| `trust/self-hosting` | The licence block that closes the privacy section |
-| `pricing/tiers` | Pricing |
-| `states/empty-no-facts` | `EmptyState`, e.g. no manageable servers |
-| `states/not-found-404` | The 404 page |
-| `social/og-link-preview-1200x630.png` | Open Graph and Twitter card |
-| `brand/aura-logo-1024.png` | Source of `app/icon.png` and `app/apple-icon.png` only |
-
-Every image in `public/images` is used. The two hero images share one
-`<picture>` (art direction), so a browser loads exactly one; it loads eagerly
-with high priority as the page's largest element, and every other image is
-lazy. The 404 image is preloaded on its own page. Brand images are served
-with a one-day `Cache-Control` and revalidation (`next.config.mjs`).
+- `PageShell` supplies the skip link, header, main landmark and public
+  footer. Theme and site language are available in both headers.
+- `LyvureMark` embeds both colours of the monogram and wordmark. Keep the
+  full view boxes, the gap in the monogram and the continuous wordmark Y.
+  The enclosing link supplies the accessible name. The Docker context
+  contains the frontend alone. The asset tests compare the inline path
+  data with the master files byte for byte.
+- The [image map](brand/IMAGE-MAPPING.md) records the icons and versioned
+  1200 × 630 social image. The preview has no server or session data.
+- The signed-in home page lists manageable servers with Lyvure and the
+  billing actions allowed for the current user. The setup directory also
+  includes servers without Lyvure. Cards and list share search, filter and
+  pagination state. They use the directory responses without per-row reads.
+- The server rail links to the overview, knowledge, review, setup, data
+  and plan. A plain guild URL still opens setup. The overview reads counts,
+  pending candidates and setup for the selected server. A dash means that
+  no count was received. Each failed read has its own message.
 
 ## Motion
 
-Motion is decoration. It explains or acknowledges, it never carries content,
-and it never slows anything down.
+The demo runs once. It stops while off screen or in a hidden tab. The
+question, check, answer and source can all be inspected manually. With
+reduced motion the answer is available immediately and all stages remain
+selectable. Decorative diagrams stay out of the accessibility tree.
+Ordinary transitions use opacity and transforms. Browsers supporting view
+transitions can reveal the new theme along a 22.5° cut. Reduced motion
+selects the new theme immediately.
 
-Rules, each held by `web/backend/tests/test_frontend_motion.py`:
+## Accessibility and internationalisation
 
-- Only `opacity` and `transform` are animated or transitioned. Colour, border
-  and filter changes on hover are instant.
-- Every animation and transition is declared inside
-  `@media (prefers-reduced-motion: no-preference)`. With `reduce`, a global
-  rule in `globals.css` additionally sets `animation: none` and
-  `transition: none` on everything and turns off smooth scrolling; each
-  element then shows its final, static state.
-- A CSS module renames its keyframes, so every animation names keyframes
-  defined in its own file; the shared `fade-in-up` is used only through the
-  global `.enter` class. (The hero's entrance had silently referenced a
-  renamed name and never played; fixed in Stufe 4b.)
-- Decorative SVGs are `aria-hidden`. Nothing blinks or flickers; the loading
-  placeholders breathe slowly between 55 % and 100 % opacity.
-- Boxes are reserved (`aspect-ratio`, image sizes), so nothing shifts when
-  motion or images arrive.
+Keep a single page heading, visible keyboard focus and a skip link to the
+main landmark. Use text and shape together for status. Keep the review
+shortcuts scoped to the current candidate. A contradiction requires a
+second explicit confirmation. Preserve focus when opening and closing a
+source. Clean user and server names with `lib/displayText.ts` and isolate
+directional text. Never use a raw Discord ID as a replacement display name.
 
-What moves:
+The nine catalogues in `lib/locales/` share keys and placeholders. The
+server renders English. After mount, `LocaleProvider` updates the language,
+document title and visible text together. Choosing another language in the
+header applies to the current page and leaves the server's post language
+alone.
 
-| Where | What | How long |
-|---|---|---|
-| Hero | The knowledge-chain scene (below) | 10 s loop, paused off screen |
-| Landing sections | Header, cards and blocks fade in and rise 12 px, once, staggered by 70 ms (capped at 6 steps) | 640 ms |
-| Cards | A gold hairline draws along the top edge on hover and keyboard focus | 220 ms |
-| Buttons | Rise by 1 px on hover and focus | 120 ms |
-| 404, error, `/setup`, dashboard | Content enters once, staggered (`.enter`) | 640 ms |
-| Loading | Placeholder cards and the dashed square breathe | 1.8 s, alternating |
+---
 
-**Scroll reveal** (`useScrollReveal`): an element opts in with
-`data-reveal=""`. After mount, only elements still below the fold are marked
-`hidden` and revealed the first time they intersect the viewport, so nothing
-visible blinks out. Without JavaScript, without IntersectionObserver or with
-reduced motion, nothing is ever hidden.
-
-### The knowledge-chain scene
-
-`components/landing/KnowledgeChain.tsx` draws the knowledge model in the shape
-language: three current facts (solid squares) joined by thin lines lead into
-the ring. A new fact appears above the middle one; the middle one becomes
-superseded (its fill fades, the dashed outline stays, its solid link fades to
-a dashed trace), the link to its successor draws upward, and the chain
-continues through the new fact. The scene rests, fades back and repeats.
-
-- One cycle is 10 seconds (a test caps it at 12): 12 % rest, the new fact
-  arrives, the replacement, the new link, then a long rest on the end state.
-- The base styles are the end state; the animation runs from the start state
-  towards it. With reduced motion the finished picture is what shows.
-- An IntersectionObserver sets `data-playing="false"` while the scene is off
-  screen, which pauses every animation in it.
-- The caption under the scene says in words what it shows; the SVG itself is
-  hidden from assistive technology.
-
-Limits: it is small on purpose (about 30 rem wide, six animated elements) and
-does not respond to input. Browsers paint SVG animations on the main thread;
-at this size that is cheap, but a larger or busier scene should be measured
-first.
-
-### The cipher note
-
-Monospace is used for small labels: section numbers (`01`–`05`), status
-labels, counts (with tabular figures), commands. The footer's `CipherStrip` is
-the one cipher-like ornament: a fixed row of the three fact shapes. It is built
-from brand shapes, never from digits or hex, so it cannot be read as a hash,
-key or fingerprint, and it claims nothing about cryptography. The only
-security statements on the site are those `docs/FEATURES.md` backs:
-encryption at rest with SQLCipher (optional, the operator's), deletion, logs
-without content.
-
-## Accessibility
-
-- One `h1` per view, no skipped heading levels, landmarks for banner, main
-  and contentinfo, and a skip link that moves focus to `main`.
-- A visible gold focus ring on every focusable element.
-- Every control is at least 44 × 44 px.
-- `prefers-reduced-motion` turns off every transition and animation (see
-  "Motion").
-- Server and user names are cleaned of control and format characters
-  (`lib/displayText.ts`) and isolated in `<bdi>`, so right-to-left names
-  cannot reorder the text around them. No Discord ID is ever shown.
-- The layout works from 360 px to 1920 px; the header's navigation moves to
-  its own horizontally scrolling row on narrow screens.
-
-## Internationalisation
-
-Every visible text, alt texts included, is a key in the nine catalogues in
-`lib/locales/`. The locale is resolved in the browser from
-`navigator.language` (`components/i18n/LocaleProvider.tsx`), which also sets
-the document's `lang`. Server-rendered HTML and metadata are en-US.
+The following sections preserve historical decisions for 6d and 6e. Use
+the guidance above for current web work.
 
 ## Stufe 6d
 

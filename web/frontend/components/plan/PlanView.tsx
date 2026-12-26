@@ -213,7 +213,7 @@ function PlanSections(props: SectionsProps) {
       <section className={knowledgeStyles.panel} aria-labelledby="plan-current">
         <h2 id="plan-current">{translate("plan_current_heading")}</h2>
         <p>
-          <Badge tone={current === "free" ? "neutral" : "gold"}>{translate(PLAN_NAME_KEYS[current])}</Badge>
+          <Badge tone={current === "free" ? "neutral" : "accent"}>{translate(PLAN_NAME_KEYS[current])}</Badge>
         </p>
         <CurrentReason page={page} locale={locale} translate={translate} />
         {own?.pending_change && (
@@ -447,7 +447,7 @@ function PlanCard({
     <li className={`${styles.planCard} ${isCurrent ? styles.current : ""}`}>
       <div className={styles.planHead}>
         <h3>{translate(PLAN_NAME_KEYS[plan])}</h3>
-        {isCurrent && <Badge tone="gold">{translate("plan_current_marker")}</Badge>}
+        {isCurrent && <Badge tone="accent">{translate("plan_current_marker")}</Badge>}
         {offer?.founder && <Badge>{translate("plan_founder_badge")}</Badge>}
       </div>
       <PriceLine plan={plan} offer={offer} interval={interval} page={page} locale={locale} translate={translate} />

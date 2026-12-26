@@ -1,64 +1,24 @@
-/* The dashboard view of "/". The landing page styles itself. */
-
-.dashboard {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  padding-block: var(--space-12) var(--space-20);
-}
-
+.dashboard, .guilds { display: flex; flex-direction: column; gap: 24px; }
+.dashboard { padding-block: 64px 80px; }
+.banner { padding-top: 24px; }
 .header {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding-bottom: var(--space-6);
-  border-bottom: 1px solid var(--color-line);
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  margin-bottom: 24px;
 }
-
-.header h1 {
-  font-size: var(--text-4xl);
-  letter-spacing: var(--tracking-display);
-  line-height: 1.06;
-  overflow-wrap: anywhere;
+.header > div { min-width: 0; }
+.header h1 { font-size: clamp(38px, 4vw, 60px); letter-spacing: -.048em; line-height: 1.06; margin-block: 16px; }
+.header dl { flex: 0 1 520px; }
+.lead { color: var(--color-text-muted); font-size: 17px; }
+.guilds > .lead { font-size: 14px; }
+@media (max-width: 1040px) {
+  .header { flex-direction: column; align-items: start; gap: 24px; margin-bottom: 8px; }
+  .header dl { flex: auto; }
+  .dashboard { padding-block: 40px 72px; }
 }
-
-.lead {
-  max-width: var(--container-narrow);
-  color: var(--color-text-muted);
-}
-
-.guilds {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-5);
-  margin-top: var(--space-4);
-}
-
-.guilds h2 {
-  font-size: var(--text-xl);
-}
-
-/* "Dashboard", in mono above the greeting, after a short gold hairline:
-   the view's one gold accent. */
-.kicker {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--color-gold-300);
-}
-
-.kickerMark {
-  flex: none;
-  width: var(--space-6);
-  height: 1px;
-  background: var(--gradient-gold);
-}
-
-/* A failed first load, shown above the landing page. */
-.banner {
-  padding-block: var(--space-4);
+@media (max-width: 740px) {
+  .dashboard { padding-top: 32px; }
+  .lead { font-size: 16px; }
 }

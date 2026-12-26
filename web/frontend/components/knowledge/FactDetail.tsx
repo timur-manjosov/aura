@@ -21,7 +21,7 @@ type DetailState = { status: "loading" } | { status: "error"; code: string } | {
  * The history runs oldest first: what the fact replaced, the fact, what
  * replaced it. It is drawn as a chain on one thin line: every step says
  * which version it is and which fact it replaced on which day, a replaced
- * fact has a dashed frame, the opened one a gold frame; linked facts hang
+ * fact has a dashed frame, the opened one a accent frame; linked facts hang
  * off a thin line.
  */
 export function FactDetail({ guildId, factId, id }: { guildId: string; factId: number; id: string }) {

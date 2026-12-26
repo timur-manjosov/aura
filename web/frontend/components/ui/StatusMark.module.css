@@ -13,11 +13,11 @@
 }
 
 .current {
-  background: var(--gradient-gold-button);
+  background: var(--color-accent);
 }
 
 .outdated {
-  border: 1.5px dashed var(--color-gold-500);
+  border: 1.5px dashed var(--color-accent);
 }
 
 .open {

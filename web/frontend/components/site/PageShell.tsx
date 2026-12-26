@@ -17,7 +17,7 @@ type PageShellProps = {
 
 /**
  * The landmarks every page shares, in reading order: a skip link, the
- * header (banner), the page's own content (main) and the footer
+ * header (banner), the page's own content (main) and the public site's footer
  * (contentinfo). `main` takes focus from the skip link, so a keyboard user
  * lands on the content rather than on the next header link.
  */
@@ -32,7 +32,7 @@ export function PageShell({ children, headerAction, mode = "site" }: PageShellPr
       <main id="main" tabIndex={-1}>
         {children}
       </main>
-      <SiteFooter />
+      {mode === "site" && <SiteFooter />}
     </>
   );
 }

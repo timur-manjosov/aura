@@ -57,5 +57,6 @@ export function useSignedInRead<T>(load: () => Promise<ApiResult<T>>) {
     void reload();
   }, [reload]);
 
-  return { user, state, setState, reload };
+  // A read or a write may end the session after /me has already succeeded.
+  return { user: state.status === "signed-out" ? null : user, state, setState, reload };
 }

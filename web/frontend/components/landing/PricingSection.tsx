@@ -2,11 +2,10 @@
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { revealProps } from "@/components/motion/useScrollReveal";
-import { BrandPicture } from "@/components/site/BrandPicture";
-import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
+import { LinkButton } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
 import { Section } from "@/components/ui/Section";
-import { SECTION_IDS } from "@/lib/site";
+import { LOGIN_PATH, SECTION_IDS } from "@/lib/site";
 
 import styles from "./landing.module.css";
 
@@ -22,7 +21,7 @@ type Plan = {
  * What each plan includes, in words that hold whichever plan table the
  * operator runs (lyvure.plans.limits): Free always asks within a daily limit
  * and keeps facts by hand; Pro adds every trigger that runs on its own and a
- * higher /aura-ask limit; Pro Plus has everything in Pro with bigger limits
+ * higher /lyvure-ask limit; Pro Plus has everything in Pro with bigger limits
  * and the same AI. The Pro Plus lines are the ones the dashboard's plan page
  * already shows, so the two pages cannot drift apart. No prices and no
  * numbers: neither is set in this repository.
@@ -35,12 +34,12 @@ const PLANS: readonly Plan[] = [
   {
     key: "pro",
     items: [
-      "pricing_pro_item_proactive",
+      "pricing_pro_item_ask",
       "pricing_pro_item_extraction",
+      "pricing_pro_item_proactive",
       "pricing_pro_item_digest",
       "pricing_pro_item_onboarding",
       "pricing_pro_item_backfill",
-      "pricing_pro_item_ask",
     ],
   },
   {
@@ -54,55 +53,34 @@ const PLANS: readonly Plan[] = [
   },
 ];
 
-/** The plan shown as the one most servers will want, and drawn with the gold edge. */
-const HIGHLIGHTED_PLAN: PlanKey = "pro";
-
-/** The three plans, Free, Pro and Pro Plus, described by what they include. */
 export function PricingSection() {
   const { translate } = useTranslation();
   return (
-    <Section
-      id={SECTION_IDS.pricing}
-      index={6}
-      eyebrow={translate("pricing_eyebrow")}
-      title={translate("pricing_title")}
-      subtitle={translate("pricing_subtitle")}
-    >
+    <Section id={SECTION_IDS.pricing} eyebrow={translate("nav_pricing")}
+      title={translate("pricing_title")} subtitle={translate("pricing_subtitle")}>
       <ul className={styles.plans}>
         {PLANS.map((plan, order) => {
-          const highlighted = plan.key === HIGHLIGHTED_PLAN;
+          const highlighted = plan.key === "pro";
+          const title = translate(`pricing_${plan.key}_title`);
           return (
-            <Card
-              as="li"
-              key={plan.key}
-              tone={highlighted ? "highlight" : "plain"}
-              className={`${styles.planCard} ${highlighted ? styles.planHighlighted : ""}`.trim()}
-              revealOrder={order}
-            >
-              <div className={styles.planHeader}>
-                <h3 className={styles.planTitle}>
-                  <span className={styles.planMark} data-plan={plan.key} aria-hidden="true" />
-                  <Badge tone={plan.key === "free" ? "neutral" : "gold"}>
-                    {translate(`pricing_${plan.key}_title`)}
-                  </Badge>
-                </h3>
-                <p className={styles.muted}>{translate(`pricing_${plan.key}_intro`)}</p>
-              </div>
-              <ul className={styles.planList}>
-                {plan.items.map((item) => (
-                  <li key={item} className={styles.planItem}>
-                    {translate(item)}
-                  </li>
-                ))}
+            <li key={plan.key} className={`${styles.plan} ${highlighted ? "island" : ""}`} {...revealProps(order)}>
+              <h3>
+                {title}
+                <span className={styles.tier} aria-hidden="true">
+                  {Array.from({ length: order + 1 }, (_, i) => <i key={i} />)}
+                </span>
+              </h3>
+              <p>{translate(`pricing_${plan.key}_intro`)}</p>
+              <ul>
+                {plan.items.map((item) => <li key={item}><Icon name="check" size={16} />{translate(item)}</li>)}
               </ul>
-            </Card>
+              <LinkButton href={LOGIN_PATH} variant={highlighted ? "primary" : "secondary"} plain>
+                {translate("plan_choose_button", { plan: title })}<Icon name="right" />
+              </LinkButton>
+            </li>
           );
         })}
       </ul>
-      <div className={styles.pricingFoot} {...revealProps(1)}>
-        <BrandPicture name="pricingTiers" sizes="(max-width: 56rem) 100vw, 28rem" className={styles.pricingImage} />
-        <p className={styles.finePrint}>{translate("pricing_footnote")}</p>
-      </div>
     </Section>
   );
 }

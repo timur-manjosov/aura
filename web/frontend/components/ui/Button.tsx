@@ -4,7 +4,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import styles from "./Button.module.css";
 
 /**
- * `primary`: the one gold action of a view. `secondary`: outlined, for the
+ * `primary`: the primary action of a view. `secondary`: outlined, for the
  * actions beside it. `ghost`: a quiet text action in dense rows (a list's
  * "details"). `danger`: an action that cannot be undone on the web.
  */
@@ -21,7 +21,7 @@ type CommonProps = {
 type ButtonProps = CommonProps &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className" | "children"> & {
     /**
-     * The action is under way: a turning ring before the label, and
+     * The action is under way: a pulsing mark before the label, and
      * `aria-busy`. The caller still decides whether the button is disabled
      * and what its label says.
      */

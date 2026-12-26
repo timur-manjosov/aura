@@ -7,6 +7,7 @@
   margin: 0 0 var(--space-4);
   padding: 0;
   border: 0;
+  min-width: 0;
 }
 
 .interval {
@@ -33,13 +34,13 @@
   padding: var(--space-5);
   background: var(--color-bg);
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
-/* The server's own plan: a gold edge, and the "Current" badge says it in words. */
+/* The server's own plan: an accent edge, and the "Current" badge says it in words. */
 .current {
-  border-color: var(--color-gold-500);
-  box-shadow: 0 0 0 3px rgb(245 197 66 / 0.08);
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-surface-high);
 }
 
 .planHead {
@@ -70,7 +71,7 @@
   font-size: var(--text-sm);
 }
 
-/* This month's AI answers: the count in words, then a thin gold line. */
+/* This month's AI answers: the count in words, then a thin accent line. */
 .usage {
   display: flex;
   flex-direction: column;
@@ -79,7 +80,7 @@
   padding: var(--space-4) var(--space-5);
   background: var(--color-bg);
   border: 1px solid var(--color-line-hair);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 .usageLabel {
@@ -105,7 +106,7 @@
 
 .usageFill {
   height: 100%;
-  background: var(--gradient-gold-button);
+  background: var(--color-accent);
   transform-origin: left center;
 }
 
@@ -116,7 +117,7 @@
 /* The page already clears the main header. Also clear the sticky server tabs. */
 .feedback {
   scroll-margin-block: 6rem 1rem;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 
 .feedback:focus-visible {

@@ -1,92 +1,40 @@
-/* Four counts in one ruled row; two by two on a phone. */
 .summary {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 1px;
-  overflow: hidden;
-  background: var(--color-line-hair);
-  border: 1px solid var(--color-line-hair);
-  border-radius: var(--radius-lg);
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  gap: 16px 0;
+  min-width: 0;
 }
-
-@media (min-width: 48rem) {
-  .summary {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
 .figure {
   display: flex;
+  flex: 1;
   flex-direction: column-reverse;
   justify-content: flex-end;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-5);
-  background: var(--color-surface);
+  gap: 8px;
+  min-width: 96px;
+  padding-inline: 20px;
+  border-left: 1px solid var(--color-line);
+}
+.value { overflow-wrap: anywhere; font-size: 32px; font-weight: 610; line-height: 1.2; margin: 0; letter-spacing: -.04em; }
+.label { color: var(--color-text-muted); font-size: 13px; overflow-wrap: anywhere; }
+.figure[data-warning="true"] .value { color: var(--color-warning); }
+@media (max-width: 1040px) {
+  .figure:first-child { padding-left: 0; border-left: 0; }
+}
+@media (max-width: 740px) {
+  .summary { width: 100%; }
+  .figure { min-width: 0; padding: 0 4px 0 10px; }
+  .label { font-size: 12px; }
+  .value { font-size: 26px; }
 }
 
-.label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--color-text-subtle);
-  overflow-wrap: anywhere;
-}
-
-.value {
-  margin: 0;
-  font-size: var(--text-3xl);
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: var(--tracking-display);
-  color: var(--color-text);
-}
-
-.mark {
-  flex: none;
-  width: 0.6rem;
-  height: 0.6rem;
-  border-radius: 1px;
-}
-
-.figure[data-mark="ring"] .mark {
-  border: 1.5px solid var(--color-gold-300);
-  border-top-color: transparent;
-  border-radius: 50%;
-}
-
-.figure[data-mark="solid"] .mark {
-  background: var(--gradient-gold-button);
-}
-
-.figure[data-mark="outline"] .mark {
-  border: 1.5px solid var(--color-text-subtle);
-}
-
-.figure[data-mark="dashed"] .mark {
-  border: 1.5px dashed var(--color-gold-300);
-}
-
-/* Two small squares joined by a line: the shape of a link. */
-.figure[data-mark="link"] .mark {
-  width: 1rem;
-  height: 0.6rem;
-  border-radius: 0;
-  background:
-    linear-gradient(var(--color-gold-300), var(--color-gold-300)) 0 50% / 0.35rem 0.35rem no-repeat,
-    linear-gradient(var(--color-gold-300), var(--color-gold-300)) 100% 50% / 0.35rem 0.35rem no-repeat,
-    linear-gradient(var(--color-gold-300), var(--color-gold-300)) 50% 50% / 100% 1px no-repeat;
-}
-
-.figure[data-mark="warning"] .mark {
-  border: 1.5px solid var(--color-warning);
-  transform: rotate(45deg) scale(0.85);
-}
-
-.figure[data-mark="warning"][data-zero="false"] .value {
-  color: var(--color-warning);
+/* Give longer names such as “Verknüpfungen” room to stay in one piece. */
+@media (max-width: 430px) {
+  .summary:has(> :nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 12px;
+  }
+  .summary:has(> :nth-child(4)) .figure { gap: 4px; }
+  .summary:has(> :nth-child(4)) .figure:nth-child(odd) { padding-left: 0; border-left: 0; }
 }

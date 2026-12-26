@@ -20,7 +20,7 @@ type ChannelSelectProps = {
 /**
  * Pick one channel for one feature, with a native select.
  *
- * Channels Aura cannot use for the feature are listed but disabled, so the
+ * Channels Lyvure cannot use for the feature are listed but disabled, so the
  * list matches the server; the chosen one's problem, if any, is spelled out
  * under the select. A chosen channel that no longer exists stays selectable
  * by its ID.

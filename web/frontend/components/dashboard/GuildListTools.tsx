@@ -1,58 +1,48 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { Button } from "@/components/ui/Button";
+import { Icon } from "@/components/ui/Icon";
 import { matchesFilter } from "@/lib/displayText";
 
 import styles from "./GuildListTools.module.css";
 
-/** From this many servers on, the list gets a filter field. Below it, a filter is clutter. */
 export const GUILD_FILTER_MIN_COUNT = 9;
-
-/** How many servers are shown before "Show more"; one more page per press. */
 export const GUILD_PAGE_SIZE = 24;
-
-/** The longest filter text accepted; no server name is longer than 100 characters. */
 const MAX_FILTER_LENGTH = 100;
 
 type Named = { name: string };
+type Filters<T> = Partial<Record<string, (item: T) => boolean>>;
 
-type GuildList<T> = {
-  /** The servers to render now: filtered, then cut to the pages shown. */
-  shown: readonly T[];
-  /** How many servers match the filter. */
-  matching: number;
-  /** How many matching servers are not rendered yet. */
-  remaining: number;
-  filter: string;
-  setFilter: (value: string) => void;
-  showMore: () => void;
-};
-
-/**
- * A server list's filter and paging. Changing the filter starts again at the
- * first page, so a narrowed list never opens half-way down.
- *
- * Notes
- * -----
- * Paging is only what is drawn: every server is already in memory, the
- * backend is asked nothing more. With hundreds of servers it keeps the first
- * paint small and the page's keyboard order short.
- */
-export function useGuildList<T extends Named>(guilds: readonly T[]): GuildList<T> {
+/** Only filtering resets the page. A different layout costs no requests and keeps all results. */
+export function useGuildList<T extends Named>(guilds: readonly T[], filters: Filters<T>) {
   const [filter, setFilterValue] = useState("");
+  const [scope, setScopeValue] = useState("");
+  const [compact, setCompact] = useState(false);
   const [pages, setPages] = useState(1);
-  const matching = useMemo(() => guilds.filter((guild) => matchesFilter(guild.name, filter)), [guilds, filter]);
+  const predicate = filters[scope];
+  const matching = useMemo(
+    () => guilds.filter((guild) => (!predicate || predicate(guild)) && matchesFilter(guild.name, filter)),
+    [guilds, filter, predicate],
+  );
   const limit = pages * GUILD_PAGE_SIZE;
   return {
     shown: matching.slice(0, limit),
     matching: matching.length,
     remaining: Math.max(0, matching.length - limit),
     filter,
+    scope: predicate ? scope : "",
+    options: Object.keys(filters),
+    compact,
+    setCompact,
     setFilter: (value: string) => {
       setFilterValue(value);
+      setPages(1);
+    },
+    setScope: (value: string) => {
+      setScopeValue(value);
       setPages(1);
     },
     showMore: () => setPages((previous) => previous + 1),
@@ -61,58 +51,66 @@ export function useGuildList<T extends Named>(guilds: readonly T[]): GuildList<T
 
 type GuildListToolbarProps = {
   total: number;
-  list: Pick<GuildList<Named>, "filter" | "setFilter" | "matching">;
+  list: ReturnType<typeof useGuildList>;
 };
 
-/**
- * The line above a server list: how many there are and, from
- * `GUILD_FILTER_MIN_COUNT` on, a filter field. The count says "x of y" while
- * a filter narrows the list, and is announced politely when it changes.
- */
 export function GuildListToolbar({ total, list }: GuildListToolbarProps) {
   const { translate } = useTranslation();
-  const filterId = useId();
-  const filtering = list.filter.trim() !== "";
+  const filtering = list.filter.trim() !== "" || list.scope !== "";
   return (
     <div className={styles.toolbar}>
       {total >= GUILD_FILTER_MIN_COUNT && (
-        <div className={styles.filter}>
-          <label htmlFor={filterId}>{translate("guilds_filter_label")}</label>
-          <span className={styles.field}>
-            <span className={styles.searchMark} aria-hidden="true" />
-            <input
-              id={filterId}
-              type="search"
-              value={list.filter}
-              maxLength={MAX_FILTER_LENGTH}
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(event) => list.setFilter(event.target.value)}
-            />
-          </span>
+        <label className={styles.field}>
+          <Icon name="search" size={17} />
+          <input type="search" aria-label={translate("guilds_filter_label")}
+            placeholder={translate("guilds_filter_label")} value={list.filter}
+            maxLength={MAX_FILTER_LENGTH} autoComplete="off" spellCheck={false}
+            onChange={(event) => list.setFilter(event.target.value)} />
+        </label>
+      )}
+      {list.options.length > 0 && (
+        <div className={styles.segment} role="group" aria-label={translate("nav_app_servers")}>
+          {["", ...list.options].map((key) => (
+            <button type="button" key={key} aria-pressed={key === list.scope} onClick={() => list.setScope(key)}>
+              {translate(key || "knowledge_filter_all")}
+            </button>
+          ))}
         </div>
       )}
-      <p className={`${styles.count} tabular`} aria-live="polite">
+      <div className={`${styles.segment} ${styles.view}`} role="group" aria-label={translate("guilds_view")}>
+        {[false, true].map((compact) => {
+          const label = translate(compact ? "guilds_list" : "guilds_cards");
+          return (
+            <button type="button" key={label} aria-label={label} title={label}
+              aria-pressed={list.compact === compact} onClick={() => list.setCompact(compact)}>
+              <Icon name={compact ? "list" : "grid"} size={16} /><span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="visually-hidden" aria-live="polite">
         {filtering
           ? translate("guilds_showing", { shown: list.matching, total })
           : translate("guilds_count", { count: total })}
       </p>
+      {filtering && list.matching === 0 && (
+        <Button size="small" variant="ghost" onClick={() => { list.setFilter(""); list.setScope(""); }}>
+          {translate("guilds_reset")}
+        </Button>
+      )}
     </div>
   );
 }
 
-/** "Show more" under a paged list, naming how many are left; nothing when all are shown. */
 export function GuildListMore({ remaining, onMore }: { remaining: number; onMore: () => void }) {
   const { translate } = useTranslation();
-  if (remaining === 0) {
-    return null;
-  }
+  if (remaining === 0) return null;
   return (
     <div className={styles.more}>
       <Button variant="secondary" onClick={onMore}>
         {translate("guilds_show_more", { count: Math.min(remaining, GUILD_PAGE_SIZE) })}
       </Button>
-      <p className={`${styles.moreNote} tabular`}>{translate("guilds_remaining", { count: remaining })}</p>
+      <p className="tabular">{translate("guilds_remaining", { count: remaining })}</p>
     </div>
   );
 }

@@ -88,7 +88,7 @@ export type RedirectTarget = { url: string };
 /** The four settings the setup page changes, named as the bot names them. */
 export type SetupFeature = "extraction" | "digest" | "onboarding" | "proactive";
 
-/** Why Aura cannot use a channel for a feature, as the bot's `ChannelProblem`. */
+/** Why Lyvure cannot use a channel for a feature, as the bot's `ChannelProblem`. */
 export type ChannelProblem = "not_found" | "not_text" | "view_channel" | "send_messages" | "embed_links";
 
 /** One concrete change, as the bot's `ChangeKind`. */
@@ -130,7 +130,7 @@ export type SetupChannel = {
   problems: Record<SetupFeature, ChannelProblem[]>;
 };
 
-/** A server the user may manage, and whether Aura is in it. */
+/** A server the user may manage, and whether Lyvure is in it. */
 export type SetupGuild = ManageableGuild & {
   lyvure_present: boolean;
   summary?: { features: number; tier: PlanName; trial: boolean } | "unknown" | "disabled";
@@ -150,7 +150,7 @@ export type SetupView = {
     allowed_features: SetupFeature[];
     capture_channel_limit: number | null;
   };
-  /** Whether Aura posts a one-time notice in a channel it starts learning from. */
+  /** Whether Lyvure posts a one-time notice in a channel it starts learning from. */
   capture_notice: boolean;
   digest_intervals: number[];
 };
@@ -345,7 +345,7 @@ export function fetchBillingGuilds(): Promise<ApiResult<BillingGuild[]>> {
   return requestParsed("/api/billing/guilds", parseBillingGuilds);
 }
 
-/** Every server the user may manage, and whether Aura is in each. */
+/** Every server the user may manage, and whether Lyvure is in each. */
 export function fetchSetupGuilds(): Promise<ApiResult<SetupGuild[]>> {
   return requestParsed("/api/setup/guilds?summary=true", parseSetupGuilds);
 }

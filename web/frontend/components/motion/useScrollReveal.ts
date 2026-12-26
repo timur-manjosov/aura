@@ -27,7 +27,7 @@ export function useScrollReveal(): void {
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
+          if (!document.hidden && entry.isIntersecting) {
             (entry.target as HTMLElement).dataset.reveal = "shown";
             observer.unobserve(entry.target);
           }
@@ -45,7 +45,18 @@ export function useScrollReveal(): void {
       element.dataset.reveal = "hidden";
       observer.observe(element);
     }
+    function visibility() {
+      observer.disconnect();
+      if (!document.hidden) {
+        for (const element of waiting) {
+          if (element.dataset.reveal === "hidden") observer.observe(element);
+        }
+      }
+    }
+    document.addEventListener("visibilitychange", visibility);
+    if (document.hidden) observer.disconnect();
     return () => {
+      document.removeEventListener("visibilitychange", visibility);
       observer.disconnect();
       // A remount (React's strict mode runs effects twice in development)
       // must find these again, or they would stay transparent for good.

@@ -16,13 +16,13 @@ type CardProps = {
   revealOrder?: number;
   /**
    * `plain` for most cards; `highlight` gives the one card of a group that
-   * should be seen first (Pro, the example) a gold edge; `quiet` drops the
+   * should be seen first (Pro, the example) an accent edge; `quiet` drops the
    * raised surface for cards that sit inside a panel.
    */
   tone?: "plain" | "highlight" | "quiet";
 };
 
-/** A raised surface with a fine gold border; a gold hairline marks it on hover and focus. */
+/** A card with an optional accent border. */
 export function Card({ children, as: Element = "div", className, revealOrder, tone = "plain" }: CardProps) {
   const reveal = revealOrder === undefined ? {} : revealProps(revealOrder);
   const classes = [styles.card, tone === "plain" ? "" : styles[tone], className ?? ""].filter(Boolean).join(" ");

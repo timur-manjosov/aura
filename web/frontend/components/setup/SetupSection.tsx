@@ -4,7 +4,7 @@ import { StatusMark } from "@/components/ui/StatusMark";
 
 import styles from "./setup.module.css";
 
-/** Whether a feature is on as Aura has it, off, or changed on this page and not applied yet. */
+/** Whether a feature is on as Lyvure has it, off, or changed on this page and not applied yet. */
 export type SectionStatus = "on" | "off" | "changed";
 
 const MARK_OF_STATUS = { on: "current", off: "open", changed: "outdated" } as const;

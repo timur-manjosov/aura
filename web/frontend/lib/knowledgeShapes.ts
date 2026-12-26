@@ -30,7 +30,7 @@ export type FactCategory = "announcement" | "rule" | "decision" | "event" | "sta
 /** How a candidate relates to the most similar existing fact, as the bot's `PendingRelationship`. */
 export type RelationshipKind = "supersession" | "complementary" | "contradiction" | "independent";
 
-/** One fact as the knowledge pages show it. IDs are numbers: Aura's own row IDs, never Discord IDs. */
+/** One fact as the knowledge pages show it. IDs are numbers: Lyvure's own row IDs, never Discord IDs. */
 export type KnowledgeFact = {
   id: number;
   content: string;
@@ -168,7 +168,7 @@ function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value
   return typeof value === "string" && (allowed as readonly string[]).includes(value);
 }
 
-/** Whether `value` is one of Aura's row IDs: a positive integer a number holds exactly. */
+/** Whether `value` is one of Lyvure's row IDs: a positive integer a number holds exactly. */
 export function isRowId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= MAX_ROW_ID;
 }

@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * What Aura knows about one server: its facts, newest first, read only.
+ * What Lyvure knows about one server: its facts, newest first, read only.
  *
  * A filter (holds now, replaced, all), a search over the sentences, and a
  * page of facts at a time. Opening a fact reads its history and links. The
@@ -103,7 +103,8 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
     <KnowledgeFrame
       guildId={guildId}
       section="knowledge"
-      heading={guildName === null ? translate("nav_section_knowledge") : translate("knowledge_page_heading", { name: guildName })}
+      guildName={guildName}
+      heading={translate("nav_section_knowledge")}
       lead={translate("knowledge_page_lead")}
       user={user}
       onSignedOut={() => setState({ status: "signed-out" })}
@@ -116,42 +117,42 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
           {/* The filter and the search only once the server has answered:
               a switched-off or refused page offers nothing to filter. */}
           {guildName !== null && (
-          <div className={styles.toolbar}>
-            <div className={styles.filters} role="group" aria-label={translate("knowledge_filter_label")}>
-              {FILTERS.map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={styles.filterButton}
-                  aria-pressed={filter === value}
-                  onClick={() => {
-                    if (value !== filter) {
-                      restart(() => setFilter(value));
-                    }
-                  }}
-                >
-                  {translate(FILTER_KEYS[value])}
-                </button>
-              ))}
-            </div>
-            <form className={styles.search} role="search" onSubmit={submitSearch}>
-              <div className={styles.searchField}>
-                <label htmlFor={`${idPrefix}-search`}>{translate("knowledge_search_label")}</label>
-                <input
-                  id={`${idPrefix}-search`}
-                  type="search"
-                  value={typed}
-                  maxLength={MAX_SEARCH_LENGTH}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onChange={(event) => setTyped(event.target.value)}
-                />
+            <div className={styles.toolbar}>
+              <div className={styles.filters} role="group" aria-label={translate("knowledge_filter_label")}>
+                {FILTERS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={styles.filterButton}
+                    aria-pressed={filter === value}
+                    onClick={() => {
+                      if (value !== filter) {
+                        restart(() => setFilter(value));
+                      }
+                    }}
+                  >
+                    {translate(FILTER_KEYS[value])}
+                  </button>
+                ))}
               </div>
-              <Button type="submit" variant="secondary">
-                {translate("knowledge_search_button")}
-              </Button>
-            </form>
-          </div>
+              <form className={styles.search} role="search" onSubmit={submitSearch}>
+                <div className={styles.searchField}>
+                  <label htmlFor={`${idPrefix}-search`}>{translate("knowledge_search_label")}</label>
+                  <input
+                    id={`${idPrefix}-search`}
+                    type="search"
+                    value={typed}
+                    maxLength={MAX_SEARCH_LENGTH}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => setTyped(event.target.value)}
+                  />
+                </div>
+                <Button type="submit" variant="secondary">
+                  {translate("knowledge_search_button")}
+                </Button>
+              </form>
+            </div>
           )}
 
           {state.status === "loading" && <Skeleton label={translate("loading")} rows={LOADING_ROWS} />}
@@ -160,7 +161,6 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
             <EmptyState
               title={translate("knowledge_empty_title")}
               body={translate("knowledge_empty_body")}
-              imageAlt={translate("image_alt_empty")}
               headingLevel="h2"
             />
           )}
@@ -190,7 +190,7 @@ export function KnowledgeView({ guildId }: { guildId: string }) {
                         <div className={styles.factBody}>
                           <FactText fact={fact} showSource={false} clamped={!open} />
                           <div className={styles.factActions}>
-                            {fact.source_url !== null && <SourceLink url={fact.source_url} />}
+                            <SourceLink url={fact.source_url} />
                             <Button
                               size="small"
                               variant="ghost"

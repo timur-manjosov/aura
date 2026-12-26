@@ -1,0 +1,44 @@
+.stats, .overview { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.overview { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.panel, .stats a {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--color-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.panel:global(.island) { background: var(--color-bg); }
+.stats a:hover { border-color: var(--color-field); }
+.stats span, .panel a, .heading { display: flex; align-items: center; gap: 9px; }
+.stats span { font-size: 14px; color: var(--color-text-muted); }
+.stats strong { font-size: clamp(26px, 2.4vw, 36px); font-weight: 540; line-height: 1.2; letter-spacing: -.045em; padding-right: 20px; }
+.stats a > svg { position: absolute; right: 24px; bottom: 24px; color: var(--color-text-muted); }
+.heading { flex-wrap: wrap; justify-content: space-between; margin-bottom: 8px; }
+.panel h2 { font-size: 23px; line-height: 1.24; }
+.panel > svg { max-height: 140px; color: var(--color-accent); margin-bottom: 12px; }
+.panel h2 + p { color: var(--color-text-muted); font-size: 15px; }
+.panel a { color: var(--color-accent); font-weight: 550; min-height: 40px; font-size: 14px; text-decoration: none; }
+.panel a:hover { text-decoration: underline; }
+.item { padding-block: 16px 8px; border-top: 1px solid var(--color-line); font-size: 15px; font-weight: 500; }
+.item small { display: block; margin-bottom: 6px; font-weight: 400; }
+@media (max-width: 880px) {
+  .panel, .stats a { padding: 16px; }
+  .stats a > svg { right: 12px; bottom: 12px; }
+}
+@media (max-width: 740px) {
+  .stats { gap: 8px; }
+  .stats a { padding: 14px 8px; justify-content: space-between; min-height: 97px; }
+  .stats strong { font-size: clamp(18px, 5.5vw, 22px); padding: 0; }
+  .stats span { font-size: 12px; line-height: 1.28; }
+  .stats svg { display: none; }
+  .overview { grid-template-columns: minmax(0, 1fr); }
+  .panel h2 { font-size: 20px; }
+}

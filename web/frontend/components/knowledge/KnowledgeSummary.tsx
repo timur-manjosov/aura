@@ -8,15 +8,8 @@ import { fetchDataOverview } from "@/lib/knowledgeApi";
 import type { DataCounts } from "@/lib/knowledgeShapes";
 
 /**
- * What the server's record holds right now, in four counts: facts that hold,
- * facts replaced, links, and candidates waiting for review.
- *
- * Notes
- * -----
- * The counts come from the data overview route the Data page already reads;
- * nothing new is asked of the backend. The summary is extra: while it loads,
- * or if that read fails for any reason, it shows nothing, and the fact list
- * below never waits for it or depends on it.
+ * Reserve the four counts from the first render so loading the optional
+ * summary never moves the search field. A dash means no count was received.
  */
 export function KnowledgeSummary({ guildId }: { guildId: string }) {
   const { translate } = useTranslation();
@@ -36,14 +29,11 @@ export function KnowledgeSummary({ guildId }: { guildId: string }) {
     };
   }, [guildId]);
 
-  if (counts === null) {
-    return null;
-  }
   const figures: SummaryFigure[] = [
-    { key: "active", label: translate("data_count_facts_active"), value: counts.facts_active, mark: "solid" },
-    { key: "superseded", label: translate("data_count_facts_superseded"), value: counts.facts_superseded, mark: "dashed" },
-    { key: "links", label: translate("data_count_links"), value: counts.links, mark: "link" },
-    { key: "open", label: translate("data_count_candidates_open"), value: counts.candidates_open, mark: "outline" },
+    { key: "active", label: translate("data_count_facts_active"), value: counts?.facts_active ?? null },
+    { key: "superseded", label: translate("data_count_facts_superseded"), value: counts?.facts_superseded ?? null },
+    { key: "links", label: translate("data_count_links"), value: counts?.links ?? null },
+    { key: "open", label: translate("data_count_candidates_open"), value: counts?.candidates_open ?? null },
   ];
   return <OverviewSummary label={translate("knowledge_summary_label")} figures={figures} />;
 }

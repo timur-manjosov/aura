@@ -1,129 +1,48 @@
 .button {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-2);
-  min-height: var(--tap-target);
+  gap: 10px;
+  min-height: 48px;
   min-width: var(--tap-target);
-  padding: var(--space-3) var(--space-6);
+  max-width: 100%;
+  padding: 10px 20px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  font: inherit;
-  font-size: var(--text-base);
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 560;
   line-height: var(--leading-snug);
-  letter-spacing: -0.005em;
   text-align: center;
   text-decoration: none;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
+  overflow-wrap: anywhere;
 }
 
-/* Only the lift moves; colour changes on hover are instant. */
-@media (prefers-reduced-motion: no-preference) {
-  .button {
-    transition: transform var(--duration-fast) var(--ease-out);
-  }
-}
+.primary { background: var(--color-action); color: var(--color-on-action); }
+.secondary { background: transparent; color: var(--color-text); border-color: var(--color-field); }
+.ghost { background: transparent; color: var(--color-accent); }
+.danger { background: transparent; color: var(--color-danger); border-color: currentColor; }
+.secondary:hover, .ghost:hover, .ghost[aria-expanded="true"], .danger:hover { background: var(--color-surface-high); }
+.button:disabled { background: var(--color-surface-high); color: var(--color-text-muted); cursor: not-allowed; }
+.button[aria-busy="true"]:disabled { cursor: progress; }
+.small { min-height: var(--tap-target); padding: 8px 16px; font-size: var(--text-sm); }
 
-.button:hover,
-.button:focus-visible {
-  transform: translateY(-1px);
-}
-
-.button:active {
-  transform: translateY(1px) scale(0.99);
-}
-
-/* Gold, with a fine inner top light so the surface reads as metal, not paint. */
-.primary {
-  background: var(--gradient-gold-button);
-  color: var(--color-text-on-gold);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.35),
-    inset 0 -1px 0 rgb(0 0 0 / 0.18),
-    0 8px 24px -12px rgb(184 134 11 / 0.55);
-}
-
-.primary:hover {
-  filter: brightness(1.06);
-}
-
-.secondary {
-  background: rgb(255 255 255 / 0.02);
-  color: var(--color-text);
-  border-color: var(--color-line-strong);
-}
-
-.secondary:hover {
-  border-color: var(--color-gold-300);
-  background: rgb(245 197 66 / 0.07);
-}
-
-.ghost {
-  background: transparent;
-  color: var(--color-text-muted);
-  border-color: transparent;
-}
-
-.ghost:hover {
-  color: var(--color-text);
-  background: rgb(255 255 255 / 0.05);
-}
-
-.ghost[aria-expanded="true"] {
-  color: var(--color-gold-300);
-  background: rgb(245 197 66 / 0.08);
-}
-
-.danger {
-  background: transparent;
-  color: var(--color-danger);
-  border-color: rgb(255 138 128 / 0.55);
-}
-
-.danger:hover {
-  background: rgb(255 138 128 / 0.08);
-  border-color: var(--color-danger);
-}
-
-.button:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-  transform: none;
-  filter: none;
-}
-
-.button[aria-busy="true"]:disabled {
-  cursor: progress;
-  opacity: 0.8;
-}
-
-.small {
-  padding: var(--space-2) var(--space-4);
-  font-size: var(--text-sm);
-}
-
-/* The busy mark: Aura's open ring, turning. Without motion it simply stands. */
 .spinner {
   flex: none;
-  width: 0.95em;
-  height: 0.95em;
+  width: 0.9em;
+  height: 0.9em;
   border: 2px solid currentColor;
   border-right-color: transparent;
-  border-radius: 50%;
-  opacity: 0.85;
+  transform: skewX(-22.5deg);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .spinner {
-    animation: button-turn 0.9s linear infinite;
-  }
+  .button { transition: transform var(--duration-fast) var(--ease-out); }
+  .button:hover:not(:disabled) { transform: translateY(-1px); }
+  .button:active:not(:disabled) { transform: translateY(0); }
+  .spinner { animation: pulse 0.75s ease-in-out infinite alternate; }
 }
 
-@keyframes button-turn {
-  to {
-    transform: rotate(360deg);
-  }
+@keyframes pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
 }

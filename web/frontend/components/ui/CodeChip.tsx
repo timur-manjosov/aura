@@ -1,7 +1,7 @@
 import styles from "./CodeChip.module.css";
 
 type CodeChipProps = {
-  /** A command exactly as a member types it in Discord, e.g. `/aura-ask`. */
+  /** A command exactly as a member types it in Discord, e.g. `/lyvure-ask`. */
   command: string;
 };
 

@@ -28,7 +28,7 @@ type ChannelChecklistProps = {
 /**
  * Pick any number of channels for one feature.
  *
- * A channel Aura cannot use for the feature is shown with the reason and
+ * A channel Lyvure cannot use for the feature is shown with the reason and
  * cannot be ticked -- unless it is already on, so it can always be switched
  * off. A channel that is on but no longer exists is listed first, by its ID,
  * for the same reason. Names are text nodes; nothing here renders markup.

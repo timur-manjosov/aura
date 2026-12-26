@@ -3,7 +3,7 @@
 /**
  * The review inbox: one open candidate at a time, confirmed or discarded.
  *
- * The same decision as /aura-pending in Discord, made by the bot with the
+ * The same decision as /lyvure-pending in Discord, made by the bot with the
  * same functions; the page only asks. Confirming makes the candidate a new
  * fact and changes no existing one. A candidate that contradicts a fact is
  * framed in red with its own mark, and is confirmed only after a second,
@@ -218,7 +218,8 @@ export function ReviewView({ guildId }: { guildId: string }) {
     <KnowledgeFrame
       guildId={guildId}
       section="review"
-      heading={guildName === null ? translate("nav_section_review") : translate("review_page_heading", { name: guildName })}
+      guildName={guildName}
+      heading={translate("review_title")}
       lead={translate("review_page_lead")}
       user={user}
       onSignedOut={() => setState({ status: "signed-out" })}
@@ -266,7 +267,6 @@ export function ReviewView({ guildId }: { guildId: string }) {
               <EmptyState
                 title={translate("review_empty_title")}
                 body={translate("review_empty_body")}
-                imageAlt={translate("image_alt_empty")}
                 headingLevel="h2"
               />
             ) : (

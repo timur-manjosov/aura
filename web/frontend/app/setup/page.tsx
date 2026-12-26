@@ -1,5 +1,9 @@
 import { Suspense } from "react";
 
+import { PageShell } from "@/components/site/PageShell";
+import { Container } from "@/components/ui/Container";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { DEFAULT_LOCALE, t } from "@/lib/locales";
 import { SetupRoute } from "@/components/setup/SetupRoute";
 
 /**
@@ -12,7 +16,11 @@ import { SetupRoute } from "@/components/setup/SetupRoute";
  */
 export default function SetupPage() {
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={
+      <PageShell mode="app">
+        <Container><Skeleton label={t("loading", DEFAULT_LOCALE)} shape="panel" /></Container>
+      </PageShell>
+    }>
       <SetupRoute />
     </Suspense>
   );
