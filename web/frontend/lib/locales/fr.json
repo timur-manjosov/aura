@@ -146,7 +146,7 @@
   "health_unknown": "Vérification indisponible. Cliquez sur « {retry} » ou utilisez /lyvure-health dans Discord.",
   "health_threads_off": "Les réponses proactives dans les fils sont désactivées. Testez dans le salon principal.",
   "health_no_channels": "Aucun salon sélectionné. Choisissez ci-dessous où Lyvure apprend ou répond, puis cliquez sur « {apply} ».",
-  "health_no_facts": "Aucun fait actif. Confirmez une suggestion dans « {review} » ou ajoutez un fait à Lyvure depuis le menu Applications d’un message Discord.",
+  "health_no_facts": "Aucun fait actif. Confirmez une suggestion dans « {review} » ou choisissez « Ajouter comme fait Lyvure » dans le menu Applications d’un message Discord.",
   "health_locale": "Langue indisponible. Lyvure utilise l’anglais américain. Choisissez une langue dans la configuration.",
   "health_missing": "Salon absent ou non textuel. Retirez-le ou choisissez un autre salon dans la configuration.",
   "health_archived": "Destination archivée. Sélectionnez un salon textuel actif dans la configuration.",

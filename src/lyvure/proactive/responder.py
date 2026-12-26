@@ -109,6 +109,7 @@ from lyvure.db.repository import facts_still_current
 from lyvure.discord_context import channel_display_name, fact_channel_names
 from lyvure.discord_transport import discord_step
 from lyvure.embeddings import SYNTHESIS_FACT_LIMIT, find_similar_facts
+from lyvure.glyphs import PROACTIVE_ACCENT
 from lyvure.grounding import (
     PROACTIVE_GROUNDING_TIMEOUT_SECONDS,
     GroundingOutcome,
@@ -214,12 +215,6 @@ def _stale(
     )
     # An unknown label is still a stale answer; MOVED_ON is the conservative name.
     return _STALE_OUTCOMES.get(reason, SynthesisOutcome.MOVED_ON)
-
-
-# A deliberately distinct colour so an unsolicited proactive answer never looks
-# like a plain /lyvure-ask reply (which carries no colour). This is a transparency
-# measure, not decoration -- see the localized framing label and footer below.
-_PROACTIVE_EMBED_COLOR = discord.Color.blurple()
 
 
 class ProactiveResponseOutcome(BaseModel):
@@ -526,16 +521,14 @@ def _build_proactive_embed(
     """Build the visibly-distinct embed for an unsolicited proactive answer.
 
     Distinguishable from a /lyvure-ask reply three ways, all localized: a
-    coloured embed (ask replies have none), an author line framing it as Lyvure
+    dedicated accent strip, an author line framing it as Lyvure
     volunteering information, and a footer stating it was automatic and how to
     turn it off. Server members must be able to tell at a glance that nobody
     asked Lyvure this -- it spoke up on its own.
     """
     # The same escaping as the card look: a link in the answer is never
     # clickable, in a message nobody asked Lyvure for least of all.
-    embed = discord.Embed(
-        description=legacy_answer_markdown(result.answer), color=_PROACTIVE_EMBED_COLOR
-    )
+    embed = discord.Embed(description=legacy_answer_markdown(result.answer), color=PROACTIVE_ACCENT)
     embed.set_author(name=t("proactive_reply_label", locale))
 
     cited_facts = [fact for fact in facts if fact.id in result.used_fact_ids]

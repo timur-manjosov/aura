@@ -115,7 +115,7 @@ async def _registered_by_setup_hook(settings: Settings) -> set[str]:
 class TestTheListCannotGoStale:
     def test_every_registered_command_is_in_the_help_and_nothing_else(self) -> None:
         names = _every_command_name()
-        slash = names - {"ping", "Add as Aura Fact"}
+        slash = names - {"ping", "Add as Lyvure Fact"}
         assert len(slash) == 22
         assert all(name.startswith("lyvure-") and len(name) <= 32 for name in slash)
         registered = {n for n in names if not n.startswith(_OPERATOR_PREFIX)}
@@ -293,6 +293,7 @@ async def test_every_registered_description_and_choice_is_localized(locale: str)
     (menu,) = tree.get_commands(type=discord.AppCommandType.message)
     actual = await menu.get_translated_payload(tree, translator)
     title = actual["name_localizations"][locale]
+    assert actual["name"] == "Add as Lyvure Fact"
     assert title == t("fact_add_modal_title", locale)
     assert 0 < len(title) <= 32
     assert title in build_help_text(_settings(), locale=locale, can_manage=True, dashboard_url=None)

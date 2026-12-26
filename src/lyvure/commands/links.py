@@ -45,6 +45,7 @@ from lyvure.db.repository import (
     unlink_facts,
 )
 from lyvure.display_safety import safe_inline
+from lyvure.glyphs import BRAND_ACCENT
 from lyvure.i18n import t
 
 if TYPE_CHECKING:
@@ -117,7 +118,7 @@ def _inactive_fact_message(fact: Fact, locale: str) -> str | None:
 
 def _build_link_embed(fact_a: Fact, fact_b: Fact, locale: str) -> discord.Embed:
     """Show both linked facts' content, so a moderator can verify the IDs they typed."""
-    embed = discord.Embed(title=t("link_result_title", locale))
+    embed = discord.Embed(color=BRAND_ACCENT, title=t("link_result_title", locale))
     for fact in (fact_a, fact_b):
         embed.add_field(
             name=t("link_fact_label", locale, fact_id=fact.id),

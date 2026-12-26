@@ -38,6 +38,7 @@ from lyvure.cooldown_stamps import claim, member_bucket
 from lyvure.db.connection import utc_now
 from lyvure.db.repository import get_export_snapshot, get_fact_by_id
 from lyvure.db.source_guard import observe, watch_snapshot
+from lyvure.glyphs import BRAND_ACCENT
 from lyvure.i18n import t
 from lyvure.privacy.export import MAX_EXPORT_FILE_BYTES, ExportTooLargeError, build_export
 from lyvure.privacy.ledger import DeletionReason
@@ -245,6 +246,7 @@ async def forget_command(interaction: discord.Interaction[LyvureClient], fact_id
     if len(content) > _FACT_DISPLAY_LIMIT:
         content = content[: _FACT_DISPLAY_LIMIT - 1] + "…"
     embed = discord.Embed(
+        color=BRAND_ACCENT,
         title=t("forget_confirm_title", locale, fact_id=fact.id),
         description=defuse_links(escape_display_markdown(collapse_display_text(content)))
         + "\n\n"

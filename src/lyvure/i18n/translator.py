@@ -156,10 +156,6 @@ class Translator:
                         f"Locale file {locale_path} must map keys to string values "
                         f"(key {translation_key!r} has a {type(value).__name__} value)"
                     )
-
-                # Until the 6q.7 copy pass, resolve command names in static
-                # templates only. Never rewrite member text in format arguments.
-                data[translation_key] = value.replace("/aura-", "/lyvure-")
             translations[locale] = data
 
         return translations

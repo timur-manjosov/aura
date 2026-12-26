@@ -1,6 +1,6 @@
 # Lyvure · Schnitt
 
-Stage 6q.4 · Approved. The cut Y and the **LYVURE** wordmark form the Lyvure identity. Discord keeps its previous uploads until 6q.7.
+Stage 6q.4 · Approved. The cut Y and the **LYVURE** wordmark form the Lyvure identity. The [Discord assets](IMAGE-MAPPING.md#discord) are ready for a separate operator upload.
 
 ## Design direction for 6q.6 and 6q.7
 
@@ -20,6 +20,21 @@ Write **Lyvure** in prose, app listings, navigation, sender names and plan label
 | Porcelain | `#F1F7F5` | Dark theme text, light surface |
 
 Porcelain on Carbon measures 17.83:1 and on Pine 12.24:1. Mint on Carbon measures 13.26:1 and on Pine 9.11:1. Use Carbon text on Mint. Keep Mint on Porcelain (1.34:1) and Pine on Carbon (1.46:1) decorative only. Meet 4.5:1 for normal text and 3:1 for large text and essential graphics. Pair colour with a label or shape for state.
+
+## Discord
+
+Use the dark square icon and the Carbon Black cut banner by default.
+Use only the four master colours for artwork. Discord controls the type,
+text colours and native button styles. It accepts a single RGB accent for
+both light and dark clients. Each unmixed brand colour falls below 3:1 on
+at least one of the six tested Discord backgrounds.
+
+For **embed and container strips only**, `src/lyvure/theme.py` mixes
+Electric Mint and Porcelain into Deep Pine in sRGB. The nine solid strips
+stay above 3:1 across all six backgrounds. Keep them out of the artwork.
+Use the same status in words and a monochrome symbol where applicable.
+The cut shapes ▰ and ▱ distinguish answers from proactive suggestions.
+A warning triangle △ marks a contradiction during candidate review.
 
 ## Master artwork
 

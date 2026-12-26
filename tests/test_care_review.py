@@ -41,6 +41,7 @@ from lyvure.db.repository import (
     init_schema,
     supersede_fact_with_existing_successor,
 )
+from lyvure.glyphs import WARNING_ACCENT
 
 GUILD = 100000000000000001
 OTHER_GUILD = 200000000000000002
@@ -189,7 +190,7 @@ class TestShownInThePendingInbox:
         embed, view = await _open_review(conn)
         assert [item.label for item in view.children] == labels
         if kind is SuggestionKind.CONFLICT:
-            assert embed.colour == discord.Colour.red()
+            assert embed.colour == discord.Colour(WARNING_ACCENT)
 
     async def test_a_past_event_asks_retire_or_keep(self, conn: aiosqlite.Connection) -> None:
         fact = await _fact(conn, "Das Neujahrsturnier findet am 2. Januar 2027 statt.")

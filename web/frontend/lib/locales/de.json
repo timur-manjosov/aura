@@ -146,7 +146,7 @@
   "health_unknown": "Die Prüfung ist gerade nicht verfügbar. Klicke auf „{retry}“ oder nutze /lyvure-health in Discord.",
   "health_threads_off": "Proaktive Antworten in Threads sind aus. Teste im Hauptkanal.",
   "health_no_channels": "Keine Kanäle ausgewählt. Wähle unten aus, wo Lyvure lernt oder antwortet. Klicke dann auf „{apply}“.",
-  "health_no_facts": "Keine aktiven Fakten. Bestätige unter „{review}“ einen Vorschlag oder füge über das Apps-Menü einer Discord-Nachricht einen Fakt zu Lyvure hinzu.",
+  "health_no_facts": "Keine aktiven Fakten. Bestätige unter „{review}“ einen Vorschlag oder wähle im Apps-Menü einer Discord-Nachricht „Als Lyvure-Fakt hinzufügen“.",
   "health_locale": "Diese Sprache wird nicht unterstützt. Lyvure nutzt US-Englisch. Wähle eine Sprache in der Einrichtung.",
   "health_missing": "Kanal fehlt oder ist kein Textkanal. Entferne ihn in der Einrichtung oder wähle einen anderen.",
   "health_archived": "Ziel archiviert. Wähle in der Einrichtung einen aktiven Textkanal.",

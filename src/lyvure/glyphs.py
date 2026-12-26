@@ -8,12 +8,12 @@ So the Stufe 6d looks use only the short list below, each checked against
 Unicode 16.0's emoji-data.txt: none of them has the Emoji property, so no
 client draws them in colour.
 
-The shapes carry the brand's shape language into text: the open ring is Lyvure,
+The shapes carry the brand's shape language into text: the slanted cut is Lyvure,
 the solid square a current fact, the outlined square something superseded or
 still open. Words always say the same thing next to them -- a shape is never
 the only carrier of a meaning.
 
-Pure constants and one check; imports nothing from lyvure.
+Share the theme with classic embeds and Components V2.
 """
 
 from __future__ import annotations
@@ -21,8 +21,10 @@ from __future__ import annotations
 import unicodedata
 from typing import Final
 
-RING: Final = "\u25ef"  # ◯ Lyvure itself
-RING_DOT: Final = "\u25ce"  # ◎ Lyvure noticed something (proactive)
+from lyvure.theme import ACCENT_COLORS, KIND_SYMBOLS, MessageKind
+
+CUT: Final = KIND_SYMBOLS[MessageKind.ANSWER]
+OPEN_CUT: Final = KIND_SYMBOLS[MessageKind.PROACTIVE]
 SOLID: Final = "\u25a0"  # ■ a current fact
 OUTLINE: Final = "\u25a1"  # □ superseded, or still open
 DIAMOND: Final = "\u25c6"  # ◆ the plan
@@ -37,19 +39,21 @@ DOT: Final = "\u00b7"  # · separator
 BULLET: Final = "\u2022"  # • list item
 ELLIPSIS: Final = "\u2026"  # … cut
 
-# The embed strip of the messages outside the answer theme (/lyvure-help, the
-# setup assistant): the brand's gold at the luminance every Discord theme can
-# show, equal to lyvure.theme's answer accent (that module belongs to the
-# answering paths, tests/test_answer_format_boundaries.py, so it is restated).
-BRAND_ACCENT: Final = 0xA0802B
+# Classic embeds use the same strips as the corresponding cards.
+BRAND_ACCENT: Final = ACCENT_COLORS[MessageKind.ANSWER]
+REVIEW_ACCENT: Final = ACCENT_COLORS[MessageKind.RELATED]
+WARNING_ACCENT: Final = ACCENT_COLORS[MessageKind.ERROR]
+DIGEST_ACCENT: Final = ACCENT_COLORS[MessageKind.DIGEST]
+ONBOARDING_ACCENT: Final = ACCENT_COLORS[MessageKind.ONBOARDING]
+PROACTIVE_ACCENT: Final = ACCENT_COLORS[MessageKind.PROACTIVE]
 
 # Every non-letter, non-digit symbol the Stufe 6d looks may draw. Punctuation of
 # running text (Unicode categories P*), the superscript digits of citations and
 # letters of every script are allowed anyway; see `unapproved_symbols`.
 APPROVED_SYMBOLS: Final[frozenset[str]] = frozenset(
     {
-        RING,
-        RING_DOT,
+        CUT,
+        OPEN_CUT,
         SOLID,
         OUTLINE,
         DIAMOND,

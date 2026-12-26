@@ -546,7 +546,7 @@ class LyvureClient(discord.Client):
         register_setup_command(self.tree)
         register_help_command(self.tree)
         register_health_command(self.tree)
-        # The welcome message's "Set up Aura" button outlives the process that
+        # The welcome message's "Set up Lyvure" button outlives the process that
         # posted it: a persistent view (fixed custom_id, no timeout) answers it
         # after every restart.
         self.add_view(WelcomeSetupView())

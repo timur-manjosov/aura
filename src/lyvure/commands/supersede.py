@@ -35,6 +35,7 @@ from lyvure.db.repository import (
 )
 from lyvure.db.source_guard import watch_snapshot
 from lyvure.display_safety import safe_inline
+from lyvure.glyphs import BRAND_ACCENT
 from lyvure.i18n import t
 
 if TYPE_CHECKING:
@@ -336,7 +337,7 @@ async def supersede_command(
         )
         return
 
-    embed = discord.Embed(title=t("supersede_confirm_title", locale))
+    embed = discord.Embed(color=BRAND_ACCENT, title=t("supersede_confirm_title", locale))
     embed.add_field(
         name=t("supersede_confirm_old_label", locale, fact_id=old_fact.id),
         value=safe_inline(old_fact.content, _FIELD_VALUE_DISPLAY_LIMIT),

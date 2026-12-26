@@ -84,7 +84,7 @@ from lyvure.plans.text_limit import cut_message
 from lyvure.rendering import discord_timestamp, inline_fact_text, source_link
 from lyvure.retrieval.hybrid import HybridRetrievalConfig, retrieve_for_question
 from lyvure.synthesis import synthesize_answer
-from lyvure.theme import EMBED_DESCRIPTION_LIMIT, MessageKind
+from lyvure.theme import ACCENT_COLORS, EMBED_DESCRIPTION_LIMIT, MessageKind
 
 if TYPE_CHECKING:
     from lyvure.main import LyvureClient
@@ -318,7 +318,11 @@ def _free_answer_embed(
     shown, never rephrased -- the answer is true by construction because it is
     only what was recorded.
     """
-    return _fact_list_embed(_limit_note(outcome, locale, now=now), facts[:_FREE_ANSWER_FACT_LIMIT])
+    return _fact_list_embed(
+        _limit_note(outcome, locale, now=now),
+        facts[:_FREE_ANSWER_FACT_LIMIT],
+        kind=MessageKind.LIMIT,
+    )
 
 
 def _limit_note(outcome: AskCallOutcome, locale: str, *, now: datetime) -> str:
@@ -352,7 +356,9 @@ def _limit_note(outcome: AskCallOutcome, locale: str, *, now: datetime) -> str:
     return t(key, locale, reset=f"<t:{reset}:R>")
 
 
-def _fact_list_embed(note: str, facts: list[Fact]) -> discord.Embed:
+def _fact_list_embed(
+    note: str, facts: list[Fact], *, kind: MessageKind = MessageKind.RELATED
+) -> discord.Embed:
     """Build a no-model reply: a note, then each fact verbatim with its source and date.
 
     Parameters
@@ -361,6 +367,8 @@ def _fact_list_embed(note: str, facts: list[Fact]) -> discord.Embed:
         The localized sentence above the list.
     facts
         The facts to list, in order. Every one is shown.
+    kind
+        Select the related-facts or daily-limit accent.
 
     Returns
     -------
@@ -375,7 +383,8 @@ def _fact_list_embed(note: str, facts: list[Fact]) -> discord.Embed:
         for fact in facts
     ]
     return discord.Embed(
-        description=_truncate(note + "\n\n" + "\n".join(lines), EMBED_DESCRIPTION_LIMIT)
+        color=ACCENT_COLORS[kind],
+        description=_truncate(note + "\n\n" + "\n".join(lines), EMBED_DESCRIPTION_LIMIT),
     )
 
 
@@ -1168,7 +1177,12 @@ async def _answer_in_legacy(
             )
         else:
             await _answer_delivery(
-                interaction.followup.send(embed=discord.Embed(description=t("ask_no_info", locale)))
+                interaction.followup.send(
+                    embed=discord.Embed(
+                        description=t("ask_no_info", locale),
+                        color=ACCENT_COLORS[MessageKind.RELATED],
+                    )
+                )
             )
         return
     # Only independently checked model text can reach the source recheck.
@@ -1220,7 +1234,9 @@ async def _answer_in_legacy(
         return
 
     # The same escaping as the card look: a link in the answer is never clickable.
-    embed = discord.Embed(description=legacy_answer_markdown(result.answer))
+    embed = discord.Embed(
+        description=legacy_answer_markdown(result.answer), color=ACCENT_COLORS[MessageKind.ANSWER]
+    )
     if cited_facts:
         links = "\n".join(source_link(fact) for fact in cited_facts)
         embed.add_field(name=t("ask_sources_label", locale), value=links, inline=False)

@@ -15,7 +15,7 @@ from lyvure.db.backfill_runs import BackfillState
 from lyvure.db.care import SuggestionKind
 from lyvure.db.pending_facts import FactCategory, SupersessionRelationship
 from lyvure.db.proactive_signals import _DELIVERY_STOPS, WITHHELD_REASONS
-from lyvure.i18n import SUPPORTED_LOCALES
+from lyvure.i18n import SUPPORTED_LOCALES, t
 from lyvure.onboarding.listener import WelcomeResult
 from lyvure.setup_flow import ChangeKind
 from lyvure.setup_health import Issue
@@ -100,8 +100,6 @@ def test_web_catalogue_references() -> None:
 
 
 def test_web_health_describes_both_paths_to_a_first_fact() -> None:
-    # The Discord action keeps its old name until 6q.7. Point to the Apps
-    # menu and describe the action without quoting a label that is not live.
     menu = {
         "de": "Apps-Menü",
         "en-US": "Apps menu",
@@ -118,4 +116,23 @@ def test_web_health_describes_both_paths_to_a_first_fact() -> None:
         hint = catalogue["health_no_facts"]
         assert "{review}" in hint
         assert "Discord" in hint and menu[locale] in hint
-        assert "Lyvure" in hint and "Aur" not in hint
+        assert t("fact_add_modal_title", locale) in hint
+
+
+def test_discord_brand_and_modal_text_fit_without_runtime_rewrites() -> None:
+    for locale in SUPPORTED_LOCALES:
+        raw = (_BOT / f"i18n/locales/{locale}.json").read_text(encoding="utf-8")
+        # Leave ordinary words such as "restauration" alone, including in prose.
+        assert "/aura-" not in raw
+        assert not re.search(r"\bAur(?:a|y|ę|ze)", raw), locale
+        catalogue = json.loads(raw)
+        menu = catalogue["fact_add_modal_title"]
+        assert "Lyvure" in menu
+        assert menu in catalogue["setup_try_pending"]
+        for key in (
+            "fact_add_modal_title",
+            "fact_add_modal_label",
+            "server_delete_modal_title",
+            "server_delete_modal_label",
+        ):
+            assert 0 < len(catalogue[key]) <= 45, (locale, key)

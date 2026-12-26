@@ -94,7 +94,7 @@ class TestAskLegacy:
             interaction = _interaction(conn, embedding_model, _settings(**LABELS))
             await _ask(interaction)
         embed = _sent(interaction)["embed"]
-        assert embed.author.name == "🤖 AI-generated"  # type: ignore[attr-defined]
+        assert embed.author.name == "▰ AI-generated"  # type: ignore[attr-defined]
         assert embed.footer.text == "Privacy: /lyvure-privacy"  # type: ignore[attr-defined]
 
 
@@ -118,7 +118,7 @@ class TestProactive:
             )
         assert outcome.posted is True
         embed = message.channel.send.await_args.kwargs["embed"]  # type: ignore[union-attr]
-        assert embed.author.name.startswith("AI-generated · ◎ Aura noticed")
+        assert embed.author.name.startswith("AI-generated · ▱ Lyvure noticed")
         assert embed.footer.text.endswith("Privacy: /lyvure-privacy")
 
     async def test_legacy_embed_is_labelled_when_switched_on(
@@ -138,5 +138,5 @@ class TestProactive:
         ):
             await _respond(conn, message, _settings(**LABELS))
         embed = message.channel.send.await_args.kwargs["embed"]  # type: ignore[union-attr]
-        assert embed.author.name.startswith("🤖 AI-generated · ")
+        assert embed.author.name.startswith("▰ AI-generated · ")
         assert embed.footer.text.endswith(" · Privacy: /lyvure-privacy")

@@ -34,6 +34,7 @@ from lyvure.db.proactive_signals import (
     SynthesisOutcome,
     get_signal_page,
 )
+from lyvure.glyphs import CHECK, CROSS, HOOK, OUTLINE, PROACTIVE_ACCENT, QUARTER, TRIANGLE
 from lyvure.i18n import t
 
 if TYPE_CHECKING:
@@ -61,15 +62,15 @@ _EMBED_CHARACTER_BUDGET = 5800
 # without reading. Deliberately not localized (a glyph has no language), while
 # every word beside it is.
 _VERDICT_DISPLAY: dict[GateVerdict, tuple[str, str]] = {
-    GateVerdict.ELIGIBLE: ("✅", "debug_signals_verdict_eligible"),
-    GateVerdict.STAGE1_REJECTED: ("➖", "debug_signals_verdict_stage1_rejected"),
-    GateVerdict.NO_MATCHING_FACT: ("❔", "debug_signals_verdict_no_matching_fact"),
+    GateVerdict.ELIGIBLE: (CHECK, "debug_signals_verdict_eligible"),
+    GateVerdict.STAGE1_REJECTED: ("—", "debug_signals_verdict_stage1_rejected"),
+    GateVerdict.NO_MATCHING_FACT: (OUTLINE, "debug_signals_verdict_no_matching_fact"),
     # Kept for rows recorded before Phase 2b-4 retired this verdict; the gate
     # cannot produce it any more. See GateVerdict.AMBIGUOUS_FACTS.
-    GateVerdict.AMBIGUOUS_FACTS: ("⚖️", "debug_signals_verdict_ambiguous_facts"),
-    GateVerdict.COOLDOWN_ACTIVE: ("⏳", "debug_signals_verdict_cooldown_active"),
-    GateVerdict.DAILY_CAP_REACHED: ("🚫", "debug_signals_verdict_daily_cap_reached"),
-    GateVerdict.DUPLICATE_DELIVERY: ("🔁", "debug_signals_verdict_duplicate_delivery"),
+    GateVerdict.AMBIGUOUS_FACTS: (TRIANGLE, "debug_signals_verdict_ambiguous_facts"),
+    GateVerdict.COOLDOWN_ACTIVE: (QUARTER, "debug_signals_verdict_cooldown_active"),
+    GateVerdict.DAILY_CAP_REACHED: (CROSS, "debug_signals_verdict_daily_cap_reached"),
+    GateVerdict.DUPLICATE_DELIVERY: (HOOK, "debug_signals_verdict_duplicate_delivery"),
 }
 
 # Phase 2b-1's grace-period outcome, keyed the same way _VERDICT_DISPLAY is:
@@ -87,8 +88,8 @@ _GRACE_DISPLAY: dict[GracePeriodOutcome, str] = {
 # would read as "evaluated, and scored zero" -- the opposite of the truth.
 _NOT_EVALUATED = "—"
 
-_PASSED = "✓"
-_FAILED = "✗"
+_PASSED = CHECK
+_FAILED = CROSS
 
 
 async def _handle_debug_signals_error(
@@ -171,7 +172,7 @@ def _format_synthesis(signal: ProactiveSignal, locale: str) -> str:
     "not evaluated" rather than a misleading pair of crosses. An eligible
     message whose synthesis produced no result at all -- the LLM call failed,
     or none is configured for this trigger -- shows a distinct "no answer"
-    label so a moderator can tell "the model declined" (answers ✗) apart from
+    label so a moderator can tell "the model declined" (answers ✕) apart from
     "there was no model to ask". Since Stufe 6g a message that was not posted
     also names why (`_reason_key`): "answer cut off", "timed out", "facts
     conflict", "check refused" and so on.
@@ -347,6 +348,7 @@ async def debug_signals_command(
     gate_config = interaction.client.gate_config
 
     embed = discord.Embed(
+        color=PROACTIVE_ACCENT,
         title=t("debug_signals_title", locale),
         description=t(
             "debug_signals_cap_today",

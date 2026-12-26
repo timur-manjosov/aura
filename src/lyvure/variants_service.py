@@ -141,7 +141,7 @@ class _RawAuditResponse(BaseModel):
 def _build_generation_messages(canonical: str, *, count: int) -> list[dict[str, str]]:
     """Build the system/user messages for the paraphrase-generation call."""
     system_prompt = (
-        "You are Aura's fact rephraser for a Discord server's knowledge model. "
+        "You are Lyvure's fact rephraser for a Discord server's knowledge model. "
         "You are given ONE fact sentence, already distilled and confirmed "
         f"true. Write up to {count} alternative phrasings of the EXACT SAME "
         "fact -- different wording, different sentence structure, different "

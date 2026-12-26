@@ -10,7 +10,7 @@ deliberately absent: they answer only the operator, who has DEPLOYMENT.md.
 Every member may run it. Members without Manage Server see what Lyvure is, how
 to start (ask with /lyvure-ask) and the commands for everyone; members with it
 see the three steps that make Lyvure useful, the moderator and admin commands,
-and a "Set up Aura" button that opens /lyvure-setup after the same checks the
+and a "Set up Lyvure" button that opens /lyvure-setup after the same checks the
 welcome button makes (Stufe 6d). Ephemeral, as an embed, no mentions.
 """
 
@@ -29,7 +29,7 @@ from lyvure.commands.metadata import command_text
 from lyvure.commands.setup import open_setup_wizard
 from lyvure.config import Settings
 from lyvure.glyphs import BRAND_ACCENT
-from lyvure.i18n import t
+from lyvure.i18n import DEFAULT_LOCALE, t
 from lyvure.onboarding.listener import WelcomeResult, request_welcome_copy
 
 if TYPE_CHECKING:
@@ -96,14 +96,15 @@ def _slash(
     )
 
 
+_FACT_MENU_NAME: Final = t("fact_add_modal_title", DEFAULT_LOCALE)
 HELP_ENTRIES: Final[tuple[HelpEntry, ...]] = (
     _slash("lyvure-ask", Audience.EVERYONE),
     _slash("lyvure-help", Audience.EVERYONE),
     _slash("lyvure-privacy", Audience.EVERYONE, Registration.PRIVACY_INFO),
     _slash("ping", Audience.EVERYONE),
     HelpEntry(
-        name="Add as Aura Fact",
-        shown_as="Add as Aura Fact",
+        name=_FACT_MENU_NAME,
+        shown_as=_FACT_MENU_NAME,
         audience=Audience.MODERATORS,
         description_key="help_cmd_add_as_lyvure_fact",
     ),
@@ -132,7 +133,7 @@ _ADMIN_START_KEYS: Final[tuple[str, ...]] = (
     "help_start_admin_3",
 )
 
-# How long the overview's "Set up Aura" button answers. The overview is a
+# How long the overview's "Set up Lyvure" button answers. The overview is a
 # private message the admin reads now; after five minutes /lyvure-setup is the
 # way in, and the button says so when pressed.
 HELP_VIEW_TIMEOUT_SECONDS: Final = 300.0
@@ -329,7 +330,7 @@ async def help_command(
 
 
 class HelpSetupView(discord.ui.View):
-    """The overview's "Set up Aura" button, shown only to someone with Manage Server.
+    """The overview's "Set up Lyvure" button, shown only to someone with Manage Server.
 
     Parameters
     ----------

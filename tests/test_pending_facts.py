@@ -836,7 +836,7 @@ class TestMilestoneFactIds:
     async def test_a_hand_entered_fact_can_never_be_a_milestone(
         self, conn: aiosqlite.Connection
     ) -> None:
-        # The documented limitation: "Add as Aura Fact" writes a fact with no
+        # The documented limitation: "Add as Lyvure Fact" writes a fact with no
         # candidate behind it, so nothing ever categorised it.
         await create_fact(
             conn,

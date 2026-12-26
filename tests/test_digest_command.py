@@ -295,7 +295,7 @@ class TestPermissionWarning:
         await _invoke(interaction, _make_channel(can_post=False))
 
         message = _reply(interaction)
-        assert "⚠️" in message
+        assert "△" in message
         config = await get_digest_config(conn, guild_id=GUILD_A)
         assert config is not None and config.digest_enabled is True
 
@@ -324,7 +324,7 @@ class TestPermissionWarning:
 
         await _invoke(interaction, _make_channel(can_post=True))
 
-        assert "⚠️" not in _reply(interaction)
+        assert "△" not in _reply(interaction)
 
     async def test_a_permission_check_that_explodes_does_not_break_the_command(
         self, conn: aiosqlite.Connection, caplog: pytest.LogCaptureFixture
@@ -339,7 +339,7 @@ class TestPermissionWarning:
 
         config = await get_digest_config(conn, guild_id=GUILD_A)
         assert config is not None and config.digest_enabled is True
-        assert "⚠️" not in _reply(interaction)
+        assert "△" not in _reply(interaction)
         assert "RuntimeError" in caplog.text
         assert "no cached member" not in caplog.text
 
@@ -352,7 +352,7 @@ class TestPermissionWarning:
 
         await _invoke(interaction, channel)
 
-        assert "⚠️" not in _reply(interaction)
+        assert "△" not in _reply(interaction)
 
 
 class TestGuildIsolation:

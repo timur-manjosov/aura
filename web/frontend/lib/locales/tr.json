@@ -146,7 +146,7 @@
   "health_unknown": "Kontrol yapılamıyor. “{retry}” düğmesine bas veya Discord’da /lyvure-health komutunu kullan.",
   "health_threads_off": "Alt başlıklarda otomatik yanıtlar kapalı. Ana kanalda dene.",
   "health_no_channels": "Kanal seçilmedi. Aşağıdan Lyvure’nın öğreneceği veya yanıt vereceği kanalları seçip “{apply}” düğmesine bas.",
-  "health_no_facts": "Etkin bilgi yok. “{review}” sekmesinde bir öneriyi onayla veya Discord’daki bir mesajın Uygulamalar menüsünden Lyvure'a bilgi ekle.",
+  "health_no_facts": "Etkin bilgi yok. “{review}” sekmesinde bir öneriyi onayla veya Discord’daki bir mesajın Uygulamalar menüsünden “Lyvure'a bilgi olarak ekle” seçeneğini seç.",
   "health_locale": "Dil desteklenmiyor. Lyvure ABD İngilizcesi kullanıyor. Kurulumda bir dil seç.",
   "health_missing": "Kanal bulunamadı veya metin kanalı değil. Kurulumdan kaldır veya başka bir kanal seç.",
   "health_archived": "Hedef arşivlenmiş. Kurulumda etkin bir metin kanalı seç.",

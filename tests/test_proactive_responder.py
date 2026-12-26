@@ -22,6 +22,7 @@ from lyvure.config import Settings
 from lyvure.db.proactive_channel_config import set_channel_enabled
 from lyvure.db.repository import init_schema
 from lyvure.facts_service import add_fact
+from lyvure.glyphs import PROACTIVE_ACCENT
 from lyvure.grounding import GroundingOutcome
 from lyvure.proactive.responder import respond_with_synthesis
 from lyvure.synthesis import SynthesisResult
@@ -401,8 +402,7 @@ class TestDistinguishablePost:
         self, conn: aiosqlite.Connection
     ) -> None:
         # Since nobody asked, members need an immediate cue that Lyvure volunteered
-        # this: a /lyvure-ask reply is a plain, uncoloured embed with no author or
-        # footer, so all three together are the distinguishing marks.
+        # this reply. The proactive strip, author and footer distinguish it.
         fact_id = await _seed_fact(conn)
         await _enable(conn)
         message = _make_message()
@@ -414,7 +414,7 @@ class TestDistinguishablePost:
             await _respond(conn, message, _configured_settings())
 
         embed = message.channel.send.call_args.kwargs["embed"]
-        assert embed.color is not None
+        assert embed.color.value == PROACTIVE_ACCENT
         assert embed.author.name
         assert embed.footer.text
 
@@ -724,7 +724,7 @@ class TestNoRegressionWithTheCheckAlwaysPassing:
             await _respond(conn, message, _checked_settings())
 
         embed = message.channel.send.call_args.kwargs["embed"]
-        assert embed.color is not None
+        assert embed.color.value == PROACTIVE_ACCENT
         assert embed.author.name
         assert embed.footer.text
         assert "discord.com/channels" in "".join(field.value or "" for field in embed.fields)

@@ -215,7 +215,7 @@ class TestGroupErrors:
 
         await handler(interaction, app_commands.CheckFailure())
 
-        assert _reply_text(interaction) == "This command is restricted to Aura's operator."
+        assert _reply_text(interaction) == "This command is restricted to Lyvure's operator."
 
     async def test_any_other_error_is_logged_and_not_answered(
         self,

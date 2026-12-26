@@ -47,6 +47,7 @@ from lyvure.db.repository import get_fact_by_id
 from lyvure.db.source_guard import watch_snapshot
 from lyvure.display_safety import safe_inline
 from lyvure.fact_time import fact_written_at
+from lyvure.glyphs import REVIEW_ACCENT, WARNING_ACCENT
 from lyvure.i18n import t
 
 logger = logging.getLogger(__name__)
@@ -54,8 +55,6 @@ logger = logging.getLogger(__name__)
 _REVIEW_TIMEOUT_SECONDS: Final = 120.0
 _FACT_DISPLAY_LIMIT: Final = 900
 _REASONING_DISPLAY_LIMIT: Final = 600
-_CONFLICT_COLOUR: Final = discord.Colour.red()
-_CARE_COLOUR: Final = discord.Colour.blurple()
 
 # The stops that leave something for a moderator to know; COMPLETE says nothing.
 _STATUS_KEYS: Final[dict[ScanOutcome, str]] = {
@@ -150,7 +149,7 @@ def build_suggestion_embed(
     embed = discord.Embed(
         title=t(f"care_review_title_{kind.value}", locale),
         description=reason,
-        colour=_CONFLICT_COLOUR if kind is SuggestionKind.CONFLICT else _CARE_COLOUR,
+        colour=WARNING_ACCENT if kind is SuggestionKind.CONFLICT else REVIEW_ACCENT,
     )
     for fact in (older, newer):
         if fact is not None:

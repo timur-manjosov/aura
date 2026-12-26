@@ -146,7 +146,7 @@
   "health_unknown": "チェックできません。「{retry}」を押すか、Discord で /lyvure-health を実行してください。",
   "health_threads_off": "スレッドの自動回答はオフです。親チャンネルで試してください。",
   "health_no_channels": "チャンネルが未選択です。下で Lyvure が学習または回答するチャンネルを選び、「{apply}」を押してください。",
-  "health_no_facts": "有効な情報がありません。「{review}」で候補を承認するか、Discord のメッセージのアプリメニューから Lyvure にファクトを追加してください。",
+  "health_no_facts": "有効なファクトがありません。「{review}」で候補を承認するか、Discordのメッセージのアプリメニューから「Lyvureのファクトとして追加」を選んでください。",
   "health_locale": "この言語は未対応のため米国英語を使います。設定で言語を選んでください。",
   "health_missing": "チャンネルがないか、テキストチャンネルではありません。設定で解除するか別の場所を選んでください。",
   "health_archived": "アーカイブ済みです。設定で有効なテキストチャンネルを選んでください。",

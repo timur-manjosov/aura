@@ -39,6 +39,7 @@ from lyvure.db.pending_facts import (
 )
 from lyvure.db.repository import get_active_facts, init_schema
 from lyvure.facts_service import add_fact
+from lyvure.glyphs import REVIEW_ACCENT, WARNING_ACCENT
 
 GUILD_A = 100000000000000001
 GUILD_B = 200000000000000002
@@ -358,7 +359,7 @@ class TestRelationshipDisplay:
             embed
         )
 
-    async def test_a_contradiction_is_the_only_one_that_colours_the_embed(
+    async def test_a_contradiction_gets_the_warning_accent(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
     ) -> None:
         contradiction = await self._render(
@@ -366,7 +367,7 @@ class TestRelationshipDisplay:
             relationship=SupersessionRelationship.CONTRADICTION,
             embedding_model=embedding_model,
         )
-        assert contradiction.colour == discord.Colour.red()
+        assert contradiction.colour == discord.Colour(WARNING_ACCENT)
 
     @pytest.mark.parametrize(
         "relationship",
@@ -376,11 +377,11 @@ class TestRelationshipDisplay:
             SupersessionRelationship.INDEPENDENT,
         ],
     )
-    async def test_the_other_three_leave_the_embed_uncoloured(
+    async def test_the_other_three_use_the_review_accent(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding, relationship
     ) -> None:
         embed = await self._render(conn, relationship=relationship, embedding_model=embedding_model)
-        assert embed.colour is None
+        assert embed.colour == discord.Colour(REVIEW_ACCENT)
 
     async def test_a_contradiction_carries_a_warning_icon_the_others_do_not(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
@@ -390,7 +391,7 @@ class TestRelationshipDisplay:
             relationship=SupersessionRelationship.CONTRADICTION,
             embedding_model=embedding_model,
         )
-        assert any("⚠" in str(field.name) for field in contradiction.fields)
+        assert any("△" in str(field.name) for field in contradiction.fields)
 
     @pytest.mark.parametrize(
         "relationship",
@@ -404,7 +405,7 @@ class TestRelationshipDisplay:
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding, relationship
     ) -> None:
         embed = await self._render(conn, relationship=relationship, embedding_model=embedding_model)
-        assert not any("⚠" in str(field.name) for field in embed.fields)
+        assert not any("△" in str(field.name) for field in embed.fields)
 
     @pytest.mark.parametrize("locale", ["en-US", "de", "ja"])
     async def test_the_warning_icon_survives_a_locale_change(
@@ -419,8 +420,8 @@ class TestRelationshipDisplay:
             locale=locale,
             embedding_model=embedding_model,
         )
-        assert any("⚠" in str(field.name) for field in embed.fields)
-        assert embed.colour == discord.Colour.red()
+        assert any("△" in str(field.name) for field in embed.fields)
+        assert embed.colour == discord.Colour(WARNING_ACCENT)
 
     async def test_a_contradiction_offers_no_next_command_to_run(
         self, conn: aiosqlite.Connection, embedding_model: TextEmbedding
@@ -457,8 +458,8 @@ class TestRelationshipDisplay:
         rendered = self._rendered(embed)
         assert "If it replaces that fact rather than adding to it" in rendered
         assert "Confirm and replace #1" in rendered
-        assert embed.colour is None
-        assert not any("⚠" in str(field.name) for field in embed.fields)
+        assert embed.colour == discord.Colour(REVIEW_ACCENT)
+        assert not any("△" in str(field.name) for field in embed.fields)
 
     async def test_an_unflagged_candidate_shows_no_relationship_section_at_all(
         self, conn: aiosqlite.Connection

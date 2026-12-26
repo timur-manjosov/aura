@@ -28,7 +28,7 @@ reads and acts on. The fourth -- a contradiction, two facts that cannot both
 hold with nothing in either wording saying which is current -- is the one case
 where confirming without looking is actively harmful, so it is rendered
 differently in three ways at once rather than with one extra word in the same
-shape as everything else: the embed turns red, the field carries a warning icon,
+shape as everything else: the accent changes, the field carries a warning icon,
 and the hint tells the moderator to open both source messages instead of
 offering them a next command to run. The three signals are deliberately
 redundant, because any one of them alone is easy to skim past.
@@ -70,6 +70,7 @@ from lyvure.db.repository import get_fact_by_id
 from lyvure.db.source_guard import watch_snapshot
 from lyvure.display_safety import safe_inline
 from lyvure.facts_service import confirm_fact
+from lyvure.glyphs import REVIEW_ACCENT, TRIANGLE, WARNING_ACCENT
 from lyvure.i18n import t
 
 if TYPE_CHECKING:
@@ -89,17 +90,11 @@ _CONFIRMATION_TIMEOUT_SECONDS = 60.0
 # fact, which was entered by hand and has no such limit.
 _FIELD_VALUE_DISPLAY_LIMIT = 200
 
-# The colour a contradiction turns the whole embed. Set for that one judgement
-# and for nothing else, so "red" carries exactly one meaning in this command
-# rather than becoming decoration: these two facts disagree and Lyvure will not
-# guess which of them is current.
-_CONTRADICTION_COLOUR = discord.Colour.red()
-
 # The second of the three redundant signals (see the module docstring). Kept out
 # of the translation files on purpose: it is not text and must not vary by
 # locale -- a moderator switching languages must still recognise the same
 # marker, and a translator must not be able to soften it by leaving it out.
-_CONTRADICTION_ICON = "⚠️"
+_CONTRADICTION_ICON = TRIANGLE
 
 # The judgement's reasoning sentence is capped at 600 characters where it is
 # produced (lyvure.extraction.supersession), so this only binds on a row written
@@ -198,14 +193,12 @@ async def _build_candidate_embed(
 ) -> discord.Embed:
     """Render one candidate for review: the sentence, its category, source, and dedup hint."""
     embed = discord.Embed(
+        color=WARNING_ACCENT
+        if candidate.relationship is SupersessionRelationship.CONTRADICTION
+        else REVIEW_ACCENT,
         title=t("pending_review_title", locale, pending_id=candidate.id),
         description=safe_inline(candidate.content, _CANDIDATE_DISPLAY_LIMIT),
     )
-    # The first of the three redundant contradiction signals, set on the whole
-    # embed rather than on the field that says it: colour is the one property a
-    # moderator sees before reading anything at all.
-    if candidate.relationship is SupersessionRelationship.CONTRADICTION:
-        embed.colour = _CONTRADICTION_COLOUR
     embed.add_field(
         name=t("pending_category_label", locale),
         value=t(f"pending_category_{candidate.category.value}", locale),

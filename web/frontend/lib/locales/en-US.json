@@ -146,7 +146,7 @@
   "health_unknown": "The check is unavailable. Select “{retry}” or use /lyvure-health in Discord.",
   "health_threads_off": "Proactive replies in threads are off. Test in the main channel.",
   "health_no_channels": "No channels selected. Choose where Lyvure learns or answers below, then select “{apply}”.",
-  "health_no_facts": "No active facts. Confirm a suggestion in “{review}” or add a fact to Lyvure from a Discord message’s Apps menu.",
+  "health_no_facts": "No active facts. Confirm a suggestion in “{review}” or choose “Add as Lyvure Fact” from a Discord message’s Apps menu.",
   "health_locale": "This language is unavailable. Lyvure uses US English. Select a language in setup.",
   "health_missing": "Channel missing or not a text channel. Remove it or choose another in setup.",
   "health_archived": "Archived destination. Select an active text channel in setup.",

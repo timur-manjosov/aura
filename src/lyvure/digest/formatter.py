@@ -30,6 +30,7 @@ from lyvure.db.models import Fact
 from lyvure.digest.builder import DigestChange, DigestContent
 from lyvure.digest.intervals import describe_interval
 from lyvure.display_safety import summary_text
+from lyvure.glyphs import DIAMOND, DIGEST_ACCENT
 from lyvure.i18n import DEFAULT_LOCALE, t
 from lyvure.rendering import ITEM_TEXT_LIMIT, discord_timestamp, fit_lines, source_link
 
@@ -38,16 +39,11 @@ from lyvure.rendering import ITEM_TEXT_LIMIT, discord_timestamp, fit_lines, sour
 # also about as much as anyone reads in a summary post.
 _MAX_ITEMS_PER_SECTION = 10
 
-# A distinct colour from every other embed Lyvure sends -- /lyvure-ask has none,
-# proactive relief is blurple, a contradiction warning is red -- so a digest is
-# recognisable as a digest before a word of it is read.
-_DIGEST_COLOUR = discord.Colour.gold()
-
 # The highlight on the milestone section, kept out of the locale files for the
 # same reason /lyvure-pending keeps its contradiction icon out of them: it is not
 # text, it must not vary by language, and a translator must not be able to drop
 # it by leaving a value empty.
-_MILESTONE_ICON = "🏆"
+_MILESTONE_ICON = DIAMOND
 
 
 def digest_locale(guild: discord.Guild | None) -> str:
@@ -158,7 +154,7 @@ def build_digest_embed(
             start=discord_timestamp(content.covered_from),
             end=discord_timestamp(content.covered_until),
         ),
-        colour=_DIGEST_COLOUR,
+        colour=DIGEST_ACCENT,
     )
 
     if content.milestones:

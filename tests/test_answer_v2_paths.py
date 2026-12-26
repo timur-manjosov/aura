@@ -255,7 +255,7 @@ class TestAskLegacyIsUntouched:
         embed = sent["embed"]
         assert set(sent) == {"args", "embed"}
         assert embed.description == "Saturday."
-        assert embed.colour is None
+        assert embed.colour.value == ACCENT_COLORS[MessageKind.ANSWER]
         assert embed.author.name is None
         assert embed.fields[0].value == (
             f"https://discord.com/channels/{GUILD}/{fact.channel_id}/{fact.message_id}"

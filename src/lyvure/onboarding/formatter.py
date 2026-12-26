@@ -21,6 +21,7 @@ import discord
 
 from lyvure.db.models import Fact
 from lyvure.display_safety import summary_text
+from lyvure.glyphs import ONBOARDING_ACCENT
 from lyvure.i18n import DEFAULT_LOCALE, t
 from lyvure.onboarding.builder import OnboardingContent
 from lyvure.rendering import ITEM_TEXT_LIMIT, discord_timestamp, fit_lines, source_link
@@ -34,11 +35,6 @@ from lyvure.rendering import ITEM_TEXT_LIMIT, discord_timestamp, fit_lines, sour
 # per-field safety net underneath that product decision, not a second version
 # of it.
 _MAX_ITEMS_PER_SECTION = 10
-
-# A colour distinct from every other embed Lyvure sends (gold is the digest's;
-# blurple is proactive relief's; /lyvure-ask has none), so an onboarding message
-# is recognisable as one before a word of it is read.
-_ONBOARDING_COLOUR = discord.Colour.green()
 
 
 def onboarding_locale(guild: discord.Guild | None) -> str:
@@ -122,7 +118,7 @@ def build_onboarding_embed(
     embed = discord.Embed(
         title=t("onboarding_title", locale),
         description=t("onboarding_intro", locale),
-        colour=_ONBOARDING_COLOUR,
+        colour=ONBOARDING_ACCENT,
     )
 
     if content.rules:

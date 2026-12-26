@@ -116,7 +116,7 @@ for unconfirmed delivery. No LLM call.
 
 | Feature | Entry point | Modules | Tests | Status | Plan |
 |---|---|---|---|---|---|
-| Add a fact by hand | message context menu "Add as Aura Fact" (a modal prefilled with the message) | `lyvure.commands.facts`, `lyvure.facts_service`, `lyvure.db.repository` | `test_facts_commands`, `test_facts_service`, `test_repository` | active | Free |
+| Add a fact by hand | message context menu "Add as Lyvure Fact" (a modal prefilled with the message) | `lyvure.commands.facts`, `lyvure.facts_service`, `lyvure.db.repository` | `test_facts_commands`, `test_facts_service`, `test_repository` | active | Free |
 | List facts | `/lyvure-facts [query]` | `lyvure.commands.facts` | `test_facts_commands` | active | Free |
 | Retire a fact | `/lyvure-supersede old_fact_id new_fact_id` (asks for confirmation) | `lyvure.commands.supersede`, `lyvure.db.repository` | `test_supersede_command` | active | Free |
 | Link two facts | `/lyvure-link`, `/lyvure-unlink` `fact_a_id fact_b_id` | `lyvure.commands.links`, `lyvure.links_service` | `test_link_command`, `test_fact_links`, `test_links_service` | active | Free |

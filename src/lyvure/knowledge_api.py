@@ -33,7 +33,7 @@ STRICTER THAN THE COMMAND IN ONE PLACE. A candidate the supersession judge
 called a contradiction -- the one case where confirming without looking is
 harmful -- is confirmed only when the request carries
 `acknowledge_contradiction: true`; otherwise `contradiction_unconfirmed`.
-`/lyvure-pending` relies on its red card instead.
+`/lyvure-pending` relies on its warning card instead.
 
 WHAT NEVER LEAVES. No member ID (no author, no `resolved_by_id`), no message
 text: a source is a Discord link built from three IDs, or null when the link

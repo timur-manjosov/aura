@@ -695,7 +695,7 @@ class Settings(BaseSettings):
     # every connected server," the highest-volume, most cost-sensitive call
     # site in the whole project. A false negative here just means one
     # real fact is not captured automatically this one time (manual entry via
-    # the "Add as Aura Fact" context menu still exists); a false positive
+    # the "Add as Lyvure Fact" context menu still exists); a false positive
     # spends a paid call on ordinary chat, at extraction's volume. That
     # asymmetry is the opposite of Stage 1's, so this threshold sits at the
     # precision-favouring optimum rather than being loosened past it.
@@ -1126,7 +1126,7 @@ class Settings(BaseSettings):
     #
     # Sized differently from the other three on purpose. Facts are created at
     # HUMAN speed, not message speed: every fact requires either a moderator
-    # clicking "Add as Aura Fact" or a moderator confirming a candidate
+    # clicking "Add as Lyvure Fact" or a moderator confirming a candidate
     # through /lyvure-pending, one at a time (see lyvure.commands.pending's
     # module docstring, "deliberately one candidate at a time"). There is no
     # path that creates facts anywhere near the volume extraction or
