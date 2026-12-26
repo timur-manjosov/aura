@@ -17,6 +17,8 @@ are not equally bad:
 So every rule leans toward the paying guild exactly as far as a documented,
 finite bound allows, and no further:
 
+  * Only a verified service invoice starts access, even for an active
+    subscription. No first payment means no grace.
   * An active subscription stays Pro for BILLING_RENEWAL_GRACE_HOURS past the
     date it is paid through, because the confirmation of a renewal can be
     delayed by an outage Stripe itself is still retrying. It does not stay Pro
@@ -171,6 +173,25 @@ class SubscriptionRecord(BaseModel):
     confirmed_at: datetime
     past_due_since: datetime | None = None
     plan_tier: PlanTier | None = None
+    # Evidence is independent of the current Stripe item. An unpaid renewal
+    # can advance that item's dates, and a pending change can replace its invoice.
+    managed_payments: bool | None = None
+    paid_period_start: datetime | None = None
+    paid_through: datetime | None = None
+    paid_invoice_id: str | None = None
+    confirmed_tier: PlanTier | None = None
+
+    @property
+    def has_payment(self) -> bool:
+        """Whether the complete, identity-bound service invoice was verified."""
+        return (
+            self.managed_payments is not None
+            and self.paid_period_start is not None
+            and self.paid_through is not None
+            and self.paid_period_start < self.paid_through
+            and bool(self.paid_invoice_id)
+            and self.confirmed_tier in _PRO_TIERS
+        )
 
     @field_validator("plan_tier")
     @classmethod
@@ -196,7 +217,13 @@ class SubscriptionRecord(BaseModel):
         return self.plan_tier if self.plan_tier is not None else PlanTier.PRO
 
     @field_validator(
-        "cancel_at", "current_period_start", "current_period_end", "confirmed_at", "past_due_since"
+        "cancel_at",
+        "current_period_start",
+        "current_period_end",
+        "confirmed_at",
+        "past_due_since",
+        "paid_period_start",
+        "paid_through",
     )
     @classmethod
     def _timezone_aware(cls, value: datetime | None) -> datetime | None:
@@ -378,6 +405,8 @@ def access_window(record: SubscriptionRecord, policy: GracePolicy) -> AccessWind
     That split is what lets a test pin the exact second a window closes without
     faking a clock inside this function.
     """
+    if not record.has_payment or record.paid_through is None:
+        return None
     if not record.on_pro_price:
         # Lyvure's metadata on a subscription for another price, or for none of
         # it (quantity 0), is not a Pro subscription -- a portal plan switch or
@@ -405,12 +434,12 @@ def access_window(record: SubscriptionRecord, policy: GracePolicy) -> AccessWind
             # to charge. Nothing was paid since the anchor; nothing is granted
             # until something is.
             return None
-        access_until = record.current_period_end + policy.renewal_grace
+        access_until = record.paid_through + policy.renewal_grace
         ending = record.cancel_at_period_end or record.cancel_at is not None
         if record.cancel_at_period_end:
             # A known end date: no renewal is expected, so there is nothing
             # unconfirmed to wait for.
-            access_until = record.current_period_end
+            access_until = min(record.paid_through, record.current_period_end)
         if record.cancel_at is not None:
             access_until = min(access_until, record.cancel_at)
         return AccessWindow(
@@ -422,7 +451,7 @@ def access_window(record: SubscriptionRecord, policy: GracePolicy) -> AccessWind
     if record.status is SubscriptionStatus.PAST_DUE:
         anchor = unpaid_since(record)
         assert anchor is not None  # unpaid_since never returns None for past_due
-        access_until = anchor + policy.payment_failure_grace
+        access_until = min(anchor, record.paid_through) + policy.payment_failure_grace
         # A known end date binds here exactly as it does for a paid-up
         # subscription: payment grace is for a failed card, not a way past a
         # date the customer chose.
@@ -454,6 +483,7 @@ class SubscriptionStanding:
     # guild is paying twice.
     granting_subscription_ids: frozenset[str]
     billing_review: bool = False
+    first_payment_pending: bool = False
 
     @property
     def grants_access(self) -> bool:
@@ -476,11 +506,10 @@ def _may_still_collect(record: SubscriptionRecord, now: datetime) -> bool:
     -----
     An ended grace period with retries pending is not permission to start
     another subscription. A known cancellation boundary ends the wait, as
-    does a terminal status. Unfinished purchases use the checkout lease.
+    does a terminal status. An incomplete subscription can outlive the lease.
     """
     if record.status in {
         SubscriptionStatus.CANCELED,
-        SubscriptionStatus.INCOMPLETE,
         SubscriptionStatus.INCOMPLETE_EXPIRED,
     }:
         return False
@@ -526,7 +555,9 @@ def resolve_standing(
     open_windows = [
         window
         for record in record_list
-        if (window := access_window(record, policy)) is not None and now < window.access_until
+        if (window := access_window(record, policy)) is not None
+        and record.paid_period_start is not None
+        and record.paid_period_start <= now < window.access_until
     ]
     if not open_windows:
         return SubscriptionStanding(
@@ -536,6 +567,19 @@ def resolve_standing(
             shown_subscription_id=None,
             granting_subscription_ids=frozenset(),
             billing_review=any(_may_still_collect(record, now) for record in record_list),
+            first_payment_pending=any(
+                _may_still_collect(record, now)
+                and not record.has_payment
+                and record.on_pro_price
+                and record.status
+                in {
+                    SubscriptionStatus.INCOMPLETE,
+                    SubscriptionStatus.ACTIVE,
+                    SubscriptionStatus.PAST_DUE,
+                }
+                and record.latest_invoice_status in {None, InvoiceStatus.OPEN, InvoiceStatus.DRAFT}
+                for record in record_list
+            ),
         )
 
     shown = min(
@@ -547,7 +591,11 @@ def resolve_standing(
             window.record.subscription_id,
         ),
     )
-    period_paid = shown.record.latest_invoice_status is InvoiceStatus.PAID
+    assert shown.record.paid_through is not None
+    period_paid = (
+        shown.record.latest_invoice_status is InvoiceStatus.PAID
+        and shown.record.paid_through == shown.record.current_period_end
+    )
     standing = shown.standing
     if standing is Standing.ACTIVE and now >= shown.record.current_period_end:
         # Inside the renewal grace: still Pro, but the admin should be able to
@@ -564,7 +612,7 @@ def resolve_standing(
     return SubscriptionStanding(
         standing=standing,
         access_until=shown.access_until,
-        paid_through=shown.record.current_period_end if period_paid else None,
+        paid_through=shown.record.paid_through if period_paid else None,
         shown_subscription_id=shown.record.subscription_id,
         granting_subscription_ids=frozenset(
             window.record.subscription_id for window in open_windows
@@ -728,8 +776,9 @@ def highest_granting_tier(
     """
     granting = standing.granting_subscription_ids
     tiers = [
-        tier
+        min(tier, record.confirmed_tier, key=_TIER_RANK.__getitem__)
         for record in records
+        if record.confirmed_tier is not None
         if record.subscription_id in granting and (tier := record.paid_tier) is not None
     ]
     return max(tiers, key=_TIER_RANK.__getitem__, default=PlanTier.PRO)

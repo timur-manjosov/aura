@@ -376,3 +376,23 @@ async def test_partial_pass_affects_health_until_a_complete_pass(
         ]
         assert {good.id, bad.id} == set(bot_billing_state.snapshots)
         assert all(i not in caplog.text for i in [good.id, bad.id])
+
+
+@pytest.mark.parametrize(
+    "managed,country,warn",
+    [(True, None, True), (True, "BR", True), (True, "DE", False), (False, None, False)],
+)
+@pytest.mark.parametrize("event", [None, "evt_changed"])
+async def test_country_warning_is_non_destructive_and_private(
+    clients, stripe_state, caplog, managed, country, warn, event
+):
+    sub = stripe_state.add_subscription(
+        guild_id="1000",
+        purchaser_user_id="5000",
+        now=NOW,
+        managed_payments=managed,
+        billing_country=country,
+    )
+    assert await sync(clients, sub.id, event_id=event) == SyncOutcome.APPLIED
+    assert ("Managed Payments billing country" in caplog.text) is warn
+    assert sub.customer not in caplog.text

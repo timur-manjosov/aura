@@ -944,6 +944,12 @@ CREATE TABLE IF NOT EXISTS guild_subscriptions (
     -- Added after the Stufe 6a deploy, so an older database gains it through
     -- lyvure.db.subscriptions.verify_subscriptions_schema, with this definition.
     plan_tier TEXT CHECK (plan_tier IS NULL OR plan_tier IN ('pro', 'pro_plus')),
+    -- 7e. NULL means unverified, including pre-migration snapshots.
+    managed_payments INTEGER CHECK (managed_payments IN (0, 1)),
+    paid_period_start INTEGER,
+    paid_through INTEGER,
+    paid_invoice_id TEXT,
+    confirmed_tier TEXT CHECK (confirmed_tier IN ('pro', 'pro_plus')),
     CHECK (current_period_end >= current_period_start)
 );
 

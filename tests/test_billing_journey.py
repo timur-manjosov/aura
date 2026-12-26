@@ -26,6 +26,7 @@ from lyvure.db.subscriptions import load_subscription_records
 from lyvure.plans.answers import proactive_answer_allowed
 from lyvure.plans.capture import capture_runs_in, enabled_capture_channels
 from lyvure.plans.limits import Capability
+from lyvure_web.stripe_api import PURCHASER_METADATA_KEY
 from tests.local_dashboard import OFFER_IDS, Dashboard, dashboard
 from tests.test_audit_4c_whole_path import manager_client
 from tests.test_plan_boundaries import DBPair, _seed, database_pair  # noqa:F401
@@ -157,12 +158,13 @@ async def test_paid_upgrade_downgrade_and_period_end_keep_knowledge(journey: Jou
     await _seed(run.db, GUILD, 750, run.now - timedelta(days=1))
     assert await run.claim() is AskCallOutcome.MONTH_CAP_REACHED
     stripe.decline_upgrade_payment = True
-    assert (await web.post(UPGRADE)).status_code == 402
+    assert (await web.post(UPGRADE)).status_code == 409
     failed = stripe.invoice_event("invoice.payment_failed", sub.id)
     assert await web.deliver(failed) == "applied"
     assert run.plan() is PlanTier.PRO
     assert (await web.plan())["own_subscription"]["upgrade_payment_pending"]
     assert await run.claim() is AskCallOutcome.MONTH_CAP_REACHED
+    sub.expire_pending_update()
     stripe.decline_upgrade_payment = False
     assert (await web.post(UPGRADE)).status_code == 200
     assert run.plan() is PlanTier.PRO_PLUS
@@ -293,7 +295,7 @@ async def test_upgrade_does_not_forget_the_paid_period(
     assert (await web.plan())["plan"]["paid_through"] == sub.current_period_end
     web.stripe.decline_upgrade_payment = declined
     response = await web.post(UPGRADE)
-    assert response.status_code == (402 if declined else 200)
+    assert response.status_code == (409 if declined else 200)
     if declined:
         assert (
             await web.deliver(web.stripe.invoice_event("invoice.payment_failed", sub.id))
@@ -313,3 +315,160 @@ async def test_upgrade_does_not_forget_the_paid_period(
         )
     [saved] = await load_subscription_records(journey.db)
     assert saved.latest_invoice_status == "paid"
+
+
+@pytest.mark.parametrize("paid", [True, False])
+async def test_async_first_payment_blocks_repurchase_even_after_lease_expiry(
+    journey: Journey, paid: bool
+) -> None:
+    web = journey.web
+    assert (await web.post(CHECKOUT)).status_code == 200
+    stripe = web.stripe
+    [session] = stripe.checkout_sessions
+    with pytest.raises(ValueError, match="blocked"):
+        stripe.complete_checkout(session, now=int(journey.time()), country="BR")
+    assert not stripe.subscriptions
+    sub = stripe.complete_checkout(session, now=int(journey.time()), delayed=True)
+    stale = stripe.invoice_event("invoice.payment_failed", sub.id)
+    completion = stripe.checkout_completed_event(session)
+    assert await web.deliver(completion) == "applied"
+    assert journey.plan() is PlanTier.FREE
+    assert (await web.plan())["plan"]["first_payment_pending"]
+    journey.now += timedelta(hours=25)
+    assert (await web.post(CHECKOUT, user=1)).json()["error"] == "first_payment_pending"
+    assert len(stripe.checkout_sessions) == 1
+    event = stripe.settle_checkout(session, paid=paid)
+    assert await web.deliver(event) == "applied"
+    assert await web.deliver(event) == "duplicate"
+    assert await web.deliver(stale) == "applied"
+    assert journey.plan() is (PlanTier.PRO if paid else PlanTier.FREE)
+    [stored] = await load_subscription_records(journey.db)
+    assert stored.managed_payments
+    assert stored.paid_invoice_id == (sub.latest_invoice_id if paid else None)
+    if not paid:
+        assert not stored.has_payment
+        assert (await web.post(CHECKOUT)).status_code == 409
+
+
+async def test_open_renewal_never_extends_access_beyond_paid_end_plus_72_hours(
+    journey: Journey,
+) -> None:
+    web = journey.web
+    sub = await journey.buy()
+    paid_end = sub.current_period_end
+    sub.renew()
+    for hour in (0, 60, 72):
+        journey.jump(paid_end + 3600 * hour)
+        await web.deliver(web.stripe.subscription_event("customer.subscription.updated", sub.id))
+        [row] = await load_subscription_records(journey.db)
+        assert row.paid_through == datetime.fromtimestamp(paid_end, tz=UTC)
+        assert row.paid_through < row.current_period_end
+        assert journey.plan() is (PlanTier.PRO if hour < 72 else PlanTier.FREE)
+    sub.settle_renewal(paid=True)
+    await web.deliver(web.stripe.invoice_event("invoice.payment_succeeded", sub.id))
+    assert journey.plan() is PlanTier.PRO
+
+
+async def test_upgrade_method_rejection_has_no_fallback_or_new_rights(journey: Journey) -> None:
+    sub = await journey.buy()
+    stripe = journey.web.stripe
+    stripe.reject_upgrade_method = True
+    response = await journey.web.post(UPGRADE)
+    assert response.status_code == 409
+    assert response.json() == {"error": "upgrade_method_unsupported"}
+    assert journey.plan() is PlanTier.PRO
+    assert stripe.request_log.count(f"POST /v1/subscriptions/{sub.id}") == 1
+    assert not stripe.schedules and len(stripe.checkout_sessions) == 1
+
+
+async def test_unsettled_adjustment_cannot_raise_the_confirmed_tier(journey: Journey) -> None:
+    sub = await journey.buy()
+    stripe = journey.web.stripe
+    sub.price_id = OFFER_IDS["pro_plus", "month"]
+    sub.latest_invoice_id = "in_adjustment"
+    sub.latest_invoice_billing_reason = "subscription_update"
+    sub.amount_remaining = 1
+    await journey.web.deliver(stripe.subscription_event("customer.subscription.updated", sub.id))
+    assert journey.plan() is PlanTier.PRO
+    sub.amount_remaining = 0
+    await journey.web.deliver(
+        stripe.subscription_event("customer.subscription.pending_update_applied", sub.id)
+    )
+    assert journey.plan() is PlanTier.PRO_PLUS
+
+
+@pytest.mark.parametrize("adjustment", [False, True])
+async def test_cold_sync_reconstructs_only_a_matching_paid_service_invoice(
+    journey: Journey, adjustment: bool
+) -> None:
+    stripe = journey.web.stripe
+    sub = stripe.add_subscription(
+        guild_id=str(GUILD),
+        purchaser_user_id=str(MANAGERS[0]),
+        price_id=OFFER_IDS["pro", "month"],
+        now=int(journey.time()),
+        managed_payments=True,
+    )
+    base = sub.invoice_object()
+    if adjustment:
+        sub.latest_invoice_id = "in_proration"
+        sub.latest_invoice_billing_reason = "subscription_update"
+        sub.price_id = OFFER_IDS["pro_plus", "month"]
+    else:
+        journey.jump(sub.current_period_end)
+        sub.renew()
+        sub.settle_renewal(paid=False)
+    sub.earlier_invoices = [base | {"customer": "cus_other"}]
+    await journey.web.deliver(stripe.subscription_event("customer.subscription.updated", sub.id))
+    assert journey.plan() is PlanTier.FREE
+    sub.earlier_invoices = [base]
+    await journey.web.deliver(stripe.subscription_event("customer.subscription.updated", sub.id))
+    assert journey.plan() is (PlanTier.PRO_PLUS if adjustment else PlanTier.PRO)
+    [stored] = await load_subscription_records(journey.db)
+    assert stored.paid_invoice_id == base["id"]
+    assert stored.paid_through == datetime.fromtimestamp(
+        base["lines"]["data"][0]["period"]["end"], tz=UTC
+    )
+    if not adjustment:
+        journey.now += timedelta(days=7)
+        assert journey.plan() is PlanTier.FREE
+
+
+async def test_invalid_paid_label_cannot_clear_a_failed_renewal(journey: Journey) -> None:
+    sub = await journey.buy()
+    journey.jump(sub.current_period_end)
+    sub.renew()
+    sub.settle_renewal(paid=False)
+    stripe = journey.web.stripe
+    await journey.web.deliver(stripe.invoice_event("invoice.payment_failed", sub.id))
+    sub.status = "active"
+    sub.latest_invoice_status = "paid"
+    sub.amount_remaining = 1
+    await journey.web.deliver(stripe.invoice_event("invoice.paid", sub.id))
+    [row] = await load_subscription_records(journey.db)
+    assert row.past_due_since is not None
+    assert journey.plan() is PlanTier.FREE
+    sub.amount_remaining = 0
+    await journey.web.deliver(stripe.invoice_event("invoice.payment_succeeded", sub.id))
+    assert journey.plan() is PlanTier.PRO
+
+
+@pytest.mark.parametrize("identity", ["customer", "managed_payments", "purchaser"])
+async def test_payment_history_is_never_transferred_between_agreements(
+    journey: Journey, identity: str
+) -> None:
+    sub = await journey.buy()
+    assert journey.plan() is PlanTier.PRO
+    if identity == "customer":
+        sub.customer = "cus_replacement"
+    elif identity == "managed_payments":
+        sub.managed_payments = False
+    else:
+        sub.metadata[PURCHASER_METADATA_KEY] = str(MANAGERS[1])
+    sub.latest_invoice_status = "open"
+    await journey.web.deliver(
+        journey.web.stripe.subscription_event("customer.subscription.updated", sub.id)
+    )
+    assert journey.plan() is PlanTier.FREE
+    [stored] = await load_subscription_records(journey.db)
+    assert not stored.has_payment

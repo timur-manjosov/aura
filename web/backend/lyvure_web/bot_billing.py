@@ -73,6 +73,7 @@ class SyncState:
 
     event_processed: bool
     version: int
+    needs_payment_lookup: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,7 @@ class GuildPlanView:
     tiers_enabled: bool = False
     trial_ends_at: int | None = None
     billing_review: bool = False
+    first_payment_pending: bool = False
 
     @property
     def can_subscribe(self) -> bool:
@@ -217,6 +219,9 @@ def _parse_plan(raw: object) -> GuildPlanView:
     review = raw.get("billing_review", False)
     if not isinstance(review, bool) or (review and count):
         raise BotBillingError("a plan in the bot's answer has an inconsistent billing state")
+    pending = raw.get("first_payment_pending", False)
+    if not isinstance(pending, bool) or (pending and not review):
+        raise BotBillingError("a plan has inconsistent first payment information")
     trial = raw.get("trial_ends_at")
     if trial is not None and (_strict_int(trial) is None or trial <= 0 or plan != "pro" or count):
         raise BotBillingError("a plan in the bot's answer has an inconsistent trial")
@@ -224,6 +229,7 @@ def _parse_plan(raw: object) -> GuildPlanView:
         plan=plan,
         trial_ends_at=trial,
         billing_review=review,
+        first_payment_pending=pending,
         tiers_enabled=tiers_enabled,
         tier=tier,
         basis=basis,
@@ -278,7 +284,11 @@ class BotBillingClient:
         version = _strict_int(body.get("version"))
         if not isinstance(event_processed, bool) or version is None or version < 0:
             raise BotBillingError("the bot's sync state answer is malformed")
-        return SyncState(event_processed=event_processed, version=version)
+        return SyncState(
+            event_processed=event_processed,
+            version=version,
+            needs_payment_lookup=body.get("needs_payment_lookup") is True,
+        )
 
     async def apply_snapshot(
         self,
