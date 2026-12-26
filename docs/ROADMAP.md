@@ -94,10 +94,14 @@ the affected scenarios after fixes.
   an optional per-server overview, light and dark themes, new icons and
   social metadata. Updated all nine web catalogues. Verified the production
   build in Chromium against local fixtures. Search indexing stays off.
-- [ ] **6q.7 Next** — Integrate Discord artwork, embeds, the fact context
-  menu and bot copy across all nine locales.
-- [ ] 6q.8 Verify the complete transition, including links, redirect, responsive
-  layouts, accessibility, residual old names and the rehearsal gates below.
+- [x] **6q.7 ✅ Complete** — Prepared the [Discord avatar and banners](brand/IMAGE-MAPPING.md#discord)
+  and applied the [shared palette](brand/BRAND.md#discord) to embeds and
+  Components V2. Updated all nine bot catalogues and matched the localized
+  **Add as Lyvure Fact** menu to the dashboard guidance. Verified offline.
+  Discord uploads and command sync remain separate rollout actions.
+- [ ] **6q.8 Next** — Verify the complete transition, including links, redirect,
+  responsive layouts, accessibility, residual old names and the rehearsal
+  gates below.
 
 ## Stage 7 · Fixed decisions and release gates
 
