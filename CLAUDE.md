@@ -686,8 +686,8 @@ as Pro, the surroundings done too, and an attack pass before one PR.
   "Behind a reverse proxy".
 
 - **The web deployment targets the host's existing Caddy.**
-  `web/deploy/Caddyfile.lyvure` defines the proposed `lyvure.app` site block
-  alongside the portfolio. See DEPLOYMENT.md for cutover and rollback.
+  `web/deploy/Caddyfile.lyvure` defines the `lyvure.app` site and a separate
+  `lyvure.com` redirect. See DEPLOYMENT.md for cutover and rollback.
   The following operational decisions remain open.
   `X-Robots-Tag: noindex` until the site is announced; page and static-file
   requests served by Next.js are not rate-limited; another Stripe account can

@@ -4,8 +4,8 @@ web/docker-compose.yml and web/deploy/Caddyfile.lyvure decide what the internet
 can reach and which address the backend believes a request came from. Neither
 is executed by the suite, so the promises that matter are read out of the files
 themselves: what is published and where, which address is trusted and whether
-it is really the frontend's, what Caddy forwards and refuses, and that the block
-cannot change how any other site on the same Caddy behaves.
+it is really the frontend's, what Caddy forwards and refuses, and that the redirect
+never proxies traffic or changes any other site on the same Caddy.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from typing import Any, Final
 import pytest
 import yaml
 
-from lyvure_web.config import parse_trusted_proxy_addresses
+from lyvure_web.config import WebSettings, parse_trusted_proxy_addresses
 from lyvure_web.routes.stripe_webhook import MAX_WEBHOOK_BODY_BYTES
 
 WEB: Final = Path(__file__).resolve().parents[2]
@@ -43,14 +43,31 @@ def compose() -> dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def caddy_lines() -> list[str]:
-    """The block's directives: comments and blank lines removed, whitespace collapsed."""
-    lines = []
+def caddy_sites() -> dict[str, list[str]]:
+    """Collect directives by hostname so the redirect cannot mask a missing app header."""
+    sites: dict[str, list[str]] = {}
+    depth = 0
     for raw in CADDY_BLOCK.read_text(encoding="utf-8").splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if line:
-            lines.append(" ".join(line.split()))
-    return lines
+        line = " ".join(raw.split("#", 1)[0].split())
+        if not line:
+            continue
+        if depth == 0:
+            assert line.endswith(" {")
+            host = line[:-2]
+            assert host not in sites
+            directives: list[str] = []
+            sites[host] = directives
+        else:
+            directives.append(line)
+        depth += line.count("{") - line.count("}")
+        assert depth >= 0
+    assert depth == 0
+    return sites
+
+
+@pytest.fixture(scope="module")
+def caddy_lines(caddy_sites: dict[str, list[str]]) -> list[str]:
+    return caddy_sites[SITE_ADDRESS]
 
 
 def service(compose: dict[str, Any], name: str) -> dict[str, Any]:
@@ -133,6 +150,23 @@ class TestTheTrustedProxyIsTheFrontend:
         assert not any(subnet.overlaps(pool) for pool in automatic_pools)
 
 
+def test_web_settings_are_covered_by_the_example_or_compose(compose: dict[str, Any]) -> None:
+    """Compare supported names, without reading any private env files."""
+    sample = (WEB / ".env.example").read_text(encoding="utf-8")
+    keys = set(re.findall(r"^#? *(LYVURE_WEB_[A-Z0-9_]+)=", sample, re.MULTILINE))
+    backend = service(compose, "backend")
+    frontend = service(compose, "frontend")
+    keys.update(backend["environment"])
+    keys.update(frontend["build"]["args"])
+    supported = {f"LYVURE_WEB_{field.upper()}" for field in WebSettings.model_fields}
+    assert keys == supported | {
+        "LYVURE_WEB_HOST",
+        "LYVURE_WEB_PORT",
+        "LYVURE_WEB_FRONTEND_PORT",
+        "LYVURE_WEB_BACKEND_ORIGIN",
+    }
+
+
 class TestTheFrontendImage:
     def test_legacy_origin_reaches_the_build_time_refusal(self) -> None:
         builder = FRONTEND_DOCKERFILE.read_text(encoding="utf-8").split(" AS builder")[1]
@@ -151,26 +185,30 @@ class TestTheFrontendImage:
 
 
 class TestTheCaddyBlock:
-    def test_it_is_one_site_block_for_one_hostname_and_nothing_else(
-        self, caddy_lines: list[str]
+    def test_only_the_app_and_its_redirect_are_served(
+        self, caddy_sites: dict[str, list[str]]
     ) -> None:
-        """No global options block, no snippet, no second site: nothing that reaches other sites."""
-        assert caddy_lines[0] == f"{SITE_ADDRESS} {{"
-        depth = 0
-        top_level_openings = 0
-        for line in caddy_lines:
-            if depth == 0 and line.endswith("{"):
-                top_level_openings += 1
-            depth += line.count("{") - line.count("}")
-            assert depth >= 0
-        assert depth == 0
-        assert top_level_openings == 1
+        assert set(caddy_sites) == {SITE_ADDRESS, "lyvure.com"}
+        assert not any(line.startswith("redir ") for line in caddy_sites[SITE_ADDRESS])
+
+    def test_redirect_preserves_path_and_query_without_proxying(
+        self, caddy_sites: dict[str, list[str]]
+    ) -> None:
+        # Exactly one destination, independent of user input and the incoming Host.
+        lines = caddy_sites["lyvure.com"]
+        assert [line for line in lines if line.startswith("redir ")] == [
+            "redir https://lyvure.app{uri} 308"
+        ]
+        assert not any(line.startswith("reverse_proxy") for line in lines)
+        assert 'X-Robots-Tag "noindex"' in lines
+        assert 'Strict-Transport-Security "max-age=31536000"' in lines
 
     @pytest.mark.parametrize("directive", ["import", "trusted_proxies", "tls ", "servers", "bind"])
     def test_it_uses_nothing_that_configures_beyond_this_site(
-        self, caddy_lines: list[str], directive: str
+        self, caddy_sites: dict[str, list[str]], directive: str
     ) -> None:
-        assert not any(line.startswith(directive) for line in caddy_lines)
+        for lines in caddy_sites.values():
+            assert not any(line.startswith(directive) for line in lines)
 
     def test_it_proxies_to_the_frontend_s_published_port_by_hostname(
         self, caddy_lines: list[str], compose: dict[str, Any]
