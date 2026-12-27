@@ -392,3 +392,40 @@ def test_locale_keys_are_unique_and_nonempty(locale: str) -> None:
     entries = json.loads(content, object_pairs_hook=list)
     assert len(entries) == len(dict(entries))
     assert all(key.strip() for key, _value in entries)
+
+
+@pytest.mark.parametrize("locale", sorted(REQUIRED_LOCALES))
+def test_public_plan_terms_match_discord(locale: str) -> None:
+    bot = FRONTEND.parents[1] / "src/lyvure/i18n/locales" / f"{locale}.json"
+    discord = json.loads(bot.read_text(encoding="utf-8"))
+    web = load_catalogue(locale)
+    for tier in ("free", "pro", "pro_plus"):
+        assert web[f"plan_badge_{tier}"] == web[f"plan_name_{tier}"] == discord[f"plan_name_{tier}"]
+    for key in ("plan_first_payment_pending", "plan_billing_review", "plan_trial_status"):
+        assert web[key] == discord[key]
+    for key in web:
+        if key.startswith("plan_standing_"):
+            assert web[key] == discord[key]
+
+
+@pytest.mark.skipif(not node_available(), reason="node is required for catalogue execution")
+def test_independent_access_does_not_hide_subscription_notices() -> None:
+    result = run_in_node("""
+        import {planDescription} from './lib/planText.ts';
+        const describe = extra => planDescription({
+          basis:"complimentary", standing:"ended", active_subscription_count:0, ...extra
+        }, key => key, "en-US");
+        console.log(JSON.stringify([
+          describe({}),
+          describe({standing:"canceling", active_subscription_count:1, access_until:1920000000}),
+          describe({basis:"billing_not_enforced", billing_review:true}),
+          describe({basis:"subscription", trial_ends_at:1920000000,
+                    first_payment_pending:true, billing_review:true}),
+        ]));
+    """)
+    assert json.loads(result) == [
+        "plan_basis_complimentary",
+        "plan_basis_complimentary plan_standing_canceling",
+        "plan_basis_not_enforced plan_billing_review",
+        "plan_trial_status plan_first_payment_pending",
+    ]

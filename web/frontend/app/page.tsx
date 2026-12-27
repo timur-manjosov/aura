@@ -40,6 +40,7 @@ import {
   type GuildPlan,
   type ManageableGuild,
 } from "@/lib/api";
+import { BillingHelp } from "@/components/plan/BillingHelp";
 import { AccountMenu } from "@/components/dashboard/AccountMenu";
 import { GuildCard, GuildGrid } from "@/components/dashboard/GuildCard";
 import type { GuildLine } from "@/components/dashboard/GuildCard";
@@ -422,6 +423,7 @@ export default function HomePage() {
             )}
             {anyFreeGuild && <p className={styles.lead}>{translate("pro_features_note")}</p>}
             <GuildListMore remaining={list.remaining} onMore={list.showMore} />
+            <BillingHelp />
           </section>
         )}
       </Container>

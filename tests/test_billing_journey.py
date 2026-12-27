@@ -162,7 +162,14 @@ async def test_paid_upgrade_downgrade_and_period_end_keep_knowledge(journey: Jou
     failed = stripe.invoice_event("invoice.payment_failed", sub.id)
     assert await web.deliver(failed) == "applied"
     assert run.plan() is PlanTier.PRO
-    assert (await web.plan())["own_subscription"]["upgrade_payment_pending"]
+    payer = await web.plan()
+    assert payer["own_subscription"]["upgrade_payment_pending"]
+    assert not payer["actions"]["upgrade"]
+    admin = await web.plan(user=1)
+    assert admin["own_subscription"] is None
+    for page in (payer, admin):
+        assert page["plan"]["plan"] == run.plan().value
+        assert page["usage"]["month_limit"] == run.gate.limits_for(GUILD).monthly_answers
     assert await run.claim() is AskCallOutcome.MONTH_CAP_REACHED
     sub.expire_pending_update()
     stripe.decline_upgrade_payment = False
@@ -171,7 +178,15 @@ async def test_paid_upgrade_downgrade_and_period_end_keep_knowledge(journey: Jou
     assert await run.claim() is AskCallOutcome.GRANTED
     assert (await web.plan())["usage"]["month_used"] == 751
     assert (await web.post(DOWNGRADE)).json()["at"] == sub.current_period_end
+    payer = await web.plan()
+    assert payer["plan"]["plan"] == run.plan().value
+    assert payer["own_subscription"]["pending_change"] == {
+        "plan": "pro",
+        "at": sub.current_period_end,
+    }
+    assert (await web.plan(user=1))["own_subscription"] is None
     assert (await web.post(DOWNGRADE + "/cancel")).status_code == 200
+    assert (await web.plan())["own_subscription"]["pending_change"] is None
     assert sub.schedule is None and run.plan() is PlanTier.PRO_PLUS
     assert (await web.post(DOWNGRADE)).status_code == 200
     assert run.plan() is PlanTier.PRO_PLUS
@@ -214,6 +229,8 @@ async def test_paid_upgrade_downgrade_and_period_end_keep_knowledge(journey: Jou
     )
     run.jump(sub.current_period_end - 1)
     assert run.plan() is PlanTier.PRO
+    view = (await web.plan())["plan"]
+    assert view["standing"] == "canceling" and view["access_until"] == sub.current_period_end
     run.jump(sub.current_period_end)
     assert run.plan() is PlanTier.FREE
     assert not (await web.plan())["actions"]["cancel"]
@@ -254,6 +271,9 @@ async def test_failed_renewal_keeps_exactly_seven_days(journey: Journey) -> None
     assert await run.web.deliver(prior) == "applied"
     run.now += timedelta(days=7, seconds=-1)
     assert run.plan() is PlanTier.PRO_PLUS
+    view = (await run.web.plan())["plan"]
+    assert view["standing"] == "payment_grace"
+    assert view["access_until"] == int(run.now.timestamp()) + 1
     run.now += timedelta(seconds=1)
     assert run.plan() is PlanTier.FREE
     # Recovery can still settle the original renewal. There must be no second sale.
@@ -333,7 +353,10 @@ async def test_async_first_payment_blocks_repurchase_even_after_lease_expiry(
     completion = stripe.checkout_completed_event(session)
     assert await web.deliver(completion) == "applied"
     assert journey.plan() is PlanTier.FREE
-    assert (await web.plan())["plan"]["first_payment_pending"]
+    page = await web.plan()
+    assert page["plan"]["first_payment_pending"] and page["plan"]["plan"] == "free"
+    assert not page["actions"]["buy"]
+    assert page["usage"]["month_limit"] == journey.gate.limits_for(GUILD).monthly_answers
     journey.now += timedelta(hours=25)
     assert (await web.post(CHECKOUT, user=1)).json()["error"] == "first_payment_pending"
     assert len(stripe.checkout_sessions) == 1
@@ -364,6 +387,13 @@ async def test_open_renewal_never_extends_access_beyond_paid_end_plus_72_hours(
         assert row.paid_through == datetime.fromtimestamp(paid_end, tz=UTC)
         assert row.paid_through < row.current_period_end
         assert journey.plan() is (PlanTier.PRO if hour < 72 else PlanTier.FREE)
+        view = (await web.plan())["plan"]
+        assert view["plan"] == journey.plan().value
+        if hour < 72:
+            assert view["standing"] == "renewal_pending"
+            assert view["access_until"] == paid_end + 72 * 3600
+        else:
+            assert view["billing_review"] and view["access_until"] is None
     sub.settle_renewal(paid=True)
     await web.deliver(web.stripe.invoice_event("invoice.payment_succeeded", sub.id))
     assert journey.plan() is PlanTier.PRO
@@ -377,6 +407,8 @@ async def test_upgrade_method_rejection_has_no_fallback_or_new_rights(journey: J
     assert response.status_code == 409
     assert response.json() == {"error": "upgrade_method_unsupported"}
     assert journey.plan() is PlanTier.PRO
+    page = await journey.web.plan()
+    assert page["plan"]["plan"] == "pro" and not page["own_subscription"]["upgrade_payment_pending"]
     assert stripe.request_log.count(f"POST /v1/subscriptions/{sub.id}") == 1
     assert not stripe.schedules and len(stripe.checkout_sessions) == 1
 

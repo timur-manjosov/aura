@@ -50,38 +50,41 @@ function formatDate(seconds: number, locale: string): string {
   }
 }
 
-/** The one sentence describing a plan, or null when there is nothing to add to the badge. */
+/** Show independent access alongside any subscription still in force or under review. */
 export function planDescription(plan: GuildPlan, translate: Translate, locale: string): string | null {
-  if (plan.basis === "billing_not_enforced") {
-    return translate("plan_basis_not_enforced");
-  }
-  if (plan.basis === "complimentary") {
-    return translate("plan_basis_complimentary");
-  }
   const dated = (key: string, seconds: number | null) =>
     seconds === null ? null : translate(key, { date: formatDate(seconds, locale) });
+  let basis: string | null = null;
+  if (plan.basis === "billing_not_enforced") {
+    basis = translate("plan_basis_not_enforced");
+  } else if (plan.basis === "complimentary") {
+    basis = translate("plan_basis_complimentary");
+  } else if (plan.trial_ends_at !== undefined) {
+    basis = dated(plan.billing_review ? "plan_trial_status" : "plan_trial_until", plan.trial_ends_at);
+  }
+  const include = (detail: string | null) => basis && detail ? `${basis} ${detail}` : basis ?? detail;
   if (plan.first_payment_pending) {
-    return translate("plan_first_payment_pending");
+    return include(translate("plan_first_payment_pending"));
   }
   if (plan.billing_review) {
-    return translate("plan_billing_review");
+    return include(translate("plan_billing_review"));
   }
-  if (plan.trial_ends_at !== undefined) {
-    return dated("plan_trial_until", plan.trial_ends_at);
+  if (basis && !plan.active_subscription_count) {
+    return basis;
   }
   switch (plan.standing) {
     case "active":
-      return dated("plan_standing_active", plan.paid_through);
+      return include(dated("plan_standing_active", plan.paid_through));
     case "renewal_pending":
-      return dated("plan_standing_renewal_pending", plan.access_until);
+      return include(dated("plan_standing_renewal_pending", plan.access_until));
     case "payment_pending":
-      return translate("plan_standing_payment_pending");
+      return include(translate("plan_standing_payment_pending"));
     case "canceling":
-      return dated("plan_standing_canceling", plan.access_until);
+      return include(dated("plan_standing_canceling", plan.access_until));
     case "payment_grace":
-      return dated("plan_standing_payment_grace", plan.access_until);
+      return include(dated("plan_standing_payment_grace", plan.access_until));
     case "ended":
-      return translate("plan_standing_ended");
+      return include(translate("plan_standing_ended"));
     default:
       return null;
   }

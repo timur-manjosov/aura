@@ -204,3 +204,84 @@ on ambiguous requests from 12/54 to 0/54 while preserving 34/36 clear
 answers. In the broader game controls, correct answers went from 160/181
 to 155/181. Abstentions and incomplete answers still need review.
 This sample cannot establish an error rate of zero.
+
+## 7e.5 triage
+
+Review after #44 (`245c9af`). The measurements above are the original 6p
+baseline. Only the focused load checks below were repeated for diagnosis.
+
+| Finding | Decision and evidence |
+| --- | --- |
+| Open renewal after Stripe advances the period | **Fixed.** Both drivers reproduced a missing deadline. Show renewal grace from the paid boundary at hours 0 and 60. At hour 72 access stops without payment. A failed renewal keeps its separate seven-day deadline. |
+| Trial or complimentary access hiding a charge or predicting the next tier | **Fixed.** Show the independent access reason and outstanding payment or cancellation together. Distinguish pending first payment, pending upgrade and method refusal. Preserve the paid plan and quotas until confirmation. |
+| Purchase language, portal refusal and payer role loss | **Fixed.** Link to plan review even when purchase is blocked. Explain the hosted total and taxes. Keep payment controls and scheduled changes private to the payer. Show a support address outside the guild list. No permission bypass. |
+| Facts and digest preview HTTP 503 under parallel test load | **Reproduced under CPU pressure.** See trace below. Separate heavy checks. Keep the existing failure response, timeouts and strict 200 assertions. Investigate recurrence in isolation or at ordinary beta load. |
+| Cold concentrated archive, care readers, slow join waves and variable preview tails | **Defer tuning.** A 50,000-fact guild can delay others (SQLCipher direct maximum 41.06 s). The extra variant probe increased work. Cap beta exposure and measure before expansion. |
+| Four empty versus changed previews and one missing derived checkpoint on days 21 and 28 | **Retain revision checks.** Both preview outcomes withheld stale content. Checkpoints converged by day 35 and deliveries matched. |
+| Intake, join and classifier saturation, daily backlog | **Retain bounded admission.** SQLCipher refused 35 and 938 at 200/s and 250/s. Accepted references reconciled. The 2,048 dispatch limit and deferral of 400 references to the next UTC day worked as designed. Retest intake at 100/s fleet-wide, measure with classifiers and stop growth on sustained overload. |
+| GC stalls, retained RSS, durable storage growth | **Defer allocator changes.** Tracked objects fell after close. Peak RSS reached 861/856 MiB. Monitor pauses, disk, receipts, backups and ledger growth. Agree retention before rollout. Default report mode leaves expired history intact. |
+| Volatile sources, uncertain handoffs, restore and erasure replay | **Retain conservative behavior.** Missing text can prevent recovery. Repeating an unknown delivery risks duplicates. Before rollout prove off-host recovery with the newest trusted ledger, reconcile later changes and test real alert delivery. |
+| Schedule wording, missing details, partial answers, abstentions and provider accounting | **Defer model changes.** Different wording still needs review. The previous sample had 305 partial synthesis attempts, six missing usage records and correct game controls fell from 160/181 to 155/181. Preserve verification thresholds. Review language and quality in beta. |
+| Earlier website tasks and external checks | **Separate launch gates.** Three tiers are already described. Verify prices, mailbox delivery, native-language review, legal pages, final app cutover, invite, controlled beta and real billing separately. Keep indexing off. |
+
+### Loopback timeout trace
+
+On Linux with a four-CPU quota and Python 3.12, pin the joint rehearsal
+and any competing CPU workers to the same available logical CPU. Use an
+isolated test host. Run the node once without competitors and repeat with
+five and eight independent CPU-bound processes on that CPU. Stop competitors
+after each case. Each parameter uses a fresh store and the normal 10 s
+HTTPX timeout. No lock, response delay or timeout was injected.
+
+```sh
+HF_HUB_OFFLINE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 taskset -c 1 \
+  python scripts/_local_acceptance.py -s \
+  tests/test_rehearsal.py::test_joint_traffic_uses_only_current_local_evidence
+```
+
+The command above runs the uninstrumented control. For diagnosis,
+temporary local probes wrapped `httpx.AsyncClient.send` and
+`aiosqlite.Connection._execute` for the duration of each case. They counted
+response codes and exception types without recording payloads and
+sampled excess delay of a 50 ms asyncio heartbeat with a monotonic clock.
+Times are seconds. The HTTP column is the maximum whole internal request
+time, including scheduling. The read timeout applies to an individual
+wait. Counts are observed outer 503s before test exit. Failed waves can
+cancel other requests, so these counts are not comparable error rates.
+
+| Competitors | Driver | Max loop delay | Max HTTP | DB calls | HTTP 503 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 0 | SQLite | 0.737 | 2.025 | 79,884 | 0 |
+| 0 | SQLCipher | 0.671 | 2.343 | 79,893 | 0 |
+| 5 | SQLite | 3.983 | 12.522 | 37,791 | 1 |
+| 5 | SQLCipher | 3.791 | 10.758 | 79,971 | 0 |
+| 8 | SQLite | 7.156 | 19.817 | 3,096 | 4 |
+| 8 | SQLCipher | 14.189 | 13.994 | 2,890 | 3 |
+
+The five-worker SQLite preview read timed out after 10.935 s. With eight
+competitors both fact pages and previews hit `httpx.ReadTimeout` on
+loopback. `BotKnowledgeClient._post` maps HTTP errors to `UNREACHABLE`.
+The knowledge route returns `503 knowledge_unavailable`. There was no
+`knowledge_busy`, HTTP 429, failed readiness probe or database exception.
+
+A second eight-worker run timed the callable inside the database thread
+separately from awaiting it. SQLite executed 3,171 calls with a maximum
+worker duration of 1.047 s and a maximum await of 5.880 s. SQLCipher
+executed 2,634 calls with maxima of 0.954 s and 12.555 s respectively.
+These are independent maxima. The loop ran up to 5.942 and 12.878 s late.
+All 31 internal exceptions were read timeouts. Fourteen outer responses
+completed with 503 before cancellation (six facts, eight previews).
+Neither driver raised a database error. Removing the competitors with
+those same probes in place gave two passing cases and zero 503s again.
+Peak internal times were 5.423 s on SQLite and 3.130 s on SQLCipher.
+Each test has its own files. The readiness probe temporarily changes
+`busy_timeout` to 50 ms under the connection lock and restores it.
+These knowledge reads do not call the readiness probe.
+
+CPU competition alone reproduced the symptom. In this fixture, the web
+app and the bot listener share the delayed event loop. The original #44
+failures had no internal timing trace, so their precise cause cannot be
+proven retrospectively. Keep the 10 s bound and run heavy suites in
+sequence. On a deployed host the services run separately but can still
+compete for CPU. Check loop lag, HTTP deadlines and storage wait again
+before expanding beta. A green readiness check cannot exclude overload.

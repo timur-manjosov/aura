@@ -21,6 +21,7 @@ import { useTranslation } from "@/components/i18n/LocaleProvider";
 import { KnowledgeFrame } from "@/components/knowledge/KnowledgeFrame";
 import knowledgeStyles from "@/components/knowledge/knowledge.module.css";
 import { useSignedInRead } from "@/components/knowledge/useSignedInRead";
+import { BillingHelp } from "@/components/plan/BillingHelp";
 import { SignedOutNotice } from "@/components/setup/SetupShell";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -158,9 +159,10 @@ export function PlanView({ guildId }: { guildId: string }) {
           onAsk={(change) => setPending({ kind: "confirm", change })}
           onConfirm={(change) => void applyChange(change)}
           onDismiss={() => setPending({ kind: "idle" })}
-          onCancelSubscription={() => void redirect(() => openBillingPortal(guildId))}
+          onOpenPortal={() => void redirect(() => openBillingPortal(guildId))}
         />
       )}
+      {(page !== null || state.status === "error") && <BillingHelp />}
     </KnowledgeFrame>
   );
 }
@@ -176,7 +178,7 @@ type SectionsProps = {
   onAsk: (change: PlanChange) => void;
   onConfirm: (change: PlanChange) => void;
   onDismiss: () => void;
-  onCancelSubscription: () => void;
+  onOpenPortal: () => void;
 };
 
 /** A schedule exists but its switch to Pro has not been confirmed. */
@@ -231,6 +233,11 @@ function PlanSections(props: SectionsProps) {
           <Notice tone="info">{translate("plan_upgrade_payment_pending")}</Notice>
         )}
         {page.own_subscription_unavailable && <Notice tone="info">{translate("plan_own_unavailable")}</Notice>}
+        {page.plan.is_billing_owner && (
+          <Button variant="secondary" size="small" disabled={busy} onClick={props.onOpenPortal}>
+            {translate(busy ? "redirecting" : "manage_billing_button")}
+          </Button>
+        )}
         {page.usage !== null && (
           <div className={styles.usage}>
             <p className={styles.usageLabel}>
@@ -285,7 +292,11 @@ function PlanSections(props: SectionsProps) {
         {page.checkout_countries_unconfirmed && (
           <Notice tone="info">{translate("plan_checkout_countries_unconfirmed")}</Notice>
         )}
-        {page.actions.buy && <p className={knowledgeStyles.muted}>{translate("plan_country_restriction")}</p>}
+        {page.actions.buy && (
+          <p className={knowledgeStyles.muted}>
+            {translate("plan_country_restriction")} {translate("plan_checkout_total")}
+          </p>
+        )}
         {page.offers === null && <Notice tone="info">{translate("plan_prices_unavailable")}</Notice>}
         {page.founder_until !== null && (
           <p className={knowledgeStyles.muted}>
@@ -304,7 +315,7 @@ function PlanSections(props: SectionsProps) {
           <h2 id="plan-cancel">{translate("plan_cancel_heading")}</h2>
           <p className={knowledgeStyles.muted}>{translate("plan_cancel_body")}</p>
           <div className={knowledgeStyles.actions}>
-            <Button variant="secondary" size="small" disabled={busy} onClick={props.onCancelSubscription}>
+            <Button variant="secondary" size="small" disabled={busy} onClick={props.onOpenPortal}>
               {translate(busy ? "redirecting" : "plan_cancel_button")}
             </Button>
           </div>

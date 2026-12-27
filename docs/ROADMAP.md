@@ -133,10 +133,14 @@ Deployment, live payments and public indexing require separate approvals.
 - [x] **7e.4 · Offline review.** Cover bot and dashboard messages in nine
   locales. Maintain the [deployment checklist](../DEPLOYMENT.md#managed-payments-verification-7e6)
   and synthetic acceptance suites. No account change or launch approval.
-- [ ] **7e.5 · Targeted 6p follow-up.** Triage reproducible launch blockers
-  only. Repeat affected journeys and verify dashboard and Discord parity.
-- [ ] **7e.6 · Real sandbox verification.** After merge and Stripe confirmation,
-  check the tax codes, inclusive prices and portal settings. Demonstrate a
+- [x] **7e.5 · Targeted 6p follow-up.** [Triage and load trace](REHEARSAL.md#7e5-triage)
+  isolate loopback read timeouts under CPU pressure. Correct renewal dates,
+  overlapping access and payment notices, upgrade wording and billing help.
+  Cover both storage engines and nine Discord and web catalogues.
+- [ ] **7e.6 · Real sandbox verification.** After merge, written Stripe
+  confirmation and operator approval, [verify the sandbox](../DEPLOYMENT.md#managed-payments-verification-7e6).
+  Check country enforcement, tax codes, inclusive prices, the dedicated
+  portal and the four added webhook types (13 to 17). Demonstrate a
   blocked and a successful hosted purchase, signed events, upgrades, schedule
   and release. Keep sandbox evidence private.
 
