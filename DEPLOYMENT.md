@@ -1266,7 +1266,7 @@ The operator completed **7a**. The final team-owned Discord application
 has its branding, Guild Install and `https://lyvure.app/api/auth/callback`.
 Credential changes, invite and controlled command sync wait for the separate
 cutover. Keep `noindex` active until public launch. **7e.1–7e.4** cover the
-contract and offline implementation. Complete targeted **7e.5** review first.
+contract and offline implementation. **7e.5** covers [6p triage and parity](docs/REHEARSAL.md#7e5-triage).
 **7e.6 requires the merged PR, Stripe confirmation and explicit operator approval.**
 
 1. Keep Checkout closed while migrating. Drain open sessions, back up and
@@ -1297,11 +1297,23 @@ contract and offline implementation. Complete targeted **7e.5** review first.
    A fixed tax behavior requires a replacement Price. Plan the transition
    of existing subscriptions before removing any referenced ID from the
    catalog. Never silently remap a price. Live launch requires inclusive prices.
-4. Verify the active, mode-matched `bpc_…` from step 5 above. Confirm there
-   is no billing address edit, price switch or quantity change. Verify payment
-   methods and period-end cancellation in the hosted UI. Check the five
-   restricted permissions and the 17 webhook types in `web/.env.example`.
-   Confirm signatures and retry handling with the correct endpoint secret.
+4. Set `LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID` to the dedicated active
+   test-mode `bpc_…`. Disable billing address, price and quantity edits. Verify
+   payment method management and cancellation (`at_period_end`) in the
+   hosted UI. Check the five restricted permissions. On the existing sandbox
+   endpoint retain all 13 events and add these four to reach the 17 in
+   `web/.env.example`.
+
+   - `customer.updated` for country diagnostics. Link changes can go unreported.
+   - `customer.subscription.pending_update_applied` for a completed pending change.
+   - `customer.subscription.pending_update_expired` for an expired change.
+   - `invoice.payment_succeeded` for payment reconciliation.
+
+   Compare the entire endpoint selection, API version and mode. Confirm
+   signatures and retry handling with that endpoint's secret. A local
+   listener uses its own secret and does not verify the Dashboard selection.
+   Check the portal refusal and the support path after losing the last
+   server role. Verify delivery to `support@lyvure.app` before inviting payers.
 5. On a private local desktop with Python dependencies, installed frontend,
    Stripe CLI authenticated to this sandbox and free ports 3000, 3001, 8080,
    18081 and 18090, use isolated local env files. Match both internal secrets.

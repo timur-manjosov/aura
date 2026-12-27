@@ -1,6 +1,6 @@
 # Project status
 
-## Stage 7 · Discord foundation and Managed Payments (base `503ea23`)
+## Stage 7 · Discord foundation and Managed Payments (7e.5 based on #44, `245c9af`)
 
 - The operator completed **7a** in the Discord Developer Portal. The new
   team owns the branded application. The test application remains in use.
@@ -21,12 +21,21 @@
 - **7e.4** covers all nine locales, offline acceptance and the
   [operator checklist](../DEPLOYMENT.md#managed-payments-verification-7e6).
   The scope excludes real payments, sandbox changes and production rollout.
-- **Next** are targeted launch-critical 6p findings and dashboard / Discord
-  parity (**7e.5**), then a real sandbox run after merge and Stripe
-  confirmation (**7e.6**). Verify both country cases, tax codes, inclusive
-  prices, portal controls and payment lifecycle. Final tax classification
-  and legal pages remain with the operator in **7b**.
-
+- **7e.5 complete.** The [6p triage and load trace](REHEARSAL.md#7e5-triage)
+  reproduce HTTP 503 under CPU contention on both drivers. Keep the existing
+  timeouts and run the heavy acceptance suites separately. Repeat the
+  capacity check on the target host before expanding beta.
+  Discord and the dashboard now show the 72-hour deadline from the paid
+  boundary even when Stripe advances the period. The seven-day failure
+  window, zero initial grace and all access limits are unchanged.
+  Trial or operator access can coexist with a payment notice. Only the
+  payer sees upgrade and schedule details. The dashboard links to billing
+  support even without a manageable server. Verify mailbox delivery before beta.
+- **Next is 7e.6.** Follow the [sandbox checklist](../DEPLOYMENT.md#managed-payments-verification-7e6)
+  after merge, written country-block confirmation and operator approval.
+  Recheck the dedicated portal, tax codes, inclusive prices and endpoint
+  migration from 13 to 17 events. Final tax classification and legal pages
+  remain with the operator in **7b**.
 
 ## Run 4 · Integrated rehearsal (6p) on the branch based on `9b0bb7c` (#37)
 
@@ -339,8 +348,9 @@ Open before a public launch:
   to action on the landing page starts the dashboard's Discord login instead.
 - **TODO: legal texts.** Privacy policy, terms and imprint are not written;
   the footer links none of them yet. They are required before launch.
-- **TODO: prices.** The pricing section describes Free and Pro by what they
-  include and says that prices are announced at launch.
+- **Pricing update (7e.5).** The landing page describes Free, Pro and
+  Pro Plus. Signed-in users see configured amounts. Verify inclusive
+  consumer prices, currency options and the hosted total before launch.
 - **Licence.** AGPL-3.0-only (2026-12-16); the name, logo and images are
   excluded. Since Stufe 4b the privacy section and the footer say so.
 

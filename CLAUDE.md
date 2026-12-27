@@ -702,8 +702,9 @@ as Pro, the surroundings done too, and an attack pass before one PR.
 - **Stage 7.** The operator completed Discord setup (7a). Keep app cutover,
   command sync, real payments and removal of `noindex` separate. 7e.1–7e.4
   cover the Stripe contract, implementation, portal and offline checks.
-  Next are targeted 6p follow-up (7e.5) and a real sandbox run (7e.6)
-  after merge and Stripe confirmation. See DEPLOYMENT.md for prerequisites.
+  7e.5 covers the targeted 6p follow-up and billing parity. Run heavy suites
+  separately (see docs/REHEARSAL.md). The real sandbox run (7e.6) requires
+  merge, Stripe confirmation and operator approval. See DEPLOYMENT.md.
 - **Billing defaults to disabled.** Each new Checkout requires Managed
   Payments on `2026-08-26.dahlia`. Methods are dynamic. Keep
   `LYVURE_WEB_STRIPE_MANAGED_PAYMENTS_COUNTRY_BLOCK=off` until Stripe
