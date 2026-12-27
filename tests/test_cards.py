@@ -300,7 +300,7 @@ class TestThePlanCard:
             with_link.paragraphs[0]
             == f"{KIND_SYMBOLS[MessageKind.PLAN]} {t('plan_pro_required', 'de')}"
         )
-        assert with_link.paragraphs[1] == "[Auf Pro upgraden](<https://example.com/d>)"
+        assert with_link.paragraphs[1] == "[Tarife ansehen](<https://example.com/d>)"
         assert without.paragraphs == (with_link.paragraphs[0],)
 
 

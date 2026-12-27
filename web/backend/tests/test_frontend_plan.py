@@ -301,12 +301,15 @@ class TestTheWords:
     def test_every_key_the_page_names_exists_in_every_locale(self) -> None:
         used = (
             keys_in(FRONTEND / "components" / "plan" / "PlanView.tsx")
+            | keys_in(FRONTEND / "components" / "plan" / "BillingHelp.tsx")
             | keys_in(LIB / "planText.ts")
             | keys_in(LIB / "planErrors.ts")
         )
         used.discard("plan-interval")
         assert {
             "plan_confirm_upgrade",
+            "plan_billing_help",
+            "plan_checkout_total",
             "plan_upgrade_founder_loss",
             "plan_upgrade_sync_pending",
             "plan_country_restriction",
@@ -320,6 +323,15 @@ class TestTheWords:
         for locale_file in LOCALES.glob("*.json"):
             missing = sorted(key for key in used if key not in catalogue(locale_file.stem))
             assert missing == [], (locale_file.stem, missing)
+
+    def test_billing_help_survives_loss_of_all_manageable_servers(self) -> None:
+        overview = (FRONTEND / "app/page.tsx").read_text()
+        plan = (FRONTEND / "components/plan/PlanView.tsx").read_text()
+        help_text = (FRONTEND / "components/plan/BillingHelp.tsx").read_text()
+        assert "<BillingHelp" in overview.split("</GuildGrid>")[1]
+        assert "<BillingHelp" in plan and "mailto:support@lyvure.app" in help_text
+        assert "page.plan.is_billing_owner &&" in plan
+        assert '"manage_billing_button"' in plan
 
     def test_every_mapped_code_is_a_real_backend_code(self) -> None:
         source = (LIB / "planErrors.ts").read_text(encoding="utf-8")

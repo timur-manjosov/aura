@@ -300,7 +300,7 @@ def standing_lines(plan: GuildPlan, *, locale: str) -> list[str]:
     # The subscription line is shown whenever it decides the plan, and also
     # when a guild on a non-subscription basis is paying anyway -- otherwise a
     # complimentary guild with a forgotten subscription could never find out.
-    if plan.basis is PlanBasis.SUBSCRIPTION or standing.grants_access:
+    if plan.basis is PlanBasis.SUBSCRIPTION or standing.grants_access or standing.billing_review:
         key = (
             "plan_first_payment_pending"
             if standing.first_payment_pending
@@ -450,7 +450,8 @@ def _basis_line(usage: PlanUsage, *, locale: str) -> str | None:
     """The sentence saying why the plan is what it is, when the tier line needs one."""
     basis = usage.plan.basis
     if basis is PlanBasis.TRIAL and usage.trial_ends_at is not None:
-        return t("plan_basis_trial", locale, date=discord_timestamp(usage.trial_ends_at))
+        key = "plan_trial_status" if usage.plan.standing.billing_review else "plan_basis_trial"
+        return t(key, locale, date=discord_timestamp(usage.trial_ends_at))
     if basis is PlanBasis.COMPLIMENTARY:
         return t("plan_basis_complimentary", locale)
     if basis is PlanBasis.BILLING_NOT_ENFORCED:

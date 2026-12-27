@@ -217,6 +217,11 @@ async def test_tier_and_status_never_report_two_different_plans(
     lines = tiered_plan_lines(usage, locale=locale)
     expected = t("plan_name_free" if state == "ended" else "plan_name_pro_plus", locale)
     assert expected in lines[0]
+    if state == "renewal_pending":
+        deadline = int((end + timedelta(hours=72)).timestamp())
+        assert lines[1] == t("plan_standing_renewal_pending", locale, date=f"<t:{deadline}:f>")
+    card = build_tiered_plan_card(usage, locale=locale, lines=lines, dashboard_url=None)
+    assert card.paragraphs[:2] == tuple(lines[:2])
     assert "Pro" not in lines[1].replace(expected, "")
     assert "/lyvure-ask" in "\n".join(lines)
     assert not re.search(r"\{[a-z_]+\}|\[plan_", "\n".join(lines))
@@ -323,3 +328,32 @@ async def test_free_plan_reply_with_all_notices_fits_in_one_message(
     lines.append(t("plan_includes_free_tiers", locale, channels=usage.limits.capture_channels))
     lines.append(t("plan_manage_link", locale, url="https://example.invalid/" + "x" * 200))
     assert len("\n".join(lines).encode("utf-16-le")) // 2 <= 2000
+
+
+@pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+async def test_trial_and_unsettled_purchase_are_both_visible(
+    conn: aiosqlite.Connection, locale: str
+) -> None:
+    from lyvure.billing.entitlement import InvoiceStatus
+    from lyvure.i18n import t
+    from tests.test_billing_entitlement import record
+
+    end = NOW + timedelta(days=3)
+    sub = record(
+        guild_id=FREE,
+        current_period_start=NOW,
+        current_period_end=NOW + timedelta(days=30),
+        paid_period_start=None,
+        paid_through=None,
+        paid_invoice_id=None,
+        confirmed_tier=None,
+        latest_invoice_status=InvoiceStatus.OPEN,
+        managed_payments=True,
+    )
+    gate = PlanGate.from_settings(_settings(), records=[sub], trials={FREE: end}, clock=lambda: NOW)
+    usage = await read_plan_usage(conn, gate, guild_id=FREE, settings=_settings(), now=NOW)
+    lines = tiered_plan_lines(usage, locale=locale)
+    assert lines[1] == t("plan_trial_status", locale, date=f"<t:{int(end.timestamp())}:f>")
+    assert lines[2] == t("plan_first_payment_pending", locale)
+    card = build_tiered_plan_card(usage, locale=locale, lines=lines, dashboard_url=None)
+    assert lines[2] in card.paragraphs

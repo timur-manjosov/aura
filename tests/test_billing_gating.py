@@ -654,6 +654,19 @@ class TestPlanDescription:
 
         assert text == t("plan_state_not_enforced", "en-US")
 
+    @pytest.mark.parametrize("locale", sorted(SUPPORTED_LOCALES))
+    def test_complimentary_does_not_hide_an_open_first_payment(self, locale: str) -> None:
+        pending = record(
+            latest_invoice_status=InvoiceStatus.OPEN,
+            paid_period_start=None,
+            paid_through=None,
+            paid_invoice_id=None,
+            confirmed_tier=None,
+        )
+        text = describe_plan(plan([pending], complimentary=True), locale=locale, dashboard_url=None)
+        assert t("plan_state_complimentary", locale) in text
+        assert t("plan_first_payment_pending", locale) in text
+
     def test_complimentary_says_so(self) -> None:
         described = plan([], complimentary=True)
 
