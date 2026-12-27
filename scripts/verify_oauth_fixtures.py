@@ -100,6 +100,8 @@ def build_backend():
             # Required since Phase 4c, and never exercised by the OAuth run:
             # obviously-fake values that could not reach a real Stripe account
             # or a real bot even if something did call them.
+            stripe_portal_configuration_id="bpc_safe",
+            stripe_managed_payments_country_block="test",
             stripe_secret_key=SecretStr("sk_test_oauthVerificationNotARealKey"),
             stripe_webhook_secret=SecretStr("whsec_oauthVerificationNotARealSecret"),
             stripe_price_id="price_oauthVerificationNotARealPrice",

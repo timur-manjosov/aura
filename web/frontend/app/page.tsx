@@ -78,6 +78,7 @@ const BILLING_ERROR_KEYS: Record<string, string> = {
   guild_not_manageable: "error_guild_not_manageable",
   already_subscribed: "error_already_subscribed",
   nothing_to_buy: "error_nothing_to_buy",
+  portal_unsafe: "plan_portal_unsafe",
   not_billing_owner: "error_not_billing_owner",
   payment_provider_unavailable: "error_payment_provider",
   payment_provider_error: "error_payment_provider",
@@ -314,6 +315,7 @@ export default function HomePage() {
         {notice !== null && (
           <Notice tone={notice === "checkout_success_notice" ? "success" : "info"} live>
             {translate(notice)}
+            {notice === "checkout_cancelled_notice" && <> {translate("plan_country_restriction")}</>}
           </Notice>
         )}
 

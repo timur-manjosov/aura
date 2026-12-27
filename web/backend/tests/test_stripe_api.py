@@ -196,7 +196,17 @@ class TestParseCheckoutSession:
     )
     def test_a_url_that_is_not_https_on_stripe_is_refused(self, url) -> None:
         with pytest.raises(StripeUnavailableError):
-            parse_checkout_session({"object": "checkout.session", "id": "cs_test_abc", "url": url})
+            parse_checkout_session(
+                {
+                    "object": "checkout.session",
+                    "id": "cs_test_abc",
+                    "url": url,
+                    "mode": "subscription",
+                    "livemode": False,
+                    "managed_payments": {"enabled": True},
+                },
+                live_mode=False,
+            )
 
     def test_a_proper_session_is_accepted(self) -> None:
         session = parse_checkout_session(
@@ -204,7 +214,11 @@ class TestParseCheckoutSession:
                 "object": "checkout.session",
                 "id": "cs_test_abc",
                 "url": "https://checkout.stripe.com/c/pay/cs_test_abc",
-            }
+                "mode": "subscription",
+                "livemode": False,
+                "managed_payments": {"enabled": True},
+            },
+            live_mode=False,
         )
 
         assert session.session_id == "cs_test_abc"
@@ -224,6 +238,7 @@ async def stripe_client(stripe_state: FakeStripeState) -> AsyncIterator[StripeCl
             checkout_success_url="https://frontend.test/ok",
             checkout_cancel_url="https://frontend.test/no",
             portal_return_url="https://frontend.test/",
+            portal_configuration_id="bpc_safe",
         )
 
 
@@ -507,10 +522,10 @@ class TestOnlyTheProPriceCounts:
         assert snapshot.on_pro_price is False
 
 
-class TestCheckoutOffersCardsOnly:
-    """F-05: no delayed payment method, whatever the dashboard enables."""
+class TestCheckoutUsesManagedPayments:
+    """7e: Stripe must decide payment methods."""
 
-    async def test_card_is_the_one_and_only_payment_method_type_sent(
+    async def test_no_payment_method_type_is_sent(
         self, stripe_client: StripeClient, stripe_state: FakeStripeState
     ) -> None:
         await stripe_client.create_checkout_session(
@@ -522,9 +537,8 @@ class TestCheckoutOffersCardsOnly:
         )
 
         (form,) = stripe_state.received_forms
-        assert {key: value for key, value in form.items() if "payment_method" in key} == {
-            "payment_method_types[0]": "card"
-        }
+        assert not any("payment_method" in key for key in form)
+        assert form["managed_payments[enabled]"] == "true"
 
 
 class TestThePortalConfiguration:
@@ -557,10 +571,12 @@ class TestThePortalConfiguration:
         assert form["configuration"] == "bpc_noPlanSwitching"
         assert form["return_url"] == "https://f/back"
 
-    async def test_without_one_the_account_default_applies(self, stripe_state) -> None:
-        form = await self._portal_form(stripe_state, None)
+    async def test_without_one_no_session_is_created(self, stripe_state) -> None:
+        from lyvure_web.stripe_api import UnsafePortalError
 
-        assert "configuration" not in form
+        with pytest.raises(UnsafePortalError):
+            await self._portal_form(stripe_state, None)
+        assert not stripe_state.portal_sessions
 
 
 @pytest.mark.parametrize(
@@ -637,3 +653,70 @@ async def test_open_upgrade_invoice_needs_a_payment_method(stripe_client: Stripe
 def test_unknown_billing_shapes_have_a_typed_error(shape: dict[str, object]) -> None:
     with pytest.raises(StripeUnavailableError):
         parse(subscription_object(**shape))
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"managed_payments": None},
+        {"managed_payments": {"enabled": 1}},
+        {"managed_payments": {"enabled": False}},
+        {"livemode": True},
+        {"livemode": 0},
+        {"id": "cs_live_wrong"},
+        {"mode": "payment"},
+    ],
+)
+def test_checkout_must_explicitly_confirm_managed_payments_and_mode(override: dict) -> None:
+    payload = {
+        "id": "cs_test_valid",
+        "object": "checkout.session",
+        "mode": "subscription",
+        "url": "https://checkout.stripe.com/c/pay/cs_test_valid",
+        "livemode": False,
+        "managed_payments": {"enabled": True},
+    }
+    with pytest.raises(StripeUnavailableError):
+        parse_checkout_session(payload | override, live_mode=False)
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        ("amount_remaining", False),
+        ("amount_remaining", None),
+        ("amount_remaining", 5),
+        ("amount_remaining", "0"),
+        ("status", "open"),
+        ("id", "bad"),
+        ("customer", "cus_other"),
+        ("parent.subscription_details.subscription", "sub_other"),
+        ("livemode", True),
+        ("lines.has_more", True),
+        ("lines.data.0.pricing.price_details.price", "price_other"),
+        ("lines.data.0.parent.subscription_item_details.subscription_item", "si_other"),
+        ("lines.data.0.parent.subscription_item_details.proration", True),
+        ("lines.data.0.quantity", False),
+        ("lines.data.0.livemode", True),
+        ("lines.data.0.parent.subscription_item_details.subscription", "sub_other"),
+        ("lines.data.0.period.start", NOW - 1),
+        ("lines.data.0.period.end", NOW + 1),
+        ("billing_reason", "manual"),
+    ],
+)
+def test_corrupt_evidence_never_confirms_an_active_subscription(path: str, value: object) -> None:
+    payload = subscription_object()
+    catalog = PriceCatalog.from_legacy(PRO_PRICE)
+    assert parse_subscription(payload, catalog=catalog).paid_invoice_id
+    target = payload["latest_invoice"]
+    *steps, key = path.split(".")
+    for step in steps:
+        target = target[int(step) if step.isdigit() else step]
+    target[key] = value
+    assert parse_subscription(payload, catalog=catalog).paid_invoice_id is None
+
+
+@pytest.mark.parametrize("behavior", ["inclusive", "exclusive"])
+async def test_prices_accept_either_tax_behavior(stripe_state, stripe_client, behavior):
+    stripe_state.prices[PRO_PRICE]["tax_behavior"] = behavior
+    await stripe_client.retrieve_price(PRO_PRICE)

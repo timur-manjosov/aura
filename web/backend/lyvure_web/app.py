@@ -425,11 +425,11 @@ def create_app(
             # operator needs to confirm the right configuration is live (each
             # price's plan, interval and amount: PriceBook's own line).
             logger.info(
-                "Stripe billing configured: %s mode, prices %s, portal configuration %s, "
+                "Stripe billing configured: %s mode, prices %s, native country block confirmed: %s, "
                 "reconciliation every %.0fs",
                 "LIVE" if settings.stripe_live_mode else "test",
                 settings.price_catalog.describe(),
-                "custom" if settings.stripe_portal_configuration_id else "account default",
+                settings.checkout_countries_confirmed,
                 settings.stripe_reconcile_interval_seconds,
             )
             logger.info(

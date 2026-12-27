@@ -162,6 +162,9 @@ class TestThePlanPageAnswer:
             {"offers": [PAGE["offers"][0]] * 5},
             {"usage": {"month_used": -1, "month_limit": 750, "resets_at": 1}},
             {"actions": {"buy": "yes"}},
+            {"checkout_countries_unconfirmed": 1},
+            {"checkout_countries_unconfirmed": True, "actions": {**PAGE["actions"], "buy": True}},
+            {"plan": {**GUILD_PLAN, "first_payment_pending": True}},
             {"own_subscription": {"plan": "gold"}},
             {"own_subscription": {**PAGE["own_subscription"], "upgrade_payment_pending": "yes"}},
             {"own_subscription_unavailable": None},
@@ -192,6 +195,7 @@ class TestWhatTheBrowserSends:
             "network_unreachable",
             "plan_change_conflict",
             "no_planned_change",
+            "upgrade_payment_pending",
         }
         assert outcome["calls"] == []
 
@@ -305,6 +309,12 @@ class TestTheWords:
             "plan_confirm_upgrade",
             "plan_upgrade_founder_loss",
             "plan_upgrade_sync_pending",
+            "plan_country_restriction",
+            "plan_checkout_countries_unconfirmed",
+            "plan_first_payment_pending",
+            "plan_portal_unsafe",
+            "plan_upgrade_payment_pending",
+            "plan_upgrade_method_unsupported",
         } <= used
         assert "plan_concurrent_continue" not in used
         for locale_file in LOCALES.glob("*.json"):

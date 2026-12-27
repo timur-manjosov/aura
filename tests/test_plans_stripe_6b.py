@@ -69,6 +69,9 @@ def wire_snapshot(**overrides: Any) -> dict[str, Any]:
         "on_pro_price": True,
     }
     values.update(overrides)
+    values.setdefault("managed_payments", False)
+    if values["latest_invoice_status"] == "paid" and values["on_pro_price"]:
+        values.setdefault("paid_invoice_id", "in_proof")
     return values
 
 
@@ -105,6 +108,11 @@ def record(
         version=1,
         confirmed_at=NOW,
         plan_tier=plan_tier,
+        paid_period_start=NOW - timedelta(days=1),
+        paid_through=NOW + timedelta(days=29),
+        managed_payments=False,
+        paid_invoice_id="in_proof",
+        confirmed_tier=plan_tier or PlanTier.PRO,
     )
 
 
@@ -570,6 +578,8 @@ async def store(conn: aiosqlite.Connection, tier: PlanTier | None) -> None:
             livemode=False,
             on_pro_price=True,
             plan_tier=tier,
+            managed_payments=False,
+            paid_invoice_id="in_proof",
         ),
         event_id=None,
         event_type=None,

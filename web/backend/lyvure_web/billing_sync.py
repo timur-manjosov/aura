@@ -36,6 +36,19 @@ from lyvure_web.stripe_api import StripeAPIError, StripeClient
 
 logger = logging.getLogger(__name__)
 
+# Diagnostic only. Stripe Support's native account control is the sole
+# enforcement at Checkout. Review against Stripe's Managed Payments tax
+# compliance table before launch and when coverage changes. Conditional
+# coverage (e.g. Serbia) also needs review. No address or country is logged.
+# https://docs.stripe.com/payments/managed-payments/tax-compliance
+_COUNTRY_CODES = (
+    "AL AM AT AU AZ BB BE BG BM BN BY CA CH CM CY CZ DE DK EE EG ES FI "
+    "FR GB GE GH GI GR HK HR HU ID IE IL IN IS IT JP KE KG KR KW KY KZ "
+    "LA LI LT LU LV MD MO MT MX MY NG NL NO NP NZ PH PL PT QA RO SA SE "
+    "SG SI SK TH TJ TR TW UA UG US VG VN ZA ZM ZW"
+)
+_COVERED_COUNTRIES = frozenset(_COUNTRY_CODES.split())
+
 # Three reads-then-writes. A conflict means another sync for the same
 # subscription committed in between; two in a row is already unusual, three is
 # contention worth giving back to Stripe's own retry schedule.
@@ -61,6 +74,28 @@ class SyncConflictError(Exception):
 
 class LivemodeMismatchError(Exception):
     """A subscription from the other Stripe mode than this service is configured for."""
+
+
+def warn_billing_country(country: str | None) -> None:
+    """Report unknown tax coverage without persisting an address or blocking renewals."""
+    if country not in _COVERED_COUNTRIES:
+        logger.warning(
+            "Managed Payments billing country %s. Verify tax coverage before renewal in Stripe.",
+            "missing" if not country else "outside confirmed coverage",
+        )
+
+
+async def review_customer_country(
+    stripe: StripeClient, customer_id: str, country: str | None
+) -> None:
+    """A signed address update is an optional warning signal, never a plan update."""
+    if country in _COVERED_COUNTRIES:
+        return
+    try:
+        if await stripe.has_managed_subscription(customer_id):
+            warn_billing_country(country)
+    except StripeAPIError:
+        logger.warning("Cannot verify Managed Payments billing country. Review Stripe manually.")
 
 
 async def sync_subscription(
@@ -142,9 +177,15 @@ async def sync_subscription(
             else:
                 logger.info("Skipped a Stripe subscription without Lyvure metadata.")
             return SyncOutcome.NOT_LYVURE
+        if snapshot.managed_payments and snapshot.status not in {"canceled", "incomplete_expired"}:
+            warn_billing_country(snapshot.billing_country)
         if not snapshot.on_pro_price:
             logger.warning("No paid plan granted. Check the Stripe price catalog and quantity.")
 
+        if state.needs_payment_lookup and (
+            snapshot.renewal_unsettled or snapshot.latest_is_plan_change
+        ):
+            snapshot = await stripe.recover_service_invoice(snapshot)
         if snapshot.status == "past_due":
             snapshot = await stripe.include_unpaid_periods(snapshot)
         result = await bot.apply_snapshot(

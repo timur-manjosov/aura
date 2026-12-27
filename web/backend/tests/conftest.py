@@ -140,6 +140,8 @@ def web_settings(
         # the production minute.
         bot_guilds_cache_ttl_seconds=1.0,
         bot_guilds_stale_tolerance_seconds=0.0,
+        stripe_portal_configuration_id="bpc_safe",
+        stripe_managed_payments_country_block="test",
         stripe_secret_key=stripe_state.secret_key,
         stripe_webhook_secret=stripe_state.webhook_secret,
         stripe_price_id=stripe_state.price_id,

@@ -432,16 +432,13 @@ class TestTheDraftWindowAfterAWriteOff:
             assert plan.is_pro is False, order
             assert plan.standing.standing is Standing.ENDED, order
 
-    async def test_with_webhooks_only_it_is_free_exactly_when_an_unpaid_period_was_seen(
+    async def test_an_unconfirmed_draft_cannot_advance_a_stale_paid_period(
         self, world: World
     ) -> None:
-        # Whatever order the deliveries come in, the bot can only have folded
-        # the states it saw. Seen any past_due at all: nothing is granted.
-        # Seen none (every failure's delivery lost): the draft reads like any
-        # renewal in progress, which is the bounded pre-V-05 answer.
+        # Even if every failure was missed, no invoice paid for periods two or three.
         lifecycle = INTO_THE_DRAFT_WINDOW_AFTER_A_WRITE_OFF
         for number, order in enumerate(orderings(lifecycle)):
-            subscription_id, observed = await run_ordering(
+            subscription_id, _ = await run_ordering(
                 world, lifecycle, order, label=f"DW{number}", reconcile_each_state=False
             )
             record = await stored_record(world, subscription_id)
@@ -450,7 +447,7 @@ class TestTheDraftWindowAfterAWriteOff:
             plan = world.gate.plan_for(record.guild_id)
 
             assert record.latest_invoice_status.value == "draft", order
-            assert plan.is_pro is (reference_anchor(observed) is None), order
+            assert not plan.is_pro, order
 
 
 class TestTheSandboxWriteOffSequenceThroughTheStack:
@@ -488,6 +485,7 @@ class TestTheSandboxWriteOffSequenceThroughTheStack:
             plan = world.gate.plan_for(1200)
             decisions.append((label, plan.standing.standing.value, plan.is_pro))
 
+        await sync_until_settled(world, subscription.id, None)
         subscription.renew()
         subscription.settle_renewal(paid=False)
         await observe("C10a failed renewal")

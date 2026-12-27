@@ -261,6 +261,8 @@ async def stack(real_bot: RealBot) -> AsyncIterator[Stack]:
         discord_api_base="https://discord.test/api/v10",
         oauth_redirect_uri=f"{FRONTEND}/api/auth/callback",
         post_login_redirect_url=f"{FRONTEND}/",
+        stripe_portal_configuration_id="bpc_safe",
+        stripe_managed_payments_country_block="test",
         stripe_secret_key=stripe_state.secret_key,
         stripe_webhook_secret=stripe_state.webhook_secret,
         stripe_price_id=stripe_state.price_id,
@@ -304,6 +306,7 @@ async def stack(real_bot: RealBot) -> AsyncIterator[Stack]:
                 checkout_success_url=s.checkout_success_url,
                 checkout_cancel_url=s.checkout_cancel_url,
                 portal_return_url=s.billing_portal_return_url,
+                portal_configuration_id=s.stripe_portal_configuration_id,
             ),
             bot_billing_client_factory=bot_factory,
         )
@@ -466,11 +469,11 @@ class TestTheWholePath:
         subscription = stack.stripe_state.add_subscription(
             guild_id="1000",
             purchaser_user_id="5000",
-            now=int(time.time()),
-            status="past_due",
-            latest_invoice_status="open",
+            now=int(time.time()) - 30 * DAY,
         )
-
+        await deliver(stack, stack.stripe_state.invoice_event("invoice.paid", subscription.id))
+        subscription.renew()
+        subscription.settle_renewal(paid=False)
         response = await deliver(
             stack, stack.stripe_state.invoice_event("invoice.payment_failed", subscription.id)
         )
@@ -538,10 +541,10 @@ class TestTheAuditFixesOverTheWholePath:
             guild_id="1000",
             purchaser_user_id="5000",
             now=start,
-            status="past_due",
-            latest_invoice_status="open",
-            latest_invoice_billing_reason=reason,
         )
+        await deliver(stack, stack.stripe_state.invoice_event("invoice.paid", sub.id))
+        sub.latest_invoice_status = "open"
+        sub.latest_invoice_billing_reason = reason
         sub.earlier_invoices.append(sub.invoice_object())
         sub.renew()
         sub.settle_renewal(paid=False)
@@ -596,7 +599,7 @@ class TestTheAuditFixesOverTheWholePath:
 
 
 class TestTheNewStandingIsPartOfTheContract:
-    async def test_the_web_client_reads_payment_pending_from_the_real_bot(
+    async def test_the_web_client_reads_first_payment_pending_from_the_real_bot(
         self, real_bot: RealBot
     ) -> None:
         snapshot = stripe_snapshot(FakeStripeState(), latest_invoice_status="open")
@@ -607,9 +610,10 @@ class TestTheNewStandingIsPartOfTheContract:
             )
             plans = await client.get_guild_plans(["1000"])
 
-        assert plans["1000"].standing == "payment_pending"
+        assert plans["1000"].first_payment_pending
+        assert not plans["1000"].can_subscribe
         assert plans["1000"].paid_through is None
-        assert plans["1000"].tier == "pro"
+        assert plans["1000"].tier == "free"
 
     def test_the_web_client_knows_every_standing_the_bot_can_send(self) -> None:
         from lyvure.billing import Standing

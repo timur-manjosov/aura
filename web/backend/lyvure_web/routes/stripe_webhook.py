@@ -43,7 +43,12 @@ import stripe
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 
-from lyvure_web.billing_sync import LivemodeMismatchError, SyncConflictError, sync_subscription
+from lyvure_web.billing_sync import (
+    LivemodeMismatchError,
+    SyncConflictError,
+    review_customer_country,
+    sync_subscription,
+)
 from lyvure_web.bot_billing import BotBillingError
 from lyvure_web.context import ServiceContext, get_context
 from lyvure_web.errors import ErrorCode, error_response
@@ -138,6 +143,9 @@ async def stripe_webhook(
         )
         return error_response(ErrorCode.LIVEMODE_MISMATCH, status_code=400)
 
+    if event.customer_id is not None:
+        await review_customer_country(context.stripe, event.customer_id, event.billing_country)
+        return JSONResponse({"status": "reviewed"})
     if event.subscription_id is None:
         logger.info("Acknowledged an unrelated Stripe event.")
         return JSONResponse({"status": "ignored"})

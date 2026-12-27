@@ -229,7 +229,12 @@ def _settings(*, judge_model: str | None, plan: str) -> Settings:
 def _gate(settings: Settings, plan: str, *, now: datetime = _START) -> PlanGate:
     """Replay an active paid period, a real expiring trial or a Free guild."""
     from lyvure.billing import PlanGate
-    from lyvure.billing.entitlement import PlanTier, SubscriptionRecord, SubscriptionStatus
+    from lyvure.billing.entitlement import (
+        InvoiceStatus,
+        PlanTier,
+        SubscriptionRecord,
+        SubscriptionStatus,
+    )
 
     records: list[SubscriptionRecord] = []
     trials: dict[int, datetime] = {}
@@ -246,7 +251,12 @@ def _gate(settings: Settings, plan: str, *, now: datetime = _START) -> PlanGate:
                 cancel_at_period_end=False,
                 cancel_at=None,
                 collection_paused=False,
-                latest_invoice_status=None,
+                latest_invoice_status=InvoiceStatus.PAID,
+                managed_payments=False,
+                paid_invoice_id="in_simulated",
+                paid_period_start=_START,
+                paid_through=_START + timedelta(days=365),
+                confirmed_tier=PlanTier(plan),
                 current_period_start=_START,
                 current_period_end=_START + timedelta(days=365),
                 livemode=False,

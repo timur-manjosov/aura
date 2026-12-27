@@ -67,6 +67,9 @@ def snapshot(**overrides: object) -> SubscriptionSnapshot:
         "on_pro_price": True,
     }
     values.update(overrides)
+    values.setdefault("managed_payments", False)
+    if values["latest_invoice_status"] == InvoiceStatus.PAID and values["on_pro_price"]:
+        values.setdefault("paid_invoice_id", "in_proof")
     return SubscriptionSnapshot(**values)  # type: ignore[arg-type]
 
 
@@ -495,7 +498,7 @@ class TestTheSchemaMigration:
         finally:
             await connection.close()
 
-    async def test_legacy_rows_keep_exactly_the_meaning_they_were_stored_with(
+    async def test_legacy_rows_preserve_history_without_fabricating_payment(
         self, tmp_path: Path
     ) -> None:
         connection = await pre_fix_database(tmp_path / "old.db", legacy_rows=True)
@@ -511,12 +514,14 @@ class TestTheSchemaMigration:
         # Stufe 6b: no plan recorded, so each reads as the Pro it always was.
         assert all(record.plan_tier is None for record in records.values())
         assert all(record.paid_tier is PlanTier.PRO for record in records.values())
-        # The pre-fix rule for a stored past_due row, unchanged by the migration.
+        # Neither status nor a bare paid label proves a service period.
         policy = GracePolicy(
             renewal_grace=timedelta(hours=72), payment_failure_grace=timedelta(days=7)
         )
-        window = access_window(records["sub_LegacyPastDue"], policy)
-        assert window is not None and window.access_until == NOW + timedelta(days=7)
+        for record in records.values():
+            assert record.managed_payments is None
+            assert not record.has_payment
+            assert access_window(record, policy) is None
 
     async def test_a_legacy_past_due_row_carries_its_start_into_the_next_write(
         self, tmp_path: Path
@@ -549,7 +554,16 @@ class TestTheSchemaMigration:
             await verify_subscriptions_schema(connection)
 
             names = [row[1] for row in await column_info(connection)]
-            assert names[-3:] == ["on_pro_price", "past_due_since", "plan_tier"]
+            assert names[-8:] == [
+                "on_pro_price",
+                "past_due_since",
+                "plan_tier",
+                "managed_payments",
+                "paid_period_start",
+                "paid_through",
+                "paid_invoice_id",
+                "confirmed_tier",
+            ]
         finally:
             await connection.close()
 

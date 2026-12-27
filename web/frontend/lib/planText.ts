@@ -60,6 +60,9 @@ export function planDescription(plan: GuildPlan, translate: Translate, locale: s
   }
   const dated = (key: string, seconds: number | null) =>
     seconds === null ? null : translate(key, { date: formatDate(seconds, locale) });
+  if (plan.first_payment_pending) {
+    return translate("plan_first_payment_pending");
+  }
   if (plan.billing_review) {
     return translate("plan_billing_review");
   }

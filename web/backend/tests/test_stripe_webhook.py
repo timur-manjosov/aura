@@ -556,3 +556,27 @@ class TestContradictoryEventsAtOnce:
         assert response.status_code == 503
         assert bot_billing_state.request_log.count("apply") == 3
         assert bot_billing_state.processed_events == {}
+
+
+@pytest.mark.parametrize(
+    "managed,country,warning",
+    [(True, None, True), (True, "BR", True), (False, "BR", False), (True, "DE", False)],
+)
+async def test_customer_update_warns_only_for_a_managed_payer(
+    app_client, stripe_state, bot_billing_state, caplog, managed, country, warning
+):
+    sub = lyvure_subscription(stripe_state, managed_payments=managed)
+    event = stripe_state.event(
+        "customer.updated",
+        {
+            "id": sub.customer,
+            "object": "customer",
+            "address": {"country": country, "line1": "private"},
+        },
+    )
+    response = await deliver(app_client, *stripe_state.signed(event))
+    assert response.status_code == 200
+    assert ("Managed Payments billing country" in caplog.text) is warning
+    assert "private" not in caplog.text and sub.customer not in caplog.text
+    assert not bot_billing_state.request_log
+    assert not stripe_state.received_forms

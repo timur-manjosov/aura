@@ -38,7 +38,7 @@ export type OwnSubscription = {
   current_period_end: number;
   cancel_at: number | null;
   pending_change: PendingChange | null;
-  /** An upgrade waits for its payment (a declined card); the plan is still the old one. */
+  /** The existing plan remains active while Stripe settles the upgrade. */
   upgrade_payment_pending: boolean;
 };
 
@@ -61,6 +61,7 @@ export type PlanPage = {
   founder_until: number | null;
   own_subscription: OwnSubscription | null;
   own_subscription_unavailable: boolean;
+  checkout_countries_unconfirmed?: boolean;
   actions: PlanActions;
 };
 
@@ -153,6 +154,8 @@ export function parsePlanPage(value: unknown): PlanPage | null {
     own === undefined ||
     typeof value.own_subscription_unavailable !== "boolean" ||
     !isRecord(actions) ||
+    (value.checkout_countries_unconfirmed !== undefined &&
+      (value.checkout_countries_unconfirmed !== true || actions.buy !== false)) ||
     !["buy", "upgrade", "downgrade", "cancel_downgrade", "cancel"].every((key) => typeof actions[key] === "boolean")
   ) {
     return null;
@@ -190,6 +193,7 @@ export function parsePlanPage(value: unknown): PlanPage | null {
     founder_until: founderUntil,
     own_subscription: own,
     own_subscription_unavailable: value.own_subscription_unavailable,
+    ...(value.checkout_countries_unconfirmed ? { checkout_countries_unconfirmed: true } : {}),
     actions: {
       buy: actions.buy === true,
       upgrade: actions.upgrade === true,

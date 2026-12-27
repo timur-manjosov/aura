@@ -141,6 +141,8 @@ async def dashboard(
             discord_api_base=FAKE_DISCORD_BASE,
             oauth_redirect_uri=f"{FRONTEND_BASE}/api/auth/callback",
             post_login_redirect_url=f"{FRONTEND_BASE}/",
+            stripe_portal_configuration_id="bpc_safe",
+            stripe_managed_payments_country_block="test",
             stripe_secret_key=SecretStr(stripe.secret_key),
             stripe_webhook_secret=SecretStr(stripe.webhook_secret),
             stripe_prices=",".join(

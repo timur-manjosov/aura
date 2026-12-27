@@ -54,6 +54,11 @@ def record(**overrides: object) -> SubscriptionRecord:
         "confirmed_at": PERIOD_START,
     }
     values.update(overrides)
+    values.setdefault("paid_period_start", values["current_period_start"])
+    values.setdefault("paid_through", values["current_period_end"])
+    values.setdefault("managed_payments", False)
+    values.setdefault("paid_invoice_id", "in_proof")
+    values.setdefault("confirmed_tier", values.get("plan_tier") or "pro")
     return SubscriptionRecord(**values)  # type: ignore[arg-type]
 
 
@@ -474,6 +479,8 @@ class TestPaymentGraceFromTheAnchor:
         self,
     ) -> None:
         second_period = unpaid(
+            paid_period_start=PERIOD_START - timedelta(days=30),
+            paid_through=PERIOD_START,
             current_period_start=PERIOD_END,
             current_period_end=PERIOD_END + timedelta(days=30),
             past_due_since=PERIOD_START,
@@ -677,9 +684,7 @@ class TestInForceButStillOwing:
     def test_the_same_record_without_an_anchor_is_payment_pending_as_before(
         self, invoice: InvoiceStatus | None
     ) -> None:
-        # A renewal between its draft and its charge on a subscription that
-        # owes nothing, and the F-05 first invoice still `open` with nothing
-        # anchored: both keep today's behaviour.
+        # A renewal with an already confirmed service period.
         pending = self.draft_window(latest_invoice_status=invoice, past_due_since=None)
 
         standing = at(self.P4_START + timedelta(minutes=30), pending)
@@ -687,14 +692,19 @@ class TestInForceButStillOwing:
         assert standing.standing is Standing.PAYMENT_PENDING
         assert standing.access_until == self.P5_START + timedelta(hours=72)
 
-    def test_a_first_invoice_still_open_with_no_anchor_keeps_pro(self) -> None:
+    def test_a_first_invoice_still_open_with_no_anchor_grants_nothing(self) -> None:
         first = record(
+            paid_invoice_id=None,
+            paid_period_start=None,
+            paid_through=None,
+            confirmed_tier=None,
             latest_invoice_status=InvoiceStatus.OPEN,
             current_period_start=NOW,
             current_period_end=NOW + timedelta(days=30),
         )
 
-        assert at(NOW, first).standing is Standing.PAYMENT_PENDING
+        assert at(NOW, first).first_payment_pending
+        assert not at(NOW, first).grants_access
         assert (
             next_unpaid_since(
                 None,
@@ -826,3 +836,29 @@ class TestInForceButStillOwing:
 
         assert at(boundary - TICK, later).standing is Standing.PAYMENT_GRACE
         assert not at(boundary, later).grants_access
+
+
+@pytest.mark.parametrize("status", ["active", "past_due", "incomplete", "trialing"])
+@pytest.mark.parametrize("invoice", ["open", "draft", "paid", None, "void", "uncollectible"])
+def test_no_payment_evidence_never_starts_grace(status: str, invoice: str | None) -> None:
+    unconfirmed = record(
+        status=status,
+        latest_invoice_status=invoice,
+        current_period_start=NOW,
+        paid_invoice_id=None,
+        paid_through=None,
+        paid_period_start=None,
+        confirmed_tier=None,
+    )
+    decision = at(NOW, unconfirmed)
+    assert not decision.grants_access
+    assert decision.billing_review
+    assert decision.paid_through is None
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["paid_period_start", "paid_through", "paid_invoice_id", "confirmed_tier", "managed_payments"],
+)
+def test_partial_evidence_never_starts_grace(key):
+    assert not at(NOW, record(**{key: None})).grants_access

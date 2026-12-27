@@ -112,23 +112,36 @@ the affected scenarios after fixes.
 
 ## Stage 7 · Fixed decisions and release gates
 
-**Next stage.** Start with 7a after review. Deployment and public indexing
-remain separate approvals.
+Deployment, live payments and public indexing require separate approvals.
 
-- **7a** Create the new Discord application under a Discord Developer Team
-  from day one to prepare for Premium Apps. Verify team ownership and access.
-- **7b** Business registration, taxes and banking stay here.
-- **7e** Switch [stripe_api.py](../web/backend/lyvure_web/stripe_api.py) to
-  Stripe Managed Payments. Block checkout for unsupported tax countries
-  and prevent completion if eligibility is unknown. Disable billing address
-  editing in the customer portal. Verify allowed and blocked checkouts and
-  portal restrictions in test mode before enabling live payments.
+- [x] **7a · Discord foundation.** The operator created the team and its
+  Lyvure application with 2FA, branding, bot settings and Guild Install
+  (84992, Install Link set to None). The OAuth redirect is
+  `https://lyvure.app/api/auth/callback`. Credentials are held privately.
+  Keep the existing test app running until the controlled credential
+  change, invite and command sync at cutover.
+- [x] **7e.1 · Contract and sandbox inventory.** Stripe Support received the
+  request to restrict Managed Payments Checkout to covered tax countries.
+  Confirmation remains outstanding. Request it separately for live.
+- [x] **7e.2 · Checkout and payment lifecycle.** Use Dahlia Managed Payments,
+  dynamic methods, a mode-specific operator confirmation and verified paid
+  service periods. Preserve renewal grace and the previous paid tier during
+  a pending upgrade. Test delayed payments and recovery locally.
+- [x] **7e.3 · Portal.** Require and check a dedicated configuration before
+  opening each session. Keep payment methods and period-end cancellation.
+  Block address, plan and quantity changes. Review country warnings.
+- [x] **7e.4 · Offline review.** Cover bot and dashboard messages in nine
+  locales. Maintain the [deployment checklist](../DEPLOYMENT.md#managed-payments-verification-7e6)
+  and synthetic acceptance suites. No account change or launch approval.
+- [ ] **7e.5 · Targeted 6p follow-up.** Triage reproducible launch blockers
+  only. Repeat affected journeys and verify dashboard and Discord parity.
+- [ ] **7e.6 · Real sandbox verification.** After merge and Stripe confirmation,
+  check the tax codes, inclusive prices and portal settings. Demonstrate a
+  blocked and a successful hosted purchase, signed events, upgrades, schedule
+  and release. Keep sandbox evidence private.
 
-1. **Targeted fixes.** Close reproducible frontend and backend issues from the
-   rehearsal. Repeat the affected acceptance journeys. Verify dashboard and
-   Discord parity, translation review, operator previews and the rollout
-   checklist. Keep unrelated features out of the release.
-2. **Stage 7 — legal and business readiness.** The operator settles business
+1. **Operator review.** Verify translations, previews and rollout readiness.
+2. **7b · Legal and business readiness.** The operator settles business
    registration, taxes, the Managed Payments invoicing model, terms, imprint,
    privacy, processor obligations, retention and access or export duties. Publish approved legal pages and
    connect their links. Confirm private reporting and support channels.

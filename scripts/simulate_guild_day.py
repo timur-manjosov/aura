@@ -50,7 +50,12 @@ from discord_fakes import FakeAuthor, FakeMessage, fake_interaction
 from game_night_acceptance import World, build_world
 from game_night_cases import GERMAN
 from lyvure.billing import PlanGate
-from lyvure.billing.entitlement import PlanTier, SubscriptionRecord, SubscriptionStatus
+from lyvure.billing.entitlement import (
+    InvoiceStatus,
+    PlanTier,
+    SubscriptionRecord,
+    SubscriptionStatus,
+)
 from lyvure.config import Settings
 from lyvure.db.proactive_channel_config import set_channel_enabled
 from lyvure.db.proactive_signals import get_recent_signals
@@ -92,7 +97,12 @@ def _pro_record(now: datetime) -> SubscriptionRecord:
         cancel_at_period_end=False,
         cancel_at=None,
         collection_paused=False,
-        latest_invoice_status=None,
+        latest_invoice_status=InvoiceStatus.PAID,
+        managed_payments=False,
+        paid_invoice_id="in_simulated",
+        paid_period_start=now - timedelta(hours=1),
+        paid_through=now + timedelta(days=30),
+        confirmed_tier=PlanTier.PRO,
         current_period_start=now - timedelta(hours=1),
         current_period_end=now + timedelta(days=30),
         livemode=False,

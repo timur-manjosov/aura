@@ -82,6 +82,7 @@ from lyvure_web.stripe_api import (
     StripeAPIError,
     StripeRejectedError,
     SubscriptionSnapshot,
+    UpgradeFailedError,
 )
 from lyvure_web.stripe_schedules import (
     PlannedChange,
@@ -228,24 +229,31 @@ async def _read_own_subscription(
     return _OwnSubscription(snapshot=snapshot, schedule=schedule, pending=pending)
 
 
-# The period invoice's status that allows a plan change. `latest_invoice_status`
-# speaks only of the period invoices (creation and renewal); once a plan
-# change has billed its own invoice it is None, and the subscription's status
-# ("active", never "past_due") is then what says the periods are paid.
-_SETTLED_PERIOD_INVOICE: Final = frozenset({"paid", None})
-
-
-def _changeable(snapshot: SubscriptionSnapshot, *, guild_id: str, user_id: str, live: bool) -> bool:
+# Changes require both the bot's active entitlement and a fresh Stripe read.
+# A settled proration may have displaced the service invoice in latest_invoice.
+def _changeable(
+    snapshot: SubscriptionSnapshot,
+    *,
+    guild_id: str,
+    user_id: str,
+    live: bool,
+    plan: GuildPlanView,
+    owned: SubscriptionView,
+) -> bool:
     """Whether Stripe's own copy allows a plan change now (the bot's copy may lag)."""
     return (
         snapshot.guild_id == guild_id
         and snapshot.purchaser_user_id == user_id
         and snapshot.livemode == live
         and snapshot.status == "active"
+        and snapshot.customer_id == owned.customer_id
+        and not snapshot.change_pending
+        and plan.paid_through == snapshot.current_period_end
+        and (not plan.tiers_enabled or snapshot.plan == plan.plan)
+        and (snapshot.paid_invoice_id is not None or snapshot.latest_is_plan_change)
         and not snapshot.cancel_at_period_end
         and snapshot.cancel_at is None
         and not snapshot.collection_paused
-        and snapshot.latest_invoice_status in _SETTLED_PERIOD_INVOICE
         and snapshot.plan is not None
         and snapshot.interval is not None
         and snapshot.item_id is not None
@@ -338,7 +346,8 @@ async def guild_plan_page(
         offers = await context.price_book.offers(
             tiers_enabled=plan.tiers_enabled, now_utc=now, owned_price_id=price_id
         )
-    can_buy = plan.can_subscribe and bool(offers)
+    countries_unconfirmed = plan.can_subscribe and not context.settings.checkout_countries_confirmed
+    can_buy = plan.can_subscribe and bool(offers) and not countries_unconfirmed
     founder_open = (
         can_buy
         and offers is not None
@@ -356,6 +365,8 @@ async def guild_plan_page(
             guild_id=canonical,
             user_id=user_id,
             live=context.settings.stripe_live_mode,
+            plan=plan,
+            owned=owned[0],
         ) and (plan.in_force_subscription_count == 1)
         no_schedule = own.schedule is None or not own.schedule.live
         interval = snapshot.interval
@@ -373,6 +384,8 @@ async def guild_plan_page(
         can_cancel_downgrade = (
             switch in {_Switch.PREPARED, _Switch.PLANNED}
             and snapshot.guild_id == canonical
+            and snapshot.customer_id == owned[0].customer_id
+            and not snapshot.change_pending
             and snapshot.purchaser_user_id == user_id
             and snapshot.livemode == context.settings.stripe_live_mode
             and plan.in_force_subscription_count == 1
@@ -385,7 +398,7 @@ async def guild_plan_page(
             "pending_change": None
             if own.pending is None
             else {"plan": own.pending.plan, "at": own.pending.at},
-            "upgrade_payment_pending": snapshot.pending_update_expires_at is not None,
+            "upgrade_payment_pending": snapshot.change_pending,
         }
 
     browser = browser_plan(plan, user_id=user_id)
@@ -413,6 +426,7 @@ async def guild_plan_page(
                 }
                 for offer in offers
             ],
+            **({"checkout_countries_unconfirmed": True} if countries_unconfirmed else {}),
             "own_subscription": own_payload,
             "own_subscription_unavailable": own_unavailable,
             **(
@@ -512,7 +526,11 @@ async def _authorize_change(
         )
         return error_response(ErrorCode.PAYMENT_PROVIDER_UNAVAILABLE, status_code=503)
     snapshot = own.snapshot
-    if snapshot.guild_id != guild_id or snapshot.purchaser_user_id != user_id:
+    if (
+        snapshot.guild_id != guild_id
+        or snapshot.purchaser_user_id != user_id
+        or snapshot.customer_id != owned[0].customer_id
+    ):
         # The bot's copy and Stripe disagree about whose it is: Stripe's word
         # is newer, and it is not this caller's (or not this server's).
         logger.warning("Refused a plan change for guild %s: Stripe's metadata disagrees", guild_id)
@@ -523,8 +541,15 @@ async def _authorize_change(
         and own.schedule.subscription_id != snapshot.subscription_id
     ):
         return error_response(ErrorCode.PLAN_CHANGE_CONFLICT, status_code=409)
+    if snapshot.change_pending:
+        return error_response(ErrorCode.UPGRADE_PAYMENT_PENDING, status_code=409)
     if change != "downgrade_cancel" and not _changeable(
-        snapshot, guild_id=guild_id, user_id=user_id, live=context.settings.stripe_live_mode
+        snapshot,
+        guild_id=guild_id,
+        user_id=user_id,
+        live=context.settings.stripe_live_mode,
+        plan=plan,
+        owned=owned[0],
     ):
         logger.info(
             "Refused a plan change for guild %s: the subscription cannot change now (status %s)",
@@ -633,13 +658,19 @@ async def upgrade_plan(
                 now=time.time(),
             ),
         )
+    except UpgradeFailedError:
+        return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
     except StripeAPIError as exc:
+        if isinstance(exc, StripeRejectedError) and exc.requires_action:
+            return error_response(ErrorCode.UPGRADE_PAYMENT_PENDING, status_code=409)
+        if isinstance(exc, StripeRejectedError) and exc.method_unsupported:
+            return error_response(ErrorCode.UPGRADE_METHOD_UNSUPPORTED, status_code=409)
         if isinstance(exc, StripeRejectedError) and exc.status_code == 402:
             return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
         return _stripe_failure("plan upgrade", authorized.guild_id, exc)
     if not applied:
         logger.info("Plan upgrade for guild %s waits for its payment", authorized.guild_id)
-        return error_response(ErrorCode.UPGRADE_PAYMENT_FAILED, status_code=402)
+        return error_response(ErrorCode.UPGRADE_PAYMENT_PENDING, status_code=409)
     # The payment is final. A sync failure must never suggest another purchase.
     try:
         synced = await sync_subscription(

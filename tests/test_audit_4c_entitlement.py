@@ -79,6 +79,21 @@ def record(**overrides: object) -> SubscriptionRecord:
         "confirmed_at": PERIOD_START,
     }
     fields.update(overrides)
+    if (
+        fields["latest_invoice_status"] == InvoiceStatus.PAID
+        or fields["status"] == SubscriptionStatus.PAST_DUE
+    ):
+        fields.update(
+            managed_payments=False,
+            paid_invoice_id="in_proof",
+            paid_period_start=PERIOD_START - timedelta(days=30)
+            if fields["status"] == SubscriptionStatus.PAST_DUE
+            else PERIOD_START,
+            paid_through=PERIOD_START
+            if fields["status"] == SubscriptionStatus.PAST_DUE
+            else PERIOD_END,
+            confirmed_tier="pro",
+        )
     return SubscriptionRecord.model_validate(fields)
 
 
@@ -364,26 +379,17 @@ class TestPaymentGraceAcrossPeriods:
 
 
 class TestDelayedFirstPayment:
-    """A bank debit (SEPA) activates the subscription before the money arrives.
+    """An active subscription may still be waiting for its first debit."""
 
-    Stripe documents that, for payment methods with delayed confirmation, the
-    subscription goes straight to ``active`` while the first invoice stays
-    ``open`` and its payment ``processing``; if the debit later fails, Stripe
-    voids the invoice and leaves the subscription ``active``. Finding F-05 was
-    decided in the remediation: Checkout offers cards only, so this state is an
-    edge case rather than a path, and its GRANTING is deliberately unchanged
-    -- but it must never be described as paid. These tests pin both halves.
-    """
-
-    def test_pro_is_granted_while_the_first_debit_is_still_processing(self) -> None:
+    def test_pro_is_withheld_while_the_first_debit_is_still_processing(self) -> None:
         clock = MovableClock(PERIOD_START + timedelta(hours=1))
         gate = enforced_gate(clock, record(latest_invoice_status=InvoiceStatus.OPEN))
 
         plan = gate.plan_for(GUILD)
 
-        assert plan.is_pro is True
-        # /lyvure-plan and the dashboard say "payment pending", never "paid through".
-        assert plan.standing.standing is Standing.PAYMENT_PENDING
+        assert not plan.is_pro
+        assert plan.standing.first_payment_pending
+        assert plan.standing.standing is Standing.ENDED
         assert plan.standing.paid_through is None
 
     def test_a_failed_debit_voids_the_invoice_and_ends_pro_immediately(self) -> None:

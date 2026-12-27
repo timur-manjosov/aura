@@ -59,7 +59,7 @@ from lyvure_web.permissions import parse_snowflake
 from lyvure_web.price_plans import INTERVALS, PAID_PLANS, Interval, PaidPlan
 from lyvure_web.request_bodies import BodyTooLargeError, parse_json_object, read_bounded_body
 from lyvure_web.sessions import Session
-from lyvure_web.stripe_api import StripeAPIError, StripeRejectedError
+from lyvure_web.stripe_api import StripeAPIError, StripeRejectedError, UnsafePortalError
 
 logger = logging.getLogger(__name__)
 
@@ -260,6 +260,7 @@ def browser_plan(plan: GuildPlanView, *, user_id: str) -> dict[str, object]:
         "paid_through": plan.paid_through,
         "active_subscription_count": plan.in_force_subscription_count,
         "can_subscribe": plan.can_subscribe,
+        **({"first_payment_pending": True} if plan.first_payment_pending else {}),
         **({"billing_review": True} if plan.billing_review else {}),
         "is_billing_owner": any(
             subscription.purchaser_user_id == user_id for subscription in plan.subscriptions
@@ -430,6 +431,8 @@ async def create_checkout(
         # a plan the guild already has.
         logger.warning("Refused a checkout for guild %s: plan basis %s", guild_id, plan.basis)
         return error_response(ErrorCode.NOTHING_TO_BUY, status_code=409)
+    if plan.first_payment_pending:
+        return error_response(ErrorCode.FIRST_PAYMENT_PENDING, status_code=409)
     if not plan.can_subscribe:
         return error_response(ErrorCode.ALREADY_SUBSCRIBED, status_code=409)
     if wanted.plan == "pro_plus" and not plan.tiers_enabled:
@@ -437,6 +440,8 @@ async def create_checkout(
         # would be charged for and act as Pro.
         return error_response(ErrorCode.PLAN_NOT_OFFERED, status_code=409)
 
+    if not context.settings.checkout_countries_confirmed:
+        return error_response(ErrorCode.CHECKOUT_COUNTRIES_UNCONFIRMED, status_code=503)
     now = time.time()
     price_id = context.stripe.catalog.price_for_purchase(
         wanted.plan, wanted.interval, datetime.fromtimestamp(now, tz=UTC)
@@ -564,6 +569,11 @@ async def open_billing_portal(
         return retired
     try:
         url = await context.stripe.create_portal_session(customer_id=owned[0].customer_id)
+    except UnsafePortalError:
+        logger.error(
+            "Portal unavailable. Verify configuration, mode, permissions and allowed updates."
+        )
+        return error_response(ErrorCode.PORTAL_UNSAFE, status_code=503)
     except StripeRejectedError as exc:
         logger.error(
             "Stripe refused a billing portal session for guild %s: %s", guild_id, type(exc).__name__

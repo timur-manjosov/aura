@@ -83,11 +83,8 @@ class TestCheckoutHappyPath:
         assert form["subscription_data[metadata][aura_guild_id]"] == "1000"
         assert form["subscription_data[metadata][aura_discord_user_id]"] == "5000"
         assert form["success_url"] == f"{FRONTEND_BASE}/?checkout=success"
-        # Cards only, sent explicitly (F-05): the dashboard's payment method
-        # settings cannot add a delayed method that grants Pro before it pays.
-        assert {key: value for key, value in form.items() if "payment_method" in key} == {
-            "payment_method_types[0]": "card"
-        }
+        assert not any("payment_method" in key for key in form)
+        assert form["managed_payments[enabled]"] == "true"
 
     async def test_pins_the_api_version_and_sends_an_idempotency_key(
         self, moderator, stripe_state
@@ -565,7 +562,7 @@ class TestThePortalConfigurationReachesStripe:
         assert response.status_code == 200
         assert stripe_state.portal_sessions[-1]["configuration"] == "bpc_noPlanSwitching"
 
-    async def test_without_one_no_configuration_is_sent(
+    async def test_the_required_portal_is_used_by_default(
         self, moderator, stripe_state, bot_billing_state
     ) -> None:
         subscription = stripe_state.add_subscription(
@@ -577,7 +574,7 @@ class TestThePortalConfigurationReachesStripe:
 
         await post_json(moderator, PORTAL, {"guild_id": "1000"})
 
-        assert "configuration" not in stripe_state.portal_sessions[-1]
+        assert stripe_state.portal_sessions[-1]["configuration"] == "bpc_safe"
 
 
 # --- Enforced-billing test: no checkout where paying buys nothing --------------
@@ -756,3 +753,78 @@ class TestNothingToBuy:
 
         (line,) = [r.getMessage() for r in caplog.records if r.name == "lyvure_web.routes.billing"]
         assert "guild 1000" in line and "user 5000" not in line and "complimentary" in line
+
+
+@pytest.mark.parametrize("mode", ["off", "live"])
+async def test_checkout_gate_precedes_any_reservation_or_provider_request(
+    moderator, web_settings, stripe_state, bot_billing_state, mode
+):
+    object.__setattr__(web_settings, "stripe_managed_payments_country_block", mode)
+    result = await post_json(moderator, CHECKOUT, {"guild_id": "1000"})
+    assert result.status_code == 503
+    assert result.json() == {"error": "checkout_countries_unconfirmed"}
+    assert bot_billing_state.request_log == ["plans"]
+    assert not stripe_state.request_log
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"active": False},
+        {"livemode": True},
+        {"id": "bpc_other"},
+        {"features": {}},
+        {"object": "billing_portal.session"},
+        {"active": 1},
+    ],
+)
+async def test_unverified_portal_is_never_opened(
+    moderator, stripe_state, bot_billing_state, override
+):
+    bot_billing_state.plans["1000"] = paying_plan(purchaser="5000")
+    stripe_state.portal_overrides = override
+    result = await post_json(moderator, PORTAL, {"guild_id": "1000"})
+    assert result.status_code == 503 and result.json() == {"error": "portal_unsafe"}
+    assert stripe_state.request_log == ["GET /v1/billing_portal/configurations/bpc_safe"]
+
+
+@pytest.mark.parametrize(
+    "feature,setting",
+    [
+        ("customer_update", {"enabled": True, "allowed_updates": ["email", "address"]}),
+        ("customer_update", {"enabled": True, "allowed_updates": ["shipping_address"]}),
+        ("customer_update", {"enabled": True}),
+        ("subscription_update", {"enabled": True, "default_allowed_updates": ["quantity"]}),
+        ("subscription_update", {"enabled": True, "default_allowed_updates": ["price"]}),
+        ("subscription_cancel", {"enabled": True, "mode": "immediately"}),
+        ("subscription_cancel", {"enabled": False, "mode": "at_period_end"}),
+        ("payment_method_update", {"enabled": False}),
+    ],
+)
+async def test_portal_drift_is_detected_before_the_next_session(
+    moderator, stripe_state, bot_billing_state, feature, setting
+):
+    sub = stripe_state.add_subscription(guild_id="1000", purchaser_user_id="5000", now=0)
+    bot_billing_state.plans["1000"] = paying_plan(purchaser="5000", customer=sub.customer)
+    assert (await post_json(moderator, PORTAL, {"guild_id": "1000"})).status_code == 200
+    features = {
+        "customer_update": {"enabled": False},
+        "subscription_update": {"enabled": False},
+        "subscription_cancel": {"enabled": True, "mode": "at_period_end"},
+        "payment_method_update": {"enabled": True},
+    }
+    features[feature] = setting
+    stripe_state.portal_overrides = {"features": features}
+    result = await post_json(moderator, PORTAL, {"guild_id": "1000"})
+    assert result.json() == {"error": "portal_unsafe"}
+    assert len(stripe_state.portal_sessions) == 1
+
+
+async def test_missing_portal_read_permission_has_no_fallback(
+    moderator, stripe_state, bot_billing_state
+):
+    stripe_state.portal_read_permission = False
+    bot_billing_state.plans["1000"] = paying_plan(purchaser="5000")
+    result = await post_json(moderator, PORTAL, {"guild_id": "1000"})
+    assert result.status_code == 503 and result.json() == {"error": "portal_unsafe"}
+    assert not stripe_state.portal_sessions

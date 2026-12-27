@@ -191,6 +191,7 @@
     "plan_state_complimentary": "このサーバーはLyvureの運営者から提供された **Pro** です。サブスクリプションは不要です。",
     "plan_state_no_subscription": "このサーバーは **Free** プランです。",
     "plan_state_ended": "このサーバーは **Free** プランです。Pro のサブスクリプションは終了しました。Pro 期間中の設定は保持され、Pro を更新すると再び有効になります。",
+    "plan_first_payment_pending": "初回のお支払いは確認待ちです。確認後に有料プランが有効になります。重複して申し込まないでください。",
     "plan_billing_review": "有料機能の利用を停止しています。再契約の前に、お支払いをした方がダッシュボードで現在の契約を確認するか、サポートにお問い合わせください。",
     "plan_state_active": "このサーバーは **Pro** です。現在の期間は {date} まで支払い済みで、自動的に更新されます。",
     "plan_state_renewal_pending": "このサーバーは **Pro** です。更新がまだ確認されていないため、それまでの間 {date} まで Pro が有効です。",

@@ -85,6 +85,8 @@ def settings_for(
         "discord_api_base": FAKE_DISCORD_BASE,
         "oauth_redirect_uri": f"{FRONTEND_BASE}/api/auth/callback",
         "post_login_redirect_url": f"{FRONTEND_BASE}/",
+        "stripe_portal_configuration_id": "bpc_safe",
+        "stripe_managed_payments_country_block": "test",
         "stripe_secret_key": stripe_state.secret_key,
         "stripe_webhook_secret": stripe_state.webhook_secret,
         "stripe_prices": PRICES,
@@ -181,6 +183,7 @@ class Stack:
             subscription_id=subscription.id,
             customer=subscription.customer,
         )
+        self.bot.plans[guild]["paid_through"] = subscription.current_period_end
         return subscription
 
 
@@ -714,6 +717,17 @@ class TestUpgrading:
         assert result.json() == {"status": "upgrade_sync_pending"}
         assert len(stripe_writes(stack.stripe)) == 1
 
+    async def test_required_authentication_is_pending_without_a_fallback_charge(self, make_stack):
+        stack = await make_stack()
+        sub = stack.subscribe(PRO_MONTH)
+        stack.stripe.upgrade_requires_action = True
+        result = await change(await stack.browser("5000"), UPGRADE)
+        assert result.status_code == 409
+        assert result.json() == {"error": "upgrade_payment_pending"}
+        assert sub.price_id == PRO_MONTH
+        assert len(stripe_writes(stack.stripe)) == 1
+        assert not stack.bot.applied_snapshots
+
     async def test_provider_payment_required_is_a_decline(self, make_stack) -> None:
         stack = await make_stack()
         subscription = stack.subscribe(PRO_MONTH)
@@ -737,32 +751,55 @@ class TestUpgrading:
         stack.stripe.decline_upgrade_payment = True
         payer = await stack.browser("5000")
         response = await change(payer, UPGRADE)
-        assert response.status_code == 402
-        assert response.json() == {"error": "upgrade_payment_failed"}
+        assert response.status_code == 409
+        assert response.json() == {"error": "upgrade_payment_pending"}
         snapshot = await stack.app.state.context.stripe.retrieve_subscription(subscription.id)
         assert snapshot.plan == "pro"
         page = (await payer.get(PLAN_PAGE)).json()
         assert page["own_subscription"]["upgrade_payment_pending"] is True
-        assert page["actions"]["upgrade"] is True
+        assert page["actions"]["upgrade"] is False
 
-    async def test_after_a_declined_card_a_new_attempt_is_made_not_replayed(self, make_stack):
+    @pytest.mark.parametrize("kind", ["customer", "period", "tier", "invoice"])
+    async def test_unsettled_or_mismatched_change_is_not_repeated(self, make_stack, kind):
+        stack = await make_stack()
+        sub = stack.subscribe(PRO_MONTH)
+        sub.latest_invoice_billing_reason = "subscription_update"
+        if kind == "customer":
+            sub.customer = "cus_other"
+        elif kind == "period":
+            sub.current_period_end += 3600
+        elif kind == "tier":
+            sub.price_id = PLUS_MONTH
+        else:
+            sub.latest_invoice_status = "open"
+        payer = await stack.browser("5000")
+        page = (await payer.get(PLAN_PAGE)).json()
+        assert not page["actions"]["upgrade"] and not page["actions"]["downgrade"]
+        response = await change(payer, DOWNGRADE if kind == "tier" else UPGRADE)
+        if kind == "invoice":
+            assert page["own_subscription"]["upgrade_payment_pending"]
+            assert response.json()["error"] == "upgrade_payment_pending"
+        assert response.status_code in {403, 409}
+        assert stripe_writes(stack.stripe) == []
+
+    async def test_pending_upgrade_blocks_another_attempt(self, make_stack):
         stack = await make_stack()
         subscription = stack.subscribe(PRO_MONTH)
         stack.stripe.decline_upgrade_payment = True
         payer = await stack.browser("5000")
-        assert (await change(payer, UPGRADE)).status_code == 402
+        assert (await change(payer, UPGRADE)).status_code == 409
         stack.stripe.decline_upgrade_payment = False
         response = await change(payer, UPGRADE)
-        assert response.status_code == 200
-        assert subscription.price_id == PLUS_MONTH
-        assert subscription.pending_update is None
+        assert response.status_code == 409
+        assert subscription.price_id == PRO_MONTH
+        assert subscription.pending_update is not None
 
     async def test_an_expired_pending_upgrade_can_be_tried_again(self, make_stack):
         stack = await make_stack()
         subscription = stack.subscribe(PRO_MONTH)
         stack.stripe.decline_upgrade_payment = True
         payer = await stack.browser("5000")
-        assert (await change(payer, UPGRADE)).status_code == 402
+        assert (await change(payer, UPGRADE)).status_code == 409
         subscription.expire_pending_update()
         stack.stripe.decline_upgrade_payment = False
         page = (await payer.get(PLAN_PAGE)).json()
@@ -783,6 +820,7 @@ class TestUpgrading:
             subscription_id=subscription.id,
             customer=subscription.customer,
         )
+        stack.bot.plans["1000"]["paid_through"] = subscription.current_period_end
         page = (await payer.get(PLAN_PAGE)).json()
         assert page["actions"]["downgrade"] is True
         response = await change(payer, DOWNGRADE)
@@ -1175,11 +1213,13 @@ class TestWhatTheBotIsSent:
         assert payload["plan"] == "pro_plus"
         assert payload["on_pro_price"] is True
 
-    async def test_a_pro_subscription_is_sent_exactly_in_the_phase_4c_shape(self, make_stack):
+    async def test_a_pro_subscription_includes_payment_evidence(self, make_stack):
         stack = await make_stack()
         subscription = stack.subscribe(PRO_YEAR)
         snapshot = await stack.app.state.context.stripe.retrieve_subscription(subscription.id)
         assert set(snapshot.internal_api_payload()) == {
+            "paid_invoice_id",
+            "managed_payments",
             "subscription_id",
             "customer_id",
             "guild_id",

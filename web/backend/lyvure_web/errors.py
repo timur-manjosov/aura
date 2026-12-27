@@ -100,8 +100,13 @@ class ErrorCode(StrEnum):
     PLAN_CHANGE_CONFLICT = "plan_change_conflict"
     # Taking back a planned change when none is planned.
     NO_PLANNED_CHANGE = "no_planned_change"
-    # An upgrade whose prorated invoice was not paid (a declined card): the
-    # change waits, the plan stays where it was.
+    # Account readiness, payment in progress and a definitive rejection
+    # require different guidance. None of these authorizes a fallback charge.
+    CHECKOUT_COUNTRIES_UNCONFIRMED = "checkout_countries_unconfirmed"
+    FIRST_PAYMENT_PENDING = "first_payment_pending"
+    PORTAL_UNSAFE = "portal_unsafe"
+    UPGRADE_PAYMENT_PENDING = "upgrade_payment_pending"
+    UPGRADE_METHOD_UNSUPPORTED = "upgrade_method_unsupported"
     UPGRADE_PAYMENT_FAILED = "upgrade_payment_failed"
 
 

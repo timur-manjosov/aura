@@ -19,6 +19,7 @@ VALID = {
     "discord_client_id": "123456789012345678",
     "discord_client_secret": "a-secret",
     "discord_bot_token": "a-bot-token",
+    "stripe_portal_configuration_id": "bpc_safe",
     "stripe_secret_key": "sk_test_aValidLookingTestKey",
     "stripe_webhook_secret": "whsec_aValidLookingSecret",
     "stripe_price_id": "price_aValidLookingPrice",
@@ -294,15 +295,16 @@ class TestNoBleedFromTheBotsEnvironment:
 
 
 class TestPortalConfiguration:
-    """LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID: optional, and a bpc_ ID when set."""
+    """LYVURE_WEB_STRIPE_PORTAL_CONFIGURATION_ID: required and a bpc_ ID."""
 
     @pytest.mark.parametrize("value", [None, "", "   "])
-    def test_unset_or_blank_means_the_account_default(self, value: str | None) -> None:
+    def test_unset_or_blank_must_not_use_the_account_default(self, value: str | None) -> None:
         extra = {} if value is None else {"stripe_portal_configuration_id": value}
 
-        settings = WebSettings(_env_file=None, **(dict(VALID) | extra))
-
-        assert settings.stripe_portal_configuration_id is None
+        values = dict(VALID)
+        values.pop("stripe_portal_configuration_id")
+        with pytest.raises(ValidationError):
+            WebSettings(_env_file=None, **(values | extra))
 
     @pytest.mark.parametrize(
         "value", ["bpc_noPlanSwitching", " bpc_noPlanSwitching ", "bpc_noPlanSwitching\n"]
@@ -357,7 +359,7 @@ def test_invalid_web_dotenv_never_falls_back_to_defaults(tmp_path: Path, content
 
 
 def test_all_web_keys_include_the_four_non_model_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert len(WebSettings.model_fields) == 68
+    assert len(WebSettings.model_fields) == 69
     for suffix in ("HOST", "PORT", "FRONTEND_PORT", "BACKEND_ORIGIN"):
         monkeypatch.setenv(f"LYVURE_WEB_{suffix}", "synthetic")
     monkeypatch.setenv("LYVURE_WEB_LOG_LEVEL", "debug")
@@ -374,3 +376,33 @@ def test_external_names_must_match_case_sensitive_consumers(
     monkeypatch.setenv(f"lyvure_web_{suffix}", "private-value")
     with pytest.raises(WebConfigurationError, match="uppercase"):
         WebSettings(_env_file=None, **VALID)
+
+
+@pytest.mark.parametrize(
+    "key,setting,open_checkout",
+    [
+        ("rk_test_x", "off", False),
+        ("rk_test_x", "live", False),
+        ("rk_test_x", "test", True),
+        ("rk_live_x", "test", False),
+        ("rk_live_x", "off", False),
+        ("rk_live_x", "live", True),
+    ],
+)
+def test_country_confirmation_is_mode_specific(key, setting, open_checkout):
+    settings = WebSettings(
+        _env_file=None,
+        **(
+            VALID
+            | {
+                "stripe_secret_key": key,
+                "stripe_allow_live_mode": True,
+                "stripe_managed_payments_country_block": setting,
+            }
+        ),
+    )
+    assert settings.checkout_countries_confirmed is open_checkout
+
+
+def test_country_confirmation_defaults_closed():
+    assert not WebSettings(_env_file=None, **VALID).checkout_countries_confirmed

@@ -153,6 +153,7 @@ EVENT_ID_PATTERN = r"^evt_[A-Za-z0-9]{1,200}$"
 EVENT_TYPE_PATTERN = r"^[a-z_]{1,50}(\.[a-z_]{1,50}){1,4}$"
 
 _SubscriptionId = Annotated[str, StringConstraints(strict=True, pattern=SUBSCRIPTION_ID_PATTERN)]
+_InvoiceId = Annotated[str, StringConstraints(strict=True, pattern=r"^in_[A-Za-z0-9]{1,200}$")]
 _CustomerId = Annotated[str, StringConstraints(strict=True, pattern=CUSTOMER_ID_PATTERN)]
 _EventId = Annotated[str, StringConstraints(strict=True, pattern=EVENT_ID_PATTERN)]
 _EventType = Annotated[str, StringConstraints(strict=True, pattern=EVENT_TYPE_PATTERN)]
@@ -196,6 +197,10 @@ class SnapshotPayload(_RequestModel):
     collection_paused: StrictBool
     latest_invoice_status: InvoiceStatus | None
     latest_is_plan_change: StrictBool = False
+    managed_payments: StrictBool | None = None
+    paid_invoice_id: _InvoiceId | None = None
+    paid_change_invoice_id: _InvoiceId | None = None
+    previous_paid_start: _UnixSeconds | None = None
     oldest_open_period_start: _UnixSeconds | None = None
     current_period_start: _UnixSeconds
     current_period_end: _UnixSeconds
@@ -219,6 +224,27 @@ class SnapshotPayload(_RequestModel):
 
     @model_validator(mode="after")
     def _period_is_ordered(self) -> SnapshotPayload:
+        if self.previous_paid_start is not None and (
+            not self.paid_invoice_id
+            or self.previous_paid_start >= self.current_period_start
+            or self.latest_invoice_status not in {InvoiceStatus.OPEN, InvoiceStatus.DRAFT}
+        ):
+            raise ValueError("unverified previous service invoice")
+        if self.paid_invoice_id is not None and (
+            (
+                self.latest_invoice_status is not InvoiceStatus.PAID
+                and not self.latest_is_plan_change
+                and self.previous_paid_start is None
+            )
+            or not self.on_pro_price
+            or self.current_period_start >= self.current_period_end
+            or self.managed_payments is None
+        ):
+            raise ValueError("unverified service invoice")
+        if self.paid_change_invoice_id is not None and (
+            not self.latest_is_plan_change or not self.on_pro_price
+        ):
+            raise ValueError("unverified adjustment")
         if self.latest_is_plan_change and self.latest_invoice_status is not None:
             raise ValueError("a plan change invoice cannot describe the service period")
         if self.oldest_open_period_start is not None and (
@@ -261,6 +287,12 @@ class SnapshotPayload(_RequestModel):
             collection_paused=self.collection_paused,
             latest_invoice_status=self.latest_invoice_status,
             latest_is_plan_change=self.latest_is_plan_change,
+            managed_payments=self.managed_payments,
+            paid_invoice_id=self.paid_invoice_id,
+            previous_paid_start=None
+            if self.previous_paid_start is None
+            else _datetime_from_unix(self.previous_paid_start),
+            paid_change_invoice_id=self.paid_change_invoice_id,
             oldest_open_period_start=None
             if self.oldest_open_period_start is None
             else _datetime_from_unix(self.oldest_open_period_start),
@@ -406,6 +438,7 @@ def plan_payload(
         "access_until": _unix_or_none(standing.access_until),
         "paid_through": _unix_or_none(standing.paid_through),
         "in_force_subscription_count": len(standing.granting_subscription_ids),
+        **({"first_payment_pending": True} if standing.first_payment_pending else {}),
         **({"billing_review": True} if standing.billing_review else {}),
         "subscriptions": [
             {
@@ -484,7 +517,13 @@ async def _handle_sync_state(request: web.Request) -> web.Response:
         record = await read_subscription(dependencies.conn, body.subscription_id)
         if record is not None:
             dependencies.gate.record_applied(record)
-    return web.json_response({"event_processed": state.event_processed, "version": state.version})
+    return web.json_response(
+        {
+            "event_processed": state.event_processed,
+            "version": state.version,
+            **({"needs_payment_lookup": True} if state.needs_payment_lookup else {}),
+        }
+    )
 
 
 async def _handle_apply(request: web.Request) -> web.Response:
