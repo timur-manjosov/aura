@@ -597,10 +597,9 @@ def resolve_standing(
         and shown.record.paid_through == shown.record.current_period_end
     )
     standing = shown.standing
-    if standing is Standing.ACTIVE and now >= shown.record.current_period_end:
-        # Inside the renewal grace: still Pro, but the admin should be able to
-        # see that the renewal has not been confirmed rather than read
-        # "active" past the date they know the period ended.
+    if standing is Standing.ACTIVE and now >= shown.record.paid_through:
+        # Stripe may have advanced the service period before collecting.
+        # Show the deadline from the same paid boundary as access_window.
         standing = Standing.RENEWAL_PENDING
     elif standing is Standing.ACTIVE and not period_paid:
         # In force, but this period's invoice is not (yet) paid: a renewal

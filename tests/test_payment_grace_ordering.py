@@ -515,7 +515,7 @@ class TestTheSandboxWriteOffSequenceThroughTheStack:
             ("C12a paid", "active", True),
             # A draft on a subscription that owes nothing is still Pro (V-05
             # only withholds it while an unpaid period is recorded).
-            ("C12b-1 draft after a payment", "payment_pending", True),
+            ("C12b-1 draft after a payment", "renewal_pending", True),
             ("C12b later failure", "payment_grace", True),
         ]
         record = await stored_record(world, subscription.id)
